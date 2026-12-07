@@ -1,8 +1,9 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: call the app's commands, listen to its events, open GitHub links and the dashpay viewers, pick a folder",
+  "description": "Main window on a desktop: call the app's commands, listen to its events, open GitHub links and the dashpay viewers, pick a folder",
   "windows": ["main"],
+  "platforms": ["macOS", "linux", "windows"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",

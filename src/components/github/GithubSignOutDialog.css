@@ -1,0 +1,7 @@
+/* The "Sign out of GitHub?" confirmation. */
+.gho-body { gap: 8px; font-size: 13px; }
+.gho-body p { margin: 0; overflow-wrap: anywhere; }
+.gho-hint { font-size: 12px; }
+
+:root[data-layout="phone"] .gho-body { font-size: 15px; }
+:root[data-layout="phone"] .gho-actions > .btn { flex: 1 1 0; min-height: 44px; font-size: 15px; }

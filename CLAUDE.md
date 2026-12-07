@@ -40,6 +40,34 @@ The commit status named `PR Hygiene` is a workflow gate, not CI. It is left
 out of the CI state and shown as the PR's "next step" (`merge/next_step.rs`).
 GitHub App reviewers (GraphQL type `Bot`) are not listed as human reviewers.
 
+GitHub token: `github/token.rs` finds it, in this order: `GH_TOKEN` /
+`GITHUB_TOKEN`, the app's own sign-in, then `gh auth token` (desktop only).
+`Snapshot::github_auth` says which. The app's own sign-in
+(`github_auth/`) is GitHub's OAuth device flow: `device.rs` builds the
+requests and parses the answers (pure), `flow.rs` polls until the user
+approves at github.com, `store.rs` keeps the token in the system keychain
+(`secrets.rs`; service `org.dash.prstatus`, account `github`), read once
+per run, never in the config. A token is kept only when it carries the
+`repo` scope and GitHub accepts it. The client ID (`device::CLIENT_ID`, or
+`PR_STATUS_GITHUB_CLIENT_ID` at build time) is public; without one the
+sign-in is not offered (`AppInfo::github_sign_in`). Never run the device
+flow against GitHub from tests, examples or scripts, and never touch the
+real keychain there: it is exercised on fakes only.
+
+Phone build: the same crate and UI are built for iOS (Tauri sets
+`cfg(mobile)`). `platform.rs` and the `app_info` command tell the UI what
+the build is (`AppInfo`). On a phone no process is ever started: there is
+no `run/` (its commands, state and the dialog plugin are desktop only), no
+local T3 Code (`NoLocalT3`) and no `gh`. The UI's phone layout is keyed on
+`appInfo.platform`, which sets `data-layout="phone"` on `<html>`
+(`lib/layout.ts`), never on window width: a top bar, bottom tabs for the
+three main views, the sidebar as a drawer, PR cards instead of table rows
+(`table/PrCard`), the detail as a full screen (`table/PhoneDetail`), and
+dialogs, menus and the palette as sheets. Phone styles live under
+`:root[data-layout="phone"]` beside each component; the desktop render path
+must not change. Running example apps is keyed on `appInfo.canRun`, not on
+the layout.
+
 Squash merge: `merge/readiness.rs` is the one place that decides whether a PR
 can be merged (every review thread resolved, and GitHub would allow it). It
 also owns `has_conflicts` (mergeable CONFLICTING or state DIRTY), which feeds
@@ -124,9 +152,32 @@ directories still come from one read-only query of T3 Code's SQLite database
 (`t3/projects.rs`, cached for five minutes; `run/` uses it too). A thread is
 working, waiting (its turn ended while it waits on something it started,
 usually a watch on the PR) or idle. The CLI does not list delegated child
-threads. The format is not ours: any surprise means "unavailable", never an
-error shown to the user. The only `t3` command the app may run is
-`thread list`, and nothing may ever write to T3 Code's files.
+threads, and a sub-agent is no thread at all, so a waiting thread whose
+`pendingBackgroundTasks` holds a `subagent` entry (either kind) counts as
+working (`t3/parse.rs`); unfinished commands and watches do not.
+
+T3 Code on another computer (`t3/remote/`, `Config::t3_remote_url`,
+`Snapshot::t3_remote`): PR Status signs in to that T3 Code's server as an
+MCP client (OAuth with PKCE, a one-shot `127.0.0.1` redirect listener, the
+user approves in their browser) and keeps the token only when its scope is
+exactly `orchestration:read`. The token lasts 30 days with no refresh and
+lives in the system keychain (`keyring`; service `org.dash.prstatus`,
+account `t3-remote:<address>`), read once per run, never in the config.
+Each sync it lists every unsettled thread with `t3_thread_list`
+(`allProjects`, `includeSubagents`), at most 20 pages of 100 and 15 s;
+those links carry the computer's label as `environment`. Every endpoint
+must be on the host the user entered, and no redirect is followed. Only the
+messages in `mcp::ALLOWED_CALLS` can ever be sent (`initialize`,
+`notifications/initialized`, and the read-only tools `t3_thread_list` and
+`t3_environment_read`). Never sign in to, register with, or call tools on a
+real T3 Code server from tests, examples or scripts: it is exercised on
+fakes only (`t3/remote/fake.rs`).
+
+Neither format is ours: any surprise means "unavailable" (for the other
+computer, a state and one plain sentence in its sidebar line), never an
+error dialog. The only `t3` command the app may run is
+`thread list`, and nothing may ever write to T3 Code's files or act in a
+T3 Code server.
 
 `run/` builds a pull request's code and opens the project's iOS or Android
 example app on a simulator or emulator. It is separate from the sync engine:
@@ -154,6 +205,8 @@ npm run tauri dev        # the real app
 cd src-tauri && cargo test
 cd src-tauri && cargo clippy --all-targets -- -D warnings
 cd src-tauri && cargo fmt
+cd src-tauri && cargo clippy --target aarch64-apple-ios-sim -- -D warnings   # the phone build
+npx tauri ios build --debug --target aarch64-sim   # the iPhone app, for the simulator
 cd src-tauri && cargo run --example snapshot_dump -- owner/name   # one real sync, printed as JSON
 cd src-tauri && cargo run --example run_smoke -- 'owner/name#N' --list   # what could be run for a PR (read-only)
 ```

@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useApp } from "../../state/store";
-import { matchesQuery, prsForView, type View } from "../../lib/select";
+import { allPrs, matchesQuery, prsForView, type View } from "../../lib/select";
 import { groupPrs, type Group, type SubGroup } from "../../lib/group";
 import { milestoneChips, milestoneShown, showMilestoneRow } from "../../lib/milestones";
 import {
@@ -29,10 +29,14 @@ import { needsFastTick } from "../../lib/format";
 import { useNow } from "../../lib/useNow";
 import { focusIsBusy, isDialogActive, isOwnActivationControl } from "../../lib/keys";
 import { traitSlots } from "../../lib/traits";
-import { Toolbar } from "./Toolbar";
+import { PhoneToolbar, Toolbar } from "./Toolbar";
 import { MilestoneBar } from "./MilestoneBar";
 import { DraftsSwitch, FilterBar, RecentSwitch } from "./FilterBar";
 import { PrRow, domId } from "./PrRow";
+import { PrCard } from "./PrCard";
+import { PhoneDetail } from "./PhoneDetail";
+import { PullToRefresh } from "./PullToRefresh";
+import { useIsPhone } from "../../lib/layout";
 import "./PrTable.css";
 
 export function PrTable() {
@@ -57,6 +61,9 @@ export function PrTable() {
   const toggleExpanded = useApp((s) => s.toggleExpanded);
   const setFocused = useApp((s) => s.setFocused);
   const openUrl = useApp((s) => s.openUrl);
+  // On a phone: cards in place of rows, and the open PR as a screen of its own.
+  const isPhone = useIsPhone();
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   const filterRef = useRef<HTMLInputElement>(null);
   const rowEls = useRef(new Map<string, HTMLElement>());
@@ -210,25 +217,46 @@ export function PrTable() {
   // The row that takes Tab focus: the focused one if visible, else the first.
   const tabStopId = focusedId && order.some((p) => p.id === focusedId) ? focusedId : order[0]?.id;
 
-  const renderRow = (g: Group) => (pr: PullRequest) => (
-    <PrRow
-      key={pr.id}
-      pr={pr}
-      now={now}
-      showRepo={groupBy === "status"}
-      expanded={pr.id === expandedId}
-      focused={pr.id === focusedId}
-      tabStop={pr.id === tabStopId}
-      stack={g.stacked.get(pr.id)}
-      onToggle={toggleExpanded}
-      onFocusRow={setFocused}
-      rowRef={rowRef}
-    />
-  );
+  const renderRow = (g: Group) => (pr: PullRequest) =>
+    isPhone ? (
+      <PrCard
+        key={pr.id}
+        pr={pr}
+        now={now}
+        showRepo={groupBy === "status"}
+        focused={pr.id === focusedId}
+        tabStop={pr.id === tabStopId}
+        stack={g.stacked.get(pr.id)}
+        onOpen={toggleExpanded}
+        onFocusRow={setFocused}
+        rowRef={rowRef}
+      />
+    ) : (
+      <PrRow
+        key={pr.id}
+        pr={pr}
+        now={now}
+        showRepo={groupBy === "status"}
+        expanded={pr.id === expandedId}
+        focused={pr.id === focusedId}
+        tabStop={pr.id === tabStopId}
+        stack={g.stacked.get(pr.id)}
+        onToggle={toggleExpanded}
+        onFocusRow={setFocused}
+        rowRef={rowRef}
+      />
+    );
+
+  // The detail screen's PR: in the list, or (just after a jump from the palette) anywhere.
+  const detailPr = isPhone && expandedId ? (expandedPr ?? allPrs(snapshot).find((p) => p.id === expandedId)) : undefined;
 
   return (
     <div className="pr-table">
-      <Toolbar inputRef={filterRef} onEscape={onFilterEscape} />
+      {isPhone ? (
+        <PhoneToolbar inputRef={filterRef} onEscape={onFilterEscape} />
+      ) : (
+        <Toolbar inputRef={filterRef} onEscape={onFilterEscape} />
+      )}
       {(msRow || draftsRow || recentRow) && (
         <FilterBar>
           {draftsRow && <DraftsSwitch count={drafts} />}
@@ -237,9 +265,11 @@ export function PrTable() {
         </FilterBar>
       )}
       <div
+        ref={scrollRef}
         className={slots > 0 ? "pr-table__scroll has-traits" : "pr-table__scroll"}
         style={slots > 0 ? ({ "--trait-slots": slots } as CSSProperties) : undefined}
       >
+        {isPhone && snapshot && <PullToRefresh scroller={scrollRef} />}
         {snapshot &&
           (order.length === 0 ? (
             inView.length === 0 ? (
@@ -300,6 +330,7 @@ export function PrTable() {
             </>
           ))}
       </div>
+      {detailPr && <PhoneDetail pr={detailPr} now={now} onBack={() => toggleExpanded(detailPr.id)} />}
     </div>
   );
 }

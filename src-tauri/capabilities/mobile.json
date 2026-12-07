@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile",
+  "description": "Main window on a phone: call the app's commands, listen to its events, open GitHub links (sign-in included) and the dashpay viewers. No folder picker: a phone runs no example apps",
+  "windows": ["main"],
+  "platforms": ["iOS", "android"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://github.com/*" }, { "url": "https://dashpay.github.io/*" }]
+    }
+  ]
+}

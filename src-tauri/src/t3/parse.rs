@@ -29,6 +29,11 @@ const WORKING_STATUSES: &[&str] = &[
 /// (a pull request watch, a command, a delegated task).
 const WAITING_STATUSES: &[&str] = &["waiting"];
 
+/// The `kind` of an unfinished background task that is an agent running for
+/// the thread: a sub-agent it started, or a task it delegated to another
+/// thread. Both are listed as `subagent`.
+const AGENT_TASK_KINDS: &[&str] = &["subagent"];
+
 /// One thread from the list, reduced to what the app uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedThread {
@@ -54,8 +59,15 @@ pub struct ListedPr {
 /// is not a list of threads (an error message, a changed format).
 pub fn parse_thread_list(stdout: &str) -> Option<Vec<ListedThread>> {
     let value: Value = serde_json::from_str(stdout.trim()).ok()?;
+    threads_in(&value)
+}
+
+/// The threads in a parsed list: an array of threads, or an object with
+/// one under `threads` (as the `t3_thread_list` tool answers). `None` when
+/// it is neither.
+pub fn threads_in(value: &Value) -> Option<Vec<ListedThread>> {
     // A later version might wrap the list in an object.
-    let items = match &value {
+    let items = match value {
         Value::Array(items) => items,
         Value::Object(o) => o.get("threads")?.as_array()?,
         _ => return None,
@@ -110,10 +122,14 @@ fn parse_thread(value: &Value) -> Option<ListedThread> {
             None => prs.push(pr),
         }
     }
+    let mut state = state_of(obj.get("status").and_then(Value::as_str));
+    if state == T3ThreadState::Waiting && has_agent_at_work(obj) {
+        state = T3ThreadState::Working;
+    }
     Some(ListedThread {
         thread_id: thread_id.to_owned(),
         title,
-        state: state_of(obj.get("status").and_then(Value::as_str)),
+        state,
         settled,
         updated_at: obj
             .get("updatedAt")
@@ -121,6 +137,26 @@ fn parse_thread(value: &Value) -> Option<ListedThread> {
             .and_then(parse_time),
         prs,
     })
+}
+
+/// A waiting thread whose unfinished background tasks include an agent (see
+/// [`AGENT_TASK_KINDS`]) is working: its own turn has ended, but an agent is
+/// doing its work. The list shows no sign of that run otherwise: a sub-agent
+/// is not a thread at all, and a delegated thread is a sub-thread, which
+/// `thread list` leaves out. Other unfinished tasks (a command, a pull request
+/// watch) leave it waiting; a command can stay on that list long after its
+/// work is done.
+fn has_agent_at_work(obj: &Map<String, Value>) -> bool {
+    obj.get("pendingBackgroundTasks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|task| task.get("kind").and_then(Value::as_str))
+        .any(|kind| {
+            AGENT_TASK_KINDS
+                .iter()
+                .any(|k| kind.trim().eq_ignore_ascii_case(k))
+        })
 }
 
 /// The list leaves archived and deleted threads out; should a later version
@@ -221,6 +257,7 @@ pub fn links_of(threads: impl IntoIterator<Item = ListedThread>) -> Vec<T3Link> 
                 state: thread.state,
                 watching: pr.watching,
                 last_active_at: thread.updated_at,
+                environment: None,
             });
         }
     }

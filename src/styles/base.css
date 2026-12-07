@@ -106,18 +106,24 @@ button, input { font: inherit; color: inherit; }
   appearance: none; border: 0; background: transparent; color: var(--dim);
   padding: 2px 9px; font-size: 12px; cursor: default;
 }
-.seg > button:hover { color: var(--foreground); }
+@media (hover: hover) {
+  .seg > button:hover { color: var(--foreground); }
+}
 .seg > button[aria-pressed="true"] { background: var(--secondary); color: var(--foreground); font-weight: 600; }
 
 .btn {
   appearance: none; border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--card); color: var(--foreground); padding: 4px 10px; font-size: 12px; cursor: default;
 }
-.btn:hover { background: var(--secondary); }
+@media (hover: hover) {
+  .btn:hover { background: var(--secondary); }
+}
 .btn:disabled { opacity: 0.5; }
 .btn.primary { background: var(--info); border-color: transparent; color: #fff; font-weight: 600; }
 .btn.ghost { border-color: transparent; background: transparent; color: var(--dim); }
-.btn.ghost:hover { background: var(--hover); color: var(--foreground); }
+@media (hover: hover) {
+  .btn.ghost:hover { background: var(--hover); color: var(--foreground); }
+}
 .btn.danger { color: var(--destructive); }
 
 .input {
@@ -126,6 +132,48 @@ button, input { font: inherit; color: inherit; }
   user-select: text; -webkit-user-select: text;
 }
 .input::placeholder { color: var(--dim); }
+
+/* Phone (lib/layout.ts sets data-layout="phone" from appInfo, never from the
+   width). The page itself never scrolls or bounces; only the list, the
+   drawer, sheets and screens do. Taps get no grey flash and no 300 ms wait,
+   and show their own pressed state instead. Every control is at least
+   --touch high; inputs are 16px so iOS does not zoom on focus. */
+:root[data-layout="phone"] {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+:root[data-layout="phone"] body {
+  overscroll-behavior: none;
+  font-size: var(--phone-font);
+  touch-action: manipulation;
+}
+:root[data-layout="phone"] :is(button, [role="button"], a, label) {
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+:root[data-layout="phone"] :is(input, select, textarea) { font-size: var(--phone-input-font); }
+:root[data-layout="phone"] input[type="checkbox"],
+:root[data-layout="phone"] input[type="radio"] { width: 20px; height: 20px; }
+:root[data-layout="phone"] .kbd { display: none; }
+
+:root[data-layout="phone"] .btn {
+  min-height: var(--touch);
+  padding: 8px 14px;
+  font-size: 15px;
+}
+:root[data-layout="phone"] .btn:active:not(:disabled) { background: var(--secondary); }
+:root[data-layout="phone"] .btn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--info) 82%, var(--foreground)); }
+:root[data-layout="phone"] .btn.ghost:active:not(:disabled) { background: var(--hover); }
+:root[data-layout="phone"] .seg { border-radius: var(--radius-sm); }
+:root[data-layout="phone"] .seg > button { min-height: var(--touch); padding: 6px 14px; font-size: 15px; }
+:root[data-layout="phone"] .input { min-height: var(--touch); padding: 9px 12px; }
+:root[data-layout="phone"] .pill { font-size: 12px; }
+
+/* Sheets (dialogs, menus, the palette) rise from the bottom; scrims fade in. */
+@keyframes phone-sheet-in { from { transform: translateY(100%); } }
+@keyframes phone-fade-in { from { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

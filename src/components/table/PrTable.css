@@ -141,3 +141,99 @@
   text-align: center;
 }
 .pr-empty__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+
+/* Phone: the filter field across the width with the Sort button beside it;
+   the chips below scroll sideways (FilterBar.css); cards in place of rows;
+   group headings stay on top while their cards scroll by. */
+.pr-toolbar--phone {
+  gap: 8px;
+  padding: 8px calc(var(--phone-gutter) + var(--safe-right)) 8px calc(var(--phone-gutter) + var(--safe-left));
+}
+.pr-toolbar--phone .pr-toolbar__filter { flex: 1 1 auto; min-width: 0; }
+:root[data-layout="phone"] .pr-toolbar--phone .pr-toolbar__filter .input {
+  min-height: var(--touch);
+  padding: 8px 40px 8px 12px;
+  border-color: transparent;
+  background: var(--secondary);
+}
+.pr-toolbar__clear {
+  appearance: none;
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch);
+  height: var(--touch);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+}
+:root[data-layout="phone"] .pr-toolbar__options {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  font-size: 15px;
+}
+
+/* The Group and sort sheet. */
+.list-options .seg { display: flex; }
+.list-options__seg > button { flex: 1; }
+.list-options__seg + .dialog-label { margin-top: 8px; }
+.list-options__box {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: var(--touch);
+  margin-top: 8px;
+  padding: 10px 0;
+}
+.list-options__box input { flex: none; margin: 0; accent-color: var(--info); }
+.list-options__box > span { display: flex; flex-direction: column; gap: 2px; }
+.list-options__hint { font-size: 13px; }
+.list-options__box.is-disabled { color: var(--dim); }
+
+:root[data-layout="phone"] .pr-table__scroll {
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 8px;
+}
+:root[data-layout="phone"] .pr-group__head {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 10px calc(var(--phone-gutter) + var(--safe-right)) 6px calc(var(--phone-gutter) + var(--safe-left));
+  font-size: 13px;
+  background: color-mix(in srgb, var(--secondary) 70%, var(--card));
+}
+:root[data-layout="phone"] .pr-group__title { font-size: 14px; }
+:root[data-layout="phone"] .pr-group__meta { white-space: normal; }
+:root[data-layout="phone"] .pr-group__error { flex-basis: 100%; margin-left: 0; white-space: normal; }
+:root[data-layout="phone"] .pr-subgroup__head {
+  padding: 8px calc(var(--phone-gutter) + var(--safe-right)) 5px calc(var(--phone-gutter) + 12px + var(--safe-left));
+  font-size: 13px;
+}
+:root[data-layout="phone"] .pr-empty {
+  padding: 48px calc(var(--phone-gutter) + var(--safe-right)) 48px calc(var(--phone-gutter) + var(--safe-left));
+}
+:root[data-layout="phone"] .pr-empty__title { font-size: 16px; }
+:root[data-layout="phone"] .pr-empty__text,
+:root[data-layout="phone"] .pr-empty__error { font-size: 14px; }
+:root[data-layout="phone"] .pr-hidden-note { font-size: 13px; padding: 14px var(--phone-gutter); }
+/* Phone in landscape: little height, so the filter field and the chip line
+   share one row above the list. */
+@media (orientation: landscape) {
+  :root[data-layout="phone"] .pr-table {
+    display: grid;
+    grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  :root[data-layout="phone"] .pr-table > .pr-toolbar--phone { grid-column: 1; padding-right: 8px; }
+  :root[data-layout="phone"] .pr-table > .pr-toolbar--phone:has(+ .pr-table__scroll) { grid-column: 1 / -1; }
+  :root[data-layout="phone"] .pr-table > .filter-bar { grid-column: 2; padding-left: 0; border-bottom: 1px solid var(--border); }
+  :root[data-layout="phone"] .pr-table > .pr-table__scroll { grid-column: 1 / -1; }
+}

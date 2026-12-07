@@ -9,7 +9,8 @@ use chrono::{TimeZone, Utc};
 use pretty_assertions::assert_eq;
 
 use super::source::{
-    ConfigBackend, ConfigRules, EventSink, FeedSource, GitHubApi, GitHubConnector, T3Source,
+    ConfigBackend, ConfigRules, EventSink, FeedSource, GitHubApi, GitHubConnector, T3RemoteSource,
+    T3Source,
 };
 use super::{Deps, Engine, HEAD_MOVED, SELF_REVIEW_HEAD_MOVED, TRACK_SELF, rate_limit_wait};
 use crate::error::{AppError, AppResult};
@@ -22,10 +23,13 @@ use crate::merge::{
     CLOSED_REASON, MergeInput, SELF_REVIEW_CLOSED, SELF_REVIEW_DRAFT, SELF_REVIEW_NOT_HOLDING,
 };
 use crate::model::{
-    BotReview, CiState, Config, FeedHealth, KnownContributor, PrSummary, ProjectSnapshot,
-    PullRequest, SelfReview, SelfReviewState, Snapshot, SyncState, T3ThreadState, Viewer, pr_id,
+    BotReview, CiState, Config, FeedHealth, GithubAuth, KnownContributor, PrSummary,
+    ProjectSnapshot, PullRequest, SelfReview, SelfReviewState, Snapshot, SyncState, T3Remote,
+    T3RemoteState, T3ThreadState, Viewer, pr_id,
 };
 use crate::t3::T3Link;
+use crate::t3::remote::{OpenBrowser, RemoteRead, RemoteUrl, SignedIn};
+use tokio::sync::oneshot;
 
 // ---- Fakes ----
 
@@ -95,6 +99,16 @@ struct GitHubWorld {
     fetches: AtomicUsize,
     /// Every network call of any kind.
     calls: AtomicUsize,
+    /// Where `connect` says the token came from; `Environment` when unset.
+    auth: Mutex<Option<GithubAuth>>,
+    /// Every `rejected` call.
+    rejected: Mutex<Vec<GithubAuth>>,
+    /// Like the real connector: once the app's sign-in is rejected,
+    /// `connect` falls through to this, or finds no token when unset.
+    fallback_auth: Mutex<Option<GithubAuth>>,
+    /// GitHub refuses the app's sign-in (revoked): project fetches by a
+    /// client built from it fail with 401.
+    refuse_app: std::sync::atomic::AtomicBool,
 }
 
 impl GitHubWorld {
@@ -183,18 +197,33 @@ impl GitHubWorld {
 #[derive(Clone)]
 struct FakeConnector(Arc<GitHubWorld>);
 
-struct FakeClient(Arc<GitHubWorld>);
+/// The world, and where the client's token came from.
+struct FakeClient(Arc<GitHubWorld>, GithubAuth);
 
 impl GitHubConnector for FakeConnector {
     type Client = FakeClient;
 
-    async fn connect(&self) -> AppResult<FakeClient> {
+    async fn connect(&self) -> AppResult<(FakeClient, GithubAuth)> {
         self.0.calls.fetch_add(1, Ordering::SeqCst);
         self.0.connects.fetch_add(1, Ordering::SeqCst);
         if let Some(fail) = *self.0.connect_fail.lock().unwrap() {
             return Err(fail.error());
         }
-        Ok(FakeClient(Arc::clone(&self.0)))
+        let mut auth = self
+            .0
+            .auth
+            .lock()
+            .unwrap()
+            .unwrap_or(GithubAuth::Environment);
+        if auth == GithubAuth::App && self.0.rejected.lock().unwrap().contains(&GithubAuth::App) {
+            auth =
+                (*self.0.fallback_auth.lock().unwrap()).ok_or_else(|| Fail::NotSignedIn.error())?;
+        }
+        Ok((FakeClient(Arc::clone(&self.0), auth), auth))
+    }
+
+    fn rejected(&self, auth: GithubAuth) {
+        self.0.rejected.lock().unwrap().push(auth);
     }
 }
 
@@ -257,6 +286,9 @@ impl GitHubApi for FakeClient {
     ) -> AppResult<GhProject> {
         self.0.calls.fetch_add(1, Ordering::SeqCst);
         self.0.fetches.fetch_add(1, Ordering::SeqCst);
+        if self.1 == GithubAuth::App && self.0.refuse_app.load(Ordering::SeqCst) {
+            return Err(Fail::Unauthorized.error());
+        }
         self.0
             .asked_contributors
             .lock()
@@ -418,6 +450,91 @@ impl T3Source for FakeT3 {
             T3Mode::Error => Err(AppError::Other("no such table: projection_threads".into())),
             T3Mode::Panic => panic!("the T3 reader fell over"),
         }
+    }
+}
+
+/// T3 Code on another computer, as the engine sees it.
+#[derive(Default)]
+struct RemoteWorld {
+    /// What the next read answers with; `None`: signed in to nothing.
+    read: Mutex<Option<RemoteRead>>,
+    /// The addresses read, in order.
+    reads: Mutex<Vec<String>>,
+    /// Each read takes this long.
+    read_delay: Mutex<Duration>,
+    /// What a sign-in answers with.
+    sign_in: Mutex<Option<Result<SignedIn, String>>>,
+    signed_in: Mutex<Vec<String>>,
+    signed_out: Mutex<Vec<String>>,
+    /// The next reads fall over.
+    panic: std::sync::atomic::AtomicBool,
+}
+
+impl RemoteWorld {
+    fn reads(&self) -> Vec<String> {
+        self.reads.lock().unwrap().clone()
+    }
+}
+
+#[derive(Clone)]
+struct FakeRemote(Arc<RemoteWorld>);
+
+impl T3RemoteSource for FakeRemote {
+    async fn read(&self, url: &str) -> RemoteRead {
+        self.0.reads.lock().unwrap().push(url.to_owned());
+        let delay = *self.0.read_delay.lock().unwrap();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        if self.0.panic.load(Ordering::SeqCst) {
+            panic!("the remote reader fell over");
+        }
+        let read = self.0.read.lock().unwrap().clone();
+        let mut read = read.unwrap_or_else(|| remote_read(T3RemoteState::SignInNeeded, None));
+        read.remote.url = url.to_owned();
+        read
+    }
+
+    async fn sign_in(
+        &self,
+        url: &RemoteUrl,
+        open: OpenBrowser,
+        cancel: oneshot::Receiver<()>,
+    ) -> AppResult<SignedIn> {
+        open("https://approve.example/")?;
+        drop(cancel);
+        self.0
+            .signed_in
+            .lock()
+            .unwrap()
+            .push(url.as_str().to_owned());
+        match self.0.sign_in.lock().unwrap().clone() {
+            Some(Ok(signed)) => Ok(signed),
+            Some(Err(why)) => Err(AppError::InvalidInput(why)),
+            None => Err(AppError::InvalidInput("not approved".into())),
+        }
+    }
+
+    async fn sign_out(&self, url: &RemoteUrl) -> AppResult<()> {
+        self.0
+            .signed_out
+            .lock()
+            .unwrap()
+            .push(url.as_str().to_owned());
+        Ok(())
+    }
+}
+
+fn remote_read(state: T3RemoteState, links: Option<Vec<T3Link>>) -> RemoteRead {
+    RemoteRead {
+        remote: T3Remote {
+            url: String::new(),
+            label: Some("Studio".into()),
+            state,
+            expires_at: None,
+            message: (state != T3RemoteState::Connected).then(|| "Something.".to_owned()),
+        },
+        links,
     }
 }
 
@@ -626,7 +743,9 @@ fn fake_merge(input: MergeInput<'_>) -> Snapshot {
     Snapshot {
         generated_at: input.now,
         sign_in_required: false,
+        github_auth: None,
         t3_available: input.t3.is_some(),
+        t3_remote: None,
         viewer: input.viewer.clone(),
         projects: input
             .projects
@@ -761,13 +880,14 @@ fn summary(repo: &str, number: u64, author: &str) -> PrSummary {
 
 // ---- Harness ----
 
-type TestEngine = Engine<FakeConnector, FakeFeed, FakeSink, FakeStore, FakeT3>;
+type TestEngine = Engine<FakeConnector, FakeFeed, FakeSink, FakeStore, FakeT3, FakeRemote>;
 
 struct Harness {
     engine: Arc<TestEngine>,
     gh: Arc<GitHubWorld>,
     feed: Arc<FeedWorld>,
     t3: Arc<T3World>,
+    remote: Arc<RemoteWorld>,
     events: Arc<Events>,
     disk: Arc<Disk>,
 }
@@ -783,6 +903,7 @@ impl Harness {
             projects: projects.iter().map(|s| s.to_string()).collect(),
             followed: followed.iter().map(|s| s.to_string()).collect(),
             contributors: contributors.iter().map(|s| s.to_string()).collect(),
+            t3_remote_url: None,
         };
         Self::with_disk(disk)
     }
@@ -791,11 +912,13 @@ impl Harness {
         let gh = Arc::new(GitHubWorld::default());
         let feed = Arc::new(FeedWorld::default());
         let t3 = Arc::new(T3World::default());
+        let remote = Arc::new(RemoteWorld::default());
         let events = Arc::new(Events::default());
         let engine = Arc::new(Engine::new(Deps {
             github: FakeConnector(Arc::clone(&gh)),
             feed: FakeFeed(Arc::clone(&feed)),
             t3: FakeT3(Arc::clone(&t3)),
+            t3_remote: FakeRemote(Arc::clone(&remote)),
             events: FakeSink(Arc::clone(&events)),
             store: FakeStore(Arc::clone(&disk)),
             rules: FAKE_RULES,
@@ -806,6 +929,7 @@ impl Harness {
             gh,
             feed,
             t3,
+            remote,
             events,
             disk,
         }
@@ -1023,6 +1147,155 @@ async fn not_signed_in_shows_no_viewer_and_retries() {
     assert!(h.snapshot().viewer.is_some());
     assert!(!h.snapshot().sign_in_required);
     assert_eq!(h.gh.fetches(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_snapshot_says_where_the_token_came_from() {
+    let h = Harness::new(&["acme/app"], &[]);
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::Cli);
+    let _run = h.start();
+    wait(1).await;
+    assert_eq!(h.snapshot().github_auth, Some(GithubAuth::Cli));
+
+    // No token at all: none is reported.
+    let h = Harness::new(&["acme/app"], &[]);
+    *h.gh.connect_fail.lock().unwrap() = Some(Fail::NotSignedIn);
+    let _run = h.start();
+    wait(1).await;
+    assert!(h.snapshot().sign_in_required);
+    assert_eq!(h.snapshot().github_auth, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_app_sign_in_is_rejected_and_the_next_token_tried_at_once() {
+    let h = Harness::new(&["acme/app"], &[]);
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::App);
+    *h.gh.fallback_auth.lock().unwrap() = Some(GithubAuth::Cli);
+    h.gh.refuse_app.store(true, Ordering::SeqCst);
+    let _run = h.start();
+    // The first fetch is refused; the next pass starts at once with `gh`.
+    wait(1).await;
+    assert_eq!(*h.gh.rejected.lock().unwrap(), vec![GithubAuth::App]);
+    assert_eq!(h.gh.connects.load(Ordering::SeqCst), 2);
+    let snap = h.snapshot();
+    assert!(!snap.sign_in_required);
+    assert_eq!(snap.github_auth, Some(GithubAuth::Cli));
+
+    // A phone: nothing to fall back on, so the user has to sign in.
+    let h = Harness::new(&["acme/app"], &[]);
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::App);
+    h.gh.refuse_app.store(true, Ordering::SeqCst);
+    let _run = h.start();
+    wait(1).await;
+    assert_eq!(h.gh.connects.load(Ordering::SeqCst), 2);
+    let snap = h.snapshot();
+    assert!(snap.sign_in_required);
+    assert_eq!(snap.github_auth, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connector_that_keeps_offering_a_refused_sign_in_cannot_spin() {
+    let h = Harness::new(&["acme/app"], &[]);
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::App);
+    // Falls back to the same refused sign-in, every time.
+    *h.gh.fallback_auth.lock().unwrap() = Some(GithubAuth::App);
+    h.gh.refuse_app.store(true, Ordering::SeqCst);
+    let _run = h.start();
+    wait(10).await;
+    // The first pass, one retry at once, then nothing until the interval.
+    assert_eq!(h.gh.connects.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_cli_token_is_not_retried_at_once() {
+    let h = Harness::new(&["acme/app"], &[]);
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::Cli);
+    h.gh.set_repo_fail("acme/app", Some(Fail::Unauthorized));
+    let _run = h.start();
+    wait(10).await;
+    assert_eq!(*h.gh.rejected.lock().unwrap(), vec![GithubAuth::Cli]);
+    assert_eq!(h.gh.connects.load(Ordering::SeqCst), 1);
+    assert!(h.snapshot().sign_in_required);
+    assert_eq!(h.snapshot().github_auth, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn signing_in_builds_a_new_client_and_syncs_at_once() {
+    let h = Harness::new(&["acme/app"], &[]);
+    *h.gh.connect_fail.lock().unwrap() = Some(Fail::NotSignedIn);
+    let _run = h.start();
+    wait(1).await;
+    assert!(h.snapshot().sign_in_required);
+
+    *h.gh.connect_fail.lock().unwrap() = None;
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::App);
+    h.engine.github_signed_in();
+    wait(1).await;
+    let snap = h.snapshot();
+    assert!(!snap.sign_in_required);
+    assert_eq!(snap.github_auth, Some(GithubAuth::App));
+    assert!(snap.viewer.is_some());
+
+    // Over a `gh` token: the new sign-in takes over.
+    let h = Harness::new(&["acme/app"], &[]);
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::Cli);
+    let _run = h.start();
+    wait(1).await;
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::App);
+    h.engine.github_signed_in();
+    wait(1).await;
+    assert_eq!(h.gh.connects.load(Ordering::SeqCst), 2);
+    assert_eq!(h.snapshot().github_auth, Some(GithubAuth::App));
+}
+
+#[tokio::test(start_paused = true)]
+async fn signing_in_keeps_a_token_from_the_environment() {
+    let h = Harness::new(&["acme/app"], &[]);
+    let _run = h.start();
+    wait(1).await;
+    h.engine.github_signed_in();
+    wait(1).await;
+    assert_eq!(h.gh.connects.load(Ordering::SeqCst), 1);
+    assert_eq!(h.gh.fetches(), 2, "a sync still follows");
+    assert_eq!(h.snapshot().github_auth, Some(GithubAuth::Environment));
+}
+
+#[tokio::test(start_paused = true)]
+async fn signing_out_drops_a_client_that_used_the_app_sign_in() {
+    let h = Harness::new(&["acme/app"], &[]);
+    h.gh.repo_prs
+        .lock()
+        .unwrap()
+        .insert("acme/app".into(), vec![(1, "Alice".into())]);
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::App);
+    let _run = h.start();
+    wait(1).await;
+    assert_eq!(h.pr_numbers("acme/app"), vec![1]);
+
+    // A phone: nothing else to fall back on.
+    *h.gh.connect_fail.lock().unwrap() = Some(Fail::NotSignedIn);
+    h.engine.github_signed_out();
+    // At once: nothing read through that sign-in is shown any more.
+    let snap = h.snapshot();
+    assert_eq!(snap.viewer, None);
+    assert_eq!(snap.github_auth, None);
+    assert!(h.pr_numbers("acme/app").is_empty());
+    wait(1).await;
+    let snap = h.snapshot();
+    assert!(snap.sign_in_required);
+    assert_eq!(snap.github_auth, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn signing_out_keeps_a_client_from_elsewhere() {
+    let h = Harness::new(&["acme/app"], &[]);
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::Cli);
+    let _run = h.start();
+    wait(1).await;
+    h.engine.github_signed_out();
+    wait(1).await;
+    assert_eq!(h.gh.connects.load(Ordering::SeqCst), 1);
+    assert_eq!(h.snapshot().github_auth, Some(GithubAuth::Cli));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1522,6 +1795,7 @@ fn t3_link(repo: &str, number: u64, id: &str, state: T3ThreadState) -> T3Link {
         state,
         watching: false,
         last_active_at: None,
+        environment: None,
     }
 }
 
@@ -1665,6 +1939,332 @@ async fn t3_is_asked_for_tracked_followed_and_renamed_repos() {
     assert_eq!(
         h.t3.asked.lock().unwrap().last().cloned().unwrap(),
         vec!["acme/app", "acme/old", "Other/Lib", "acme/new"]
+    );
+}
+
+// ---- T3 Code on another computer ----
+
+const STUDIO: &str = "https://studio.example.ts.net";
+
+fn remote_link(repo: &str, number: u64, id: &str, state: T3ThreadState) -> T3Link {
+    T3Link {
+        environment: Some("Studio".into()),
+        ..t3_link(repo, number, id, state)
+    }
+}
+
+fn with_remote(projects: &[&str]) -> Harness {
+    let disk = Arc::new(Disk::default());
+    *disk.config.lock().unwrap() = Config {
+        projects: projects.iter().map(|s| s.to_string()).collect(),
+        t3_remote_url: Some(STUDIO.into()),
+        ..Config::default()
+    };
+    Harness::with_disk(disk)
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_remote_is_read_or_shown_until_one_is_set_up() {
+    let h = Harness::new(&["acme/app"], &[]);
+    let _run = h.start();
+    wait(1).await;
+    assert!(h.remote.reads().is_empty());
+    assert_eq!(h.snapshot().t3_remote, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn remote_and_local_threads_are_combined_on_each_pr() {
+    let h = with_remote(&["acme/app"]);
+    h.gh.set_prs("acme/app", &[(1, "alice")]);
+    h.t3.set(T3Mode::Links(vec![t3_link(
+        "acme/app",
+        1,
+        "here",
+        T3ThreadState::Idle,
+    )]));
+    *h.remote.read.lock().unwrap() = Some(remote_read(
+        T3RemoteState::Connected,
+        Some(vec![
+            remote_link("acme/app", 1, "there", T3ThreadState::Working),
+            remote_link("acme/app", 1, "here", T3ThreadState::Waiting),
+        ]),
+    ));
+    let _run = h.start();
+    wait(1).await;
+    let snap = h.snapshot();
+    assert!(snap.t3_available);
+    let remote = snap.t3_remote.clone().unwrap();
+    assert_eq!(remote.state, T3RemoteState::Connected);
+    assert_eq!(remote.url, STUDIO);
+    assert_eq!(remote.label.as_deref(), Some("Studio"));
+    // `here` is in both with no time: this computer's copy wins.
+    let threads: Vec<_> = snap.projects[0].prs[0]
+        .t3_threads
+        .iter()
+        .map(|t| (t.thread_id.as_str(), t.environment.as_deref()))
+        .collect();
+    assert_eq!(threads, vec![("there", Some("Studio")), ("here", None)]);
+    assert_eq!(h.remote.reads(), vec![STUDIO]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_remote_alone_makes_t3_available() {
+    let h = with_remote(&["acme/app"]);
+    h.gh.set_prs("acme/app", &[(1, "alice")]);
+    *h.remote.read.lock().unwrap() = Some(remote_read(
+        T3RemoteState::Connected,
+        Some(vec![remote_link(
+            "acme/app",
+            1,
+            "there",
+            T3ThreadState::Working,
+        )]),
+    ));
+    let _run = h.start();
+    wait(1).await;
+    let snap = h.snapshot();
+    assert!(snap.t3_available);
+    assert_eq!(snap.projects[0].prs[0].t3_threads.len(), 1);
+
+    // It stops answering: neither source read, and the state says why.
+    *h.remote.read.lock().unwrap() = Some(remote_read(T3RemoteState::Unreachable, None));
+    wait(30).await;
+    let snap = h.snapshot();
+    assert!(!snap.t3_available);
+    assert!(snap.projects[0].prs[0].t3_threads.is_empty());
+    assert_eq!(snap.t3_remote.unwrap().state, T3RemoteState::Unreachable);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_remote_never_holds_up_github_and_reads_one_at_a_time() {
+    let h = with_remote(&["acme/app"]);
+    h.gh.set_prs("acme/app", &[(1, "alice")]);
+    *h.remote.read_delay.lock().unwrap() = Duration::from_secs(45);
+    *h.remote.read.lock().unwrap() = Some(remote_read(T3RemoteState::Connected, Some(vec![])));
+    let _run = h.start();
+    wait(1).await;
+    // GitHub published; the remote is shown as not read yet.
+    let snap = h.snapshot();
+    assert_eq!(h.pr_numbers("acme/app"), vec![1]);
+    let pending = snap.t3_remote.unwrap();
+    assert_eq!(pending.state, T3RemoteState::Unreachable);
+    assert_eq!(
+        pending.message.as_deref(),
+        Some(crate::t3::remote::read::MSG_NOT_READ_YET)
+    );
+    assert_eq!(pending.url, STUDIO);
+    // The feed pass at t = 31 finds the first read still going.
+    wait(30).await;
+    assert_eq!(h.remote.reads().len(), 1);
+    wait(15).await; // t = 46: it lands
+    assert_eq!(
+        h.snapshot().t3_remote.unwrap().state,
+        T3RemoteState::Connected
+    );
+    wait(16).await; // t = 62: the next cycle starts another
+    assert_eq!(h.remote.reads().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panicking_remote_read_is_failed_and_the_app_goes_on() {
+    let h = with_remote(&["acme/app"]);
+    h.gh.set_prs("acme/app", &[(1, "alice")]);
+    h.remote.panic.store(true, Ordering::SeqCst);
+    let _run = h.start();
+    wait(1).await;
+    let snap = h.snapshot();
+    assert_eq!(snap.t3_remote.unwrap().state, T3RemoteState::Failed);
+    assert!(snap.github.ok);
+    assert_eq!(h.pr_numbers("acme/app"), vec![1]);
+    // The guard was released: the next cycle reads again.
+    h.remote.panic.store(false, Ordering::SeqCst);
+    *h.remote.read.lock().unwrap() = Some(remote_read(T3RemoteState::Connected, Some(vec![])));
+    wait(30).await;
+    assert_eq!(
+        h.snapshot().t3_remote.unwrap().state,
+        T3RemoteState::Connected
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn connecting_saves_the_address_shows_it_signed_in_and_syncs() {
+    let h = Harness::new(&["acme/app"], &[]);
+    h.gh.set_prs("acme/app", &[(1, "alice")]);
+    let _run = h.start();
+    wait(1).await;
+    let expires = Utc.with_ymd_and_hms(2027, 1, 6, 0, 0, 0).unwrap();
+    *h.remote.sign_in.lock().unwrap() = Some(Ok(SignedIn {
+        expires_at: expires,
+        label: Some("Studio".into()),
+    }));
+    *h.remote.read_delay.lock().unwrap() = Duration::from_secs(5);
+    *h.remote.read.lock().unwrap() = Some(remote_read(T3RemoteState::Connected, Some(vec![])));
+    let (_keep, cancel) = oneshot::channel();
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&opened);
+    let config = h
+        .engine
+        .t3_remote_connect(
+            "  https://Studio.example.ts.net/mcp ",
+            Box::new(move |link| {
+                seen.lock().unwrap().push(link.to_owned());
+                Ok(())
+            }),
+            cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(config.t3_remote_url.as_deref(), Some(STUDIO));
+    assert_eq!(
+        h.disk.config.lock().unwrap().t3_remote_url.as_deref(),
+        Some(STUDIO)
+    );
+    assert_eq!(*opened.lock().unwrap(), vec!["https://approve.example/"]);
+    assert_eq!(*h.remote.signed_in.lock().unwrap(), vec![STUDIO]);
+    // Shown at once, before the read.
+    let shown = h.events.last_snapshot().unwrap().t3_remote.unwrap();
+    assert_eq!(shown.state, T3RemoteState::Connected);
+    assert_eq!(shown.expires_at, Some(expires));
+    assert_eq!(shown.label.as_deref(), Some("Studio"));
+    wait(1).await;
+    assert_eq!(h.remote.reads(), vec![STUDIO]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_sign_in_saves_nothing() {
+    let h = Harness::new(&["acme/app"], &[]);
+    let _run = h.start();
+    wait(1).await;
+    *h.remote.sign_in.lock().unwrap() = Some(Err(
+        crate::t3::remote::oauth::MSG_READ_ONLY_NEEDED.to_owned()
+    ));
+    let saves = h.disk.saves.load(Ordering::SeqCst);
+    let (_keep, cancel) = oneshot::channel();
+    let err = h
+        .engine
+        .t3_remote_connect(STUDIO, Box::new(|_| Ok(())), cancel)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        crate::t3::remote::oauth::MSG_READ_ONLY_NEEDED
+    );
+    assert_eq!(h.disk.saves.load(Ordering::SeqCst), saves);
+    assert_eq!(h.engine.config().t3_remote_url, None);
+    assert_eq!(h.snapshot().t3_remote, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bad_address_or_an_unreadable_config_stops_before_the_browser() {
+    let h = Harness::new(&["acme/app"], &[]);
+    let (_keep, cancel) = oneshot::channel();
+    let err = h
+        .engine
+        .t3_remote_connect("http://example.com", Box::new(|_| panic!("opened")), cancel)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::InvalidInput(_)), "{err}");
+
+    let disk = Arc::new(Disk::default());
+    *disk.load_error.lock().unwrap() = Some("config.json is not valid JSON.".into());
+    let h = Harness::with_disk(disk);
+    let (_keep, cancel) = oneshot::channel();
+    let err = h
+        .engine
+        .t3_remote_connect(STUDIO, Box::new(|_| panic!("opened")), cancel)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::Config(_)), "{err}");
+    assert!(h.remote.signed_in.lock().unwrap().is_empty());
+    assert_eq!(h.disk.saves.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn connecting_elsewhere_replaces_the_old_address_and_its_sign_in() {
+    let h = with_remote(&["acme/app"]);
+    *h.remote.sign_in.lock().unwrap() = Some(Ok(SignedIn {
+        expires_at: Utc.with_ymd_and_hms(2027, 1, 6, 0, 0, 0).unwrap(),
+        label: None,
+    }));
+    let (_keep, cancel) = oneshot::channel();
+    let config = h
+        .engine
+        .t3_remote_connect("https://other.example.ts.net", Box::new(|_| Ok(())), cancel)
+        .await
+        .unwrap();
+    assert_eq!(
+        config.t3_remote_url.as_deref(),
+        Some("https://other.example.ts.net")
+    );
+    assert_eq!(*h.remote.signed_out.lock().unwrap(), vec![STUDIO]);
+
+    // Signing in again to the same address deletes nothing.
+    let (_keep, cancel) = oneshot::channel();
+    h.engine
+        .t3_remote_connect("https://other.example.ts.net", Box::new(|_| Ok(())), cancel)
+        .await
+        .unwrap();
+    assert_eq!(h.remote.signed_out.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn disconnecting_clears_the_address_the_sign_in_and_the_threads() {
+    let h = with_remote(&["acme/app"]);
+    h.gh.set_prs("acme/app", &[(1, "alice")]);
+    *h.remote.read.lock().unwrap() = Some(remote_read(
+        T3RemoteState::Connected,
+        Some(vec![remote_link(
+            "acme/app",
+            1,
+            "there",
+            T3ThreadState::Working,
+        )]),
+    ));
+    let _run = h.start();
+    wait(1).await;
+    assert_eq!(h.snapshot().projects[0].prs[0].t3_threads.len(), 1);
+
+    let config = h.engine.t3_remote_disconnect().await.unwrap();
+    assert_eq!(config.t3_remote_url, None);
+    assert_eq!(h.disk.config.lock().unwrap().t3_remote_url, None);
+    assert_eq!(*h.remote.signed_out.lock().unwrap(), vec![STUDIO]);
+    let snap = h.events.last_snapshot().unwrap();
+    assert_eq!(snap.t3_remote, None);
+    assert!(snap.projects[0].prs[0].t3_threads.is_empty());
+    assert!(!snap.t3_available);
+    let reads = h.remote.reads().len();
+    wait(30).await;
+    assert_eq!(h.remote.reads().len(), reads);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_that_started_before_a_new_sign_in_is_dropped_and_read_again() {
+    let h = with_remote(&["acme/app"]);
+    h.gh.set_prs("acme/app", &[(1, "alice")]);
+    // The first read finds no sign-in, slowly.
+    *h.remote.read_delay.lock().unwrap() = Duration::from_secs(10);
+    let _run = h.start();
+    wait(1).await;
+    *h.remote.sign_in.lock().unwrap() = Some(Ok(SignedIn {
+        expires_at: Utc.with_ymd_and_hms(2027, 1, 6, 0, 0, 0).unwrap(),
+        label: Some("Studio".into()),
+    }));
+    let (_keep, cancel) = oneshot::channel();
+    h.engine
+        .t3_remote_connect(STUDIO, Box::new(|_| Ok(())), cancel)
+        .await
+        .unwrap();
+    *h.remote.read.lock().unwrap() = Some(remote_read(T3RemoteState::Connected, Some(vec![])));
+    wait(10).await; // t = 11: the old read lands and is dropped
+    assert_eq!(
+        h.snapshot().t3_remote.unwrap().state,
+        T3RemoteState::Connected
+    );
+    assert_eq!(h.remote.reads().len(), 2);
+    wait(10).await; // the new read lands
+    assert_eq!(
+        h.snapshot().t3_remote.unwrap().state,
+        T3RemoteState::Connected
     );
 }
 

@@ -42,3 +42,9 @@
 /* "Open the diff on GitHub" sits apart from Cancel and Post, on the left. */
 .self-review__actions { flex-wrap: wrap; }
 .self-review__diff { margin-right: auto; }
+
+/* Phone: phone-size text; "Open the diff on GitHub" takes its own line above Cancel and Post. */
+:root[data-layout="phone"] .self-review { font-size: 15px; gap: 12px; }
+:root[data-layout="phone"] .self-review__facts { gap: 6px 12px; }
+:root[data-layout="phone"] .self-review__comment { font-size: 13px; padding: 10px 12px; }
+:root[data-layout="phone"] .self-review__diff { flex-basis: 100%; margin-right: 0; }

@@ -83,12 +83,15 @@ const MINE_QUERY: &str = include_str!("queries/mine.graphql");
 const OPEN_PRS_QUERY: &str = include_str!("queries/open_prs.graphql");
 const ACCOUNT_QUERY: &str = include_str!("queries/account.graphql");
 
-/// Finds a GitHub token without asking the user: `GH_TOKEN`, then
-/// `GITHUB_TOKEN`, then `gh auth token`. Returns `AppError::NotSignedIn`
-/// with a helpful message when none is found.
+/// Finds a GitHub token without asking the user and without the keychain:
+/// `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token` (desktop only).
+/// Returns `AppError::NotSignedIn` with a helpful message when none is
+/// found. The app itself also uses its own sign-in; see [`find_token`].
 pub async fn resolve_token() -> AppResult<String> {
     token::resolve().await
 }
+
+pub use token::{FoundToken, resolve_with as find_token};
 
 #[derive(Debug, Clone)]
 pub struct GitHubClient {

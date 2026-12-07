@@ -6,7 +6,9 @@
 // the UI can be built and tested without the backend.
 
 import type {
+  AppInfo,
   Config,
+  GithubSignIn,
   KnownContributor,
   MergeCheck,
   PrSummary,
@@ -79,6 +81,48 @@ export interface Api {
   postSelfReview(id: string, expectedHeadSha: string): Promise<void>;
   /** Opens a URL in the user's browser. */
   openUrl(url: string): Promise<void>;
+  /** What this build is and can do. It never changes while the app runs. */
+  appInfo(): Promise<AppInfo>;
+
+  // Sign in with GitHub (only when `AppInfo.githubSignIn`).
+
+  /**
+   * Asks GitHub for a sign-in code and starts waiting for the user to approve
+   * it. Replaces a sign-in already in progress. Rejects with a readable
+   * message when GitHub cannot be reached or this build has no sign-in set up.
+   */
+  githubSignInStart(): Promise<GithubSignIn>;
+  /**
+   * Resolves once the user has approved the code at GitHub and the app holds
+   * their sign-in; a sync starts and the snapshot follows. Rejects with a
+   * readable message when the code ran out, the user refused, the sign-in was
+   * cancelled (`githubSignInCancel`) or none is in progress.
+   */
+  githubSignInWait(): Promise<void>;
+  /** Stops a sign-in that waits for the user. */
+  githubSignInCancel(): Promise<void>;
+  /**
+   * Deletes the sign-in made in this app (`Snapshot.githubAuth` is `app`). A
+   * sync follows: on a desktop another token may take over, otherwise the
+   * snapshot says `signInRequired`.
+   */
+  githubSignOut(): Promise<void>;
+
+  // T3 Code on another computer.
+
+  /**
+   * Signs in to T3 Code at `url` on another computer as a read-only client:
+   * opens its approval page in the user's browser and waits (up to 10
+   * minutes) for them to approve PR Status and choose Read-only. Resolves to
+   * the config with `t3RemoteUrl` set; the snapshot follows. Rejects with a
+   * readable message for a bad address, a refusal, a level wider than
+   * read-only (nothing is kept then), or `t3RemoteCancel`.
+   */
+  t3RemoteConnect(url: string): Promise<Config>;
+  /** Stops a sign-in that waits for the user's approval. */
+  t3RemoteCancel(): Promise<void>;
+  /** Stops reading T3 Code on another computer and deletes its sign-in. Rejects with a readable message. */
+  t3RemoteDisconnect(): Promise<Config>;
 
   // Running a project's example apps.
 
@@ -132,6 +176,14 @@ export const COMMANDS = {
   squashMerge: "squash_merge",
   selfReviewCheck: "self_review_check",
   postSelfReview: "post_self_review",
+  appInfo: "app_info",
+  githubSignInStart: "github_sign_in_start",
+  githubSignInWait: "github_sign_in_wait",
+  githubSignInCancel: "github_sign_in_cancel",
+  githubSignOut: "github_sign_out",
+  t3RemoteConnect: "t3_remote_connect",
+  t3RemoteCancel: "t3_remote_cancel",
+  t3RemoteDisconnect: "t3_remote_disconnect",
   runTargets: "run_targets",
   setClone: "set_clone",
   runOptions: "run_options",
@@ -178,6 +230,14 @@ function createTauriApi(): Api {
     selfReviewCheck: (id) => invoke<SelfReviewCheck>(COMMANDS.selfReviewCheck, { id }),
     postSelfReview: (id, expectedHeadSha) => invoke<void>(COMMANDS.postSelfReview, { id, expectedHeadSha }),
     openUrl: async (url) => (await import("@tauri-apps/plugin-opener")).openUrl(url),
+    appInfo: () => invoke<AppInfo>(COMMANDS.appInfo),
+    githubSignInStart: () => invoke<GithubSignIn>(COMMANDS.githubSignInStart),
+    githubSignInWait: () => invoke<void>(COMMANDS.githubSignInWait),
+    githubSignInCancel: () => invoke<void>(COMMANDS.githubSignInCancel),
+    githubSignOut: () => invoke<void>(COMMANDS.githubSignOut),
+    t3RemoteConnect: (url) => invoke<Config>(COMMANDS.t3RemoteConnect, { url }),
+    t3RemoteCancel: () => invoke<void>(COMMANDS.t3RemoteCancel),
+    t3RemoteDisconnect: () => invoke<Config>(COMMANDS.t3RemoteDisconnect),
     runTargets: () => invoke<RunProject[]>(COMMANDS.runTargets),
     setClone: (repo, path) => invoke<RunProject[]>(COMMANDS.setClone, { repo, path }),
     pickFolder: async () => {

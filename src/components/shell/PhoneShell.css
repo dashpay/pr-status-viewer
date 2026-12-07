@@ -1,0 +1,178 @@
+/* The phone's frame: top bar, main area, tab bar, and the drawer over them.
+   Each edge adds its safe-area inset (notch and Dynamic Island at the top,
+   the home indicator at the bottom, both sides in landscape). */
+.phone-root { height: 100%; }
+.phone-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--card);
+}
+
+/* Top bar: views button | view name over sync state | search and commands. */
+.phone-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: calc(var(--phone-bar) + var(--safe-top));
+  padding: var(--safe-top) calc(4px + var(--safe-right)) 0 calc(4px + var(--safe-left));
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+.phone-bar__btn {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch);
+  height: var(--touch);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--foreground);
+}
+.phone-bar__btn:active { background: var(--hover); }
+.phone-bar__titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.phone-bar__title {
+  margin: 0;
+  max-width: 100%;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phone-bar__sync {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Tall enough to hit without growing the bar: the hit area reaches past the text. */
+.phone-bar__sync { position: relative; }
+.phone-bar__sync::after { content: ""; position: absolute; inset: -11px -4px; }
+.phone-bar__sync:active { color: var(--foreground); }
+
+.phone-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+}
+.phone-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Tab bar: the three main views, an icon over a label and count each. */
+.phone-tabs {
+  flex: none;
+  display: flex;
+  padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+.phone-tab {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--phone-tabs);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.phone-tab:active { background: var(--hover); }
+.phone-tab[aria-current="page"] { color: var(--info); font-weight: 650; }
+.phone-tab__label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-tab__n { font-variant-numeric: tabular-nums; opacity: 0.85; }
+/* Landscape: little height to spare, so icon and label side by side. */
+@media (orientation: landscape) {
+  .phone-tab { flex-direction: row; gap: 6px; min-height: var(--touch); font-size: 13px; }
+}
+
+/* Drawer: slides in from the left over a scrim. Kept mounted while closed. */
+.phone-drawer-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  visibility: hidden;
+  transition: visibility 0s linear 0.25s;
+}
+.phone-drawer-layer.open { visibility: visible; transition-delay: 0s; }
+.phone-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  cursor: pointer; /* iOS sends clicks only to elements it thinks are clickable. */
+}
+.phone-drawer-layer.open .phone-scrim { opacity: 1; }
+.phone-drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(var(--phone-drawer-width) + var(--safe-left));
+  display: flex;
+  flex-direction: column;
+  padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
+  background: var(--card);
+  box-shadow: 8px 0 32px color-mix(in srgb, #000 18%, transparent);
+  transform: translateX(-100%);
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.phone-drawer-layer.open .phone-drawer { transform: none; }
+.phone-drawer__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--phone-bar);
+  padding: 0 4px 0 var(--phone-gutter);
+}
+.phone-drawer__app { font-size: 16px; font-weight: 650; }
+
+.phone-people__error {
+  margin: 4px 6px 0;
+  color: var(--destructive);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

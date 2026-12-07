@@ -94,3 +94,62 @@
 .banner-mark { color: var(--warning); flex: none; }
 .banner-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .banner .btn { flex: none; }
+
+/* Signed out: "Sign in with GitHub" first, the other ways in below it. */
+.signin-main { margin-top: 4px; }
+.signin-button { padding: 7px 16px; font-size: 13px; }
+.signin-other {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.signin-other-title { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--dim); }
+:root[data-layout="phone"] .signin-main .signin-button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  font-size: 16px;
+}
+
+/* Phone: the skeleton in the shape of the cards; full-pane messages and the
+   banner with phone-size text, clear of the safe areas, and buttons to tap. */
+:root[data-layout="phone"] .skeleton-tools {
+  height: 56px;
+  padding: 0 calc(var(--phone-gutter) + var(--safe-right)) 0 calc(var(--phone-gutter) + var(--safe-left));
+}
+:root[data-layout="phone"] .skeleton-tools i:first-child { flex: 1; height: 36px; }
+:root[data-layout="phone"] .skeleton-tools i:last-child { width: 72px !important; height: 36px; }
+:root[data-layout="phone"] .skeleton-tools .skeleton-sp { display: none; }
+:root[data-layout="phone"] .skeleton-group { padding: 14px calc(var(--phone-gutter) + var(--safe-right)) 10px calc(var(--phone-gutter) + var(--safe-left)); }
+:root[data-layout="phone"] .skeleton-row {
+  grid-template-columns: auto auto 1fr;
+  gap: 8px;
+  padding: 14px calc(var(--phone-gutter) + var(--safe-right)) 14px calc(var(--phone-gutter) + var(--safe-left));
+}
+:root[data-layout="phone"] .skeleton-text { grid-column: 1 / -1; gap: 8px; }
+:root[data-layout="phone"] .skeleton i { height: 11px; }
+:root[data-layout="phone"] .skeleton-bubbles { grid-column: 1 / -1; }
+:root[data-layout="phone"] .skeleton-bubbles > span { flex: none; }
+:root[data-layout="phone"] .skeleton-eta,
+:root[data-layout="phone"] .skeleton-ci { display: none !important; }
+
+:root[data-layout="phone"] .fullpane {
+  align-items: flex-start;
+  padding: 48px calc(24px + var(--safe-right)) calc(32px + var(--safe-bottom)) calc(24px + var(--safe-left));
+}
+:root[data-layout="phone"] .fullpane-card { gap: 12px; }
+:root[data-layout="phone"] .fullpane-title { font-size: 20px; line-height: 1.3; }
+:root[data-layout="phone"] .fullpane-text { font-size: 15px; }
+:root[data-layout="phone"] .fullpane-text.small { font-size: 13px; }
+:root[data-layout="phone"] .fullpane-card code { font-size: 14px; }
+:root[data-layout="phone"] .fullpane-actions { margin-top: 12px; flex-direction: column; align-items: stretch; }
+
+:root[data-layout="phone"] .banner {
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px calc(var(--phone-gutter) + var(--safe-right)) 10px calc(var(--phone-gutter) + var(--safe-left));
+  font-size: 14px;
+}
+:root[data-layout="phone"] .banner .btn { margin-left: auto; }

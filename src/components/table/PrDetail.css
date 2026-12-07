@@ -73,7 +73,9 @@
 .pr-merge { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-left: auto; min-width: 0; }
 .pr-merge__btn:not([aria-disabled="true"]) { border-color: var(--info); color: var(--info); font-weight: 600; }
 .pr-merge__btn[aria-disabled="true"] { opacity: 0.5; }
-.pr-merge__btn[aria-disabled="true"]:hover { background: var(--card); }
+@media (hover: hover) {
+  .pr-merge__btn[aria-disabled="true"]:hover { background: var(--card); }
+}
 .pr-merge__reason { font-size: 11.5px; overflow-wrap: anywhere; }
 
 /* "Traits  🌳 GroveDB change  5 nodes changed  Structure viewer", one trait a line,
@@ -98,9 +100,90 @@
   overflow-wrap: anywhere;
   cursor: default;
 }
-.pr-traits__link:hover { text-decoration-color: currentColor; }
+@media (hover: hover) {
+  .pr-traits__link:hover { text-decoration-color: currentColor; }
+}
 .pr-traits__none { font-weight: 400; color: var(--dim); }
 
 /* "Self-review posted 3 min ago, waiting for the gate  [Post again]", or the post button alone. */
 .pr-self-review { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .pr-self-review__status { font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Phone: the detail fills the detail screen (PhoneDetail). Facts one per
+   line, label beside value; the actions are a bar of large buttons pinned
+   to the bottom of the screen, merge last, nearest the thumb. */
+:root[data-layout="phone"] .pr-detail {
+  flex: 1 0 auto;
+  gap: 12px;
+  padding: 12px var(--phone-gutter) 0;
+  border-bottom: 0;
+  background: var(--card);
+  font-size: 14px;
+}
+:root[data-layout="phone"] .pr-detail__note { font-size: 13px; margin: 0; }
+:root[data-layout="phone"] .pr-steps { font-size: 13px; row-gap: 6px; }
+:root[data-layout="phone"] .pr-facts {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 10px;
+  font-size: 14px;
+}
+:root[data-layout="phone"] .pr-fact {
+  display: grid;
+  grid-template-columns: 7.2em minmax(0, 1fr);
+  gap: 10px;
+}
+:root[data-layout="phone"] .pr-fact dt { white-space: normal; }
+:root[data-layout="phone"] .pr-fact dd { overflow-wrap: anywhere; }
+:root[data-layout="phone"] .pr-next__label { white-space: normal; }
+:root[data-layout="phone"] .pr-t3__list { flex-direction: column; gap: 6px; }
+:root[data-layout="phone"] .pr-t3__thread { flex-wrap: wrap; }
+:root[data-layout="phone"] .pr-t3__state { white-space: normal; }
+:root[data-layout="phone"] .pr-traits__list { gap: 8px; }
+:root[data-layout="phone"] .pr-traits__name { white-space: normal; }
+/* Links as touch targets: tall enough to hit, still reading as links. */
+:root[data-layout="phone"] .pr-traits__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+}
+
+:root[data-layout="phone"] .pr-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 8px;
+  margin: auto calc(-1 * var(--phone-gutter)) 0;
+  padding: 10px var(--phone-gutter) calc(10px + var(--safe-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+:root[data-layout="phone"] .pr-actions .btn {
+  min-height: var(--touch);
+  padding: 6px 10px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+/* Every action a button that looks like one: no bare text to guess at. */
+:root[data-layout="phone"] .pr-actions .btn.ghost { border-color: var(--border); color: var(--foreground); }
+:root[data-layout="phone"] .pr-actions__msg { grid-column: 1 / -1; order: 8; font-size: 13px; text-align: center; }
+:root[data-layout="phone"] .pr-actions__msg:empty { display: none; }
+:root[data-layout="phone"] .pr-self-review,
+:root[data-layout="phone"] .pr-merge {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin: 0;
+}
+:root[data-layout="phone"] .pr-self-review { order: 9; }
+:root[data-layout="phone"] .pr-merge { order: 10; flex-direction: column-reverse; }
+:root[data-layout="phone"] .pr-merge__reason,
+:root[data-layout="phone"] .pr-self-review__status { font-size: 13px; text-align: center; }
+/* A short screen (landscape): the bar would cover too much; it ends the page instead. */
+@media (max-height: 500px) {
+  :root[data-layout="phone"] .pr-actions { position: static; }
+}

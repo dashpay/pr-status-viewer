@@ -128,18 +128,64 @@ The bundles then land in
 The bundles are not code signed yet. On macOS, the first time you open the
 app, Control-click it in Finder and choose Open, then confirm.
 
+## Build for iPhone
+
+The same code builds as an iPhone app (the Xcode project is in
+`src-tauri/gen/apple/`). It needs Xcode, CocoaPods and XcodeGen, and the
+Rust targets for iOS:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+brew install cocoapods xcodegen
+
+npx tauri ios build --debug --target aarch64-sim    # an app for the simulator
+xcrun simctl install booted "src-tauri/gen/apple/build/arm64-sim/PR Status.app"
+xcrun simctl launch booted org.dash.prstatus
+```
+
+`npx tauri ios dev` runs it with live reload instead. On a phone the app has
+no "Run this PR" and does not read a local T3 Code, and you sign in with
+"Sign in with GitHub" (below). A build for a real iPhone also needs an Apple
+developer team set in Xcode.
+
 ## Signing in to GitHub
 
-PR Status has no sign-in screen. When it starts, it looks for a GitHub token
-in this order and uses the first one it finds:
+When it syncs, PR Status looks for a GitHub token in this order and uses the
+first one it finds:
 
 1. the `GH_TOKEN` environment variable
 2. the `GITHUB_TOKEN` environment variable
-3. the [GitHub CLI](https://cli.github.com), by running `gh auth token`
+3. the sign-in you made in the app with "Sign in with GitHub" (see below)
+4. the [GitHub CLI](https://cli.github.com), by running `gh auth token`
+   (desktop only)
 
 If you already use the GitHub CLI and have run `gh auth login`, there is
-nothing to set up. The app keeps the token in memory only: it never writes it
-to disk and never logs it.
+nothing to set up. A token from the environment or the GitHub CLI is kept in
+memory only. The app never logs a token.
+
+### Sign in with GitHub
+
+On a phone there is no GitHub CLI, so the app has its own sign-in. It is also
+offered on a desktop, on the signed-out screen and in the command palette.
+
+1. Choose **Sign in with GitHub**. The app shows a short code.
+2. Open `github.com/login/device` in your browser (the **Open GitHub** button
+   does it), enter the code and approve PR Status.
+3. Come back to the app. It notices the approval by itself and loads your
+   pull requests.
+
+The sign-in asks for the `repo` scope, because the app merges and comments as
+you. It is kept in the system keychain (service `org.dash.prstatus`, account
+`github`), never in the config file. **Sign out of GitHub** in the command
+palette deletes it; on a desktop the app then goes back to the GitHub CLI's
+sign-in if there is one.
+
+This needs a build made with a GitHub OAuth App's client ID. Register an
+OAuth App at GitHub (Settings → Developer settings → OAuth Apps), tick
+**Enable Device Flow**, and put its client ID in `CLIENT_ID` in
+`src-tauri/src/github_auth/device.rs`, or set `PR_STATUS_GITHUB_CLIENT_ID`
+when building. The client ID is not a secret and no client secret is used.
+A build without one does not offer the sign-in.
 
 Environment variables reach the app only when you start it from a shell (for
 example with `npm run tauri dev`, or by running the AppImage from a
@@ -232,7 +278,10 @@ tied to each pull request (the pull requests T3 Code links to the thread).
 A row is marked "T3 working" (in blue) while an agent is working in such a
 thread, and "T3 waiting" when the thread's turn has ended but it waits on
 something it started, usually a watch on the pull request that wakes it when
-CI, reviews or the merge state change. While T3 is working on one of your
+CI, reviews or the merge state change. A waiting thread whose sub-agent or
+delegated task is still running counts as working: its own turn has ended,
+but an agent is still doing its work. Background commands it left running
+do not count. While T3 is working on one of your
 pull requests, its row does not say "Your move": the agent has it. The
 detail lists each thread and says when T3
 Code is watching the pull request for it. Settled threads are left out
@@ -248,6 +297,37 @@ information is simply not shown. Threads that T3 Code starts for delegated
 tasks are not listed by its command, so a pull request linked only from one
 of those is not shown. Set `PR_STATUS_T3_CLI` to use a different `t3`
 command and `PR_STATUS_T3_DB` to read a different database.
+
+### T3 Code on another computer
+
+If your threads run in T3 Code on another computer (PR Status on a laptop,
+T3 Code on a desktop Mac), connect PR Status to it:
+
+1. Make that T3 Code reachable from this computer: T3 Connect or Tailscale
+   Serve (an `https://` address), or `http://` on your local network, a
+   Tailscale `100.x` address or a `.local` name. Other `http://` addresses
+   are refused.
+2. In the command palette (⌘K), choose "Connect to T3 Code on another
+   computer…", enter the address and press Connect.
+3. Your browser opens that T3 Code's approval page. Approve PR Status there
+   (in one click if you are signed in to that T3 Code, or with a pairing
+   code made on that computer) and **choose Read-only**. A sign-in with
+   more than read access is thrown away, and PR Status asks you to connect
+   again.
+
+PR Status then reads that T3 Code's open threads with each sync, along with
+this computer's own, and the detail says "on <computer>" for its threads.
+That read also sees delegated tasks' threads. The sidebar shows whether it
+is connected. The sign-in lasts 30 days and cannot be renewed; when it ends,
+the sidebar says so and the same dialog signs in again. It is kept in the
+system keychain (Keychain on macOS, the Secret Service on Linux) under
+`org.dash.prstatus`, never in the config file, which holds only the
+address. Disconnect in the same dialog; you can also remove PR Status in
+that T3 Code's Settings → Sharing & access.
+
+PR Status signs in as an MCP client of that T3 Code's server, with
+read-only access, and the only calls it can send are listing threads and
+reading the computer's name.
 
 ## Running the example apps
 
@@ -409,6 +489,20 @@ UI would receive. Arguments with a `#` are followed pull requests; the rest
 are projects. Delete `public/live.json` afterwards: it holds your pull
 request data.
 
+With the mock backend, `?t3Remote=signInNeeded`, `unreachable` or `failed`
+shows the T3 Code on another computer in that state, `?t3SignInMs=<ms>`
+sets how long its mock sign-in takes, and `?t3SignInFail=<text>` makes it
+fail with that message.
+
+`?phone=1` shows the phone layout (the app as it is on an iPhone), and
+`?signedOut=1` starts signed out, to try "Sign in with GitHub" on the mock:
+`?ghSignInMs=<ms>` sets how long the approval takes and
+`?ghSignInFail=<text>` makes it fail. On a phone, `?drawer=1`,
+`?detail=<number>`, `?palette=1` and `?sheet=merge|selfReview|add|track|follow|t3`
+open that part straight away, `?safeArea=portrait|landscape` fakes an
+iPhone's screen insets, and `?mockState=noProjects|githubError|loading|loadError`
+shows that state.
+
 Project layout:
 
 ```
@@ -452,8 +546,10 @@ as a 1024 by 1024 PNG, and regenerate the icon set:
 npx tauri icon path/to/icon-1024.png -o src-tauri/icons
 ```
 
-Then delete the `android/` and `ios/` folders and the `Square*Logo.png`,
-`StoreLogo.png` and `icon.ico` files it creates; this app does not use them.
+Then delete the `android/` folder and the `Square*Logo.png`, `StoreLogo.png`
+and `icon.ico` files it creates; this app does not use them. The `ios/`
+folder is the iPhone app's icon: copy its files into
+`src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/` as well.
 
 ## Licence
 

@@ -5,9 +5,13 @@
 // It renders into document.body, so it is never clipped by a scrolling list
 // and never sits inside a clickable row; its clicks and keys still stop at
 // the menu, so nothing behind it (a row, the list's shortcuts) reacts.
+//
+// On a phone it is a sheet along the bottom of the screen over a scrim
+// (Menu.css), so it never opens off screen and a tap outside only closes it.
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { useIsPhone } from "../../lib/layout";
 import "./Menu.css";
 
 /** What the arrow keys move between. Separators and captions are skipped. */
@@ -33,6 +37,7 @@ export function Menu({ anchor, label, caption, align = "end", className, onClose
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const isPhone = useIsPhone();
 
   // Measure the menu as rendered (hidden), then place it below the anchor,
   // or above it when there is no room below, inside the window.
@@ -54,7 +59,9 @@ export function Menu({ anchor, label, caption, align = "end", className, onClose
       if (!menu.current?.contains(t) && !anchor.current?.contains(t)) onCloseRef.current(false);
     };
     const onBlur = () => onCloseRef.current(false);
-    document.addEventListener("mousedown", onDown);
+    // On a phone the scrim takes the tap outside; closing on touchstart would
+    // let the same tap land on whatever is behind once the scrim is gone.
+    if (!isPhone) document.addEventListener("mousedown", onDown);
     window.addEventListener("blur", onBlur);
     window.addEventListener("resize", onBlur);
     return () => {
@@ -62,7 +69,7 @@ export function Menu({ anchor, label, caption, align = "end", className, onClose
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("resize", onBlur);
     };
-  }, [anchor]);
+  }, [anchor, isPhone]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     e.stopPropagation();
@@ -88,7 +95,7 @@ export function Menu({ anchor, label, caption, align = "end", className, onClose
     }
   };
 
-  return createPortal(
+  const panel = (
     <div
       ref={menu}
       className={className ? `menu ${className}` : "menu"}
@@ -104,7 +111,26 @@ export function Menu({ anchor, label, caption, align = "end", className, onClose
         </div>
       )}
       {children}
-    </div>,
+    </div>
+  );
+
+  return createPortal(
+    isPhone ? (
+      <>
+        {/* Takes the tap that closes the menu, so it never reaches what is behind. */}
+        <div
+          className="menu-scrim"
+          aria-hidden="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            onCloseRef.current(false);
+          }}
+        />
+        {panel}
+      </>
+    ) : (
+      panel
+    ),
     document.body,
   );
 }

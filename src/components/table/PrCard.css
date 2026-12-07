@@ -1,0 +1,110 @@
+/* A pull request on a phone: title, meta line, pills. A full-width list
+   item, divided by hairlines like the desktop rows, with the safe areas
+   added to the gutters so landscape keeps clear of the notch. */
+.pr-card {
+  --card-indent: 0px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: var(--touch);
+  padding: 11px calc(var(--phone-gutter) + var(--safe-right)) 12px
+    calc(var(--phone-gutter) + var(--safe-left) + var(--card-indent));
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  outline: none;
+  -webkit-touch-callout: none;
+}
+.pr-card:active { background: var(--hover); }
+.pr-card.focused:focus-visible { box-shadow: inset 3px 0 0 var(--info), inset 0 0 0 1px var(--focus-ring); }
+
+/* Stacked on the card above: one step in per level, and a pill that says on which. */
+.pr-card.stacked { --card-indent: calc(var(--stack-depth, 1) * 14px); }
+.pr-card.stacked::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--phone-gutter) + var(--safe-left) + var(--card-indent) - 8px);
+  border-left: 2px solid var(--border);
+}
+
+.pr-card__title {
+  display: block;
+  font-size: var(--phone-font);
+  font-weight: 560;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  /* Two lines at most; the detail screen has the whole title. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.pr-card.draft .pr-card__title-text { color: var(--dim); }
+.pr-card__draft {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border: 1px dashed var(--dim);
+  border-radius: var(--radius-sm);
+  color: var(--dim);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  vertical-align: 1px;
+}
+
+.pr-card__meta {
+  font-size: 13px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-card__pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  margin-top: 2px;
+  min-width: 0;
+}
+.pr-card__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pr-card__pills .ci { font-size: 12px; padding: 0 2px; }
+.pr-card__pills .tally { font-size: 12px; }
+.pr-card__pills .pill.draft { font-size: 12px; padding: 1px 7px; }
+.pr-card__pills .pr-row__t3,
+.pr-card__pills .pr-row__run { font-size: 12px; line-height: 17px; padding: 1px 6px; }
+
+.pr-card__review { color: var(--dim); font-weight: 500; border-color: transparent; padding-left: 0; }
+.pr-card__review.run { color: var(--info); font-weight: 600; border-color: color-mix(in srgb, var(--info) 45%, transparent); padding-left: 7px; }
+.pr-card__review.wait { color: var(--foreground); border-color: var(--border); padding-left: 7px; }
+.pr-card__review > .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pr-card__note { color: var(--dim); font-weight: 500; border-style: none; padding-left: 2px; }
+/* "Needs you": the warning colour, and the words, never the colour alone. */
+.pr-card__needs {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 50%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+.pr-card__next { font-weight: 500; }
+.pr-card__conflicts { color: var(--destructive); border-color: color-mix(in srgb, var(--destructive) 45%, transparent); }
+.pr-card__conflicts > svg { flex: none; display: block; }
+.pr-card__stacked { color: var(--dim); font-weight: 500; border-style: dashed; }
+.pr-card__trait { display: inline-flex; color: var(--dim); padding: 0 2px; }

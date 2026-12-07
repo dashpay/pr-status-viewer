@@ -1,0 +1,21 @@
+/* The pull to refresh indicator above the phone's list. Its height follows
+   the finger (set inline while pulling); while syncing it holds one line. */
+.ptr {
+  height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  color: var(--dim);
+  font-size: 13px;
+}
+.ptr.refreshing { height: 44px; transition: height 0.2s ease; }
+.ptr__inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+}
+.ptr__arrow { transition: transform 0.15s ease; }
+.ptr.armed { color: var(--foreground); }
+.ptr.armed .ptr__arrow { transform: rotate(180deg); }

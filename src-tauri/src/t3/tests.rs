@@ -237,6 +237,57 @@ fn unreadable_threads_are_skipped_one_by_one() {
 }
 
 #[test]
+fn a_waiting_thread_whose_agent_still_runs_is_working() {
+    let pr =
+        |n: u64| format!(r#"[{{"host": "github.com", "repository": "acme/app", "number": {n}}}]"#);
+    let out = format!(
+        r#"[
+          {{"threadId": "sub-agent", "status": "waiting", "pullRequests": {p1},
+            "pendingBackgroundTasks": [
+              {{"kind": "monitor", "description": "Watching pull request #1", "awaited": true}},
+              {{"kind": "subagent", "childThreadId": "thread:subagent:x"}}
+            ]}},
+          {{"threadId": "delegated", "status": "waiting", "pullRequests": {p2},
+            "pendingBackgroundTasks": [{{"kind": " SubAgent ", "childThreadId": "thread:delegated-task:y"}}]}},
+          {{"threadId": "commands-only", "status": "waiting", "pullRequests": {p3},
+            "pendingBackgroundTasks": [{{"kind": "command"}}, {{"kind": "monitor"}}, {{"description": "no kind"}}]}},
+          {{"threadId": "idle-with-agent", "status": "idle", "pullRequests": {p4},
+            "pendingBackgroundTasks": [{{"kind": "subagent"}}]}},
+          {{"threadId": "failed-with-agent", "status": "failed", "pullRequests": {p5},
+            "pendingBackgroundTasks": [{{"kind": "subagent"}}]}},
+          {{"threadId": "not-a-list", "status": "waiting", "pullRequests": {p6},
+            "pendingBackgroundTasks": {{"kind": "subagent"}}}}
+        ]"#,
+        p1 = pr(1),
+        p2 = pr(2),
+        p3 = pr(3),
+        p4 = pr(4),
+        p5 = pr(5),
+        p6 = pr(6),
+    );
+    let states: Vec<(String, T3ThreadState)> = parse_thread_list(&out)
+        .unwrap()
+        .into_iter()
+        .map(|t| (t.thread_id, t.state))
+        .collect();
+    let want = |id: &str, state| (id.to_owned(), state);
+    assert_eq!(
+        states,
+        vec![
+            want("sub-agent", Working),
+            want("delegated", Working),
+            // A command or a watch is not an agent at work.
+            want("commands-only", Waiting),
+            // Only a waiting thread: an idle or failed one's leftover entry
+            // is not taken as a run.
+            want("idle-with-agent", Idle),
+            want("failed-with-agent", Idle),
+            want("not-a-list", Waiting),
+        ]
+    );
+}
+
+#[test]
 fn output_that_is_not_a_thread_list_is_none() {
     for out in [
         "",
@@ -527,4 +578,78 @@ fn reading_project_roots_leaves_the_file_untouched() {
     std::thread::sleep(std::time::Duration::from_millis(20));
     T3Reader::new(path.clone()).read_project_roots().unwrap();
     assert!(before == file_digest(&path), "the database file changed");
+}
+
+fn link_at(id: &str, number: u64, at_: Option<&str>, env: Option<&str>) -> T3Link {
+    T3Link {
+        repo: "acme/app".into(),
+        number,
+        thread_id: id.into(),
+        title: format!("thread {id}"),
+        state: Working,
+        watching: false,
+        last_active_at: at_.map(at),
+        environment: env.map(str::to_owned),
+    }
+}
+
+#[test]
+fn combining_keeps_each_thread_once_as_its_latest_copy() {
+    let local = vec![
+        link_at("both-local-newer", 1, Some("2026-12-07T10:00:00Z"), None),
+        link_at("both-remote-newer", 1, Some("2026-12-07T09:00:00Z"), None),
+        link_at("tie", 2, Some("2026-12-07T09:00:00Z"), None),
+        link_at("only-local", 3, None, None),
+    ];
+    let remote = vec![
+        link_at(
+            "both-local-newer",
+            1,
+            Some("2026-12-07T08:00:00Z"),
+            Some("Studio"),
+        ),
+        link_at(
+            "both-remote-newer",
+            1,
+            Some("2026-12-07T11:00:00Z"),
+            Some("Studio"),
+        ),
+        link_at(
+            "both-remote-newer",
+            4,
+            Some("2026-12-07T11:00:00Z"),
+            Some("Studio"),
+        ),
+        link_at("tie", 2, Some("2026-12-07T09:00:00Z"), Some("Studio")),
+        link_at(
+            "only-remote",
+            5,
+            Some("2026-12-07T08:00:00Z"),
+            Some("Studio"),
+        ),
+    ];
+    let got = combine_links(Some(&local), Some(&remote)).unwrap();
+    let summary: Vec<(u64, &str, Option<&str>)> = got
+        .iter()
+        .map(|l| (l.number, l.thread_id.as_str(), l.environment.as_deref()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (1, "both-local-newer", None),
+            (1, "both-remote-newer", Some("Studio")),
+            (2, "tie", None),
+            (3, "only-local", None),
+            (4, "both-remote-newer", Some("Studio")),
+            (5, "only-remote", Some("Studio")),
+        ]
+    );
+}
+
+#[test]
+fn combining_is_none_only_when_neither_side_was_read() {
+    assert_eq!(combine_links(None, None), None);
+    assert_eq!(combine_links(Some(&[]), None), Some(vec![]));
+    let remote = vec![link_at("r", 1, None, Some("Studio"))];
+    assert_eq!(combine_links(None, Some(&remote)), Some(remote.clone()));
 }

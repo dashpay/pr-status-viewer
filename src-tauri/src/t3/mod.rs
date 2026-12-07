@@ -21,8 +21,9 @@
 //! What is missed:
 //! - Delegated and subagent threads: the command lists a project's
 //!   top-level threads only. A parent's own status covers the work it
-//!   delegated, but a pull request linked only on a child thread is not
-//!   seen.
+//!   delegated (a waiting parent with an unfinished `subagent` task counts
+//!   as working, see [`parse`]), but a pull request linked only on a child
+//!   thread is not seen.
 //! - Threads in a T3 project whose directory is not a clone of a tracked or
 //!   followed GitHub repo (a scratch folder, an unrelated repo), even when
 //!   they link a tracked pull request.
@@ -33,6 +34,7 @@
 pub mod cli;
 pub mod parse;
 pub mod projects;
+pub mod remote;
 
 #[cfg(test)]
 mod tests;
@@ -57,4 +59,46 @@ pub struct T3Link {
     pub watching: bool,
     /// When the thread last changed.
     pub last_active_at: Option<DateTime<Utc>>,
+    /// The computer the thread runs on, as its T3 Code calls itself, for a
+    /// thread read from T3 Code on another computer ([`remote`]). `None`
+    /// for this computer's T3 Code.
+    pub environment: Option<String>,
+}
+
+/// This computer's links and those from T3 Code on another computer, as
+/// one list. A thread in both (same id) counts once, as its most recently
+/// updated copy (this computer's on a tie). `None` when neither was read.
+/// Sorted like [`parse::links_of`].
+pub fn combine_links(local: Option<&[T3Link]>, remote: Option<&[T3Link]>) -> Option<Vec<T3Link>> {
+    if local.is_none() && remote.is_none() {
+        return None;
+    }
+    let local = local.unwrap_or_default();
+    let remote = remote.unwrap_or_default();
+    // Every link of a thread carries the thread's own `updatedAt`.
+    let updated = |links: &[T3Link], id: &str| {
+        links
+            .iter()
+            .find(|l| l.thread_id == id)
+            .map(|l| l.last_active_at)
+    };
+    let remote_wins = |id: &str| match (updated(local, id), updated(remote, id)) {
+        (Some(ours), Some(theirs)) => theirs > ours,
+        (None, _) => true,
+        (Some(_), None) => false,
+    };
+    let mut out: Vec<T3Link> = local
+        .iter()
+        .filter(|l| !remote_wins(&l.thread_id))
+        .chain(remote.iter().filter(|l| remote_wins(&l.thread_id)))
+        .cloned()
+        .collect();
+    out.sort_by(|a, b| {
+        (a.repo.to_ascii_lowercase(), a.number, &a.thread_id).cmp(&(
+            b.repo.to_ascii_lowercase(),
+            b.number,
+            &b.thread_id,
+        ))
+    });
+    Some(out)
 }

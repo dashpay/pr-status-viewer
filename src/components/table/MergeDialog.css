@@ -43,3 +43,9 @@
   background: color-mix(in srgb, var(--warning) 15%, transparent);
   transform: translateY(1px);
 }
+
+/* Phone: the sheet's text at phone size; the facts stack when the label column would squeeze them. */
+:root[data-layout="phone"] .merge-dialog { font-size: 15px; gap: 12px; }
+:root[data-layout="phone"] .merge-dialog__facts { gap: 6px 12px; }
+:root[data-layout="phone"] .merge-dialog__warnings { gap: 6px; }
+:root[data-layout="phone"] .merge-dialog__warn-mark { width: 16px; height: 16px; font-size: 11px; }

@@ -1,7 +1,7 @@
 // The ⌘K palette: one input that finds pull requests across every project
 // and a few commands (go to a view, show a tracked contributor's pull
 // requests, track someone, refresh, run the open PR's example app, post the
-// open PR's self-review).
+// open PR's self-review, connect to T3 Code on another computer).
 // Renders nothing while closed, except the run dialog it may have opened.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -13,12 +13,16 @@ import { milestoneKey } from "../../lib/milestones";
 import { areaVisible, titleAreas } from "../../lib/areas";
 import { createdRecently } from "../../lib/filters";
 import { hasMod } from "../../lib/keys";
+import { useCanRun, useIsPhone } from "../../lib/layout";
 import { PLATFORM_LABEL, platformsFor } from "../../lib/run";
 import { selfReviewPaletteLabel } from "../../lib/selfReview";
 import { RunDialog } from "../run/RunDialog";
 import { CommandText, SelfReviewDialog } from "../table/SelfReviewDialog";
 import { TrackContributorDialog } from "../people/TrackContributorDialog";
 import { possessive } from "../../lib/people";
+import { remotePaletteLabel } from "../../lib/t3Remote";
+import { GithubSignOutDialog } from "../github/GithubSignOutDialog";
+import { offersSignIn, offersSignOut } from "../github/signIn";
 import "./CommandPalette.css";
 
 const MAX_PRS = 50;
@@ -54,6 +58,7 @@ export function CommandPalette() {
   const [run, setRun] = useState<RunRequestState | null>(null);
   const [selfReview, setSelfReview] = useState<PullRequest | null>(null);
   const [tracking, setTracking] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   return (
     <>
       {open && (
@@ -61,11 +66,13 @@ export function CommandPalette() {
           onRun={(pr, platform) => setRun({ pr, platform })}
           onSelfReview={setSelfReview}
           onTrack={() => setTracking(true)}
+          onSignOut={() => setSigningOut(true)}
         />
       )}
       {run && <RunDialog pr={run.pr} platform={run.platform} onClose={() => setRun(null)} />}
       {selfReview && <SelfReviewDialog pr={selfReview} onClose={() => setSelfReview(null)} />}
       {tracking && <TrackContributorDialog onClose={() => setTracking(false)} />}
+      {signingOut && <GithubSignOutDialog onClose={() => setSigningOut(false)} />}
     </>
   );
 }
@@ -75,9 +82,11 @@ interface PaletteProps {
   onSelfReview(pr: PullRequest): void;
   /** Opens the "Track contributor" dialog. */
   onTrack(): void;
+  /** Opens the "Sign out of GitHub?" confirmation. */
+  onSignOut(): void;
 }
 
-function Palette({ onRun, onSelfReview, onTrack }: PaletteProps) {
+function Palette({ onRun, onSelfReview, onTrack, onSignOut }: PaletteProps) {
   const snapshot = useApp((s) => s.snapshot);
   const config = useApp((s) => s.config);
   const view = useApp((s) => s.view);
@@ -98,10 +107,18 @@ function Palette({ onRun, onSelfReview, onTrack }: PaletteProps) {
   const refresh = useApp((s) => s.refresh);
   const focusedId = useApp((s) => s.focusedId);
   const runTargets = useApp((s) => s.runTargets);
+  const canRun = useCanRun();
+  // On a phone the palette is a full-screen sheet opened by touch: no field
+  // focus on open (the keyboard would cover the list), a Cancel button, no key hints.
+  const isPhone = useIsPhone();
+  const setT3RemoteOpen = useApp((s) => s.setT3RemoteOpen);
+  const appInfo = useApp((s) => s.appInfo);
+  const setGithubSignInOpen = useApp((s) => s.setGithubSignInOpen);
 
   const [text, setText] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   // Where focus was before the palette opened, to put it back on dismiss.
   const returnFocus = useRef<HTMLElement | null>(
@@ -109,7 +126,9 @@ function Palette({ onRun, onSelfReview, onTrack }: PaletteProps) {
   );
 
   useEffect(() => {
-    inputRef.current?.focus();
+    if (isPhone) cancelRef.current?.focus({ preventScroll: true });
+    else inputRef.current?.focus();
+    // Focus moves once, on open.
   }, []);
 
   const dismiss = () => {
@@ -128,7 +147,7 @@ function Palette({ onRun, onSelfReview, onTrack }: PaletteProps) {
   // "Run #5736 on iOS" for the PR that is open, or else the one the cursor is on.
   const targetId = expandedId ?? focusedId;
   const target = targetId ? allPrs(snapshot).find((p) => p.id === targetId) : undefined;
-  const runCommands: Item[] = target
+  const runCommands: Item[] = canRun && target
     ? platformsFor(runTargets, target.repo).map<Item>((platform) => ({
         kind: "command",
         key: `run:${platform}`,
@@ -190,6 +209,44 @@ function Palette({ onRun, onSelfReview, onTrack }: PaletteProps) {
         onTrack();
       },
     },
+    {
+      kind: "command",
+      key: "t3-remote",
+      label: remotePaletteLabel(config),
+      hint: "Action",
+      run: () => {
+        dismiss();
+        setT3RemoteOpen(true);
+      },
+    },
+    ...(offersSignIn(appInfo, snapshot?.githubAuth)
+      ? [
+          {
+            kind: "command",
+            key: "github-sign-in",
+            label: "Sign in with GitHub…",
+            hint: "Account",
+            run: () => {
+              dismiss();
+              setGithubSignInOpen(true);
+            },
+          } satisfies Item,
+        ]
+      : []),
+    ...(offersSignOut(snapshot?.githubAuth)
+      ? [
+          {
+            kind: "command",
+            key: "github-sign-out",
+            label: "Sign out of GitHub…",
+            hint: "Account",
+            run: () => {
+              dismiss();
+              onSignOut();
+            },
+          } satisfies Item,
+        ]
+      : []),
     {
       kind: "command",
       key: "refresh",
@@ -369,6 +426,11 @@ function Palette({ onRun, onSelfReview, onTrack }: PaletteProps) {
           spellCheck={false}
           autoComplete="off"
         />
+        {isPhone && (
+          <button ref={cancelRef} type="button" className="palette__cancel" onClick={dismiss}>
+            Cancel
+          </button>
+        )}
         <div className="palette__list" id="palette-listbox" role="listbox" aria-label="Results" ref={listRef}>
           {text.trim() ? [prSection, cmdSection] : [cmdSection, prSection]}
           {items.length === 0 && <div className="palette__empty dim">Nothing matches “{text.trim()}”</div>}

@@ -31,7 +31,9 @@
   white-space: nowrap;
   cursor: default;
 }
-.ms-chip:hover { background: color-mix(in srgb, var(--info) 20%, transparent); }
+@media (hover: hover) {
+  .ms-chip:hover { background: color-mix(in srgb, var(--info) 20%, transparent); }
+}
 .ms-chip[aria-pressed="false"] {
   border-style: dashed;
   border-color: var(--border);
@@ -39,7 +41,9 @@
   color: var(--dim);
   font-weight: 500;
 }
-.ms-chip[aria-pressed="false"]:hover { background: var(--hover); color: var(--foreground); }
+@media (hover: hover) {
+  .ms-chip[aria-pressed="false"]:hover { background: var(--hover); color: var(--foreground); }
+}
 
 .ms-chip__box {
   flex: none;
@@ -66,3 +70,37 @@
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
+
+/* Phone: no wrapping (the filter line scrolls sideways instead), and each
+   chip as tall as a touch target. */
+:root[data-layout="phone"] .ms-bar { flex: none; flex-wrap: nowrap; gap: 8px; }
+:root[data-layout="phone"] .ms-bar__label { font-size: 13px; }
+:root[data-layout="phone"] .ms-chip {
+  min-height: var(--touch);
+  gap: 6px;
+  padding: 0 12px 0 10px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-size: 13.5px;
+  position: relative;
+  isolation: isolate;
+}
+/* The chip's look is drawn inside the touch area, so it stays a slim pill. */
+:root[data-layout="phone"] .ms-chip::before {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  z-index: -1;
+  border: 1px solid color-mix(in srgb, var(--info) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+}
+:root[data-layout="phone"] .ms-chip[aria-pressed="false"]::before {
+  border-style: dashed;
+  border-color: var(--border);
+  background: transparent;
+}
+:root[data-layout="phone"] .ms-chip:active::before { background: color-mix(in srgb, var(--info) 22%, transparent); }
+:root[data-layout="phone"] .ms-chip__box { width: 16px; height: 16px; font-size: 11px; border-radius: 4px; }
+:root[data-layout="phone"] .ms-bar__all { min-height: var(--touch); font-size: 14px; }

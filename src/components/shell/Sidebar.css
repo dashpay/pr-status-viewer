@@ -43,7 +43,9 @@
   text-align: left;
   cursor: default;
 }
-.nav:hover { background: var(--hover); }
+@media (hover: hover) {
+  .nav:hover { background: var(--hover); }
+}
 .nav.on { background: var(--secondary); font-weight: 600; }
 .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav .n { flex: none; color: var(--dim); font-family: var(--font-mono); font-size: 11px; font-weight: 400; }
@@ -73,7 +75,9 @@
   color: var(--dim);
   cursor: default;
 }
-.nav-disclose:hover { background: var(--hover); color: var(--foreground); }
+@media (hover: hover) {
+  .nav-disclose:hover { background: var(--hover); color: var(--foreground); }
+}
 .nav-disclose svg { transition: transform 0.12s ease; }
 .nav-disclose[aria-expanded="true"] svg { transform: rotate(90deg); }
 
@@ -108,7 +112,9 @@
   cursor: default;
   opacity: 0;
 }
-.nav-more:hover { background: var(--hover); color: var(--foreground); }
+@media (hover: hover) {
+  .nav-more:hover { background: var(--hover); color: var(--foreground); }
+}
 .nav-row.project:hover .nav-more,
 .nav-row.project:focus-within .nav-more,
 .nav-row.project.menu-open .nav-more { opacity: 1; }
@@ -125,7 +131,9 @@
   color: var(--dim);
   border: 1px dashed var(--border);
 }
-.nav.add:hover { color: var(--foreground); }
+@media (hover: hover) {
+  .nav.add:hover { color: var(--foreground); }
+}
 
 .project-menu { width: 180px; }
 
@@ -147,3 +155,54 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* Phone: the sidebar is the drawer's content (PhoneShell). One scrolling
+   column, rows a thumb can hit, and the ⋯ button always shown beside the
+   count, since nothing hovers. */
+:root[data-layout="phone"] .phone-drawer .sidebar {
+  flex: 1 0 auto;
+  gap: 18px;
+  padding: 0 8px 12px;
+  border-right: 0;
+  background: transparent;
+  overflow: visible;
+}
+:root[data-layout="phone"] .sidebar-heading { padding: 0 10px; margin-bottom: 4px; font-size: 12px; }
+:root[data-layout="phone"] .nav-scroll { overflow: visible; }
+:root[data-layout="phone"] .nav {
+  min-height: var(--touch);
+  padding: 8px 10px;
+  font-size: 15px;
+}
+:root[data-layout="phone"] .nav:active { background: var(--hover); }
+:root[data-layout="phone"] .nav .n { font-size: 13px; }
+:root[data-layout="phone"] .nav-warn { font-size: 14px; }
+:root[data-layout="phone"] .nav-filter { font-size: 12px; line-height: 16px; }
+:root[data-layout="phone"] .project-line { display: flex; align-items: center; }
+:root[data-layout="phone"] .nav-row.project .nav { flex: 1; min-width: 0; padding-left: 10px; padding-right: 10px; }
+:root[data-layout="phone"] .nav-row.project .nav .n { display: inline; }
+:root[data-layout="phone"] .nav-disclose {
+  position: static;
+  flex: none;
+  transform: none;
+  width: var(--touch);
+  height: var(--touch);
+  margin-right: -12px;
+}
+/* Projects without areas keep the names in line with the ones that have them. */
+:root[data-layout="phone"] .nav-row.project:not(:has(.nav-disclose)) .project-line { padding-left: 32px; }
+:root[data-layout="phone"] .phone-people .nav-row.project .project-line { padding-left: 0; }
+:root[data-layout="phone"] .nav-disclose svg { width: 12px; height: 12px; }
+:root[data-layout="phone"] .nav-more {
+  position: static;
+  flex: none;
+  transform: none;
+  width: var(--touch);
+  height: var(--touch);
+  font-size: 18px;
+  opacity: 1;
+}
+:root[data-layout="phone"] .nav-more:active { background: var(--hover); }
+:root[data-layout="phone"] .nav.add { margin-top: 8px; }
+:root[data-layout="phone"] .feed { margin-top: auto; padding: 10px 10px 0; font-size: 13px; }
+:root[data-layout="phone"] .feed-title { font-size: 13px; }

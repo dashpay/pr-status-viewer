@@ -1,12 +1,14 @@
 // Left column: views, projects (each with its area switches), add project,
-// and the review bot's status.
-import { useMemo, useRef, useState, type RefObject } from "react";
+// the review bot's status and, when one is set up, T3 Code on another
+// computer.
+import { useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useApp } from "../../state/store";
 import { sameView, viewCounts, type View } from "../../lib/select";
 import { NO_AREA, NO_AREA_LABEL, areaCounts, areaVisible } from "../../lib/areas";
 import type { FeedHealth, ProjectSnapshot } from "../../types";
 import { Menu, MenuItem } from "../ui/Menu";
 import { AreaFilter } from "./AreaFilter";
+import { T3RemoteLine } from "../t3/T3RemoteLine";
 import "./Sidebar.css";
 
 /** Which projects have their area list open. Per viewer, a convenience only. */
@@ -35,6 +37,8 @@ export interface SidebarProps {
   onRemove(repo: string): void;
   /** Opens the "Local clone" dialog. Optional so older callers keep working. */
   onClone?(repo: string): void;
+  /** Shown after the projects: the phone's people section (on the desktop they are in the header). */
+  people?: ReactNode;
 }
 
 const VIEWS: { view: View; label: string; key: "mine" | "following" | "needsMe" }[] = [
@@ -43,7 +47,7 @@ const VIEWS: { view: View; label: string; key: "mine" | "following" | "needsMe" 
   { view: { kind: "needsMe" }, label: "Needs me", key: "needsMe" },
 ];
 
-export function Sidebar({ onAddProject, onBrowse, onRemove, onClone }: SidebarProps) {
+export function Sidebar({ onAddProject, onBrowse, onRemove, onClone, people }: SidebarProps) {
   const snapshot = useApp((s) => s.snapshot);
   const projects = useApp((s) => s.config?.projects);
   const view = useApp((s) => s.view);
@@ -114,7 +118,9 @@ export function Sidebar({ onAddProject, onBrowse, onRemove, onClone }: SidebarPr
         </button>
       </nav>
 
+      {people}
       {snapshot && <FeedStatus feed={snapshot.feed} />}
+      <T3RemoteLine />
     </aside>
   );
 }

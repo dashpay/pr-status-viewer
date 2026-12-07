@@ -94,12 +94,15 @@ export function sortT3Threads(threads: T3Thread[]): T3Thread[] {
 
 /**
  * "working now", "waiting, last active 5 min ago · watching this PR",
- * "idle, last active 2 h ago", or "idle" when the time is unknown.
+ * "idle, last active 2 h ago", or "idle" when the time is unknown. A thread
+ * from T3 Code on another computer adds where it runs: "working now · on
+ * Studio".
  */
 export function t3StateText(thread: T3Thread, now: number): string {
-  if (thread.state === "working") return "working now";
+  const place = thread.environment ? ` · on ${thread.environment}` : "";
+  if (thread.state === "working") return `working now${place}`;
   const word = thread.state === "waiting" ? "waiting" : "idle";
   const ago = relativeAgo(thread.lastActiveAt, now);
   const base = ago ? `${word}, last active ${ago}` : word;
-  return isWatching(thread) ? `${base} · watching this PR` : base;
+  return `${isWatching(thread) ? `${base} · watching this PR` : base}${place}`;
 }
