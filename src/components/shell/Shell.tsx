@@ -2,6 +2,9 @@
 // Decides what the main area shows (loading, errors, sign-in, no projects,
 // or `children`, the PR table, with the run progress panel docked under it)
 // and owns the project dialogs and the app-level keyboard shortcuts.
+// On a phone (lib/layout.ts) the frame is PhoneShell instead: a top bar,
+// the sidebar as a drawer and a tab bar; the dialogs are the same. Run parts
+// (the panel, local clone) show only when the build can run example apps.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useApp } from "../../state/store";
 import type { Unsubscribe } from "../../api";
@@ -11,6 +14,8 @@ import { FollowPicker } from "../projects/FollowPicker";
 import { RemoveProjectDialog } from "../projects/RemoveProjectDialog";
 import { CloneDialog } from "../run/CloneDialog";
 import { RunPanel } from "../run/RunPanel";
+import { T3RemoteDialog } from "../t3/T3RemoteDialog";
+import { GithubSignInDialog } from "../github/GithubSignInDialog";
 import {
   GithubErrorBanner,
   LoadErrorState,
@@ -20,7 +25,9 @@ import {
 } from "../states/States";
 import { Header } from "./Header";
 import { Sidebar } from "./Sidebar";
+import { PhoneShell } from "./PhoneShell";
 import { focusIsBusy, hasMod } from "../../lib/keys";
+import { useCanRun, useIsPhone, useLayoutAttribute } from "../../lib/layout";
 import "./Shell.css";
 
 type OpenDialog =
@@ -37,6 +44,9 @@ const VIEW_KEYS: Record<string, View> = {
 };
 
 export function Shell({ children }: { children: ReactNode }) {
+  useLayoutAttribute();
+  const isPhone = useIsPhone();
+  const canRun = useCanRun();
   const snapshot = useApp((s) => s.snapshot);
   const config = useApp((s) => s.config);
   const loading = useApp((s) => s.loading);
@@ -44,6 +54,12 @@ export function Shell({ children }: { children: ReactNode }) {
   const refresh = useApp((s) => s.refresh);
   const init = useApp((s) => s.init);
   const setView = useApp((s) => s.setView);
+  const t3RemoteOpen = useApp((s) => s.t3RemoteOpen);
+  const setT3RemoteOpen = useApp((s) => s.setT3RemoteOpen);
+  const closeT3Remote = useCallback(() => setT3RemoteOpen(false), [setT3RemoteOpen]);
+  const githubSignInOpen = useApp((s) => s.githubSignInOpen);
+  const setGithubSignInOpen = useApp((s) => s.setGithubSignInOpen);
+  const closeGithubSignIn = useCallback(() => setGithubSignInOpen(false), [setGithubSignInOpen]);
 
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const closeDialog = useCallback(() => setDialog(null), []);
@@ -65,7 +81,7 @@ export function Shell({ children }: { children: ReactNode }) {
     refresh: () => void refresh(),
     addProject: openAdd,
     setView,
-    dialogOpen: dialog !== null,
+    dialogOpen: dialog !== null || t3RemoteOpen || githubSignInOpen,
   });
 
   let main: ReactNode;
@@ -91,25 +107,35 @@ export function Shell({ children }: { children: ReactNode }) {
     }
   }
 
+  const onBrowse = (repo: string) => setDialog({ kind: "browse", repo });
+  const onRemove = (repo: string) => setDialog({ kind: "remove", repo });
+  // No local clone to set where nothing can be run.
+  const onClone = canRun ? (repo: string) => setDialog({ kind: "clone", repo }) : undefined;
+
   return (
-    <div className="shell">
-      <Sidebar
-        onAddProject={openAdd}
-        onBrowse={(repo) => setDialog({ kind: "browse", repo })}
-        onRemove={(repo) => setDialog({ kind: "remove", repo })}
-        onClone={(repo) => setDialog({ kind: "clone", repo })}
-      />
-      <Header runStatusRef={runStatusRef} />
-      <main className="shell-main" aria-label="Pull requests">
-        {banner}
-        <div className="shell-scroll">{main}</div>
-        <RunPanel returnFocus={runStatusRef} />
-      </main>
+    <div className={isPhone ? "phone-root" : "shell"}>
+      {isPhone ? (
+        <PhoneShell banner={banner} onAddProject={openAdd} onBrowse={onBrowse} onRemove={onRemove} onClone={onClone}>
+          {main}
+        </PhoneShell>
+      ) : (
+        <>
+          <Sidebar onAddProject={openAdd} onBrowse={onBrowse} onRemove={onRemove} onClone={onClone} />
+          <Header runStatusRef={runStatusRef} />
+          <main className="shell-main" aria-label="Pull requests">
+            {banner}
+            <div className="shell-scroll">{main}</div>
+            {canRun && <RunPanel returnFocus={runStatusRef} />}
+          </main>
+        </>
+      )}
 
       {dialog?.kind === "add" && <AddProjectDialog onClose={closeDialog} />}
       {dialog?.kind === "browse" && <FollowPicker repo={dialog.repo} onClose={closeDialog} />}
       {dialog?.kind === "remove" && <RemoveProjectDialog repo={dialog.repo} onClose={closeDialog} />}
       {dialog?.kind === "clone" && <CloneDialog repo={dialog.repo} onClose={closeDialog} />}
+      {t3RemoteOpen && <T3RemoteDialog onClose={closeT3Remote} />}
+      {githubSignInOpen && <GithubSignInDialog onClose={closeGithubSignIn} />}
     </div>
   );
 }

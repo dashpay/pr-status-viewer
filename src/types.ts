@@ -20,15 +20,65 @@ export interface Snapshot {
    */
   signInRequired: boolean;
   /**
-   * True when T3 Code's threads were read (through its `t3` command), so
-   * `t3Threads` is meaningful. False when T3 Code is not installed, not
-   * running, or could not be read.
+   * Where the GitHub token in use came from. null while there is none
+   * (`signInRequired`) and before the first attempt. A snapshot from an older
+   * backend may lack it; read it as null.
+   */
+  githubAuth?: GithubAuth | null;
+  /**
+   * True when T3 Code's threads were read, from this computer's T3 Code
+   * (through its `t3` command) or from the T3 Code on another computer the
+   * user connected (`t3Remote`), so `t3Threads` is meaningful. False when
+   * neither could be read.
    */
   t3Available: boolean;
+  /**
+   * The T3 Code on another computer the user connected, and how reading it
+   * went. null when none is set up. A snapshot from an older backend may lack
+   * it; read it as null.
+   */
+  t3Remote?: T3Remote | null;
   /** One entry per configured project, in config order. */
   projects: ProjectSnapshot[];
   github: SourceHealth;
   feed: FeedHealth;
+}
+
+/**
+ * Where the GitHub token in use came from. `environment`: `GH_TOKEN` or
+ * `GITHUB_TOKEN`. `app`: the user signed in with GitHub in this app; the only
+ * kind the app can sign out of. `cli`: the GitHub CLI (desktop only).
+ */
+export type GithubAuth = "environment" | "app" | "cli";
+
+/**
+ * What this build of the app is and what it can do. Fixed while the app runs;
+ * ask once at start-up (`Api.appInfo`).
+ */
+export interface AppInfo {
+  /** `desktop`: macOS or Linux. `phone`: iOS or Android. */
+  platform: "desktop" | "phone";
+  /**
+   * True when this build can build a pull request's code and open the example
+   * apps. False on a phone: show no Run buttons, run panel or clone settings.
+   */
+  canRun: boolean;
+  /** True when "Sign in with GitHub" is set up in this build. When false, do not offer it. */
+  githubSignIn: boolean;
+}
+
+/**
+ * A "Sign in with GitHub" in progress: the user opens `verificationUrl` in a
+ * browser, types `userCode` there and approves, while the app waits
+ * (`Api.githubSignInWait`).
+ */
+export interface GithubSignIn {
+  /** The code to type at GitHub, e.g. "WDJB-MJHT". Not a secret. */
+  userCode: string;
+  /** Where to type it. Always a page on https://github.com/. */
+  verificationUrl: string;
+  /** When the code stops working and a new one is needed. */
+  expiresAt: string;
 }
 
 export interface Viewer {
@@ -360,6 +410,34 @@ export interface T3Thread {
    * lack it; read it as false.
    */
   watching: boolean;
+  /**
+   * The name of the computer the thread runs on, as that T3 Code calls itself
+   * (e.g. "Sam's Mac Studio"), when it came from the T3 Code on another
+   * computer. null (or missing, from an older backend) for this computer's
+   * T3 Code.
+   */
+  environment?: string | null;
+}
+
+/**
+ * The T3 Code on another computer that PR Status reads threads from, signed in
+ * as a read-only client of that T3 Code's server.
+ */
+export interface T3Remote {
+  /** The address as the user entered it, normalised (no trailing slash). */
+  url: string;
+  /** What that T3 Code calls itself (e.g. "Sam's Mac Studio"), once known. */
+  label: string | null;
+  /**
+   * `connected`: its threads were read on the last try. `signInNeeded`: there
+   * is no sign-in, or it has ended or been revoked. `unreachable`: the address
+   * did not answer. `failed`: it answered in a way PR Status does not understand.
+   */
+  state: "connected" | "signInNeeded" | "unreachable" | "failed";
+  /** When the sign-in ends and the user has to approve PR Status again. */
+  expiresAt: string | null;
+  /** For every state but `connected`: one plain sentence saying what is wrong and what to do. */
+  message: string | null;
 }
 
 /**
@@ -439,6 +517,12 @@ export interface Config {
    * tracked projects alongside the user's.
    */
   contributors: string[];
+  /**
+   * The address of the T3 Code on another computer to read threads from,
+   * normalised. Its sign-in is kept in the system keychain, never here. May be
+   * missing from an older backend; read it as null.
+   */
+  t3RemoteUrl?: string | null;
 }
 
 /** Someone the app can offer to track: an author of open PRs in the tracked projects. */

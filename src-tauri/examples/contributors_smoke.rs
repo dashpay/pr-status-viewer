@@ -21,6 +21,7 @@ use pr_status_viewer_lib::error::{AppError, AppResult};
 use pr_status_viewer_lib::feed::FeedClient;
 use pr_status_viewer_lib::github::{GitHubClient, resolve_token};
 use pr_status_viewer_lib::model::{Config, Snapshot, SyncState};
+use pr_status_viewer_lib::sync::source::NoT3Remote;
 use pr_status_viewer_lib::sync::source::{ConfigRules, EventSink, T3Source, TokenConnector};
 use pr_status_viewer_lib::sync::{Deps, Engine};
 use pr_status_viewer_lib::t3::T3Link;
@@ -86,9 +87,10 @@ async fn run() -> AppResult<()> {
         ..Config::default()
     })?;
     let engine = Arc::new(Engine::new(Deps {
-        github: TokenConnector,
+        github: TokenConnector::without_app_sign_in(),
         feed: FeedClient::new()?,
         t3: NoT3,
+        t3_remote: NoT3Remote,
         events: Quiet,
         store,
         rules: ConfigRules::REAL,
@@ -208,7 +210,7 @@ async fn list_authors(client: &GitHubClient, projects: &[String]) -> Vec<(String
 
 /// Waits for a snapshot newer than `after` from a finished GitHub pass.
 async fn wait_for_sync(
-    engine: &Arc<Engine<TokenConnector, FeedClient, Quiet, ConfigStore, NoT3>>,
+    engine: &Arc<Engine<TokenConnector, FeedClient, Quiet, ConfigStore, NoT3, NoT3Remote>>,
     after: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Snapshot {
     loop {

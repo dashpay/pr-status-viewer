@@ -42,7 +42,9 @@
   border-bottom: 1px solid var(--border);
 }
 .follow-row:last-child { border-bottom: none; }
-.follow-row:hover { background: var(--hover); }
+@media (hover: hover) {
+  .follow-row:hover { background: var(--hover); }
+}
 .follow-main { min-width: 0; }
 .follow-title {
   font-size: 12.5px;
@@ -66,3 +68,18 @@
 .follow-toggle.on { background: var(--secondary); font-weight: 600; }
 .follow-toggle.on::before { content: "✓ "; }
 .follow-yours { min-width: 84px; text-align: center; font-size: 12px; }
+
+/* Phone: rows a thumb can hit; the list scrolls inside the sheet. */
+:root[data-layout="phone"] .follow-link { padding-bottom: 14px; }
+:root[data-layout="phone"] .follow-link-row,
+:root[data-layout="phone"] .follow-list-head { gap: 10px; }
+:root[data-layout="phone"] .follow-list-head { padding: 12px var(--phone-gutter) 10px; }
+:root[data-layout="phone"] .follow-count { font-size: 13px; }
+:root[data-layout="phone"] .follow-ok { font-size: 14px; }
+:root[data-layout="phone"] .follow-row { min-height: 60px; padding: 8px var(--phone-gutter); gap: 10px; }
+:root[data-layout="phone"] .follow-title { font-size: 15px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+:root[data-layout="phone"] .follow-sub { font-size: 13px; }
+:root[data-layout="phone"] .follow-toggle,
+:root[data-layout="phone"] .follow-yours { min-width: 96px; }
+:root[data-layout="phone"] .follow-yours { font-size: 14px; }
+:root[data-layout="phone"] .follow-row-error { padding: 0 var(--phone-gutter) 8px; }

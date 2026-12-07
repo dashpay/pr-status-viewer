@@ -1,0 +1,52 @@
+/* The "T3 Code on another computer" dialog and its sidebar line. */
+.t3r-body { gap: 8px; font-size: 12.5px; }
+.t3r-body p { margin: 0; overflow-wrap: anywhere; }
+.t3r-hint { font-size: 12px; }
+.t3r-address { font-size: 11.5px; }
+.t3r-note { color: var(--dim); }
+
+.t3r-status { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.t3r-name { font-weight: 600; font-size: 13px; }
+
+/* The state is always written out; the colour only repeats it. */
+.t3r-state { font-weight: 600; font-size: 12px; }
+.t3r-state.connected { color: var(--success); }
+.t3r-state.signInNeeded,
+.t3r-state.unreachable,
+.t3r-state.failed { color: var(--warning); }
+.t3r-state.waiting { color: var(--info); }
+
+/* Sidebar line, under the review bot's status. */
+.t3r-line {
+  appearance: none;
+  flex: none;
+  display: block;
+  width: 100%;
+  padding: 6px 6px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: default;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .t3r-line:hover { color: var(--foreground); }
+}
+.t3r-line .t3r-state { font-size: 11px; }
+
+/* Phone: the line in the drawer is a full-height row. */
+:root[data-layout="phone"] .t3r-line {
+  min-height: var(--touch);
+  padding: 0 10px;
+  font-size: 13px;
+}
+:root[data-layout="phone"] .t3r-line .t3r-state { font-size: 13px; }
+:root[data-layout="phone"] .t3r-body { font-size: 15px; }
+:root[data-layout="phone"] .t3r-hint,
+:root[data-layout="phone"] .t3r-address { font-size: 13px; }

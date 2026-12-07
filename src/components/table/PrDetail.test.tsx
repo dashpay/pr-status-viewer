@@ -478,6 +478,18 @@ describe("T3 Code indicator", () => {
     expect(fact(await openDetail(user, 3), "T3 Code")).toHaveTextContent("Wait on buildwaiting, last active 3 h ago");
   });
 
+  it("says which other computer a thread runs on", async () => {
+    const user = userEvent.setup();
+    await setup(
+      snapshotWith([{ t3Threads: [{ ...working("Fix CI"), environment: "Studio" }, idle("Old work", 2)] }]),
+    );
+    const one = fact(await openDetail(user, 1), "T3 Code");
+    expect(within(one as HTMLElement).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Fix CIworking now · on Studio",
+      "Old workidle, last active 2 h ago",
+    ]);
+  });
+
   it("says No thread when T3 Code is available and omits the fact when it is not", async () => {
     const user = userEvent.setup();
     await setup(snapshotWith([{ t3Threads: [] }]));

@@ -39,6 +39,7 @@ pub fn t3_threads(
                 state: link.state,
                 last_active_at: link.last_active_at,
                 watching: link.watching,
+                environment: link.environment.clone(),
             }),
         }
     }
@@ -76,6 +77,7 @@ mod tests {
             state,
             watching: false,
             last_active_at: at_.map(at),
+            environment: None,
         }
     }
 

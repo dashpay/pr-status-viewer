@@ -1,32 +1,62 @@
 //! Tauri commands the UI calls. Names and argument names match `COMMANDS`
 //! in `src/api.ts`; the logic lives in `sync::Engine`.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tauri::State;
+use tokio::sync::oneshot;
 
 use crate::config::ConfigStore;
 use crate::error::AppError;
 use crate::feed::FeedClient;
+use crate::github_auth::{AppToken, GithubSignIns};
 use crate::model::{
-    Config, KnownContributor, MergeCheck, PrSummary, RunJob, RunOptions, RunProject, RunRequest,
-    SelfReviewCheck, Snapshot,
+    AppInfo, Config, GithubSignIn, KnownContributor, MergeCheck, PrSummary, SelfReviewCheck,
+    Snapshot,
 };
-use crate::run::host::RealHost;
-use crate::run::source::{MachineLookups, SystemClock, TauriRunEvents};
-use crate::run::{PrTarget, Runner};
+use crate::secrets::SystemKeychain;
 use crate::sync::Engine;
 use crate::sync::source::{TauriSink, TokenConnector};
-use crate::t3::T3Cli;
+use crate::t3::remote::{OpenBrowser, RemoteClient, ReqwestHttp};
+
+/// The client for T3 Code on another computer as the app builds it.
+pub type AppT3Remote = RemoteClient<ReqwestHttp, SystemKeychain>;
+
+/// This computer's T3 Code: its `t3` command on a desktop; on a phone there
+/// is none, and nothing is read or run.
+#[cfg(not(mobile))]
+pub type AppT3Local = crate::t3::T3Cli;
+#[cfg(mobile)]
+pub type AppT3Local = crate::sync::source::NoLocalT3;
+
+/// This computer's T3 Code source as the app builds it.
+#[cfg(not(mobile))]
+pub fn local_t3() -> AppT3Local {
+    crate::t3::T3Cli::new()
+}
+#[cfg(mobile)]
+pub fn local_t3() -> AppT3Local {
+    crate::sync::source::NoLocalT3
+}
 
 /// The engine as the app builds it.
-pub type AppEngine = Engine<TokenConnector, FeedClient, TauriSink, ConfigStore, T3Cli>;
+pub type AppEngine = Engine<
+    TokenConnector<SystemKeychain>,
+    FeedClient,
+    TauriSink,
+    ConfigStore,
+    AppT3Local,
+    AppT3Remote,
+>;
 
-/// The example-app runner as the app builds it.
-pub type AppRunner = Runner<RealHost, TauriRunEvents, SystemClock, MachineLookups>;
+/// The app's own GitHub sign-in token, shared by the engine's connector and
+/// the sign-in commands.
+pub type AppGithubToken = Arc<AppToken<SystemKeychain>>;
+
+/// "Sign in with GitHub" as the app builds it.
+pub type AppGithubSignIns = GithubSignIns<ReqwestHttp, SystemKeychain>;
 
 type EngineState<'a> = State<'a, Arc<AppEngine>>;
-type RunnerState<'a> = State<'a, AppRunner>;
 
 #[tauri::command]
 pub fn get_snapshot(engine: EngineState<'_>) -> Option<Snapshot> {
@@ -127,99 +157,246 @@ pub async fn post_self_review(
     engine.post_self_review(&id, &expected_head_sha).await
 }
 
-// ---- Running a project's example apps ----
+// ---- This build ----
 
-/// The PR `id` as it is in the current snapshot. The runner never acts on a
-/// PR the snapshot does not hold.
-fn pr_target(engine: &AppEngine, id: &str) -> Result<PrTarget, AppError> {
-    let snapshot = engine.snapshot().ok_or_else(|| {
-        AppError::InvalidInput(
-            "The pull requests have not loaded yet. Try again in a moment.".into(),
-        )
-    })?;
-    snapshot
-        .projects
-        .iter()
-        .flat_map(|p| &p.prs)
-        .find(|pr| pr.id.eq_ignore_ascii_case(id))
-        .map(|pr| PrTarget {
-            repo: pr.repo.clone(),
-            number: pr.number,
-            head_sha: pr.head_sha.clone(),
-            head_branch: pr.head_branch.clone(),
-        })
-        .ok_or_else(|| {
-            AppError::InvalidInput(format!(
-                "{id} is not in the list of pull requests any more."
-            ))
-        })
+/// What this build is and can do. Fixed for the life of the process.
+#[tauri::command]
+pub fn app_info() -> AppInfo {
+    crate::platform::app_info()
 }
 
-#[tauri::command]
-pub async fn run_targets(
-    engine: EngineState<'_>,
-    runner: RunnerState<'_>,
-) -> Result<Vec<RunProject>, AppError> {
-    Ok(runner.targets(&engine.config().projects).await)
-}
+// ---- Sign in with GitHub ----
 
+/// Asks GitHub for a sign-in code and waits for the user to approve it in
+/// the background, replacing a sign-in in progress. Once approved, the
+/// token is kept (keychain) and a sync starts.
 #[tauri::command]
-pub async fn set_clone(
+pub async fn github_sign_in_start(
     engine: EngineState<'_>,
-    runner: RunnerState<'_>,
-    repo: String,
-    path: Option<String>,
-) -> Result<Vec<RunProject>, AppError> {
-    runner
-        .set_clone(&engine.config().projects, &repo, path.as_deref())
+    sign_ins: State<'_, AppGithubSignIns>,
+) -> Result<GithubSignIn, AppError> {
+    let engine = Arc::clone(engine.inner());
+    sign_ins
+        .start(Box::new(move || engine.github_signed_in()))
         .await
 }
 
+/// Resolves once the sign-in in progress has kept its token and a sync has
+/// started; rejects with the reason it ended otherwise.
 #[tauri::command]
-pub async fn run_options(
+pub async fn github_sign_in_wait(sign_ins: State<'_, AppGithubSignIns>) -> Result<(), AppError> {
+    sign_ins.wait().await
+}
+
+/// Stops a sign-in that waits for the user.
+#[tauri::command]
+pub fn github_sign_in_cancel(sign_ins: State<'_, AppGithubSignIns>) {
+    sign_ins.cancel();
+}
+
+/// Deletes the app's own GitHub sign-in (keychain and memory) and syncs:
+/// on a desktop another token may take over, otherwise the user has to
+/// sign in.
+#[tauri::command]
+pub async fn github_sign_out(
     engine: EngineState<'_>,
-    runner: RunnerState<'_>,
-    id: String,
-) -> Result<RunOptions, AppError> {
-    let pr = pr_target(&engine, &id)?;
-    runner.options(&pr).await
+    token: State<'_, AppGithubToken>,
+) -> Result<(), AppError> {
+    let deleted = token.delete().await;
+    engine.github_signed_out();
+    deleted.map_err(|e| {
+        AppError::Other(format!(
+            "Signed out, but the sign-in could not be removed from the system keychain, so it \
+             will be back when PR Status restarts. {e}"
+        ))
+    })
 }
 
+// ---- T3 Code on another computer ----
+
+/// The sign-in waiting for the user's approval, if any: a number for each
+/// sign-in, and what stops it.
+#[derive(Default)]
+pub struct T3SignIns(Mutex<(u64, Option<oneshot::Sender<()>>)>);
+
+impl T3SignIns {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (u64, Option<oneshot::Sender<()>>)> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Starts a new sign-in, stopping any earlier one.
+    fn start(&self) -> (u64, oneshot::Receiver<()>) {
+        let (stop, stopped) = oneshot::channel();
+        let mut slot = self.lock();
+        slot.0 += 1;
+        if let Some(earlier) = slot.1.replace(stop) {
+            let _ = earlier.send(());
+        }
+        (slot.0, stopped)
+    }
+
+    fn finish(&self, id: u64) {
+        let mut slot = self.lock();
+        if slot.0 == id {
+            slot.1 = None;
+        }
+    }
+
+    fn cancel(&self) {
+        if let Some(stop) = self.lock().1.take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+/// Signs in to T3 Code at `url` on another computer: opens its approval
+/// page in the browser and waits (up to 10 minutes) for the user. Saves the
+/// address only when the sign-in is read-only.
 #[tauri::command]
-pub async fn run_start(
+pub async fn t3_remote_connect(
+    app: tauri::AppHandle,
     engine: EngineState<'_>,
-    runner: RunnerState<'_>,
-    request: RunRequest,
-) -> Result<RunJob, AppError> {
-    let pr = pr_target(&engine, &request.id)?;
-    runner.start(&pr, &request).await
-}
-
-#[tauri::command]
-pub fn run_cancel(runner: RunnerState<'_>) {
-    runner.cancel();
-}
-
-#[tauri::command]
-pub fn run_job(runner: RunnerState<'_>) -> Option<RunJob> {
-    runner.job()
-}
-
-#[tauri::command]
-pub fn run_log(runner: RunnerState<'_>) -> Vec<String> {
-    runner.log()
-}
-
-/// Opens the current job's log file, and only that file, in the user's
-/// default app for it.
-#[tauri::command]
-pub fn run_open_log(app: tauri::AppHandle, runner: RunnerState<'_>) -> Result<(), AppError> {
+    sign_ins: State<'_, T3SignIns>,
+    url: String,
+) -> Result<Config, AppError> {
     use tauri_plugin_opener::OpenerExt;
-    let path = runner
-        .log_path()
-        .filter(|p| p.is_file())
-        .ok_or_else(|| AppError::InvalidInput("There is no log to open.".into()))?;
-    app.opener()
-        .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(|e| AppError::Other(format!("Could not open the log: {e}")))
+    let (id, stopped) = sign_ins.start();
+    let open: OpenBrowser = Box::new(move |link: &str| {
+        app.opener()
+            .open_url(link, None::<&str>)
+            .map_err(|e| AppError::Other(format!("Could not open your browser: {e}")))
+    });
+    let result = engine.t3_remote_connect(&url, open, stopped).await;
+    sign_ins.finish(id);
+    result
+}
+
+/// Stops a sign-in that waits for the user's approval.
+#[tauri::command]
+pub fn t3_remote_cancel(sign_ins: State<'_, T3SignIns>) {
+    sign_ins.cancel();
+}
+
+/// Stops reading T3 Code on another computer and deletes the sign-in.
+#[tauri::command]
+pub async fn t3_remote_disconnect(engine: EngineState<'_>) -> Result<Config, AppError> {
+    engine.t3_remote_disconnect().await
+}
+
+// ---- Running a project's example apps (desktop only) ----
+
+/// The commands that build a pull request's code and open the example
+/// apps. A phone cannot run them: they are not registered there at all.
+#[cfg(not(mobile))]
+pub mod runner {
+    use tauri::State;
+
+    use super::{AppEngine, EngineState};
+    use crate::error::AppError;
+    use crate::model::{RunJob, RunOptions, RunProject, RunRequest};
+    use crate::run::host::RealHost;
+    use crate::run::source::{MachineLookups, SystemClock, TauriRunEvents};
+    use crate::run::{PrTarget, Runner};
+
+    /// The example-app runner as the app builds it.
+    pub type AppRunner = Runner<RealHost, TauriRunEvents, SystemClock, MachineLookups>;
+
+    type RunnerState<'a> = State<'a, AppRunner>;
+
+    /// The PR `id` as it is in the current snapshot. The runner never acts on a
+    /// PR the snapshot does not hold.
+    fn pr_target(engine: &AppEngine, id: &str) -> Result<PrTarget, AppError> {
+        let snapshot = engine.snapshot().ok_or_else(|| {
+            AppError::InvalidInput(
+                "The pull requests have not loaded yet. Try again in a moment.".into(),
+            )
+        })?;
+        snapshot
+            .projects
+            .iter()
+            .flat_map(|p| &p.prs)
+            .find(|pr| pr.id.eq_ignore_ascii_case(id))
+            .map(|pr| PrTarget {
+                repo: pr.repo.clone(),
+                number: pr.number,
+                head_sha: pr.head_sha.clone(),
+                head_branch: pr.head_branch.clone(),
+            })
+            .ok_or_else(|| {
+                AppError::InvalidInput(format!(
+                    "{id} is not in the list of pull requests any more."
+                ))
+            })
+    }
+
+    #[tauri::command]
+    pub async fn run_targets(
+        engine: EngineState<'_>,
+        runner: RunnerState<'_>,
+    ) -> Result<Vec<RunProject>, AppError> {
+        Ok(runner.targets(&engine.config().projects).await)
+    }
+
+    #[tauri::command]
+    pub async fn set_clone(
+        engine: EngineState<'_>,
+        runner: RunnerState<'_>,
+        repo: String,
+        path: Option<String>,
+    ) -> Result<Vec<RunProject>, AppError> {
+        runner
+            .set_clone(&engine.config().projects, &repo, path.as_deref())
+            .await
+    }
+
+    #[tauri::command]
+    pub async fn run_options(
+        engine: EngineState<'_>,
+        runner: RunnerState<'_>,
+        id: String,
+    ) -> Result<RunOptions, AppError> {
+        let pr = pr_target(&engine, &id)?;
+        runner.options(&pr).await
+    }
+
+    #[tauri::command]
+    pub async fn run_start(
+        engine: EngineState<'_>,
+        runner: RunnerState<'_>,
+        request: RunRequest,
+    ) -> Result<RunJob, AppError> {
+        let pr = pr_target(&engine, &request.id)?;
+        runner.start(&pr, &request).await
+    }
+
+    #[tauri::command]
+    pub fn run_cancel(runner: RunnerState<'_>) {
+        runner.cancel();
+    }
+
+    #[tauri::command]
+    pub fn run_job(runner: RunnerState<'_>) -> Option<RunJob> {
+        runner.job()
+    }
+
+    #[tauri::command]
+    pub fn run_log(runner: RunnerState<'_>) -> Vec<String> {
+        runner.log()
+    }
+
+    /// Opens the current job's log file, and only that file, in the user's
+    /// default app for it.
+    #[tauri::command]
+    pub fn run_open_log(app: tauri::AppHandle, runner: RunnerState<'_>) -> Result<(), AppError> {
+        use tauri_plugin_opener::OpenerExt;
+        let path = runner
+            .log_path()
+            .filter(|p| p.is_file())
+            .ok_or_else(|| AppError::InvalidInput("There is no log to open.".into()))?;
+        app.opener()
+            .open_path(path.to_string_lossy(), None::<&str>)
+            .map_err(|e| AppError::Other(format!("Could not open the log: {e}")))
+    }
 }

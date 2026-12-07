@@ -33,7 +33,7 @@ const CI_TEXT: Record<CiState, { glyph: string; label: string }> = {
 };
 
 /** Two branches joining, the merge drawn in GitHub's way. Decorative: the mark around it names the conflict. */
-function ConflictIcon() {
+export function ConflictIcon() {
   return (
     <svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true" focusable="false">
       <g fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">

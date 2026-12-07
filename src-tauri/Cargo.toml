@@ -17,8 +17,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
-# The system folder picker, for choosing a project's local clone.
-tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs"] }
@@ -29,6 +27,21 @@ log = "0.4"
 # Reads T3 Code's project list from its database (read-only). `bundled` compiles SQLite
 # in, so there is no system library to install on Linux.
 rusqlite = { version = "0.43", features = ["bundled"] }
+# The sign-in to T3 Code on another computer is kept in the system keychain:
+# Keychain on macOS, the Secret Service over D-Bus on Linux. The `dbus` crate
+# it uses for that is already linked on Linux by Tauri's `tao`, so it needs no
+# new system library; `crypto-rust` encrypts the D-Bus session without OpenSSL.
+keyring = { version = "3.6", features = ["apple-native", "sync-secret-service", "crypto-rust"] }
+# OAuth with PKCE for that sign-in.
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.3"
+url = "2"
+
+# The system folder picker, for choosing a project's local clone to run
+# from. Desktop only: a phone build runs nothing.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+tauri-plugin-dialog = "2"
 
 [target.'cfg(unix)'.dependencies]
 # Signals a build's whole process group when a run is cancelled.

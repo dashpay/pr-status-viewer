@@ -119,9 +119,14 @@ pub fn build_snapshot(input: MergeInput<'_>) -> Snapshot {
 
     Snapshot {
         generated_at: now,
-        // The sync engine knows why GitHub failed; it sets this afterwards.
+        // The sync engine knows why GitHub failed, and where its token came
+        // from; it sets these afterwards.
         sign_in_required: false,
+        github_auth: None,
         t3_available: t3.is_some(),
+        // The sync engine knows about T3 Code on another computer; it sets
+        // this afterwards.
+        t3_remote: None,
         projects,
         github,
         feed: feed_health(now, feed, feed_status),
@@ -537,6 +542,7 @@ pub(crate) mod tests {
             projects: vec!["o/r".into()],
             followed: vec!["O/R#2".into()],
             contributors: vec![],
+            t3_remote_url: None,
         };
         let snap = merge(
             &config,
@@ -569,6 +575,7 @@ pub(crate) mod tests {
             projects: vec!["o/r".into()],
             followed: vec!["o/r#3".into()],
             contributors: vec!["Bob".into()],
+            t3_remote_url: None,
         };
         let by_bob = |number: u64| {
             let mut pr = gh_pr("o/r", number);
@@ -1009,6 +1016,7 @@ pub(crate) mod tests {
             projects: vec!["old/name".into()],
             followed: vec!["old/name#12".into()],
             contributors: vec![],
+            t3_remote_url: None,
         };
         let feed = FeedSnapshot {
             data_as_of: Some(at(NOW)),
@@ -1225,6 +1233,7 @@ pub(crate) mod tests {
             state: T3ThreadState::Waiting,
             watching: true,
             last_active_at: Some(at("2026-11-21T20:00:00Z")),
+            environment: None,
         }];
         let config = Config::default();
         let snap = build_snapshot(MergeInput {
@@ -1299,7 +1308,8 @@ pub(crate) mod tests {
             "title": "Fix the flaky test",
             "state": "waiting",
             "lastActiveAt": "2026-11-21T20:00:00Z",
-            "watching": true
+            "watching": true,
+            "environment": null
         }],
         "needsMe": false,
         "needsMeReason": null
@@ -1308,6 +1318,8 @@ pub(crate) mod tests {
             "generatedAt": "2026-11-21T20:05:00Z",
             "signInRequired": false,
             "t3Available": true,
+            "t3Remote": null,
+            "githubAuth": null,
             "viewer": {"login": "Me", "avatarUrl": null},
             "projects": [{
                 "repo": "o/r",
@@ -1406,6 +1418,7 @@ pub(crate) mod tests {
                 state: T3ThreadState::Idle,
                 watching: false,
                 last_active_at: None,
+                environment: None,
             },
             T3Link {
                 repo: "o/other".into(),
@@ -1415,6 +1428,7 @@ pub(crate) mod tests {
                 state: T3ThreadState::Working,
                 watching: false,
                 last_active_at: None,
+                environment: None,
             },
         ];
         let config = Config::default();

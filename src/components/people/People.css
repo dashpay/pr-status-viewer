@@ -93,7 +93,9 @@
   font-size: 12.5px;
   cursor: default;
 }
-.track-person:hover:not(:disabled) { background: var(--hover); }
+@media (hover: hover) {
+  .track-person:hover:not(:disabled) { background: var(--hover); }
+}
 .track-person:disabled { opacity: 0.6; }
 .track-person[aria-busy="true"] { opacity: 1; }
 .track-person-login { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -114,3 +116,14 @@
   font-size: 10.5px;
   font-weight: 600;
 }
+
+/* Phone: the "Track contributor" sheet, with rows a thumb can hit. */
+:root[data-layout="phone"] .track-row { gap: 10px; }
+:root[data-layout="phone"] .track-known-head { padding: 12px var(--phone-gutter) 8px; font-size: 14px; }
+:root[data-layout="phone"] .track-state { padding: 20px var(--phone-gutter); font-size: 15px; }
+:root[data-layout="phone"] .track-people { padding: 0 8px 8px; max-height: none; }
+:root[data-layout="phone"] .track-person { min-height: var(--touch); gap: 12px; padding: 6px 8px; font-size: 15px; }
+:root[data-layout="phone"] .track-person:active:not(:disabled) { background: var(--hover); }
+:root[data-layout="phone"] .track-person-n { font-size: 13px; }
+:root[data-layout="phone"] .track-avatar { width: 28px; height: 28px; }
+:root[data-layout="phone"] .track-avatar.letter { font-size: 13px; }

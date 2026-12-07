@@ -2,6 +2,7 @@
 // signed out, no projects, and the GitHub error banner.
 import { useState, type ReactNode } from "react";
 import { formatAgo, useNow } from "../shell/time";
+import { useApp } from "../../state/store";
 import "./States.css";
 
 /** Grey bars in the shape of the PR table, shown until the first snapshot. */
@@ -117,7 +118,76 @@ export function LoadErrorState({ error, onRetry }: { error: string; onRetry(): P
   );
 }
 
+/**
+ * Shown while GitHub has no usable sign-in. With "Sign in with GitHub" set up
+ * in this build, that is the way in; on a desktop the GitHub CLI's sign-in or
+ * a token in the environment still work, and are offered below it.
+ */
 export function SignedOutState({ error, onRetry }: { error: string | null; onRetry(): Promise<unknown> }) {
+  const { platform, githubSignIn } = useApp((s) => s.appInfo);
+  const openSignIn = useApp((s) => s.setGithubSignInOpen);
+  const signedInAt = useApp((s) => s.githubSignedInAt);
+  const generatedAt = useApp((s) => s.snapshot?.generatedAt ?? null);
+  const desktop = platform === "desktop";
+
+  // Signed in a moment ago; the sync that uses it has not reported yet.
+  const generated = generatedAt ? Date.parse(generatedAt) : NaN;
+  if (signedInAt !== null && !(generated >= signedInAt)) {
+    return (
+      <FullPane title="Signed in to GitHub">
+        <p className="fullpane-text" role="status">
+          Loading your pull requests…
+        </p>
+      </FullPane>
+    );
+  }
+
+  const errorLine = error && <p className="fullpane-text dim small selectable">{error}</p>;
+  const cliSteps = (
+    <ol className="fullpane-steps">
+      <li>
+        Run <code className="mono selectable">gh auth login</code> in a terminal. The app reads the GitHub CLI’s
+        login.
+      </li>
+      <li>
+        Or set <code className="mono selectable">GITHUB_TOKEN</code> in the environment before you launch the app.
+      </li>
+    </ol>
+  );
+
+  if (githubSignIn) {
+    return (
+      <FullPane title="Sign in to GitHub">
+        <p className="fullpane-text">PR Status shows your pull requests once you sign in to GitHub.</p>
+        <div className="fullpane-actions signin-main">
+          <button type="button" className="btn primary signin-button" onClick={() => openSignIn(true)}>
+            Sign in with GitHub
+          </button>
+        </div>
+        {desktop && (
+          <div className="signin-other">
+            <h3 className="signin-other-title">Or use a token you already have</h3>
+            {cliSteps}
+            <div className="fullpane-actions">
+              <AsyncButton onClick={onRetry} busyLabel="Checking…">
+                Try again
+              </AsyncButton>
+            </div>
+          </div>
+        )}
+        {errorLine}
+      </FullPane>
+    );
+  }
+
+  if (!desktop) {
+    return (
+      <FullPane title="Sign in to GitHub">
+        <p className="fullpane-text">This build of PR Status has no GitHub sign-in set up.</p>
+      </FullPane>
+    );
+  }
+
   return (
     <FullPane
       title="Sign in to GitHub"
@@ -128,16 +198,8 @@ export function SignedOutState({ error, onRetry }: { error: string | null; onRet
       }
     >
       <p className="fullpane-text">PR Status needs a GitHub token. It finds one in either of two ways:</p>
-      <ol className="fullpane-steps">
-        <li>
-          Run <code className="mono selectable">gh auth login</code> in a terminal. The app reads the GitHub CLI’s
-          login.
-        </li>
-        <li>
-          Or set <code className="mono selectable">GITHUB_TOKEN</code> in the environment before you launch the app.
-        </li>
-      </ol>
-      {error && <p className="fullpane-text dim small selectable">{error}</p>}
+      {cliSteps}
+      {errorLine}
     </FullPane>
   );
 }

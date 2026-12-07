@@ -21,6 +21,26 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Cantarell", "Ubuntu", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "DejaVu Sans Mono", Menlo, monospace;
   --sidebar-width: 208px;
+
+  /* Phone layout (:root[data-layout="phone"]). */
+  --touch: 44px;            /* the smallest tappable size */
+  --phone-gutter: 16px;     /* side padding of the list, sheets and screens */
+  --phone-bar: 48px;        /* height of the top bar, excluding the safe area */
+  --phone-tabs: 52px;       /* height of the tab bar, excluding the safe area */
+  --phone-font: 15px;       /* body text */
+  --phone-input-font: 16px; /* inputs: 16px or more keeps iOS from zooming on focus */
+  --phone-drawer-width: min(320px, 86vw);
+  --scrim: color-mix(in srgb, #000 38%, transparent);
+  --sheet-shadow: 0 -8px 32px color-mix(in srgb, #000 22%, transparent);
+  /* Safe areas, so every edge can add them with one name. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* Set by lib/layout.ts from the visual viewport: how much of the bottom
+     the on-screen keyboard covers, and the height left above it. */
+  --keyboard: 0px;
+  --viewport-height: 100dvh;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -35,5 +55,6 @@
     --success: #3fb97a;
     --destructive: #f2635f;
     --warning: #e0a23a;
+    --scrim: color-mix(in srgb, #000 55%, transparent);
   }
 }

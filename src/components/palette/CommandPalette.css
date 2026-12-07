@@ -70,3 +70,66 @@
   border-top: 1px solid var(--border);
   font-size: 11px;
 }
+
+/* Phone: the same list as a full-screen sheet, opened from the top bar's
+   search button: a search field with Cancel beside it, then the list. No
+   key hints and no highlighted "active" row, since nothing is typed to move it. */
+:root[data-layout="phone"] .palette-backdrop {
+  padding: 0;
+  align-items: stretch;
+  background: var(--card);
+}
+:root[data-layout="phone"] .palette {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: phone-sheet-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+:root[data-layout="phone"] .palette__input {
+  min-height: var(--touch);
+  margin: 8px 0 8px var(--phone-gutter);
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--secondary);
+}
+:root[data-layout="phone"] .palette__cancel {
+  appearance: none;
+  min-width: var(--touch);
+  min-height: var(--touch);
+  margin: 6px 0;
+  padding: 0 var(--phone-gutter) 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  font-size: 16px;
+}
+:root[data-layout="phone"] .palette__list {
+  grid-column: 1 / -1;
+  padding: 0 0 calc(var(--safe-bottom) + var(--keyboard));
+  border-top: 1px solid var(--border);
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+:root[data-layout="phone"] .palette__group { padding: 16px var(--phone-gutter) 6px; font-size: 12px; }
+:root[data-layout="phone"] .palette__option {
+  min-height: 48px;
+  margin: 0;
+  padding: 8px var(--phone-gutter);
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+}
+:root[data-layout="phone"] .palette__option.active { background: transparent; box-shadow: none; }
+:root[data-layout="phone"] .palette__option:active { background: var(--hover); }
+:root[data-layout="phone"] .palette__label { font-size: 15px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+:root[data-layout="phone"] .palette__sub { font-size: 13px; }
+:root[data-layout="phone"] .palette__hint { font-size: 12px; }
+:root[data-layout="phone"] .palette__empty { padding: 32px var(--phone-gutter); font-size: 15px; }
+:root[data-layout="phone"] .palette__foot { display: none; }

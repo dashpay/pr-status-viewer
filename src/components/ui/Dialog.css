@@ -46,3 +46,40 @@
   gap: 8px;
   padding: 10px 16px 14px;
 }
+
+/* Phone: a sheet from the bottom, full width, never taller than the screen
+   (it scrolls inside), lifted above the on-screen keyboard (--keyboard,
+   from lib/layout.ts) so its inputs and buttons stay in sight. */
+:root[data-layout="phone"] .dialog-backdrop {
+  align-items: flex-end;
+  padding: calc(var(--safe-top) + 12px) 0 var(--keyboard);
+  background: var(--scrim);
+  animation: phone-fade-in 0.2s ease;
+  cursor: pointer; /* iOS sends clicks only to elements it thinks are clickable. */
+}
+:root[data-layout="phone"] .dialog {
+  max-width: none;
+  max-height: 100%;
+  padding: 0 var(--safe-right) 0 var(--safe-left);
+  border-width: 1px 0 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  box-shadow: var(--sheet-shadow);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  animation: phone-sheet-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+  cursor: auto;
+}
+:root[data-layout="phone"] .dialog-head { padding: 18px var(--phone-gutter) 0; }
+:root[data-layout="phone"] .dialog-title { font-size: 17px; white-space: normal; overflow-wrap: anywhere; }
+:root[data-layout="phone"] .dialog-desc { margin-top: 4px; font-size: 14px; }
+:root[data-layout="phone"] .dialog-body { flex: none; gap: 8px; padding: 14px var(--phone-gutter); font-size: 15px; }
+:root[data-layout="phone"] .dialog-label { font-size: 14px; }
+:root[data-layout="phone"] .dialog-error { font-size: 14px; }
+:root[data-layout="phone"] .dialog-actions {
+  flex-wrap: wrap;
+  gap: 10px;
+  /* The home indicator's room, unless the keyboard already covers it. */
+  padding: 12px var(--phone-gutter) calc(14px + max(0px, var(--safe-bottom) - var(--keyboard)));
+}
+:root[data-layout="phone"] .dialog-actions .btn { flex: 1 1 auto; }

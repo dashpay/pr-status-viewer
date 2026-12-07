@@ -1,0 +1,91 @@
+/* The phone's detail screen: fixed over the list (and its tab bar), a bar
+   with Back at the top, the rest scrolls. Slides in from the right; the edge
+   swipe moves it with the finger (lib/gestures.ts). */
+.phone-detail {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+  background: var(--card);
+  animation: phone-detail-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform 0.22s ease;
+  box-shadow: -8px 0 24px color-mix(in srgb, #000 12%, transparent);
+}
+.phone-detail.is-swiping { transition: none; }
+@keyframes phone-detail-in {
+  from { transform: translateX(100%); }
+}
+
+.phone-detail__bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: calc(var(--phone-bar) + var(--safe-top));
+  padding: var(--safe-top) var(--phone-gutter) 0 4px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+.phone-detail__back {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: var(--touch);
+  min-height: var(--touch);
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--info);
+  font-size: 16px;
+  font-weight: 500;
+}
+.phone-detail__back:active { background: var(--hover); }
+.phone-detail__where {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 13px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-detail__scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.phone-detail__head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px var(--phone-gutter) 12px;
+  border-bottom: 1px solid var(--border);
+}
+.phone-detail__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.phone-detail__title .pr-card__draft { font-size: 12px; vertical-align: 2px; }
+.phone-detail__meta,
+.phone-detail__time {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}

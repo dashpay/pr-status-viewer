@@ -51,13 +51,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         projects,
         followed,
         contributors: vec![],
+        t3_remote_url: None,
     })?;
 
     let capture = Arc::new(Capture::default());
     let engine = Arc::new(Engine::new(Deps {
-        github: TokenConnector,
+        github: TokenConnector::without_app_sign_in(),
         feed: FeedClient::new()?,
         t3: T3Cli::new(),
+        t3_remote: pr_status_viewer_lib::sync::source::NoT3Remote,
         events: Sink(Arc::clone(&capture)),
         store,
         rules: ConfigRules::REAL,

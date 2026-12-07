@@ -9,7 +9,9 @@ import { createContext, createElement, useContext, type ReactNode } from "react"
 import { createStore, useStore, type StoreApi } from "zustand";
 import type { Api, Unsubscribe } from "../api";
 import type {
+  AppInfo,
   Config,
+  GithubSignIn,
   KnownContributor,
   MergeCheck,
   PrSummary,
@@ -38,10 +40,18 @@ export interface RunPrefs {
   devices: Partial<Record<RunPlatform, string>>;
 }
 
+/** What the UI assumes about the build until the backend has said (`Api.appInfo`). */
+export const DEFAULT_APP_INFO: AppInfo = { platform: "desktop", canRun: true, githubSignIn: false };
+
 export interface AppState {
   /** null until the first snapshot arrives. */
   snapshot: Snapshot | null;
   config: Config | null;
+  /**
+   * What this build is and can do. A desktop that can run example apps and
+   * has no "Sign in with GitHub" until the backend has answered.
+   */
+  appInfo: AppInfo;
   /** True from start-up until the first load settles. */
   loading: boolean;
   /** Set when the first load failed outright. */
@@ -84,6 +94,16 @@ export interface AppState {
   /** The PR the keyboard cursor is on, if any. */
   focusedId: string | null;
   paletteOpen: boolean;
+  /** Whether the "T3 Code on another computer" dialog is showing. */
+  t3RemoteOpen: boolean;
+  /** Whether the "Sign in with GitHub" dialog is showing. */
+  githubSignInOpen: boolean;
+  /**
+   * When (ms since the epoch) a "Sign in with GitHub" last succeeded. Until a
+   * snapshot newer than this arrives, the signed-out screen says the sign-in
+   * worked and the list is on its way. null when none has succeeded since launch.
+   */
+  githubSignedInAt: number | null;
 
   /**
    * What can be run for each tracked project (see `lib`/components under
@@ -122,6 +142,30 @@ export interface AppState {
   toggleExpanded(id: string): void;
   setFocused(id: string | null): void;
   setPaletteOpen(open: boolean): void;
+  setT3RemoteOpen(open: boolean): void;
+  /**
+   * Signs in to T3 Code on another computer (see `Api.t3RemoteConnect`).
+   * Resolves once the user approved in their browser and the address is
+   * saved. Rejects with a message fit to show the user.
+   */
+  t3RemoteConnect(url: string): Promise<void>;
+  /** Stops a sign-in that waits for approval. */
+  t3RemoteCancel(): Promise<void>;
+  /** Stops reading T3 Code on another computer. Rejects with a message fit to show the user. */
+  t3RemoteDisconnect(): Promise<void>;
+  setGithubSignInOpen(open: boolean): void;
+  /** Asks GitHub for a sign-in code (see `Api.githubSignInStart`). Rejects with a message fit to show the user. */
+  githubSignInStart(): Promise<GithubSignIn>;
+  /**
+   * Resolves once the user approved the code at GitHub, and notes when
+   * (`githubSignedInAt`). Rejects with a message fit to show the user, also
+   * when cancelled.
+   */
+  githubSignInWait(): Promise<void>;
+  /** Stops a sign-in that waits for the user. Never rejects. */
+  githubSignInCancel(): Promise<void>;
+  /** Deletes the sign-in made in this app; the snapshot follows. Rejects with a message fit to show the user. */
+  githubSignOut(): Promise<void>;
   /** These four reject with a message fit to show the user. */
   addProject(input: string): Promise<void>;
   removeProject(repo: string): Promise<void>;
@@ -148,7 +192,7 @@ export interface AppState {
   postSelfReview(id: string, expectedHeadSha: string): Promise<void>;
   openUrl(url: string): Promise<void>;
 
-  /** Re-reads `runTargets`. Never rejects; on failure the old value stays. */
+  /** Re-reads `runTargets`. Never rejects; on failure the old value stays. Does nothing when `appInfo.canRun` is false. */
   loadRunTargets(): Promise<void>;
   /** Sets (or with null, forgets) where a project's local clone is. Rejects with a readable message. */
   setClone(repo: string, path: string | null): Promise<void>;
@@ -249,6 +293,7 @@ export function createAppStore(api: Api): AppStore {
     return {
       snapshot: null,
       config: null,
+      appInfo: DEFAULT_APP_INFO,
       loading: true,
       loadError: null,
       syncing: false,
@@ -266,6 +311,9 @@ export function createAppStore(api: Api): AppStore {
       expandedId: null,
       focusedId: null,
       paletteOpen: false,
+      t3RemoteOpen: false,
+      githubSignInOpen: false,
+      githubSignedInAt: null,
       runTargets: [],
       runJob: null,
       runLog: [],
@@ -285,14 +333,23 @@ export function createAppStore(api: Api): AppStore {
             set({ runLog: [...get().runLog, ...lines].slice(-RUN_LOG_LIMIT) });
           }),
         ]);
-        // Running example apps is an extra: the list must load without it.
-        void get().loadRunTargets();
-        void Promise.all([api.runJob(), api.runLog()])
-          .then(([runJob, runLog]) => {
-            // Events that arrived while we asked are newer than the answer.
-            if (runJob && !get().runJob) set({ runJob, runLog: runLog.slice(-RUN_LOG_LIMIT) });
-          })
-          .catch(() => undefined);
+        // The list must load without this too; the default stands until it answers.
+        // Running example apps is an extra: the list must load without it, and
+        // a build that cannot run (a phone) is never asked about it.
+        void api
+          .appInfo()
+          .then((appInfo) => set({ appInfo }))
+          .catch(() => undefined)
+          .then(() => {
+            if (!get().appInfo.canRun) return;
+            void get().loadRunTargets();
+            void Promise.all([api.runJob(), api.runLog()])
+              .then(([runJob, runLog]) => {
+                // Events that arrived while we asked are newer than the answer.
+                if (runJob && !get().runJob) set({ runJob, runLog: runLog.slice(-RUN_LOG_LIMIT) });
+              })
+              .catch(() => undefined);
+          });
         try {
           const [snapshot, config] = await Promise.all([api.getSnapshot(), api.getConfig()]);
           // A null snapshot means the first sync is still running; stay in
@@ -344,6 +401,22 @@ export function createAppStore(api: Api): AppStore {
       toggleExpanded: (id) => set({ expandedId: get().expandedId === id ? null : id, focusedId: id }),
       setFocused: (focusedId) => set({ focusedId }),
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
+      setT3RemoteOpen: (t3RemoteOpen) => set({ t3RemoteOpen }),
+      async t3RemoteConnect(url) {
+        set({ config: await api.t3RemoteConnect(url) });
+      },
+      t3RemoteCancel: () => api.t3RemoteCancel(),
+      async t3RemoteDisconnect() {
+        set({ config: await api.t3RemoteDisconnect() });
+      },
+      setGithubSignInOpen: (githubSignInOpen) => set({ githubSignInOpen }),
+      githubSignInStart: () => api.githubSignInStart(),
+      async githubSignInWait() {
+        await api.githubSignInWait();
+        set({ githubSignedInAt: Date.now() });
+      },
+      githubSignInCancel: () => api.githubSignInCancel().catch(() => undefined),
+      githubSignOut: () => api.githubSignOut(),
 
       async addProject(input) {
         set({ config: await api.addProject(input) });
@@ -388,6 +461,7 @@ export function createAppStore(api: Api): AppStore {
       openUrl: (url) => api.openUrl(url),
 
       async loadRunTargets() {
+        if (!get().appInfo.canRun) return;
         try {
           set({ runTargets: await api.runTargets() });
         } catch {

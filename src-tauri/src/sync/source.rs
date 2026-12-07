@@ -1,17 +1,24 @@
 //! The seams the sync engine talks through. The app plugs in the real GitHub
-//! client, feed client, T3 Code's `t3` command, Tauri event emitter and config file;
-//! the tests plug in fakes.
+//! client, feed client, T3 Code's `t3` command, the client for T3 Code on
+//! another computer, Tauri event emitter and config file; the tests plug in
+//! fakes.
 
 use std::future::Future;
+use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter};
+use tokio::sync::oneshot;
 
 use crate::config::{self, ConfigStore};
 use crate::error::AppResult;
 use crate::feed::{FeedClient, FeedSnapshot};
 use crate::github::types::{GhAccount, GhMergeCheck, GhPrAuthor, GhProject, GhSelfReviewCheck};
 use crate::github::{self, GitHubClient};
-use crate::model::{Config, PrSummary, Snapshot, SyncState, Viewer};
+use crate::github_auth::AppToken;
+use crate::model::{Config, GithubAuth, PrSummary, Snapshot, SyncState, Viewer};
+use crate::platform::IS_PHONE;
+use crate::secrets::{SecretStore, SystemKeychain};
+use crate::t3::remote::{OpenBrowser, RemoteClient, RemoteHttp, RemoteRead, RemoteUrl, SignedIn};
 use crate::t3::{T3Cli, T3Link};
 
 /// Event carrying a full `Snapshot`. Must match `EVENTS.snapshot` in `src/api.ts`.
@@ -75,7 +82,14 @@ pub trait GitHubApi: Send + Sync + 'static {
 /// Finds credentials and builds a `GitHubApi` client.
 pub trait GitHubConnector: Send + Sync + 'static {
     type Client: GitHubApi;
-    fn connect(&self) -> impl Future<Output = AppResult<Self::Client>> + Send;
+    /// A client, and where its token came from.
+    fn connect(&self) -> impl Future<Output = AppResult<(Self::Client, GithubAuth)>> + Send;
+    /// GitHub refused the token of the last client built from `auth`
+    /// (revoked or expired). The connector may skip it from now on, so the
+    /// next `connect` falls through to the next source.
+    fn rejected(&self, auth: GithubAuth) {
+        let _ = auth;
+    }
 }
 
 pub trait FeedSource: Send + Sync + 'static {
@@ -90,6 +104,25 @@ pub trait T3Source: Send + Sync + 'static {
     /// never waits on it.
     fn read(&self, repos: &[String])
     -> impl Future<Output = AppResult<Option<Vec<T3Link>>>> + Send;
+}
+
+/// T3 Code on another computer, signed in to as a read-only client.
+pub trait T3RemoteSource: Send + Sync + 'static {
+    /// Reads the threads of T3 Code at `url` (normalised). Never fails:
+    /// every problem is a state in the answer. The engine runs it in its own
+    /// task and never waits on it.
+    fn read(&self, url: &str) -> impl Future<Output = RemoteRead> + Send;
+    /// Has the user approve PR Status there, in their browser (`open`),
+    /// and keeps the sign-in only when it is read-only. Stops when `cancel`
+    /// fires or its sender is dropped.
+    fn sign_in(
+        &self,
+        url: &RemoteUrl,
+        open: OpenBrowser,
+        cancel: oneshot::Receiver<()>,
+    ) -> impl Future<Output = AppResult<SignedIn>> + Send;
+    /// Deletes the sign-in kept for `url`.
+    fn sign_out(&self, url: &RemoteUrl) -> impl Future<Output = AppResult<()>> + Send;
 }
 
 /// Where the engine sends what the UI should see.
@@ -189,17 +222,131 @@ impl T3Source for T3Cli {
     }
 }
 
-/// Looks for a token the way `github::resolve_token` does, every time it is
-/// asked, so signing in with `gh` while the app runs is picked up.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct TokenConnector;
+impl<H: RemoteHttp, K: SecretStore> T3RemoteSource for RemoteClient<H, K> {
+    async fn read(&self, url: &str) -> RemoteRead {
+        RemoteClient::read(self, url).await
+    }
 
-impl GitHubConnector for TokenConnector {
+    async fn sign_in(
+        &self,
+        url: &RemoteUrl,
+        open: OpenBrowser,
+        cancel: oneshot::Receiver<()>,
+    ) -> AppResult<SignedIn> {
+        RemoteClient::sign_in(self, url, open, cancel).await
+    }
+
+    async fn sign_out(&self, url: &RemoteUrl) -> AppResult<()> {
+        RemoteClient::sign_out(self, url).await
+    }
+}
+
+/// No T3 Code on another computer: for tools (the examples) that never set
+/// one up. A read says so; a sign-in is refused.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoT3Remote;
+
+impl T3RemoteSource for NoT3Remote {
+    async fn read(&self, url: &str) -> RemoteRead {
+        RemoteRead {
+            remote: crate::model::T3Remote {
+                url: url.to_owned(),
+                label: None,
+                state: crate::model::T3RemoteState::Failed,
+                expires_at: None,
+                message: Some("Not available here.".to_owned()),
+            },
+            links: None,
+        }
+    }
+
+    async fn sign_in(
+        &self,
+        _url: &RemoteUrl,
+        _open: OpenBrowser,
+        _cancel: oneshot::Receiver<()>,
+    ) -> AppResult<SignedIn> {
+        Err(crate::error::AppError::InvalidInput(
+            "Not available here.".to_owned(),
+        ))
+    }
+
+    async fn sign_out(&self, _url: &RemoteUrl) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+/// Looks for a token every time it is asked, so signing in (with `gh`, or
+/// with "Sign in with GitHub") while the app runs is picked up. The order
+/// is `github::find_token`'s: the environment, the app's own sign-in, then
+/// `gh auth token` on a desktop.
+pub struct TokenConnector<K = SystemKeychain> {
+    /// The app's own sign-in; `None` for tools that never use the keychain.
+    app: Option<Arc<AppToken<K>>>,
+    /// Which save of the app's token the last client was built from.
+    app_generation: Mutex<Option<u64>>,
+}
+
+impl TokenConnector<SystemKeychain> {
+    /// The environment and `gh` only: never touches the keychain. For the
+    /// examples.
+    pub fn without_app_sign_in() -> Self {
+        Self {
+            app: None,
+            app_generation: Mutex::new(None),
+        }
+    }
+}
+
+impl<K: SecretStore> TokenConnector<K> {
+    pub fn new(app: Arc<AppToken<K>>) -> Self {
+        Self {
+            app: Some(app),
+            app_generation: Mutex::new(None),
+        }
+    }
+
+    fn generation(&self) -> std::sync::MutexGuard<'_, Option<u64>> {
+        self.app_generation
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl<K: SecretStore> GitHubConnector for TokenConnector<K> {
     type Client = GitHubClient;
 
-    async fn connect(&self) -> AppResult<GitHubClient> {
-        let token = github::resolve_token().await?;
-        GitHubClient::new(token)
+    async fn connect(&self) -> AppResult<(GitHubClient, GithubAuth)> {
+        let found = github::find_token(
+            |key| std::env::var(key).ok(),
+            self.app.as_deref(),
+            !IS_PHONE,
+        )
+        .await?;
+        if found.app_generation.is_some() {
+            *self.generation() = found.app_generation;
+        }
+        let client = GitHubClient::new(found.token.expose().to_owned())?;
+        Ok((client, found.auth))
+    }
+
+    fn rejected(&self, auth: GithubAuth) {
+        if auth == GithubAuth::App
+            && let (Some(app), Some(generation)) = (&self.app, *self.generation())
+        {
+            app.reject(generation);
+        }
+    }
+}
+
+/// No T3 Code on this computer: a phone, where there is no `t3` command and
+/// no T3 Code database. Touches no file and starts no process.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoLocalT3;
+
+impl T3Source for NoLocalT3 {
+    async fn read(&self, _repos: &[String]) -> AppResult<Option<Vec<T3Link>>> {
+        Ok(None)
     }
 }
 

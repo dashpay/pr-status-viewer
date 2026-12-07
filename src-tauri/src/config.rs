@@ -314,6 +314,7 @@ mod tests {
             projects: projects.iter().map(|s| s.to_string()).collect(),
             followed: followed.iter().map(|s| s.to_string()).collect(),
             contributors: vec![],
+            t3_remote_url: None,
         }
     }
 
@@ -602,6 +603,24 @@ mod tests {
         // A file written before contributors existed loads with none.
         fs::write(&path, r#"{"projects":["a/b"],"followed":[]}"#).unwrap();
         assert!(store.load().unwrap().contributors.is_empty());
+    }
+
+    #[test]
+    fn the_t3_remote_address_survives_a_round_trip_and_old_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let store = ConfigStore::new(path.clone());
+        let mut config = cfg(&["dashpay/platform"], &[]);
+        config.t3_remote_url = Some("https://studio.example.ts.net".into());
+        store.save(&config).unwrap();
+        assert_eq!(store.load().unwrap(), config);
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("\"t3RemoteUrl\": \"https://studio.example.ts.net\"")
+        );
+        fs::write(&path, r#"{"projects":["a/b"],"followed":[]}"#).unwrap();
+        assert_eq!(store.load().unwrap().t3_remote_url, None);
     }
 
     #[test]

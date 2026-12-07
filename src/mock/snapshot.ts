@@ -13,6 +13,7 @@ import type {
   PullRequest,
   SelfReview,
   Snapshot,
+  T3Remote,
   T3Thread,
 } from "../types";
 
@@ -107,11 +108,29 @@ function t3(
   threadId: string,
   title: string,
   idleFor: number | null,
-  { waiting = false, watching = false }: { waiting?: boolean; watching?: boolean } = {},
+  {
+    waiting = false,
+    watching = false,
+    environment = null,
+  }: { waiting?: boolean; watching?: boolean; environment?: string | null } = {},
 ): T3Thread {
   return idleFor == null
-    ? { threadId, title, state: "working", lastActiveAt: at(now, 0), watching }
-    : { threadId, title, state: waiting ? "waiting" : "idle", lastActiveAt: at(now, -idleFor), watching };
+    ? { threadId, title, state: "working", lastActiveAt: at(now, 0), watching, environment }
+    : { threadId, title, state: waiting ? "waiting" : "idle", lastActiveAt: at(now, -idleFor), watching, environment };
+}
+
+/** The made-up T3 Code on another computer the mock is connected to. */
+export const MOCK_T3_REMOTE_URL = "https://studio.example.ts.net";
+export const MOCK_T3_REMOTE_LABEL = "Studio";
+
+export function mockT3Remote(nowMs: number = Date.now()): T3Remote {
+  return {
+    url: MOCK_T3_REMOTE_URL,
+    label: MOCK_T3_REMOTE_LABEL,
+    state: "connected",
+    expiresAt: at(nowMs, 26 * 86400),
+    message: null,
+  };
 }
 
 /** A "PR Hygiene" next step as the backend would read it. */
@@ -190,6 +209,7 @@ function pr(now: number, s: PrSeed): PullRequest {
 export function mockConfig(): Config {
   return {
     contributors: [],
+    t3RemoteUrl: MOCK_T3_REMOTE_URL,
     projects: ["dashpay/platform", "dashpay/dips", "dashpay/dash-evo-tool", "dashpay/dash"],
     followed: [
       "dashpay/dash-evo-tool#1161",
@@ -298,7 +318,7 @@ export function mockSnapshot(nowMs: number = Date.now()): Snapshot {
       selfReview: { state: "wanted", postedAt: null },
       t3Threads: [
         t3(now, "t3-6022-history", "Read document history below protocol 15", 90000),
-        t3(now, "t3-6022-ci", "Fix the failing SDK tests", null),
+        t3(now, "t3-6022-ci", "Fix the failing SDK tests", null, { environment: MOCK_T3_REMOTE_LABEL }),
       ],
       title: "fix(sdk, drive-abci): read document history on a network below protocol version 15",
       additions: 1111,
@@ -625,6 +645,7 @@ export function mockSnapshot(nowMs: number = Date.now()): Snapshot {
     viewer: { login: VIEWER, avatarUrl: null },
     signInRequired: false,
     t3Available: true,
+    t3Remote: mockT3Remote(now),
     projects: [
       { repo: "dashpay/platform", openCount: 137, prs: platform, error: null },
       { repo: "dashpay/dips", openCount: 12, prs: dips, error: null },

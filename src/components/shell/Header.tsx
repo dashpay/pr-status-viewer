@@ -8,6 +8,7 @@ import { shortcutLabel } from "../../lib/keys";
 import { formatAgo, useNow } from "./time";
 import { RunStatus } from "../run/RunStatus";
 import { PeopleSwitcher } from "../people/PeopleSwitcher";
+import { useCanRun } from "../../lib/layout";
 import "./Header.css";
 
 export function viewTitle(view: View): string {
@@ -27,6 +28,7 @@ export function viewTitle(view: View): string {
 
 export function Header({ runStatusRef }: { runStatusRef?: Ref<HTMLButtonElement> }) {
   const view = useApp((s) => s.view);
+  const canRun = useCanRun();
   const project = useApp((s) =>
     s.view.kind === "project" ? s.snapshot?.projects.find((p) => p.repo === (s.view as { repo: string }).repo) : undefined,
   );
@@ -44,7 +46,7 @@ export function Header({ runStatusRef }: { runStatusRef?: Ref<HTMLButtonElement>
       {contributorOpen != null && <span className="header-sub dim">{contributorOpen} open</span>}
       <span className="header-sp" />
       <PeopleSwitcher />
-      <RunStatus ref={runStatusRef} />
+      {canRun && <RunStatus ref={runStatusRef} />}
       <SyncButton />
       <QuickFilterButton />
     </header>

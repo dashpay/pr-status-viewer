@@ -18,3 +18,19 @@
   border-left: 1px solid var(--border);
   padding-left: 10px;
 }
+
+/* Phone: one line that scrolls sideways when the chips do not fit, rather
+   than wrapping and pushing the list down. Chips are tall enough to tap. */
+:root[data-layout="phone"] .filter-bar {
+  gap: 8px;
+  padding: 0 calc(var(--phone-gutter) + var(--safe-right)) 0 calc(var(--phone-gutter) + var(--safe-left));
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+:root[data-layout="phone"] .filter-bar::-webkit-scrollbar { display: none; }
+:root[data-layout="phone"] .filter-bar__drafts,
+:root[data-layout="phone"] .filter-bar__recent { align-self: center; }
+:root[data-layout="phone"] .filter-bar__drafts + .ms-bar,
+:root[data-layout="phone"] .filter-bar__recent + .ms-bar { padding-left: 8px; }

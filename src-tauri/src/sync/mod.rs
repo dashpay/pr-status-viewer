@@ -8,7 +8,9 @@
 //! Scheduling lives in [`Engine::run`]: a full cycle at startup, the feed
 //! every [`FEED_INTERVAL`], GitHub every [`GITHUB_INTERVAL`], and a full
 //! cycle whenever [`Engine::request_sync`] is called. T3 Code's threads are
-//! read at the start of every cycle, beside the passes and never waited on. A request only sets a
+//! read at the start of every cycle, beside the passes and never waited on:
+//! this computer's T3 Code and, when one is set up, T3 Code on another
+//! computer, each with at most one read in flight. A request only sets a
 //! flag that the next cycle clears as it starts, so any number of requests
 //! made while a cycle runs collapse into exactly one follow-up cycle.
 
@@ -24,7 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
@@ -33,12 +35,15 @@ use crate::feed::FeedSnapshot;
 use crate::github::types::{GhAccountKind, GhPrAuthor, GhProject};
 use crate::merge::{self, MergeInput, PostedSelfReview, ProjectInput};
 use crate::model::{
-    BOT_LOGIN, Config, KnownContributor, MergeCheck, PrSummary, SelfReviewCheck, SelfReviewState,
-    Snapshot, SourceHealth, SyncState, Viewer, pr_id,
+    BOT_LOGIN, Config, GithubAuth, KnownContributor, MergeCheck, PrSummary, SelfReviewCheck,
+    SelfReviewState, Snapshot, SourceHealth, SyncState, T3Remote, T3RemoteState, Viewer, pr_id,
 };
-use crate::t3::T3Link;
+use crate::t3::remote::read::{MSG_FAILED, MSG_NOT_READ_YET};
+use crate::t3::remote::{OpenBrowser, RemoteRead, RemoteUrl};
+use crate::t3::{T3Link, combine_links};
 use source::{
-    ConfigBackend, ConfigRules, EventSink, FeedSource, GitHubApi, GitHubConnector, T3Source,
+    ConfigBackend, ConfigRules, EventSink, FeedSource, GitHubApi, GitHubConnector, T3RemoteSource,
+    T3Source,
 };
 
 /// How often the review feed is polled.
@@ -69,11 +74,13 @@ pub const SELF_REVIEW_HEAD_MOVED: &str =
     "New commits were pushed since you looked. Read them, then try again.";
 
 /// Everything the engine needs from the outside world.
-pub struct Deps<G, F, E, S, T> {
+pub struct Deps<G, F, E, S, T, R> {
     pub github: G,
     pub feed: F,
     /// T3 Code's threads.
     pub t3: T,
+    /// T3 Code on another computer.
+    pub t3_remote: R,
     pub events: E,
     pub store: S,
     pub rules: ConfigRules,
@@ -91,6 +98,8 @@ struct ProjectCache {
 struct State<C> {
     config: Config,
     client: Option<Arc<C>>,
+    /// Where the client's token came from.
+    auth: Option<GithubAuth>,
     viewer: Option<Viewer>,
     /// Keyed by lower-cased `owner/name`.
     projects: HashMap<String, ProjectCache>,
@@ -99,6 +108,12 @@ struct State<C> {
     t3: Option<Vec<T3Link>>,
     /// The last T3 read failure, so a lasting one is logged once.
     t3_error: Option<String>,
+    /// The last read of T3 Code on another computer (or what the sign-in
+    /// left), for the address it was made for.
+    t3_remote: Option<RemoteRead>,
+    /// Bumped whenever that address or its sign-in changes, so a read that
+    /// started before is dropped when it lands.
+    t3_remote_generation: u64,
     github_health: SourceHealth,
     feed_health: SourceHealth,
     snapshot: Option<Snapshot>,
@@ -106,6 +121,9 @@ struct State<C> {
     rate_limited_until: Option<Instant>,
     /// When the most recent GitHub pass started.
     last_github_pass: Option<Instant>,
+    /// When GitHub last refused the app's own sign-in, so a connector that
+    /// keeps offering it cannot start a sync after sync.
+    app_refused_at: Option<Instant>,
     /// The first GitHub pass has finished, well or badly. Until then no
     /// snapshot is published: one built from the feed alone would have no
     /// viewer and no PRs, and the UI would show it as signed out.
@@ -121,12 +139,15 @@ struct State<C> {
     self_reviews: Vec<PostedSelfReview>,
 }
 
-pub struct Engine<G: GitHubConnector, F, E, S, T> {
+pub struct Engine<G: GitHubConnector, F, E, S, T, R> {
     github: G,
     feed: F,
     t3: Arc<T>,
     /// A T3 read is in flight; the next cycle does not start another.
     t3_reading: AtomicBool,
+    t3_remote: Arc<R>,
+    /// The same for T3 Code on another computer.
+    t3_remote_reading: AtomicBool,
     events: E,
     store: S,
     rules: ConfigRules,
@@ -137,18 +158,19 @@ pub struct Engine<G: GitHubConnector, F, E, S, T> {
     wake: Notify,
 }
 
-impl<G, F, E, S, T> Engine<G, F, E, S, T>
+impl<G, F, E, S, T, R> Engine<G, F, E, S, T, R>
 where
     G: GitHubConnector,
     F: FeedSource,
     E: EventSink,
     S: ConfigBackend,
     T: T3Source,
+    R: T3RemoteSource,
 {
     /// Loads the config. If it cannot be read the app still starts, with no
     /// projects, and refuses to save until the file is fixed (see
     /// `update_config`).
-    pub fn new(deps: Deps<G, F, E, S, T>) -> Self {
+    pub fn new(deps: Deps<G, F, E, S, T, R>) -> Self {
         let (config, config_error) = match deps.store.load() {
             Ok(config) => (config, None),
             Err(e) => {
@@ -165,6 +187,8 @@ where
             feed: deps.feed,
             t3: Arc::new(deps.t3),
             t3_reading: AtomicBool::new(false),
+            t3_remote: Arc::new(deps.t3_remote),
+            t3_remote_reading: AtomicBool::new(false),
             events: deps.events,
             store: deps.store,
             rules: deps.rules,
@@ -172,16 +196,20 @@ where
             state: Mutex::new(State {
                 config,
                 client: None,
+                auth: None,
                 viewer: None,
                 projects: HashMap::new(),
                 feed: None,
                 t3: None,
                 t3_error: None,
+                t3_remote: None,
+                t3_remote_generation: 0,
                 github_health: SourceHealth::default(),
                 feed_health: SourceHealth::default(),
                 snapshot: None,
                 rate_limited_until: None,
                 last_github_pass: None,
+                app_refused_at: None,
                 github_attempted: false,
                 sign_in_required: false,
                 config_error,
@@ -260,6 +288,7 @@ where
     /// the UI's "Syncing…" indicator does not blink twice a minute.
     async fn cycle(self: Arc<Self>, github: bool, feed: bool) {
         self.refresh_t3();
+        self.refresh_t3_remote();
         let announce = github;
         if announce {
             self.events.sync_state(SyncState { syncing: true });
@@ -393,19 +422,112 @@ where
         });
     }
 
+    /// Reads T3 Code on another computer in the background, when one is set
+    /// up, and publishes if anything changed. Like [`Self::refresh_t3`]:
+    /// never awaited, at most one read in flight, a panic is a failed read.
+    /// A read that lands after the address or its sign-in changed is
+    /// dropped, and another is started at once.
+    fn refresh_t3_remote(self: &Arc<Self>) {
+        let (url, generation) = {
+            let st = self.lock();
+            let Some(url) = st.config.t3_remote_url.clone() else {
+                return;
+            };
+            (url, st.t3_remote_generation)
+        };
+        if self.t3_remote_reading.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let source = Arc::clone(&this.t3_remote);
+            let target = url.clone();
+            let joined = tokio::spawn(async move { source.read(&target).await }).await;
+            let read = joined.unwrap_or_else(|e| {
+                log::warn!("reading T3 Code on another computer failed: {e}");
+                RemoteRead {
+                    remote: T3Remote {
+                        url: url.clone(),
+                        label: None,
+                        state: T3RemoteState::Failed,
+                        expires_at: None,
+                        message: Some(MSG_FAILED.to_owned()),
+                    },
+                    links: None,
+                }
+            });
+            let (changed, stale) = {
+                let mut st = this.lock();
+                if st.t3_remote_generation != generation
+                    || st.config.t3_remote_url.as_deref() != Some(url.as_str())
+                {
+                    (false, true)
+                } else {
+                    let changed = st.t3_remote.as_ref() != Some(&read);
+                    st.t3_remote = Some(read);
+                    (changed, false)
+                }
+            };
+            this.t3_remote_reading.store(false, Ordering::SeqCst);
+            if changed {
+                this.rebuild_and_emit();
+            }
+            if stale {
+                this.refresh_t3_remote();
+            }
+        });
+    }
+
     /// The current client, or a new one (with the viewer) if there is none.
     async fn client(&self) -> AppResult<Arc<G::Client>> {
         let existing = self.lock().client.clone();
         if let Some(client) = existing {
             return Ok(client);
         }
-        let client = Arc::new(self.github.connect().await?);
-        let viewer = client.viewer().await?;
+        let (client, auth) = self.github.connect().await?;
+        let client = Arc::new(client);
+        let viewer = match client.viewer().await {
+            Ok(viewer) => viewer,
+            Err(e) => {
+                if matches!(e, AppError::Unauthorized(_)) {
+                    self.refused(Some(auth));
+                }
+                return Err(e);
+            }
+        };
         let mut st = self.lock();
         st.client = Some(Arc::clone(&client));
+        st.auth = Some(auth);
         st.viewer = Some(viewer);
         st.sign_in_required = false;
         Ok(client)
+    }
+
+    /// GitHub refused the token from `auth`. The connector may skip it from
+    /// now on; when it was the app's own sign-in, another sync is asked for
+    /// at once (at most once per [`GITHUB_INTERVAL`]) so a desktop can fall
+    /// through to `gh` without waiting a full interval. (On a phone that
+    /// sync finds no token and says the user has to sign in.)
+    fn refused(&self, auth: Option<GithubAuth>) {
+        let Some(auth) = auth else {
+            return;
+        };
+        self.github.rejected(auth);
+        if auth != GithubAuth::App {
+            return;
+        }
+        let retry = {
+            let mut st = self.lock();
+            let now = Instant::now();
+            let recent = st
+                .app_refused_at
+                .is_some_and(|at| now.duration_since(at) < GITHUB_INTERVAL);
+            st.app_refused_at = Some(now);
+            !recent
+        };
+        if retry {
+            self.request_sync();
+        }
     }
 
     /// `started_at`: when the pass began asking GitHub.
@@ -454,8 +576,9 @@ where
             }
         }
 
+        let mut refused = None;
         if let Some(e) = source_error {
-            note_source_error(&mut st, &e);
+            refused = note_source_error(&mut st, &e);
         } else if total > 0 && succeeded == 0 {
             st.github_health.ok = false;
             st.github_health.error = first_repo_error;
@@ -466,10 +589,13 @@ where
                 error: None,
             };
         }
+        drop(st);
+        self.refused(refused);
     }
 
     fn record_github_error(&self, e: &AppError) {
-        note_source_error(&mut self.lock(), e);
+        let refused = note_source_error(&mut self.lock(), e);
+        self.refused(refused);
     }
 
     /// For errors met while serving a command: auth and rate-limit errors
@@ -510,6 +636,8 @@ where
                 }
             })
             .collect();
+        let remote_links = st.t3_remote.as_ref().and_then(|r| r.links.as_deref());
+        let t3 = combine_links(st.t3.as_deref(), remote_links);
         let mut snapshot = (self.merge)(MergeInput {
             now: Utc::now(),
             viewer: st.viewer.clone(),
@@ -518,10 +646,12 @@ where
             github: st.github_health.clone(),
             feed: st.feed.as_ref(),
             feed_status: st.feed_health.clone(),
-            t3: st.t3.as_deref(),
+            t3: t3.as_deref(),
             self_reviews: &st.self_reviews,
         });
         snapshot.sign_in_required = st.sign_in_required;
+        snapshot.github_auth = if st.sign_in_required { None } else { st.auth };
+        snapshot.t3_remote = remote_status(st);
         snapshot
     }
 
@@ -537,15 +667,13 @@ where
 
     /// Applies `change` to a copy of the config, saves it, then commits it.
     /// The lock is held only for in-memory work and a small local file write.
-    fn update_config<R>(
+    fn update_config<Out>(
         &self,
-        change: impl FnOnce(&mut Config) -> AppResult<R>,
-    ) -> AppResult<(Config, R)> {
+        change: impl FnOnce(&mut Config) -> AppResult<Out>,
+    ) -> AppResult<(Config, Out)> {
         let mut st = self.lock();
         if let Some(reason) = &st.config_error {
-            return Err(AppError::Config(format!(
-                "{reason} Nothing was saved, so the file is unchanged. Restart PR Status once it is fixed."
-            )));
+            return Err(config_refusal(reason));
         }
         let mut next = st.config.clone();
         let result = change(&mut next)?;
@@ -914,6 +1042,125 @@ where
         result
     }
 
+    /// Signs in to T3 Code at `input` (an address the user typed), then
+    /// saves the address and reads it with a sync asked for at once. Nothing
+    /// is saved unless the sign-in worked and is read-only. A different
+    /// address set before is replaced, and its sign-in deleted.
+    pub async fn t3_remote_connect(
+        &self,
+        input: &str,
+        open: OpenBrowser,
+        cancel: oneshot::Receiver<()>,
+    ) -> AppResult<Config> {
+        let url = RemoteUrl::parse(input)?;
+        // Refuse before the user approves anything that could not be saved.
+        if let Some(reason) = &self.lock().config_error {
+            return Err(config_refusal(reason));
+        }
+        let signed = self.t3_remote.sign_in(&url, open, cancel).await?;
+        let previous = self.lock().config.t3_remote_url.clone();
+        let already_set = previous.as_deref() == Some(url.as_str());
+        let replaced = previous.filter(|p| p != url.as_str());
+        let saved = self.update_config(|cfg| {
+            cfg.t3_remote_url = Some(url.as_str().to_owned());
+            Ok(())
+        });
+        let config = match saved {
+            Ok((config, ())) => config,
+            Err(e) => {
+                // A sign-in for an address the config does not hold would
+                // never be used: remove it.
+                if !already_set && let Err(why) = self.t3_remote.sign_out(&url).await {
+                    log::warn!("could not remove an unused T3 Code sign-in: {why}");
+                }
+                return Err(e);
+            }
+        };
+        if let Some(old) = replaced.and_then(|p| RemoteUrl::parse(&p).ok())
+            && let Err(why) = self.t3_remote.sign_out(&old).await
+        {
+            log::warn!("could not remove the sign-in to the T3 Code replaced: {why}");
+        }
+        {
+            let mut st = self.lock();
+            st.t3_remote_generation += 1;
+            st.t3_remote = Some(RemoteRead {
+                remote: T3Remote {
+                    url: url.as_str().to_owned(),
+                    label: signed.label,
+                    state: T3RemoteState::Connected,
+                    expires_at: Some(signed.expires_at),
+                    message: None,
+                },
+                links: None,
+            });
+        }
+        self.rebuild_and_emit();
+        self.request_sync();
+        Ok(config)
+    }
+
+    /// Stops reading T3 Code on another computer: clears the address and
+    /// deletes its sign-in from the keychain.
+    pub async fn t3_remote_disconnect(&self) -> AppResult<Config> {
+        let previous = self.lock().config.t3_remote_url.clone();
+        let (config, ()) = self.update_config(|cfg| {
+            cfg.t3_remote_url = None;
+            Ok(())
+        })?;
+        {
+            let mut st = self.lock();
+            st.t3_remote_generation += 1;
+            st.t3_remote = None;
+        }
+        self.rebuild_and_emit();
+        if let Some(url) = previous.and_then(|p| RemoteUrl::parse(&p).ok()) {
+            self.t3_remote.sign_out(&url).await.map_err(|e| {
+                AppError::Other(format!(
+                    "Disconnected, but the sign-in could not be removed from the system keychain: {e}"
+                ))
+            })?;
+        }
+        Ok(config)
+    }
+
+    /// The app's own GitHub sign-in has just saved a token: build the next
+    /// client afresh (so the new token takes over from `gh`, or from a token
+    /// GitHub refused) and sync at once. A token from the environment comes
+    /// first and stays.
+    pub fn github_signed_in(&self) {
+        {
+            let mut st = self.lock();
+            if st.auth != Some(GithubAuth::Environment) {
+                st.client = None;
+            }
+        }
+        self.request_sync();
+    }
+
+    /// The app's own GitHub sign-in has just been deleted. When the client
+    /// used it, it is dropped with everything read through it, and the sync
+    /// asked for here finds the next token (on a desktop) or says the user
+    /// has to sign in.
+    pub fn github_signed_out(&self) {
+        let dropped = {
+            let mut st = self.lock();
+            let used = st.auth == Some(GithubAuth::App);
+            if used {
+                st.client = None;
+                st.auth = None;
+                st.viewer = None;
+                st.projects.clear();
+                st.self_reviews.clear();
+            }
+            used
+        };
+        if dropped {
+            self.rebuild_and_emit();
+        }
+        self.request_sync();
+    }
+
     pub async fn list_open_prs(&self, repo: &str) -> AppResult<Vec<PrSummary>> {
         let client = self.client().await.map_err(|e| self.absorb(e))?;
         let mut prs = client
@@ -1063,10 +1310,16 @@ fn is_source_wide(e: &AppError) -> bool {
 
 /// Records a failed GitHub call in the state. Auth errors drop the client so
 /// the next pass looks for a token again; rate limits pause GitHub passes.
-fn note_source_error<C>(st: &mut State<C>, e: &AppError) {
+/// Returns where the token came from when GitHub refused it.
+fn note_source_error<C>(st: &mut State<C>, e: &AppError) -> Option<GithubAuth> {
+    let mut refused = None;
     match e {
         AppError::Unauthorized(_) | AppError::NotSignedIn(_) => {
+            if matches!(e, AppError::Unauthorized(_)) && st.client.is_some() {
+                refused = st.auth;
+            }
             st.client = None;
+            st.auth = None;
             st.viewer = None;
             st.sign_in_required = true;
         }
@@ -1077,6 +1330,7 @@ fn note_source_error<C>(st: &mut State<C>, e: &AppError) {
     }
     st.github_health.ok = false;
     st.github_health.error = Some(e.to_string());
+    refused
 }
 
 /// How long to wait for a rate-limit reset given as RFC 3339 or Unix seconds.
@@ -1097,6 +1351,29 @@ fn rate_limit_wait(reset_at: &str, now: DateTime<Utc>) -> Duration {
             .unwrap_or(Duration::ZERO)
             .min(RATE_LIMIT_MAX),
         None => RATE_LIMIT_FALLBACK,
+    }
+}
+
+fn config_refusal(reason: &str) -> AppError {
+    AppError::Config(format!(
+        "{reason} Nothing was saved, so the file is unchanged. Restart PR Status once it is fixed."
+    ))
+}
+
+/// What the snapshot says about T3 Code on another computer: `None` when
+/// none is set up; the last read when it was for the configured address;
+/// else (before the first read lands) `unreachable`, "Not read yet".
+fn remote_status<C>(st: &State<C>) -> Option<T3Remote> {
+    let url = st.config.t3_remote_url.as_ref()?;
+    match &st.t3_remote {
+        Some(read) if &read.remote.url == url => Some(read.remote.clone()),
+        _ => Some(T3Remote {
+            url: url.clone(),
+            label: None,
+            state: T3RemoteState::Unreachable,
+            expires_at: None,
+            message: Some(MSG_NOT_READ_YET.to_owned()),
+        }),
     }
 }
 

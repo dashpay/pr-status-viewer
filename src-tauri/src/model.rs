@@ -32,19 +32,81 @@ pub struct Snapshot {
     pub generated_at: DateTime<Utc>,
     /// `None` until GitHub has told us who the user is.
     pub viewer: Option<Viewer>,
-    /// True when T3 Code's threads were read (through its `t3` command), so
-    /// `t3Threads` on each PR is meaningful. False when T3 Code is not
-    /// installed, not running, or could not be read.
+    /// True when T3 Code's threads were read, from this computer's T3 Code
+    /// (through its `t3` command) or from the T3 Code on another computer the
+    /// user connected ([`T3Remote`]), so `t3Threads` on each PR is
+    /// meaningful. False when neither could be read.
     #[serde(default)]
     pub t3_available: bool,
+    /// The T3 Code on another computer the user connected, and how reading
+    /// it went. `None` when none is set up (`Config::t3_remote_url`).
+    #[serde(default)]
+    pub t3_remote: Option<T3Remote>,
     /// True when no usable GitHub token could be found: the user has to sign
     /// in. False for every other failure (offline, rate limit, ...).
     #[serde(default)]
     pub sign_in_required: bool,
+    /// Where the GitHub token in use came from. `None` while there is none
+    /// (`sign_in_required`) and before the first attempt.
+    #[serde(default)]
+    pub github_auth: Option<GithubAuth>,
     /// One entry per configured project, in config order.
     pub projects: Vec<ProjectSnapshot>,
     pub github: SourceHealth,
     pub feed: FeedHealth,
+}
+
+/// Where the GitHub token in use came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GithubAuth {
+    /// `GH_TOKEN` or `GITHUB_TOKEN` in the environment.
+    Environment,
+    /// The user signed in with GitHub in this app ("Sign in with GitHub");
+    /// the token is in the system keychain. The only kind the app can sign
+    /// out of.
+    App,
+    /// The GitHub CLI (`gh auth token`). Desktop only.
+    Cli,
+}
+
+/// What this build of the app is and what it can do. Fixed for the life of
+/// the process; the UI asks once at start-up (`app_info`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    pub platform: AppPlatform,
+    /// True when this build can build a pull request's code and open the
+    /// example apps (`run/`). False on a phone: the UI shows no Run buttons,
+    /// run panel or clone settings there.
+    pub can_run: bool,
+    /// True when "Sign in with GitHub" is set up in this build (it has a
+    /// GitHub OAuth client id). When false the UI does not offer it.
+    pub github_sign_in: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppPlatform {
+    /// macOS or Linux.
+    Desktop,
+    /// iOS or Android.
+    Phone,
+}
+
+/// A "Sign in with GitHub" in progress (GitHub's device flow): the user
+/// opens `verification_url` in a browser, types `user_code` there and
+/// approves; meanwhile the app waits (`github_sign_in_wait`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubSignIn {
+    /// The code to type at GitHub, e.g. "WDJB-MJHT". Shown to the user; it
+    /// is not a secret.
+    pub user_code: String,
+    /// Where to type it. Always a page on `https://github.com/`.
+    pub verification_url: String,
+    /// When the code stops working and a new one is needed.
+    pub expires_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -424,6 +486,11 @@ pub struct T3Thread {
     /// merge) and wakes the thread when it changes.
     #[serde(default)]
     pub watching: bool,
+    /// The name of the computer the thread runs on, as that T3 Code calls
+    /// itself (e.g. "Sam's Mac Studio"), when it came from the T3 Code on
+    /// another computer. `None` for this computer's T3 Code.
+    #[serde(default)]
+    pub environment: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -438,6 +505,38 @@ pub enum T3ThreadState {
     /// The thread exists and is not settled, but nothing is running or
     /// pending.
     Idle,
+}
+
+/// The T3 Code on another computer that PR Status reads threads from, signed
+/// in as a read-only client of that T3 Code's server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct T3Remote {
+    /// The address as the user entered it, normalised (no trailing slash),
+    /// e.g. "https://mac-studio.example.ts.net".
+    pub url: String,
+    /// What that T3 Code calls itself (e.g. "Sam's Mac Studio"), once known.
+    pub label: Option<String>,
+    pub state: T3RemoteState,
+    /// When the sign-in ends and the user has to approve PR Status again.
+    pub expires_at: Option<DateTime<Utc>>,
+    /// For every state but `connected`: one plain sentence saying what is
+    /// wrong and what to do, e.g. "The sign-in has ended. Sign in again.".
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum T3RemoteState {
+    /// Its threads were read on the last try.
+    Connected,
+    /// There is no sign-in, or it has ended or been revoked: the user has to
+    /// approve PR Status in that T3 Code again.
+    SignInNeeded,
+    /// The address did not answer (offline, asleep, wrong address).
+    Unreachable,
+    /// It answered, but not in a way PR Status understands.
+    Failed,
 }
 
 /// The self-review attestation of the PR Hygiene gate: whoever holds a PR
@@ -539,6 +638,10 @@ pub struct Config {
     /// were added, in GitHub's own casing. The snapshot lists their open PRs
     /// in the tracked projects alongside the user's.
     pub contributors: Vec<String>,
+    /// The address of the T3 Code on another computer to read threads from
+    /// ([`T3Remote`]), normalised. Its sign-in is kept in the system
+    /// keychain, never here.
+    pub t3_remote_url: Option<String>,
 }
 
 /// Someone the app can offer to track: an author of open PRs in the tracked

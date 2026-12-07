@@ -100,6 +100,13 @@ describe("T3 threads", () => {
     expect(t3StateText({ ...waiting, lastActiveAt: null, watching: false }, NOW)).toBe("waiting");
   });
 
+  it("says which other computer a thread runs on", () => {
+    const remote = { threadId: "r", title: "Remote", state: "working", lastActiveAt: null, watching: false, environment: "Studio" } as T3Thread;
+    expect(t3StateText(remote, NOW)).toBe("working now · on Studio");
+    expect(t3StateText({ ...remote, state: "waiting", watching: true }, NOW)).toBe("waiting · watching this PR · on Studio");
+    expect(t3StateText({ ...remote, state: "idle", environment: null }, NOW)).toBe("idle");
+  });
+
   it("reads a missing watching flag as false", () => {
     const old = { threadId: "e", title: "Old backend", state: "idle", lastActiveAt: null } as unknown as T3Thread;
     expect(t3StateText(old, NOW)).toBe("idle");
