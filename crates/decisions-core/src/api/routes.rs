@@ -40,6 +40,8 @@ pub const DECISION_RESUME: &str = "/api/v1/decisions/{decision}/resume";
 pub const DECISION_WITHDRAW: &str = "/api/v1/decisions/{decision}/withdraw";
 /// Say another decision took its place (POST).
 pub const DECISION_REPLACE: &str = "/api/v1/decisions/{decision}/replace";
+/// Comment on a decision (POST).
+pub const DECISION_COMMENTS: &str = "/api/v1/decisions/{decision}/comments";
 /// Mark it "not a decision" (POST).
 pub const DECISION_NOT_A_DECISION: &str = "/api/v1/decisions/{decision}/not-a-decision";
 

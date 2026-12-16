@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 
 pub use access::{
     AddPersonRequest, CreateDeviceRequest, CreateDeviceResponse, Device, DeviceToken,
-    DevicesResponse, ExportResponse, GradingRecord, HealthResponse, MeResponse, PeopleResponse,
-    Person, PersonResponse,
+    DevicesResponse, ExportResponse, GradingRecord, HealthResponse, ListDevicesQuery, MeResponse,
+    PeopleResponse, Person, PersonResponse,
 };
 pub use decisions::{
     AddLinkRequest, AddLinkResponse, AddOptionRequest, DecisionResponse, DecisionView,
@@ -37,8 +37,8 @@ pub use inbox::{
     FileDraftRequest, FileDraftResponse, ListDraftsQuery,
 };
 pub use log::{
-    ChangeEvent, ChangeKind, ListEventsQuery, LogEntry, PullRequestReport,
-    ReportPullRequestsRequest, ReportPullRequestsResponse, StreamQuery,
+    AddCommentRequest, ChangeEvent, ChangeKind, CommentResponse, ListEventsQuery, LogEntry,
+    PullRequestReport, ReportPullRequestsRequest, ReportPullRequestsResponse, StreamQuery,
 };
 pub use work::{
     ActionResponse, ActionsResponse, ClaimJobResponse, ClaimRequest, CompleteActionRequest,

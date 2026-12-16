@@ -73,6 +73,8 @@ pub enum EventKind {
     NotADecision,
     /// A linked pull request was seen in a new state.
     PullRequestObserved,
+    /// Someone commented. The comment is the event's `detail.text`.
+    Commented,
 }
 
 impl Event {
@@ -102,6 +104,28 @@ impl Event {
     pub fn with_detail(mut self, detail: serde_json::Value) -> Self {
         self.detail = Some(detail);
         self
+    }
+
+    /// A comment on a decision. The whole comment is kept as
+    /// `detail.text`, which is a contract for this kind; the summary is
+    /// the comment itself, cut to the size of a history line (with "..."
+    /// at the end when it was cut).
+    pub fn commented(
+        id: EventId,
+        decision: &DecisionId,
+        who: Actor,
+        at: DateTime<Utc>,
+        text: &str,
+    ) -> Self {
+        let text = text.trim();
+        let summary: String = if crate::limits::chars(text) > MAX_EVENT_SUMMARY_CHARS {
+            let cut: String = text.chars().take(MAX_EVENT_SUMMARY_CHARS - 3).collect();
+            format!("{}...", cut.trim_end())
+        } else {
+            text.to_owned()
+        };
+        Self::new(id, decision.clone(), who, at, EventKind::Commented, summary)
+            .with_detail(serde_json::json!({ "text": text }))
     }
 
     /// "Filed the decision." The actor and time are the decision's own.
@@ -504,6 +528,43 @@ mod tests {
         assert_eq!(summary(0), "Confirmed the answer. Nothing runs.");
         assert_eq!(summary(1), "Confirmed the answer. 1 action runs.");
         assert_eq!(summary(3), "Confirmed the answer. 3 actions run.");
+    }
+
+    #[test]
+    fn should_keep_a_whole_comment_as_detail_and_cut_only_its_summary() {
+        let short = Event::commented(
+            id("e1"),
+            &DecisionId::service(1),
+            Actor::person(login("ana")),
+            at(4),
+            "  I would wait for the release.  ",
+        );
+        assert_eq!(short.kind, EventKind::Commented);
+        assert_eq!(short.summary, "I would wait for the release.");
+        assert_eq!(
+            short.detail,
+            Some(serde_json::json!({ "text": "I would wait for the release." }))
+        );
+        assert_eq!(
+            serde_json::to_value(short.kind).unwrap(),
+            serde_json::json!("commented")
+        );
+
+        let long_text = "word ".repeat(200);
+        let long = Event::commented(
+            id("e2"),
+            &DecisionId::service(1),
+            Actor::person(login("ana")),
+            at(5),
+            &long_text,
+        );
+        assert_eq!(long.summary.chars().count(), MAX_EVENT_SUMMARY_CHARS);
+        assert!(long.summary.starts_with("word word "));
+        assert!(long.summary.ends_with("..."));
+        assert_eq!(
+            long.detail.unwrap()["text"].as_str().unwrap(),
+            long_text.trim()
+        );
     }
 
     #[test]

@@ -57,11 +57,21 @@ pub const MAX_EVENT_SUMMARY_CHARS: usize = 300;
 pub const MAX_NAME_CHARS: usize = 100;
 /// Longest search text.
 pub const MAX_SEARCH_CHARS: usize = 200;
+/// Longest comment on a decision.
+pub const MAX_COMMENT_CHARS: usize = 4_000;
+/// Most pull requests in one report of what an app saw.
+pub const MAX_PULL_REQUEST_REPORTS: usize = 500;
+/// Most devices one person can hold tokens for at a time, revoked ones
+/// not counted.
+pub const MAX_DEVICES_PER_PERSON: usize = 50;
 
 /// Rows in a page when the caller does not say.
 pub const DEFAULT_PAGE_SIZE: u32 = 50;
 /// Most rows in a page.
 pub const MAX_PAGE_SIZE: u32 = 200;
+/// Matches returned by a search before filing, when the caller does not
+/// say.
+pub const DEFAULT_FIND_LIMIT: u32 = 10;
 
 /// How long a computer holds an action it claimed, when it does not say.
 pub const DEFAULT_ACTION_LEASE_SECONDS: u32 = 600;

@@ -311,6 +311,9 @@ endpoints! {
     /// Marks a decision "not a decision".
     MarkNotADecision = "markNotADecision": Post routes::DECISION_NOT_A_DECISION,
         (DecisionId) api::NotADecisionRequest => api::DecisionResponse;
+    /// Comments on a decision. The comment joins its history.
+    AddComment = "addComment": Post routes::DECISION_COMMENTS,
+        (DecisionId) api::AddCommentRequest => api::CommentResponse;
 
     /// Lists the actions the caller's computers may run.
     ListActions = "listActions": Get routes::ACTIONS,
@@ -375,9 +378,9 @@ endpoints! {
     /// Takes a person off the list.
     RemovePerson = "removePerson": Delete routes::PERSON,
         (Login) Empty => Empty;
-    /// Lists the caller's devices.
+    /// Lists the caller's devices, or everyone's for an admin who asks.
     ListDevices = "listDevices": Get routes::DEVICES,
-        (()) Empty => api::DevicesResponse;
+        (()) api::ListDevicesQuery => api::DevicesResponse;
     /// Makes a token for a device. The token is in this answer and never
     /// sent again.
     CreateDevice = "createDevice": Post routes::DEVICES,
@@ -402,8 +405,9 @@ mod tests {
 
     use super::*;
     use crate::api::{
-        DraftFilter, FindDecisionsQuery, ListActionsQuery, ListDecisionsQuery, ListDraftsQuery,
-        ListEventsQuery, ListJobsQuery, ListOrder, StatusFilter, StreamQuery, VersionQuery,
+        DraftFilter, FindDecisionsQuery, ListActionsQuery, ListDecisionsQuery, ListDevicesQuery,
+        ListDraftsQuery, ListEventsQuery, ListJobsQuery, ListOrder, StatusFilter, StreamQuery,
+        VersionQuery,
     };
     use crate::event::EventKind;
     use crate::status::StatusKind;
@@ -428,6 +432,10 @@ mod tests {
             "/api/v1/people/QuantumExplorer"
         );
         assert_eq!(FileDecision::path(&()), "/api/v1/decisions");
+        assert_eq!(
+            AddComment::path(&DecisionId::service(12)),
+            "/api/v1/decisions/D-12/comments"
+        );
     }
 
     #[test]
@@ -454,7 +462,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 45);
+        assert_eq!(ENDPOINTS.len(), 46);
     }
 
     #[test]
@@ -591,6 +599,7 @@ mod tests {
             },
         );
         assert_flat("StreamQuery", &StreamQuery { after: Some(41) });
+        assert_flat("ListDevicesQuery", &ListDevicesQuery { all: Some(true) });
         assert_flat("Empty", &Empty {});
     }
 
@@ -615,6 +624,7 @@ mod tests {
             "ListDraftsQuery",
             "ListEventsQuery",
             "StreamQuery",
+            "ListDevicesQuery",
             "Empty",
         ];
         let query_calls = [

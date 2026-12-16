@@ -1,0 +1,563 @@
+//! The SQLite file behind a register: how it is opened, its tables, and how
+//! they change from one version of this crate to the next.
+
+use std::path::Path;
+use std::time::Duration;
+
+use decisions_core::StoreKind;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+
+/// How long a statement waits for another connection's write to finish.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The tables, one entry per version. A released entry is never edited: a
+/// change to the tables is a new entry at the end, and a file is brought
+/// forward by running the entries it has not seen, in order.
+const MIGRATIONS: &[&str] = &[
+    // 1: everything the first version keeps.
+    "
+    CREATE TABLE meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) WITHOUT ROWID;
+
+    -- Who may sign in.
+    CREATE TABLE people (
+        login TEXT PRIMARY KEY COLLATE NOCASE,
+        admin INTEGER NOT NULL DEFAULT 0,
+        added_by TEXT,
+        added_at TEXT NOT NULL
+    );
+
+    -- One computer or phone each. Only the SHA-256 of its token is kept.
+    CREATE TABLE devices (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL COLLATE NOCASE,
+        name TEXT NOT NULL,
+        token_hash BLOB NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT,
+        revoked_at TEXT
+    );
+    CREATE INDEX devices_by_owner ON devices (owner);
+
+    -- Browser sign-ins. Only the SHA-256 of the cookie's id is kept.
+    CREATE TABLE sessions (
+        id_hash BLOB PRIMARY KEY,
+        login TEXT NOT NULL COLLATE NOCASE,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+    );
+    CREATE INDEX sessions_by_login ON sessions (login, created_at);
+
+    -- Sign-ins under way: the state and PKCE verifier each was sent to
+    -- GitHub with, under the SHA-256 of the id its cookie carries.
+    CREATE TABLE prelogins (
+        id_hash BLOB PRIMARY KEY,
+        state TEXT NOT NULL,
+        verifier TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX prelogins_by_age ON prelogins (created_at);
+
+    -- One row per decision: the record as JSON, and the columns lists
+    -- filter and order by.
+    CREATE TABLE decisions (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        decider TEXT NOT NULL COLLATE NOCASE,
+        filer TEXT NOT NULL COLLATE NOCASE,
+        status TEXT NOT NULL,
+        project TEXT COLLATE NOCASE,
+        area TEXT,
+        question TEXT NOT NULL,
+        visibility TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        due_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        latest_grading INTEGER REFERENCES gradings (number),
+        record TEXT NOT NULL
+    );
+    CREATE INDEX decisions_by_decider ON decisions (decider, status);
+    CREATE INDEX decisions_by_updated ON decisions (updated_at);
+
+    -- Text search. A row's rowid is its decision's number.
+    CREATE VIRTUAL TABLE decisions_fts USING fts5 (question, why, options, outcome);
+
+    -- Every grading ever received. A decision points at its latest.
+    CREATE TABLE gradings (
+        number INTEGER PRIMARY KEY,
+        decision TEXT NOT NULL REFERENCES decisions (id),
+        graded_at TEXT NOT NULL,
+        record TEXT NOT NULL
+    );
+    CREATE INDEX gradings_by_decision ON gradings (decision, number);
+
+    CREATE TABLE actions (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        decision TEXT NOT NULL REFERENCES decisions (id),
+        run_by TEXT NOT NULL COLLATE NOCASE,
+        state TEXT NOT NULL,
+        record TEXT NOT NULL
+    );
+    CREATE INDEX actions_by_decision ON actions (decision, number);
+    CREATE INDEX actions_by_runner ON actions (run_by, state);
+
+    CREATE TABLE jobs (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        decision TEXT NOT NULL REFERENCES decisions (id),
+        run_by TEXT NOT NULL COLLATE NOCASE,
+        state TEXT NOT NULL,
+        record TEXT NOT NULL
+    );
+    CREATE INDEX jobs_by_decision ON jobs (decision, number);
+    CREATE INDEX jobs_by_runner ON jobs (run_by, state);
+
+    -- Every change, only ever added. `seq` numbers the change stream. A
+    -- row with a `kind` is also a line of history; one without is only a
+    -- signal that something changed.
+    CREATE TABLE events (
+        seq INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        decision TEXT REFERENCES decisions (id),
+        draft TEXT,
+        only_for TEXT COLLATE NOCASE,
+        version INTEGER,
+        change TEXT,
+        id TEXT,
+        kind TEXT,
+        who TEXT COLLATE NOCASE,
+        thread TEXT,
+        summary TEXT,
+        detail TEXT
+    );
+    CREATE INDEX events_by_decision ON events (decision, seq);
+
+    CREATE TABLE drafts (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL COLLATE NOCASE,
+        state TEXT NOT NULL,
+        found_at TEXT NOT NULL,
+        record TEXT NOT NULL
+    );
+    CREATE INDEX drafts_by_owner ON drafts (owner, state, number);
+
+    -- What each filing key made, so a retry returns the first result.
+    CREATE TABLE idempotency (
+        login TEXT NOT NULL COLLATE NOCASE,
+        key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        target TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (login, key)
+    ) WITHOUT ROWID;
+    ",
+];
+
+/// Why a store could not be opened, pinned to a kind, or copied.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// The file could not be opened or created.
+    #[error("could not open {path}: {source}")]
+    Open {
+        /// The file.
+        path: String,
+        /// What SQLite or the file system said.
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// Write-ahead logging could not be turned on. It needs real file
+    /// locks, which a network file system does not give.
+    #[error(
+        "{path}: write-ahead logging is not available (journal mode is \"{mode}\"); is the file on a network file system?"
+    )]
+    NoWal {
+        /// The file.
+        path: String,
+        /// The journal mode SQLite answered with.
+        mode: String,
+    },
+    /// The file was written by a newer version of this crate.
+    #[error(
+        "the database is at schema version {found}, and this build knows only up to {known}; use a newer build"
+    )]
+    NewerSchema {
+        /// The version the file is at.
+        found: i64,
+        /// The newest version this build can read.
+        known: i64,
+    },
+    /// The file belongs to the other kind of store.
+    #[error("this database holds {found}, so it cannot be opened as {asked}")]
+    WrongKind {
+        /// What the file holds.
+        found: &'static str,
+        /// What it was opened as.
+        asked: &'static str,
+    },
+    /// The place a copy was to be written already holds a file.
+    #[error("{path} already exists; a copy is never written over a file")]
+    BackupExists {
+        /// The path.
+        path: String,
+    },
+    /// SQLite failed.
+    #[error("the database failed: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+}
+
+/// One SQLite file, opened and brought to this build's tables.
+#[derive(Debug)]
+pub struct SqliteStore {
+    pub(crate) conn: Connection,
+}
+
+impl SqliteStore {
+    /// Opens the file at `path`, creating it when it is not there, and
+    /// brings its tables up to date. A new file is readable by its owner
+    /// only. The file must sit on a local disk: opening is refused when
+    /// write-ahead logging cannot be turned on.
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        Self::open_with(path, MIGRATIONS)
+    }
+
+    /// A store in memory, for tests. It is gone when it is dropped.
+    pub fn in_memory() -> Result<Self, StoreError> {
+        let mut conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        migrate(&mut conn, MIGRATIONS)?;
+        Ok(Self { conn })
+    }
+
+    fn open_with(path: &Path, migrations: &[&str]) -> Result<Self, StoreError> {
+        let shown = path.display().to_string();
+        create_private(path).map_err(|source| StoreError::Open {
+            path: shown.clone(),
+            source: Box::new(source),
+        })?;
+        let mut conn = Connection::open(path).map_err(|source| StoreError::Open {
+            path: shown.clone(),
+            source: Box::new(source),
+        })?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        let mode: String =
+            conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(StoreError::NoWal { path: shown, mode });
+        }
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // What is deleted (a session, a sign-in under way) is overwritten
+        // on disk, not left in free pages for a copy of the file to carry.
+        conn.pragma_update(None, "secure_delete", true)?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        migrate(&mut conn, migrations)?;
+        Ok(Self { conn })
+    }
+
+    /// The schema version the file is at.
+    pub fn schema_version(&self) -> Result<i64, StoreError> {
+        Ok(schema_version(&self.conn)?)
+    }
+
+    /// Writes a consistent copy of the whole database to `path`, with
+    /// `VACUUM INTO`. Safe while the store is in use. Refused when `path`
+    /// already exists. The copy holds everything the file holds, hashes of
+    /// tokens and sessions included, so keep it as carefully as the file.
+    pub fn backup_to(&self, path: &Path) -> Result<(), StoreError> {
+        let shown = path.display().to_string();
+        if path.exists() {
+            return Err(StoreError::BackupExists { path: shown });
+        }
+        self.conn.execute("VACUUM INTO ?1", [shown.as_str()])?;
+        restrict(path).map_err(|source| StoreError::Open {
+            path: shown,
+            source: Box::new(source),
+        })?;
+        Ok(())
+    }
+
+    /// Notes which kind of store the file is, the first time, and refuses
+    /// it ever after as the other kind: a team register opened as a local
+    /// one would hand out ids of the wrong kind.
+    pub(crate) fn pin_kind(&mut self, kind: StoreKind) -> Result<(), StoreError> {
+        let asked = kind_name(kind);
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let found: Option<String> = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'store_kind'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match found.as_deref() {
+            None => {
+                tx.execute(
+                    "INSERT INTO meta (key, value) VALUES ('store_kind', ?1)",
+                    [asked.0],
+                )?;
+            }
+            Some(found) if found == asked.0 => {}
+            Some(_) => {
+                let other = match kind {
+                    StoreKind::Service => StoreKind::Local,
+                    StoreKind::Local => StoreKind::Service,
+                };
+                return Err(StoreError::WrongKind {
+                    found: kind_name(other).1,
+                    asked: asked.1,
+                });
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// The key a kind is stored under, and its name in words.
+fn kind_name(kind: StoreKind) -> (&'static str, &'static str) {
+    match kind {
+        StoreKind::Service => ("service", "the team's register"),
+        StoreKind::Local => ("local", "a restricted local register"),
+    }
+}
+
+fn schema_version(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// Runs the migrations the file has not seen, each in its own transaction
+/// together with the row that records it, so a failure leaves the file at
+/// a whole version.
+fn migrate(conn: &mut Connection, migrations: &[&str]) -> Result<(), StoreError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY) WITHOUT ROWID",
+    )?;
+    let found = schema_version(conn)?;
+    let known = i64::try_from(migrations.len()).unwrap_or(i64::MAX);
+    if found > known {
+        return Err(StoreError::NewerSchema { found, known });
+    }
+    let done = usize::try_from(found).unwrap_or(0);
+    for (index, sql) in migrations.iter().enumerate().skip(done) {
+        let version = i64::try_from(index).unwrap_or(i64::MAX).saturating_add(1);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(sql)?;
+        tx.execute(
+            "INSERT INTO schema_version (version) VALUES (?1)",
+            [version],
+        )?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+/// Creates the file, when it is not there, readable by its owner only.
+/// SQLite gives its `-wal` and `-shm` files the same permissions.
+#[cfg(unix)]
+fn create_private(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(not(unix))]
+fn create_private(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Makes a file readable by its owner only.
+#[cfg(unix)]
+fn restrict(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+fn restrict(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table_names(store: &SqliteStore) -> Vec<String> {
+        let mut statement = store
+            .conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn should_open_a_new_file_in_wal_mode_with_foreign_keys_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("register.sqlite3");
+        let store = SqliteStore::open(&path).unwrap();
+        let mode: String = store
+            .conn
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        let foreign_keys: i64 = store
+            .conn
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+            .unwrap();
+        assert_eq!(foreign_keys, 1);
+        assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len() as i64);
+        for table in [
+            "decisions",
+            "gradings",
+            "actions",
+            "jobs",
+            "events",
+            "drafts",
+            "idempotency",
+            "people",
+            "devices",
+            "sessions",
+            "prelogins",
+        ] {
+            assert!(table_names(&store).contains(&table.to_owned()), "{table}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn should_create_the_file_for_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("register.sqlite3");
+        let store = SqliteStore::open(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let copy = folder.path().join("copy.sqlite3");
+        store.backup_to(&copy).unwrap();
+        let mode = std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn should_run_only_the_migrations_a_reopened_file_has_not_seen() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("register.sqlite3");
+        let first = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);";
+        let second = "ALTER TABLE notes ADD COLUMN author TEXT;";
+        {
+            let store = SqliteStore::open_with(&path, &[first]).unwrap();
+            assert_eq!(store.schema_version().unwrap(), 1);
+            store
+                .conn
+                .execute("INSERT INTO notes (body) VALUES ('kept')", [])
+                .unwrap();
+        }
+        // Reopened by the same build: nothing runs again (the first
+        // migration would fail if it did), and the data is still there.
+        {
+            let store = SqliteStore::open_with(&path, &[first]).unwrap();
+            assert_eq!(store.schema_version().unwrap(), 1);
+        }
+        // Reopened by a newer build: only the second migration runs.
+        let store = SqliteStore::open_with(&path, &[first, second]).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 2);
+        let (body, author): (String, Option<String>) = store
+            .conn
+            .query_row("SELECT body, author FROM notes", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(body, "kept");
+        assert_eq!(author, None);
+    }
+
+    #[test]
+    fn should_leave_the_file_at_a_whole_version_when_a_migration_fails() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("register.sqlite3");
+        let first = "CREATE TABLE notes (id INTEGER PRIMARY KEY);";
+        let broken = "CREATE TABLE more (id INTEGER PRIMARY KEY); CREATE TABLE notes (id INTEGER);";
+        SqliteStore::open_with(&path, &[first]).unwrap();
+        let error = SqliteStore::open_with(&path, &[first, broken]).unwrap_err();
+        assert!(matches!(error, StoreError::Sqlite(_)), "{error}");
+        let store = SqliteStore::open_with(&path, &[first]).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 1);
+        assert!(!table_names(&store).contains(&"more".to_owned()));
+    }
+
+    #[test]
+    fn should_refuse_a_file_written_by_a_newer_build() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("register.sqlite3");
+        let first = "CREATE TABLE notes (id INTEGER PRIMARY KEY);";
+        let second = "CREATE TABLE more (id INTEGER PRIMARY KEY);";
+        SqliteStore::open_with(&path, &[first, second]).unwrap();
+        let error = SqliteStore::open_with(&path, &[first]).unwrap_err();
+        assert!(
+            matches!(error, StoreError::NewerSchema { found: 2, known: 1 }),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn should_refuse_a_file_of_the_other_kind() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("register.sqlite3");
+        {
+            let mut store = SqliteStore::open(&path).unwrap();
+            store.pin_kind(StoreKind::Service).unwrap();
+        }
+        let mut store = SqliteStore::open(&path).unwrap();
+        store.pin_kind(StoreKind::Service).unwrap();
+        let error = store.pin_kind(StoreKind::Local).unwrap_err();
+        assert!(matches!(error, StoreError::WrongKind { .. }), "{error}");
+        assert_eq!(
+            error.to_string(),
+            "this database holds the team's register, so it cannot be opened as a restricted local register"
+        );
+    }
+
+    #[test]
+    fn should_say_which_file_could_not_be_opened() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("missing").join("register.sqlite3");
+        let error = SqliteStore::open(&path).unwrap_err();
+        assert!(matches!(error, StoreError::Open { .. }), "{error}");
+        assert!(error.to_string().contains("register.sqlite3"));
+    }
+
+    #[test]
+    fn should_never_write_a_copy_over_a_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("register.sqlite3");
+        let store = SqliteStore::open(&path).unwrap();
+        let copy = folder.path().join("copy.sqlite3");
+        store.backup_to(&copy).unwrap();
+        let error = store.backup_to(&copy).unwrap_err();
+        assert!(matches!(error, StoreError::BackupExists { .. }), "{error}");
+        // The copy opens as a store of its own, at the same version.
+        let reopened = SqliteStore::open(&copy).unwrap();
+        assert_eq!(reopened.schema_version().unwrap(), MIGRATIONS.len() as i64);
+    }
+}

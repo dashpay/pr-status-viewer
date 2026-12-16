@@ -1,0 +1,166 @@
+//! The operator's commands: people, devices, export and backup, worked
+//! directly on the database file. Whoever can run them can already read
+//! and write that file, so they ask for no sign-in.
+
+use std::error::Error;
+use std::io::Write;
+use std::path::PathBuf;
+
+use chrono::{DateTime, Utc};
+use clap::Subcommand;
+use decisions_core::api::Device;
+use decisions_core::ids::{DeviceId, Login};
+use decisions_register::Register;
+
+/// Anything that stops a command. Its message is printed as it is.
+pub type CommandError = Box<dyn Error + Send + Sync>;
+
+/// `person ...`
+#[derive(Debug, Clone, Subcommand)]
+pub enum PersonCommand {
+    /// Put a GitHub login on the list of people who may sign in. The
+    /// first person added to an empty list is made an admin.
+    Add {
+        /// The GitHub login.
+        login: Login,
+        /// Make them an admin: they may add and remove people.
+        #[arg(long)]
+        admin: bool,
+    },
+    /// Take a login off the list. Their sessions end and their devices
+    /// are revoked. The last admin cannot be removed.
+    Remove {
+        /// The GitHub login.
+        login: Login,
+    },
+    /// List everyone who may sign in.
+    List,
+}
+
+/// `device ...`
+#[derive(Debug, Clone, Subcommand)]
+pub enum DeviceCommand {
+    /// Make a token for a person's computer or phone. The token is
+    /// printed once, alone, on standard output. It is not stored.
+    Create {
+        /// Whose device it is. They must be on the list.
+        #[arg(long)]
+        login: Login,
+        /// A name to know the device by, such as "Sam's Mac Studio".
+        #[arg(long)]
+        name: String,
+    },
+    /// List every device, revoked ones included.
+    List,
+    /// Revoke a device's token.
+    Revoke {
+        /// The device's id, as `device list` shows it.
+        id: DeviceId,
+    },
+}
+
+/// A command of the operator.
+#[derive(Debug, Clone)]
+pub enum Operator {
+    /// `person ...`
+    Person(PersonCommand),
+    /// `device ...`
+    Device(DeviceCommand),
+    /// `export`: everything as one JSON document on standard output.
+    Export,
+    /// `backup <path>`: a consistent copy of the database file.
+    Backup(PathBuf),
+}
+
+fn date(time: DateTime<Utc>) -> String {
+    time.format("%Y-%m-%d %H:%M").to_string()
+}
+
+fn device_line(device: &Device) -> String {
+    let state = match (device.revoked_at, device.last_seen_at) {
+        (Some(revoked), _) => format!("revoked {}", date(revoked)),
+        (None, Some(seen)) => format!("last seen {}", date(seen)),
+        (None, None) => "never seen".to_owned(),
+    };
+    format!(
+        "{}\t{}\t{}\tmade {}\t{state}",
+        device.id,
+        device.owner,
+        device.name,
+        date(device.created_at)
+    )
+}
+
+/// Runs one command on the register. What the command is asked for goes
+/// to `out` (a token, a list, the export); anything said about it goes to
+/// `notes`, so that `out` can be piped as it is.
+pub fn run(
+    register: &Register,
+    command: Operator,
+    now: DateTime<Utc>,
+    out: &mut dyn Write,
+    notes: &mut dyn Write,
+) -> Result<(), CommandError> {
+    match command {
+        Operator::Person(PersonCommand::Add { login, admin }) => {
+            let person = register.operator_add_person(&login, admin, now)?;
+            let role = if person.admin {
+                "an admin"
+            } else {
+                "on the list"
+            };
+            writeln!(notes, "{} is {role}.", person.login)?;
+        }
+        Operator::Person(PersonCommand::Remove { login }) => {
+            register.operator_remove_person(&login, now)?;
+            writeln!(
+                notes,
+                "{login} is off the list. Their sessions are ended and their devices revoked."
+            )?;
+        }
+        Operator::Person(PersonCommand::List) => {
+            for person in register.operator_people()? {
+                writeln!(
+                    out,
+                    "{}\t{}\tadded {}",
+                    person.login,
+                    if person.admin { "admin" } else { "member" },
+                    date(person.added_at)
+                )?;
+            }
+        }
+        Operator::Device(DeviceCommand::Create { login, name }) => {
+            let made = register.operator_create_device(&login, &name, now)?;
+            writeln!(
+                notes,
+                "Made device {} for {} ({}). This is its token, shown once: keep it in the system keychain.",
+                made.device.id, made.device.owner, made.device.name
+            )?;
+            // The token, and nothing else, on standard output.
+            writeln!(out, "{}", made.token.expose())?;
+        }
+        Operator::Device(DeviceCommand::List) => {
+            for device in register.operator_devices()? {
+                writeln!(out, "{}", device_line(&device))?;
+            }
+        }
+        Operator::Device(DeviceCommand::Revoke { id }) => {
+            register.operator_revoke_device(&id, now)?;
+            writeln!(notes, "Device {id} is revoked. Its token no longer works.")?;
+        }
+        Operator::Export => {
+            let export = register.operator_export(now)?;
+            serde_json::to_writer_pretty(&mut *out, &export)?;
+            writeln!(out)?;
+        }
+        Operator::Backup(path) => {
+            register.backup_to(&path)?;
+            writeln!(
+                notes,
+                "Wrote a copy of the database to {}. It holds everything the database holds: keep it as carefully.",
+                path.display()
+            )?;
+        }
+    }
+    Ok(())
+}
