@@ -85,11 +85,11 @@ impl RouterTransport {
 
     async fn ask(&self, request: &HttpRequest) -> Result<axum::response::Response, TransportError> {
         let request = self.accept(request)?;
-        self.router
-            .clone()
-            .oneshot(request)
-            .await
-            .map_err(|error| TransportError::Other(error.to_string()))
+        // The router cannot fail: its error type has no values.
+        match self.router.clone().oneshot(request).await {
+            Ok(response) => Ok(response),
+            Err(never) => match never {},
+        }
     }
 }
 
