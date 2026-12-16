@@ -1,0 +1,180 @@
+---
+name: decide
+description: "Put a choice that is the person's to make in the decisions register with the `decide` tool, instead of asking in prose at the end of a reply. Use when you reach a design or product direction, a consensus or public-interface question, a trade-off with no clear winner, spending money or time on something nobody asked for, anything that cannot be undone, or anything the person said they want to decide; when you are about to write \"which do you prefer?\", \"waiting on you\" or \"needs your decision\"; and when the answer to a decision arrives in your thread."
+---
+
+# Decide
+
+Some choices are not yours. When you reach one, file it in the register with
+`decide`, link it in your last message and end your turn. A question left at the
+end of a reply gets lost. A filed one is checked, ordered by what it frees, and
+answered from a desk or a phone, and the answer comes back to your thread.
+
+## 1. What counts
+
+It is the person's choice when it is a design or product direction, a consensus
+rule or a public interface, a trade-off with no clear winner, spending money or
+time on work nobody asked for, anything that cannot be undone, or anything the
+person said they want to decide.
+
+It is not a decision when it sits inside your own remit: a name, how code is
+structured, which test to write, how to fix a review comment. Take it, and report
+it in one line with how to overrule it: "I named it `retry_budget`; say if you
+want another name."
+
+Unsure whether it is theirs? File it. They can mark it "not a decision", and that
+teaches the next sweep.
+
+## 2. Before filing
+
+1. **Verify the facts in the code.** Every fact an option rests on, read at a
+   commit. Note the full commit id or the pull request head. Not from memory, not
+   from an old note.
+2. **Look for it.** `decide find "<a few words>" --include-closed` (add
+   `--project owner/name` to narrow it).
+   - Still open: add to it instead (`decide comment`, `decide option add`, and
+     `decide link add D-12 "thread:$T3CODE_THREAD_ID"` so the answer wakes you too).
+   - Already answered: `decide read D-12` and follow the answer. Do not ask again.
+3. **Check related decisions.** If yours depends on another, read it, keep your
+   options consistent with its options and its answer, and list it in
+   `linkedDecisions`.
+
+## 3. The filing
+
+Write JSON and file it: `decide file --file filing.json`. `decide schema filing`
+prints the exact shape; `decide example filing` a complete one to copy.
+
+- `question`: one sentence on one line, ending in a question mark.
+- `whyItMatters`: one or two sentences for someone who has not read the code.
+- `options`: every real option, ids `A`, `B`, `C`. Always consider "do nothing"
+  and "decide later". Each gives `title`, `whatItMeans`, `pros`, `cons`,
+  `whatHappensNext`, `effort` (`none`, `small`, `medium`, `large`) and
+  `canBeUndone`. Give each at least one pro and one con.
+- `authorPick`: the option you would choose and why. Always give it, even when
+  unsure. The grader does not see it, so it cannot anchor on it.
+- `links`: what waits on the answer (`"direction": "blocks"`): pull requests,
+  issues, epics (`release`, `nextStep`), your own thread so the answer wakes you,
+  and work not started yet as a brief (`title`, `t3Project`, `baseBranch`,
+  `provider`, `model`, `effort`, `prompt`) with `onChoice` naming the options that
+  start it. What the decision itself waits on is `"direction": "blockedBy"`. By
+  default a thread is messaged and an issue or pull request gets a comment on any
+  answer; `{"do": "skip"}` leaves it alone for an option. Work starts only for
+  options that say `{"do": "run"}`.
+- `linkedDecisions`: decisions whose answers must agree with this one.
+- `readAt`: the commits and pull request heads you read.
+- `cannotBeUndone`: true for consensus rules, anything a shipped protocol version
+  selects, public interfaces, cryptography and fees.
+- `decider`: leave it out when the call belongs to the person you work for; the
+  tool fills in their login. Name another GitHub login only when it is theirs.
+
+The register shows text as written, so in text fields name a pull request by its
+full GitHub address, and put every one it blocks in `links` as well. Plain words,
+short sentences, no em dashes.
+
+A small, complete filing (replace `your-thread-id` with `$T3CODE_THREAD_ID`):
+
+```json
+{
+  "question": "Should the SDK retry a broadcast that timed out, or report the timeout to the caller?",
+  "whyItMatters": "A wallet that retries by itself can send a payment twice. One that reports every timeout leaves the choice to each app.",
+  "project": "dashpay/platform",
+  "cannotBeUndone": false,
+  "options": [
+    {"id": "A", "title": "Retry inside the SDK, with the same nonce",
+     "whatItMeans": "The SDK sends the same transition again, up to three times. The network accepts it once at most.",
+     "pros": ["Apps need no code for the common case."],
+     "cons": ["A call can take three timeouts before it fails."],
+     "whatHappensNext": "The open pull request is finished as it is.",
+     "effort": "small", "canBeUndone": true},
+    {"id": "B", "title": "Report the timeout to the app",
+     "whatItMeans": "The SDK returns a typed timeout error that carries the transition.",
+     "pros": ["Nothing is sent twice unless the app asks."],
+     "cons": ["Every app has to handle it."],
+     "whatHappensNext": "A new thread reworks the SDK; the open pull request is closed.",
+     "effort": "medium", "canBeUndone": true},
+    {"id": "C", "title": "Decide later",
+     "whatItMeans": "Nothing changes; the SDK keeps failing on the first timeout.",
+     "pros": ["No new behaviour before the release."],
+     "cons": ["The pull request keeps its review slot."],
+     "whatHappensNext": "The question comes back after the release.",
+     "effort": "none", "canBeUndone": true}
+  ],
+  "authorPick": {"option": "A", "reason": "The nonce already makes a retry safe, and callers expect it."},
+  "links": [
+    {"direction": "blocks", "target": {"kind": "pullRequest", "repo": "dashpay/platform", "number": 7044}},
+    {"direction": "blocks", "target": {"kind": "thread", "thread": "your-thread-id"},
+     "onChoice": [{"option": "C", "effect": {"do": "skip"}}]},
+    {"direction": "blocks", "target": {"kind": "work", "brief": {
+       "title": "SDK: report broadcast timeouts", "t3Project": "/path/to/platform",
+       "baseBranch": "v5.2-dev", "provider": "claudeAgent_cliproxy",
+       "model": "claude-fable-5-2", "effort": "high",
+       "prompt": "Make the SDK return a typed timeout error that carries the transition, and update both example apps."}},
+     "onChoice": [{"option": "B", "effect": {"do": "run"}}]}
+  ],
+  "readAt": [{"kind": "pullRequest", "repo": "dashpay/platform", "number": 7044,
+              "head": "4f2c9a17d0b3e86a5c1f7e90b2d4a6c8e0f1a3b5"}]
+}
+```
+
+## 4. Team or restricted
+
+- **Restricted** is the default (`--restricted`, ids like `L-3`). It stays on this
+  computer and never reaches the team's service. Only the person can move it to
+  the team later.
+- **Team** (`--team`, ids like `D-12`) only when it is clearly fine for the whole
+  team to read.
+- Anything touching a security finding that is not public, and anything you
+  cannot classify, is restricted.
+- Never paste the detail of a non-public finding into a team decision, a pull
+  request, an issue or a commit message. Keep public wording neutral.
+
+## 5. After filing
+
+- The tool prints a line such as `Decision D-12: <question>`. Put it in your last
+  message with one or two sentences: what you filed and your pick. Write pull
+  requests and issues there as clickable Markdown links, such as
+  `[#7044](https://github.com/dashpay/platform/pull/7044)`.
+- Carry on first with whatever does not depend on the answer. Then end your turn.
+- Do not wait in a loop, do not poll `decide read`, do not ask the same thing
+  again in prose. The answer arrives as a message in your thread, because the
+  filing links it.
+- If it says `Queued`, the service could not be reached and the filing waits on
+  this computer. Say so and give the key from its line
+  (`Decision (queued, key decide:...): <question>`). The next `decide` command that
+  reaches the service sends it, or `decide flush`.
+- `Already filed as D-12`: this thread filed that question before; use that id.
+
+## 6. Never
+
+- Answer a decision, or act as if one was answered. The tool has no command for
+  it and the service refuses an agent's token for it.
+- Run `decide setup` or handle a token. That is the person's step.
+- File a decision to get around an instruction, or to reopen one already answered.
+- Split one real decision into several small ones, or bundle unrelated ones.
+
+## 7. When the answer arrives
+
+1. `decide read <id>`: the option chosen, or the person's own answer, and their note.
+2. Do what the chosen option says, and what the note adds. If the facts moved and
+   the answer no longer fits, say so and comment on the decision; do not pick
+   another option yourself.
+3. `decide comment <id> "Done: <what> in https://github.com/owner/name/pull/123"`.
+
+## 8. Grading threads
+
+If you were started to grade a decision (you were given a grader input and an
+output schema), follow that brief, not this skill. Do not file, draft or comment.
+
+## 9. Exit codes
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| 0 | Done (a queued filing is 0 too) | Carry on. |
+| 1 | A register refused it | Fix what the printed problems name and run it again. "An agent's token cannot do this" means only a person can: stop. |
+| 2 | The service could not be reached, nothing was queued | Try once more later in the turn. Then write the decision out in full in your last message and say the register could not be reached. |
+| 3 | The input is not usable | Fix the argument or the JSON against `decide schema filing`. |
+| 4 | Not set up, or signed out | Do not set it up. If only a `--team` filing failed, file it restricted and say so. Otherwise write the decision out in full in your last message (question, every option with pros and cons, your pick) and say `decide` needs setting up. |
+
+`--json` on any command prints exactly one JSON document, also for an error. Run
+as an MCP server, the same commands are tools named `decisions_find`,
+`decisions_file` and so on.
