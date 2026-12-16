@@ -1,0 +1,18 @@
+/* Form fields of the Decisions area: a label, the input, a hint, and the
+   backend's problem for it, if any. Shared by the forms. */
+.dl-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dl-field textarea.input { resize: vertical; min-height: 44px; font-family: inherit; }
+.dl-field select.input { font-family: inherit; }
+.dl-field .input[aria-invalid="true"] { border-color: var(--destructive); }
+.dl-field__hint { font-size: 11px; }
+.dl-field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; align-items: start; }
+.dl-field-row > .dl-check { align-self: end; }
+
+.dl-check { display: flex; align-items: center; gap: 7px; font-size: 12.5px; min-height: 28px; }
+.dl-check input { flex: none; margin: 0; accent-color: var(--info); }
+
+.dl-option-fields { display: flex; flex-direction: column; gap: 7px; }
+
+:root[data-layout="phone"] .dl-field__hint { font-size: 13px; }
+:root[data-layout="phone"] .dl-field-row { grid-template-columns: minmax(0, 1fr); }
+:root[data-layout="phone"] .dl-check { min-height: var(--touch); font-size: 15px; }

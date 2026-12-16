@@ -1,0 +1,36 @@
+/* The area fills the main pane like the pull request table. */
+.dl-area { display: flex; flex-direction: column; min-height: 100%; background: var(--card); }
+.dl-screen { display: flex; flex-direction: column; flex: 1 0 auto; min-width: 0; background: var(--card); }
+
+.dl-area__state { margin: 0; padding: 56px 24px; text-align: center; color: var(--dim); }
+
+/* "Team register: Signed out." over the list, as the GitHub error banner. */
+.dl-area__banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+  background: color-mix(in srgb, var(--warning) 9%, transparent);
+  font-size: 12px;
+}
+.dl-area__banner strong { color: var(--warning); }
+
+/* A centred card that fills the pane: signed out, could not load. */
+.dl-area__pane { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 32px 24px; }
+.dl-area__card { max-width: 460px; display: flex; flex-direction: column; gap: 8px; }
+.dl-area__title { margin: 0; font-size: 16px; font-weight: 650; }
+.dl-area__mark { color: var(--destructive); }
+.dl-area__text { margin: 0; overflow-wrap: anywhere; }
+.dl-area__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.dl-area__actions a.btn { text-decoration: none; }
+
+:root[data-layout="phone"] .dl-area__banner {
+  flex-wrap: wrap;
+  padding: 10px calc(var(--phone-gutter) + var(--safe-right)) 10px calc(var(--phone-gutter) + var(--safe-left));
+  font-size: 14px;
+}
+:root[data-layout="phone"] .dl-area__state { padding: 48px var(--phone-gutter); font-size: 15px; }
+:root[data-layout="phone"] .dl-area__title { font-size: 18px; }

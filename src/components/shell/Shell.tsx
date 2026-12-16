@@ -60,6 +60,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const githubSignInOpen = useApp((s) => s.githubSignInOpen);
   const setGithubSignInOpen = useApp((s) => s.setGithubSignInOpen);
   const closeGithubSignIn = useCallback(() => setGithubSignInOpen(false), [setGithubSignInOpen]);
+  // The Decisions area shows whatever GitHub's state: it has its own.
+  const decisionsOpen = useApp((s) => s.decisionScreen != null);
 
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const closeDialog = useCallback(() => setDialog(null), []);
@@ -86,7 +88,9 @@ export function Shell({ children }: { children: ReactNode }) {
 
   let main: ReactNode;
   let banner: ReactNode = null;
-  if (!snapshot && loadError && !loading) {
+  if (decisionsOpen) {
+    main = children;
+  } else if (!snapshot && loadError && !loading) {
     main = <LoadErrorState error={loadError} onRetry={retryLoad} />;
   } else if (!snapshot) {
     main = <TableSkeleton />;
@@ -122,7 +126,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <>
           <Sidebar onAddProject={openAdd} onBrowse={onBrowse} onRemove={onRemove} onClone={onClone} />
           <Header runStatusRef={runStatusRef} />
-          <main className="shell-main" aria-label="Pull requests">
+          <main className="shell-main" aria-label={decisionsOpen ? "Decisions" : "Pull requests"}>
             {banner}
             <div className="shell-scroll">{main}</div>
             {canRun && <RunPanel returnFocus={runStatusRef} />}

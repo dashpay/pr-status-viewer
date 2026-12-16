@@ -455,6 +455,20 @@ its configuration folder: `~/Library/Application Support/org.dash.prstatus/`
 on macOS, and `~/.config/org.dash.prstatus/` on Linux (or under
 `$XDG_CONFIG_HOME` if you set it).
 
+## Decisions
+
+PR Status keeps a register of decisions only a person can take, with what each one holds up.
+
+- **Needs me** (sidebar, ⌘4, or the Decisions tab on a phone): your decisions waiting for you, most important first. Each row shows the importance, "Cannot be undone" where it applies, what answering frees, its age, the grader's pick with its grade, and whether the author agrees. Decisions not graded yet and deferred ones are folded below.
+- **A decision**: the question, the options side by side with their scores, the grader's reasoning and the facts it checked, both picks ("They disagree" when they do), what it blocks (pull requests the app lists are drawn as rows), and its history with comments. "May be out of date" with **Grade again** appears when what was graded has moved.
+- **Deciding**: choose an option or give another answer. The sheet shows what the answer will run ("Choosing B messages 1 thread and starts 2 new threads.") before anything is recorded. **Record this answer**, then **Run these now** or **Not now**. A decision marked "cannot be undone" asks you to type the option's letter, or the word `decide`, first.
+- **Goals**, **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
+- A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
+- **Only on this Mac**: restricted decisions are kept on this computer, never sent to the team's service; only you can move one to the team register.
+- **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default), people and devices.
+
+The decisions service also serves these screens as a web page for teammates who do not run PR Status (`npm run build:decisions-web`, see Development).
+
 ## Decisions service
 
 The decisions register is a record of the decisions that only a person can
@@ -638,6 +652,10 @@ fail with that message.
 open that part straight away, `?safeArea=portrait|landscape` fakes an
 iPhone's screen insets, and `?mockState=noProjects|githubError|loading|loadError`
 shows that state.
+
+Decisions with the mock backend: `?view=decisions` opens Needs me, `?decision=D-12` opens a decision, `?decisionsList=goals|log|inbox` opens that list, `?decisionsDialog=new|settings` opens that dialog, and `?decisionsState=signedOut|unreachable|empty|loading` starts the register in that state.
+
+`npm run build:decisions-web` builds the Decisions web page (`decisions.html`) into `dist-decisions-web/`, for the decisions service to serve. It uses relative asset paths and no inline scripts, so it works under a strict Content-Security-Policy. During `npm run dev`, `/decisions.html?mock=1` shows it with the mock backend.
 
 Project layout:
 

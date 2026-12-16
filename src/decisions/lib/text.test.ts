@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+import { mockViews } from "../mock/mockApi";
+import type { ActionView, DecisionView } from "../types";
+import { actionStatus, actionText, agreementText, answerText, dueText, isRestricted, staleText, statusText, WAITING_FOR_SLOT } from "./text";
+
+const byId = (id: string): DecisionView => mockViews().find((v) => v.decision.id === id)!;
+
+describe("agreementText", () => {
+  it("should say what the backend's pick agreement is, in words", () => {
+    expect(agreementText(byId("D-14"))).toBe("Author agrees");
+    expect(agreementText(byId("D-12"))).toBe("Author picks A");
+    expect(agreementText(byId("D-23"))).toBe("No pick from the author");
+    expect(agreementText(byId("D-17"))).toBe("Not graded yet");
+  });
+
+  it("should say the grading is out of date before anything else the view says", () => {
+    const view = byId("D-16");
+    expect(view.stale.length).toBeGreaterThan(0);
+    expect(agreementText(view)).toBe("Grading out of date");
+  });
+});
+
+describe("staleText", () => {
+  it("should word every reason as core does", () => {
+    expect(staleText({ reason: "readAtChanged" })).toBe("The decision now names other commits than the ones the grading read.");
+    expect(staleText({ reason: "pullRequestMoved", repo: "dashpay/platform", number: 5, head: "abc1234" })).toBe(
+      "Pull request dashpay/platform#5 has new commits since the grading.",
+    );
+    expect(staleText({ reason: "optionNotGraded", option: "C" })).toBe("Option C has no grade: it was added after the grading.");
+    expect(staleText({ reason: "optionGone", option: "D" })).toBe("The grading covers option D, which the decision no longer has.");
+  });
+});
+
+describe("statusText", () => {
+  it("should name the status, with what a deferral waits for and what replaced it", () => {
+    expect(statusText({ state: "needsYou" })).toBe("Needs you");
+    expect(statusText({ state: "notADecision" })).toBe("Not a decision");
+    expect(statusText({ state: "deferred", until: { kind: "event", name: "the 5.2 release" }, returnTo: "needsYou" })).toBe(
+      "Deferred until the 5.2 release",
+    );
+    expect(statusText({ state: "replaced", by: "D-7" })).toBe("Replaced by D-7");
+  });
+});
+
+describe("isRestricted", () => {
+  it("should treat an L- id or restricted visibility as only on this Mac", () => {
+    expect(isRestricted({ id: "L-3", visibility: "team" })).toBe(true);
+    expect(isRestricted({ id: "D-3", visibility: "restricted" })).toBe(true);
+    expect(isRestricted({ id: "D-3", visibility: "team" })).toBe(false);
+  });
+});
+
+describe("actions in words", () => {
+  const action = (state: ActionView["action"]["state"], queuedReason: string | null = null): ActionView => ({
+    action: {
+      id: "a1",
+      decision: "D-1",
+      kind: { kind: "comment", repo: "dashpay/platform", number: 9, body: "x" },
+      runBy: "sam",
+      state,
+      attempts: 0,
+      createdAt: "2026-12-16T10:00:00Z",
+      updatedAt: "2026-12-16T10:00:00Z",
+    },
+    queuedReason,
+  });
+
+  it("should say where each action stands", () => {
+    expect(actionStatus(action({ state: "awaitingConfirmation" })).text).toBe("Waiting for you to confirm");
+    expect(actionStatus(action({ state: "planned" })).text).toBe("Waiting for a computer");
+    expect(actionStatus(action({ state: "planned" }, "5 open pull requests.")).text).toBe(`${WAITING_FOR_SLOT}: 5 open pull requests.`);
+    const claim = { device: "d", computer: "Sam's Mac Studio", claimedAt: "2026-12-16T10:00:00Z", expiresAt: "2026-12-16T10:10:00Z" };
+    expect(actionStatus(action({ state: "claimed", claim })).text).toBe("Running on Sam's Mac Studio");
+    expect(actionStatus(action({ state: "failed", error: "502.", at: "2026-12-16T10:00:00Z" }))).toEqual({ tone: "fail", text: "Failed: 502." });
+    expect(actionStatus(action({ state: "done", result: { kind: "threadStarted", thread: "t9" }, at: "2026-12-16T10:00:00Z" }))).toMatchObject({
+      tone: "done",
+      mono: "t9",
+    });
+    expect(
+      actionStatus(action({ state: "done", result: { kind: "commented", url: "https://github.com/x/y/pull/1#c" }, at: "2026-12-16T10:00:00Z" })),
+    ).toMatchObject({ link: { url: "https://github.com/x/y/pull/1#c" } });
+  });
+
+  it("should say what each action does in plain words", () => {
+    expect(actionText({ kind: "messageThread", thread: "t1", text: "x" })).toBe("Message the waiting T3 Code thread t1 with the answer");
+    expect(actionText({ kind: "releaseDecision", target: "D-4" })).toBe("Release decision D-4, which waits on this one");
+    expect(
+      actionText({
+        kind: "startThread",
+        link: "3",
+        brief: { title: "Rename", t3Project: "/src/p", baseBranch: "v5.2-dev", provider: "p", model: "m", effort: "high", prompt: "x" },
+      }),
+    ).toBe("Start a new thread “Rename” in /src/p, from v5.2-dev, with m at high effort");
+  });
+});
+
+describe("small words", () => {
+  it("should describe an answer by its option or its words", () => {
+    const d = byId("D-12").decision;
+    expect(answerText({ kind: "option", option: "B" }, d)).toBe("B, “Rename it now”");
+    expect(answerText({ kind: "other", text: "  Ask in March. " }, d)).toBe("Ask in March.");
+  });
+
+  it("should say when a decision is due", () => {
+    const now = Date.parse("2026-12-16T12:00:00Z");
+    expect(dueText(null, now)).toBeNull();
+    expect(dueText("2026-12-21T12:00:00Z", now)).toBe("Due in 5 d");
+    expect(dueText("2026-12-16T13:00:00Z", now)).toBe("Due today");
+    expect(dueText("2026-12-14T12:00:00Z", now)).toBe("Overdue by 2 d");
+  });
+});

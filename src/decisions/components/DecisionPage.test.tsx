@@ -1,0 +1,165 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { MOCK_QUEUED_REASON } from "../mock/mockApi";
+import { NEEDS_ME } from "../nav";
+import { PHONE, renderDecisions } from "../testUtils";
+import { DecisionsArea } from "./DecisionsArea";
+
+const open = (id: string, options: Parameters<typeof renderDecisions>[1] = {}) =>
+  renderDecisions(<DecisionsArea />, { screen: { kind: "decision", id, back: NEEDS_ME }, ...options });
+
+const option = (title: string) => screen.getByRole("article", { name: title });
+
+describe("the decision page", () => {
+  it("should show the question, why it matters, and where it stands in words", async () => {
+    await open("D-12");
+    expect(screen.getByRole("heading", { level: 2, name: "Should the SDK's fetch call be renamed before 5.2?" })).toBeInTheDocument();
+    expect(screen.getByText(/Two pull requests build on the name/)).toBeInTheDocument();
+    expect(screen.getByText("Needs you")).toBeInTheDocument();
+    expect(screen.getByText("High")).toBeInTheDocument();
+    expect(screen.getByText("You (QuantumExplorer)")).toBeInTheDocument();
+    expect(screen.getByText("1 pull request, 1 thread, 1 new thread, 1 epic")).toBeInTheDocument();
+  });
+
+  it("should say plainly when the author and the grader disagree", async () => {
+    await open("D-12");
+    const picks = screen.getByRole("region", { name: "Picks" });
+    expect(within(picks).getByText("B, “Rename it now”")).toBeInTheDocument();
+    expect(within(picks).getByText("A, “Keep the old name”")).toBeInTheDocument();
+    expect(within(picks).getByRole("note")).toHaveTextContent("They disagree: the grader picks B, the author picks A.");
+  });
+
+  it("should not say they disagree when they agree", async () => {
+    await open("D-14");
+    expect(screen.queryByText(/They disagree/)).toBeNull();
+    expect(screen.getByText("They agree.")).toBeInTheDocument();
+  });
+
+  it("should draw each option with its letter, marks and six labelled scores", async () => {
+    await open("D-12");
+    const b = within(option("Rename it now"));
+    expect(b.getByText("Grader's pick")).toBeInTheDocument();
+    expect(b.getByText("The grader gives it B")).toBeInTheDocument();
+    expect(b.getByText("Small: hours")).toBeInTheDocument();
+    const fit = b.getByRole("meter", { name: "Fit to the goal" });
+    expect(fit).toHaveAttribute("aria-valuenow", "9");
+    expect(fit).toHaveAttribute("aria-valuetext", "9 out of 10");
+    expect(b.getAllByRole("meter")).toHaveLength(6);
+    expect(b.getAllByText("9/10").length).toBeGreaterThan(0);
+    expect(within(option("Keep the old name")).getByText("Author's pick")).toBeInTheDocument();
+    expect(within(option("Decide after the release is cut")).getByText("Added by the grader")).toBeInTheDocument();
+  });
+
+  it("should offer the decider the choices, and nobody else", async () => {
+    await open("D-12");
+    expect(screen.getByRole("button", { name: "Choose B" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Give another answer" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Defer…" })).toBeInTheDocument();
+  });
+
+  it("should not let someone who is not the decider answer", async () => {
+    await open("D-22");
+    expect(screen.getByText("Decider").nextElementSibling).toHaveTextContent("lklimek");
+    expect(screen.queryByRole("button", { name: /^Choose / })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Give another answer" })).toBeNull();
+  });
+
+  it("should say a grading may be out of date, why, and grade it again", async () => {
+    const user = userEvent.setup();
+    const { decisions } = await open("D-16");
+    const stale = screen.getByRole("region", { name: /May be out of date/ });
+    expect(stale).toHaveTextContent("Pull request dashpay/platform#6002 has new commits since the grading.");
+    await user.click(within(stale).getByRole("button", { name: "Grade again" }));
+    await waitFor(() => expect(decisions.getState().views["D-16"].decision.status.state).toBe("grading"));
+    expect(screen.getByText("Grading", { selector: ".dl-status" })).toBeInTheDocument();
+  });
+
+  it("should mark a restricted decision and offer to move it to the team register on a desktop", async () => {
+    const user = userEvent.setup();
+    await open("L-3");
+    expect(screen.getAllByText("Only on this Mac").length).toBeGreaterThan(0);
+    expect(screen.getByText(/never sent to the team's service/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "More…" }));
+    await user.click(screen.getByRole("menuitem", { name: "Move to the team register…" }));
+    const dialog = screen.getByRole("dialog", { name: "Move to the team register?" });
+    expect(dialog).toHaveTextContent("it cannot be moved back by itself");
+  });
+
+  it("should never offer to move a team decision, nor anything of the desktop on a phone", async () => {
+    const user = userEvent.setup();
+    await open("L-3", { appInfo: PHONE });
+    await user.click(screen.getByRole("button", { name: "More…" }));
+    const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
+    expect(items).not.toContain("Move to the team register…");
+    expect(items).not.toContain("Ask the grader a follow-up…");
+  });
+
+  it("should draw a blocked pull request the app knows as the list's row, and other links as words", async () => {
+    await open("D-16");
+    const blocks = screen.getByRole("region", { name: "What it blocks" });
+    expect(within(blocks).getByText((_, el) => el?.getAttribute("data-pr-row") === "dashpay/platform#6002")).toBeInTheDocument();
+    expect(within(blocks).getByRole("link", { name: "dashpay/platform#5529" })).toHaveAttribute("href", "https://github.com/dashpay/platform/issues/5529");
+  });
+
+  it("should show where each action of an answer stands, and retry a failed one", async () => {
+    const user = userEvent.setup();
+    const { decisions } = await open("D-21");
+    const panel = screen.getByRole("region", { name: "What the answer runs" });
+    expect(panel).toHaveTextContent("Running on Sam's Mac Studio");
+    expect(panel).toHaveTextContent(`Waiting for a free pull request slot: ${MOCK_QUEUED_REASON}`);
+    expect(panel).toHaveTextContent("Done: started thread thr_nonce_fix");
+    expect(panel).toHaveTextContent("Failed: GitHub answered 502 Bad Gateway.");
+    await user.click(within(panel).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(decisions.getState().actions["D-21"].find((a) => a.action.id === "a_6")?.action.state.state).toBe("planned"));
+    expect(panel).not.toHaveTextContent("Failed:");
+  });
+
+  it("should offer to run actions an answer left waiting", async () => {
+    const user = userEvent.setup();
+    const { decisions } = await open("D-20");
+    const panel = screen.getByRole("region", { name: "What the answer runs" });
+    expect(within(panel).getByRole("status")).toHaveTextContent("2 actions wait for you to confirm. Nothing runs until you do.");
+    await user.click(within(panel).getByRole("button", { name: "Run the planned actions" }));
+    await waitFor(() => expect(decisions.getState().actions["D-20"].every((a) => a.action.state.state === "planned")).toBe(true));
+    expect(within(panel).queryByRole("button", { name: "Run the planned actions" })).toBeNull();
+    expect(panel).toHaveTextContent("Waiting for a computer");
+  });
+
+  it("should keep a history, newest last, and add a comment to it", async () => {
+    const user = userEvent.setup();
+    await open("D-12");
+    const history = screen.getByRole("region", { name: "History" });
+    const items = within(history).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Filed the decision");
+    expect(within(history).getByText("The rename also touches the JS SDK's wrapper, one line there too.")).toBeInTheDocument();
+    await user.type(within(history).getByRole("textbox", { name: "Comment" }), "Fine by me.");
+    await user.click(within(history).getByRole("button", { name: "Comment" }));
+    await waitFor(() => {
+      const items = within(history).getAllByRole("listitem");
+      expect(items[items.length - 1]).toHaveTextContent("Fine by me.");
+    });
+    expect(within(history).getByRole("textbox", { name: "Comment" })).toHaveValue("");
+  });
+
+  it("should say once, plainly, that the decision changed under an edit, and show the new version", async () => {
+    const user = userEvent.setup();
+    const { api, decisions } = await open("D-12");
+    // Someone else edits it before this page hears of it.
+    const before = decisions.getState().views["D-12"].decision.version;
+    act(() => api.simulateEdit("D-12", false));
+    await user.click(screen.getByRole("button", { name: "Defer…" }));
+    const dialog = screen.getByRole("dialog", { name: "Defer" });
+    await user.click(within(dialog).getByRole("button", { name: "Defer" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("This decision changed while you had it open, so it now shows the latest version.");
+    await waitFor(() => expect(decisions.getState().views["D-12"].decision.version).toBe(before + 1));
+    expect(screen.getAllByText("This decision changed while you had it open, so it now shows the latest version.").length).toBeGreaterThan(0);
+  });
+
+  it("should go back to the list it came from", async () => {
+    const user = userEvent.setup();
+    const { app } = await renderDecisions(<DecisionsArea />, { screen: { kind: "decision", id: "D-12", back: { kind: "log" } } });
+    await user.click(screen.getByRole("button", { name: "Team log" }));
+    expect(app.getState().decisionScreen).toEqual({ kind: "log" });
+  });
+});

@@ -1,0 +1,34 @@
+.dl-inbox { margin: 0; padding: 0; list-style: none; }
+.dl-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+/* The prose it was found in, quoted. */
+.dl-draft__quote {
+  margin: 0;
+  padding: 4px 10px;
+  border-left: 2px solid var(--border);
+  background: var(--hover);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-style: italic;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dl-draft__source { margin: 0; font-size: 11px; }
+.dl-draft__question { margin: 0; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.dl-draft__options { margin: 0; padding-left: 18px; font-size: 12px; }
+.dl-draft__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+
+:root[data-layout="phone"] .dl-draft {
+  gap: 8px;
+  padding: 12px calc(var(--phone-gutter) + var(--safe-right)) 14px calc(var(--phone-gutter) + var(--safe-left));
+  font-size: 15px;
+}
+:root[data-layout="phone"] .dl-draft__source { font-size: 13px; }
+:root[data-layout="phone"] .dl-draft__question { font-size: 16px; }
+:root[data-layout="phone"] .dl-draft__options { font-size: 14px; }
+:root[data-layout="phone"] .dl-draft__actions .btn { flex: 1 1 auto; }

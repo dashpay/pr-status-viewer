@@ -1,0 +1,129 @@
+/* The decision page on a desktop: a bar with Back over the page, which scrolls. */
+.dl-page { display: flex; flex-direction: column; min-height: 100%; background: var(--card); }
+.dl-page__bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 41px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+.dl-page__back { font-size: 12px; }
+.dl-page__wait { margin: 0; padding: 48px 24px; text-align: center; color: var(--dim); }
+
+.dl-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 1080px;
+  padding: 14px 16px 28px;
+}
+
+/* Heading: marks, the question, why it matters, the facts. */
+.dl-head { display: flex; flex-direction: column; gap: 6px; }
+.dl-head__marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.dl-head__id { font-size: 12px; font-weight: 600; color: var(--dim); }
+.dl-head__rules { font-size: 11.5px; }
+.dl-head__question { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.dl-head__why { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.dl-head__facts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 2px 0 0; font-size: 11.5px; }
+.dl-head__facts > div { display: flex; gap: 4px; min-width: 0; }
+.dl-head__facts dt { color: var(--dim); white-space: nowrap; }
+.dl-head__facts dd { margin: 0; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.dl-head__restricted { margin: 0; font-size: 11.5px; }
+
+/* The actions the viewer may take. */
+.dl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dl-bar__msg { font-size: 11.5px; color: var(--destructive); overflow-wrap: anywhere; }
+
+/* "This decision changed while you had it open…" */
+.dl-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 6px 6px 10px;
+  border-left: 3px solid var(--info);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--selected);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* "May be out of date": a warning frame, the reasons, and "Grade again". */
+.dl-stale {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  font-size: 12px;
+}
+.dl-stale__title { margin: 0; font-size: 12.5px; font-weight: 650; color: var(--warning); }
+.dl-stale ul { margin: 0; padding-left: 18px; }
+
+/* A section of the page, with a small heading in the app's heading style. */
+.dl-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.dl-section__title {
+  margin: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.dl-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; align-items: stretch; }
+
+.dl-outcome__answer { margin: 0; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.dl-outcome__by { margin: 0; font-size: 11.5px; }
+.dl-outcome__note { margin: 0; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Phone: the page fills the full screen (PhoneScreen); the options stack;
+   the actions are a bar of large buttons pinned to the bottom. */
+:root[data-layout="phone"] .dl-body { gap: 18px; max-width: none; padding: 14px var(--phone-gutter) 0; }
+:root[data-layout="phone"] .dl-head__id { font-size: 13px; }
+:root[data-layout="phone"] .dl-head__question { font-size: 19px; }
+:root[data-layout="phone"] .dl-head__why { font-size: 15px; }
+:root[data-layout="phone"] .dl-head__facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  font-size: 14px;
+}
+:root[data-layout="phone"] .dl-head__facts > div { display: grid; grid-template-columns: 8em minmax(0, 1fr); gap: 10px; }
+:root[data-layout="phone"] .dl-head__facts dt { white-space: normal; }
+:root[data-layout="phone"] .dl-head__restricted,
+:root[data-layout="phone"] .dl-head__rules { font-size: 13px; }
+:root[data-layout="phone"] .dl-notice,
+:root[data-layout="phone"] .dl-stale { font-size: 14px; }
+:root[data-layout="phone"] .dl-section__title { font-size: 12px; }
+:root[data-layout="phone"] .dl-options { grid-template-columns: minmax(0, 1fr); }
+:root[data-layout="phone"] .dl-outcome__answer { font-size: 16px; }
+:root[data-layout="phone"] .dl-outcome__by { font-size: 13px; }
+:root[data-layout="phone"] .dl-outcome__note { font-size: 14px; }
+:root[data-layout="phone"] .dl-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 8px;
+  margin: auto calc(-1 * var(--phone-gutter)) 0;
+  padding: 10px var(--phone-gutter) calc(10px + var(--safe-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+:root[data-layout="phone"] .dl-bar .btn { min-height: var(--touch); padding: 6px 10px; font-size: 15px; white-space: nowrap; }
+:root[data-layout="phone"] .dl-bar__msg { grid-column: 1 / -1; font-size: 13px; text-align: center; }
+@media (max-height: 500px) {
+  :root[data-layout="phone"] .dl-bar { position: static; }
+}

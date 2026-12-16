@@ -1,0 +1,22 @@
+.dl-history__none { margin: 0; font-size: 12px; }
+.dl-history__list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.dl-history__item { display: flex; flex-direction: column; gap: 1px; font-size: 12px; }
+.dl-history__meta { font-size: 11px; }
+.dl-history__who { font-weight: 600; }
+.dl-history__text { overflow-wrap: anywhere; }
+/* A comment reads as quoted text, apart from the changes around it. */
+.dl-history__item.comment .dl-history__text {
+  padding: 4px 8px;
+  border-left: 2px solid var(--border);
+  background: var(--hover);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  white-space: pre-wrap;
+}
+
+.dl-history__form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; margin-top: 6px; }
+.dl-history__input { flex: 1 1 240px; min-height: 52px; resize: vertical; font-family: inherit; }
+.dl-history__error { flex-basis: 100%; }
+
+:root[data-layout="phone"] .dl-history__item { font-size: 14px; }
+:root[data-layout="phone"] .dl-history__meta { font-size: 13px; }
+:root[data-layout="phone"] .dl-history__form .btn { flex: 1 1 100%; }

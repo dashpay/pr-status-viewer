@@ -1,0 +1,59 @@
+// One decision in a list: importance, the "cannot be undone" mark, the
+// question and the "Only on this Mac" tag on the first line; its id, what it
+// frees, the project, its age and due date on the second; the grader's pick
+// and whether the author agrees on the right. A press opens it.
+
+import { memo } from "react";
+import type { DecisionView } from "../types";
+import { ageText, agreementText, dueText, graderPick, isRestricted, statusText } from "../lib/text";
+import { IrreversibleMark, LetterBadge, LevelPill, RestrictedTag } from "./Marks";
+import "./DecisionRow.css";
+
+interface DecisionRowProps {
+  view: DecisionView;
+  now: number;
+  onOpen(id: string): void;
+  /** Show where it stands (for lists that mix statuses). */
+  showStatus?: boolean;
+}
+
+function DecisionRowImpl({ view, now, onOpen, showStatus = false }: DecisionRowProps) {
+  const d = view.decision;
+  const pick = graderPick(view);
+  const agreement = agreementText(view);
+  const due = dueText(d.dueAt, now);
+  const where = [d.project, d.area].filter(Boolean).join(" · ");
+  const disagree = view.picks === "disagree" && view.stale.length === 0;
+  return (
+    <button type="button" className="dl-row" data-dl-row={d.id} onClick={() => onOpen(d.id)}>
+      <span className="dl-row__main">
+        {/* The spaces between parts keep the row's accessible name readable; flex layout ignores them. */}
+        <span className="dl-row__title">
+          <LevelPill level={view.level} overridden={d.importance.overridden != null} />{" "}
+          {d.cannotBeUndone && <IrreversibleMark />}{" "}
+          <span className="dl-row__question">{d.question}</span>{" "}
+          {isRestricted(d) && <RestrictedTag />}
+        </span>{" "}
+        <span className="dl-row__sub">
+          <span className="mono">{d.id}</span>
+          {showStatus && <span> · {statusText(d.status)}</span>}
+          <span> · {view.freesText}</span>
+          {where && <span> · {where}</span>}
+          <span> · {ageText(d.createdAt, now)}</span>
+          {due && <span className="dl-row__due"> · {due}</span>}
+        </span>
+      </span>{" "}
+      <span className="dl-row__pick">
+        {pick ? (
+          <span className="dl-row__grader">
+            Grader picks {pick.option}{" "}
+            {pick.letter && <LetterBadge letter={pick.letter} label={`Grade ${pick.letter}`} />}
+          </span>
+        ) : null}{" "}
+        <span className={`dl-row__agree${disagree ? " disagree" : ""}${view.stale.length ? " stale" : ""}`}>{agreement}</span>
+      </span>
+    </button>
+  );
+}
+
+export const DecisionRow = memo(DecisionRowImpl);

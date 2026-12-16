@@ -1,0 +1,61 @@
+/* Filters above the log: small labelled fields in a wrapping row, the toolbar's frame. */
+.dl-filters {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.dl-filters__field { display: flex; flex-direction: column; gap: 2px; flex: 0 1 130px; min-width: 100px; }
+.dl-filters__field.wide { flex: 1 1 220px; }
+.dl-filters__label { font-size: 10.5px; font-weight: 600; color: var(--dim); }
+.dl-filters .input { padding: 3px 8px; font-size: 12px; font-family: inherit; }
+.dl-filters__clear { font-size: 12px; }
+
+.dl-log { margin: 0; padding: 0; list-style: none; }
+.dl-log__row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.dl-log__open {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: default;
+  min-width: 0;
+}
+.dl-log__open:hover .dl-log__question { text-decoration: underline; text-underline-offset: 2px; }
+.dl-log__question { min-width: 0; overflow-wrap: anywhere; }
+.dl-log__id { color: var(--dim); font-size: 11.5px; }
+.dl-log__answer, .dl-log__note, .dl-log__meta { margin: 0; overflow-wrap: anywhere; }
+.dl-log__note { padding-left: 8px; border-left: 2px solid var(--border); white-space: pre-wrap; }
+.dl-log__meta { font-size: 11px; }
+.dl-log__error { padding: 8px 12px; }
+.dl-log__foot { display: flex; justify-content: center; padding: 12px; }
+
+:root[data-layout="phone"] .dl-filters {
+  padding: 8px calc(var(--phone-gutter) + var(--safe-right)) 10px calc(var(--phone-gutter) + var(--safe-left));
+}
+:root[data-layout="phone"] .dl-filters__field { flex: 1 1 140px; }
+:root[data-layout="phone"] .dl-filters__label { font-size: 12px; }
+:root[data-layout="phone"] .dl-filters .input { min-height: var(--touch); padding: 8px 12px; font-size: var(--phone-input-font); }
+:root[data-layout="phone"] .dl-log__row {
+  padding: 12px calc(var(--phone-gutter) + var(--safe-right)) 12px calc(var(--phone-gutter) + var(--safe-left));
+  font-size: 15px;
+}
+:root[data-layout="phone"] .dl-log__open { min-height: var(--touch); font-size: 15px; }
+:root[data-layout="phone"] .dl-log__meta { font-size: 13px; }

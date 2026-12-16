@@ -1,0 +1,73 @@
+/* A decision row: two lines on the left, the picks on the right, with the
+   pull request rows' padding, hairline and type sizes. */
+.dl-row {
+  appearance: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: default;
+  outline: none;
+}
+.dl-row:hover { background: var(--hover); }
+.dl-row:focus-visible { box-shadow: inset 3px 0 0 var(--info), inset 0 0 0 1px var(--focus-ring); }
+
+.dl-row__main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dl-row__title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dl-row__question { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-row__sub {
+  font-size: 11px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-row__due { color: var(--foreground); }
+
+.dl-row__pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  font-size: 11.5px;
+  text-align: right;
+}
+.dl-row__grader { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.dl-row__agree { color: var(--dim); font-size: 11px; white-space: nowrap; }
+/* A disagreement is shown, never hidden: in the warning colour and in words. */
+.dl-row__agree.disagree { color: var(--warning); font-weight: 600; }
+.dl-row__agree.stale { color: var(--warning); }
+
+/* Phone: a card, the question over two lines, the picks under it. */
+:root[data-layout="phone"] .dl-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-height: var(--touch);
+  padding: 11px calc(var(--phone-gutter) + var(--safe-right)) 12px calc(var(--phone-gutter) + var(--safe-left));
+  font-size: var(--phone-font);
+}
+:root[data-layout="phone"] .dl-row:hover { background: var(--card); }
+:root[data-layout="phone"] .dl-row:active { background: var(--hover); }
+:root[data-layout="phone"] .dl-row__title { flex-wrap: wrap; row-gap: 4px; }
+:root[data-layout="phone"] .dl-row__question {
+  flex-basis: 100%;
+  order: 3;
+  font-weight: 560;
+  line-height: 1.35;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+:root[data-layout="phone"] .dl-row__sub { font-size: 13px; white-space: normal; }
+:root[data-layout="phone"] .dl-row__pick { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px 10px; font-size: 13px; }
+:root[data-layout="phone"] .dl-row__agree { font-size: 13px; }

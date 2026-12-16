@@ -1,0 +1,18 @@
+.dl-links__none { margin: 0; font-size: 12px; }
+/* Pull request rows sit in a framed block, as a short list of the app's own rows. */
+.dl-links__prs {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--card);
+}
+.dl-links__prs .pr-row:last-child,
+.dl-links__prs .dl-prline:last-child { border-bottom: 0; }
+.dl-links__plain { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.dl-links__item { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.dl-links__item > span { min-width: 0; overflow-wrap: anywhere; }
+.dl-links__remove { flex: none; padding: 0 6px; font-size: 11px; }
+
+:root[data-layout="phone"] .dl-links__prs { margin: 0 calc(-1 * var(--phone-gutter)); border-width: 1px 0; border-radius: 0; }
+:root[data-layout="phone"] .dl-links__plain { gap: 8px; font-size: 14px; }
+:root[data-layout="phone"] .dl-links__remove { font-size: 14px; min-height: var(--touch); }

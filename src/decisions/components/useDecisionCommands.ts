@@ -1,0 +1,45 @@
+// The Decisions area's entries in the command palette: go to each view, new
+// decision, decide the top one, settings. None where the area is not wired in.
+
+import { useApp } from "../../state/store";
+import { useDecisions } from "../state/store";
+import { NEEDS_ME } from "../nav";
+
+export interface DecisionCommand {
+  key: string;
+  label: string;
+  hint: string;
+  run(): void;
+}
+
+export function useDecisionCommands(): DecisionCommand[] {
+  const enabled = useDecisions((s) => s.enabled && s.mode === "app");
+  const goals = useDecisions((s) => s.features.goals);
+  const top = useDecisions((s) => s.needsMe[0]);
+  const inbox = useDecisions((s) => s.inbox.length);
+  const setDialog = useDecisions((s) => s.setDialog);
+  const go = useApp((s) => s.setDecisionScreen);
+  if (!enabled) return [];
+  const commands: DecisionCommand[] = [
+    { key: "decisions:needsMe", label: "Go to Decisions: Needs me", hint: "Decisions", run: () => go(NEEDS_ME) },
+    ...(goals ? [{ key: "decisions:goals", label: "Go to Decisions: Goals", hint: "Decisions", run: () => go({ kind: "goals" }) }] : []),
+    { key: "decisions:log", label: "Go to Decisions: Team log", hint: "Decisions", run: () => go({ kind: "log" }) },
+    {
+      key: "decisions:inbox",
+      label: inbox > 0 ? `Go to Decisions: Inbox (${inbox})` : "Go to Decisions: Inbox",
+      hint: "Decisions",
+      run: () => go({ kind: "inbox" }),
+    },
+    { key: "decisions:new", label: "New decision…", hint: "Decisions", run: () => setDialog({ kind: "new" }) },
+  ];
+  if (top) {
+    commands.push({
+      key: "decisions:top",
+      label: `Decide the top one: ${top.decision.question}`,
+      hint: top.decision.id,
+      run: () => go({ kind: "decision", id: top.decision.id, back: NEEDS_ME }),
+    });
+  }
+  commands.push({ key: "decisions:settings", label: "Decisions settings…", hint: "Decisions", run: () => setDialog({ kind: "settings" }) });
+  return commands;
+}

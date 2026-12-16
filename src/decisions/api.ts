@@ -1,0 +1,881 @@
+// The one place the Decisions area talks to a backend. Components and the
+// decisions store use a `DecisionsApi`; nothing else under `src/decisions/`
+// imports `@tauri-apps/*` or calls `fetch`.
+//
+// Three implementations, chosen at start-up:
+// - Tauri (the app): each method is one `invoke` of a `decisions_*`
+//   command, plus the event `decisions-changed`. The table below is the
+//   contract the Rust side implements, and its single source of truth.
+// - HTTP (the web page the decisions service serves): `fetch` against core's
+//   routes under `/api/v1` on the same origin with the session cookie, and
+//   an `EventSource` on the change stream.
+// - Mock (`npm run dev` and tests): `mock/mockApi.ts`.
+
+import type {
+  ActionView,
+  AddLinkRequest,
+  AddLinkResponse,
+  AddOptionRequest,
+  AddPersonRequest,
+  ApiError,
+  ChangeEvent,
+  AddCommentRequest,
+  CommentResponse,
+  ConfirmDraftRequest,
+  ConfirmDraftResponse,
+  ConfirmPlanRequest,
+  CreateDeviceRequest,
+  CreateDeviceResponse,
+  DecisionActionsResponse,
+  DecisionId,
+  DecisionResponse,
+  DecisionView,
+  DecisionsChange,
+  DecisionsConnection,
+  DeferRequest,
+  Device,
+  DeviceId,
+  DevicesResponse,
+  ListDevicesQuery,
+  DismissDraftRequest,
+  DraftId,
+  DraftResponse,
+  EditOptionRequest,
+  Empty,
+  ErrorCode,
+  Event,
+  FileDecisionRequest,
+  FileDecisionResponse,
+  FindDecisionsQuery,
+  FindDecisionsResponse,
+  FollowUpRequest,
+  GoalsView,
+  InboxDraft,
+  LinkId,
+  ListDecisionsQuery,
+  ListDraftsQuery,
+  ListEventsQuery,
+  LogEntry,
+  Login,
+  MeResponse,
+  MoveToTeamRequest,
+  NotADecisionRequest,
+  OptionId,
+  Page,
+  PeopleResponse,
+  Person,
+  PersonResponse,
+  PlanResponse,
+  PreviewPlanRequest,
+  Problem,
+  RecordOutcomeRequest,
+  RecordOutcomeResponse,
+  RegradeRequest,
+  RegradeResponse,
+  ReplaceRequest,
+  ResumeRequest,
+  RunnerSettings,
+  UpdateDecisionRequest,
+  VersionQuery,
+  WithdrawRequest,
+  ActionsResponse,
+} from "./types";
+
+export type Unsubscribe = () => void;
+
+// ===========================================================================
+// The Tauri command contract. The Rust side implements exactly this.
+//
+// Arguments: every command takes ONE object whose keys are the command's
+// parameters, as Tauri 2 passes them (camelCase in JS, snake_case in Rust).
+// A body from core travels whole under `request` (a GET-style query under
+// `query`), so a Rust command can hand it to the store unchanged:
+//   invoke("decisions_update", { id, request })
+//   #[tauri::command] fn decisions_update(id: DecisionId, request: UpdateDecisionRequest)
+//     -> Result<DecisionResponse, ApiError>
+// Results are the JSON core's types write. Errors reject with core's
+// `ApiError` body (`code`, `message`, `problems`, `currentVersion`,
+// `retryAfterSeconds`); a plain string is read as code `unavailable`.
+//
+// Restricted decisions (`L-` ids, visibility `restricted`) come through the
+// same commands: the backend merges the local store into every list and
+// routes calls on an `L-` id to it. They never reach the service.
+//
+// `definedBy: "ui"` marks a command, or a result shape, that core has no
+// endpoint or type for yet; its shape is defined in `types.ts`.
+// ===========================================================================
+
+export interface TauriContract {
+  decisions_who_am_i: { args: Empty; result: MeResponse };
+  decisions_needs_me: { args: Empty; result: DecisionView[] };
+  decisions_list: { args: { query: ListDecisionsQuery }; result: Page<DecisionView> };
+  decisions_read: { args: { id: DecisionId }; result: DecisionResponse };
+  decisions_find: { args: { query: FindDecisionsQuery }; result: FindDecisionsResponse };
+  decisions_file: { args: { request: FileDecisionRequest }; result: FileDecisionResponse };
+  decisions_update: { args: { id: DecisionId; request: UpdateDecisionRequest }; result: DecisionResponse };
+  decisions_add_option: { args: { id: DecisionId; request: AddOptionRequest }; result: DecisionResponse };
+  decisions_edit_option: {
+    args: { id: DecisionId; option: OptionId; request: EditOptionRequest };
+    result: DecisionResponse;
+  };
+  decisions_remove_option: { args: { id: DecisionId; option: OptionId; query: VersionQuery }; result: DecisionResponse };
+  decisions_add_link: { args: { id: DecisionId; request: AddLinkRequest }; result: AddLinkResponse };
+  decisions_remove_link: { args: { id: DecisionId; link: LinkId; query: VersionQuery }; result: DecisionResponse };
+  decisions_preview_plan: { args: { id: DecisionId; request: PreviewPlanRequest }; result: PlanResponse };
+  decisions_record_outcome: { args: { id: DecisionId; request: RecordOutcomeRequest }; result: RecordOutcomeResponse };
+  decisions_confirm_plan: { args: { id: DecisionId; request: ConfirmPlanRequest }; result: DecisionActionsResponse };
+  decisions_actions: { args: { id: DecisionId }; result: DecisionActionsResponse };
+  decisions_defer: { args: { id: DecisionId; request: DeferRequest }; result: DecisionResponse };
+  decisions_resume: { args: { id: DecisionId; request: ResumeRequest }; result: DecisionResponse };
+  decisions_withdraw: { args: { id: DecisionId; request: WithdrawRequest }; result: DecisionResponse };
+  decisions_replace: { args: { id: DecisionId; request: ReplaceRequest }; result: DecisionResponse };
+  decisions_not_a_decision: { args: { id: DecisionId; request: NotADecisionRequest }; result: DecisionResponse };
+  decisions_request_regrade: { args: { id: DecisionId; request: RegradeRequest }; result: RegradeResponse };
+  decisions_ask_follow_up: { args: { id: DecisionId; request: FollowUpRequest }; result: null };
+  decisions_comment: { args: { id: DecisionId; request: AddCommentRequest }; result: CommentResponse };
+  decisions_move_to_team: { args: { id: DecisionId; request: MoveToTeamRequest }; result: DecisionResponse };
+  decisions_events: { args: { query: ListEventsQuery }; result: Page<LogEntry> };
+  decisions_inbox: { args: { query: ListDraftsQuery }; result: Page<InboxDraft> };
+  decisions_confirm_draft: { args: { draft: DraftId; request: ConfirmDraftRequest }; result: ConfirmDraftResponse };
+  decisions_dismiss_draft: { args: { draft: DraftId; request: DismissDraftRequest }; result: DraftResponse };
+  decisions_goals: { args: Empty; result: GoalsView };
+  decisions_people: { args: Empty; result: PeopleResponse };
+  decisions_add_person: { args: { request: AddPersonRequest }; result: PersonResponse };
+  decisions_remove_person: { args: { login: Login }; result: Empty };
+  decisions_devices: { args: { query: ListDevicesQuery }; result: DevicesResponse };
+  decisions_create_device: { args: { request: CreateDeviceRequest }; result: CreateDeviceResponse };
+  decisions_revoke_device: { args: { device: DeviceId }; result: Empty };
+  decisions_connection: { args: Empty; result: DecisionsConnection };
+  decisions_set_address: { args: { address: string | null }; result: DecisionsConnection };
+  decisions_sign_in: { args: { token: string }; result: DecisionsConnection };
+  decisions_sign_out: { args: Empty; result: DecisionsConnection };
+  decisions_runner_settings: { args: Empty; result: RunnerSettings };
+  decisions_set_runner_settings: { args: { settings: RunnerSettings }; result: RunnerSettings };
+}
+
+export type TauriCommand = keyof TauriContract;
+
+export interface CommandDoc {
+  /** The `DecisionsApi` method that calls it. */
+  method: keyof DecisionsApi;
+  /** When the UI calls it, and what the backend must do beyond core's endpoint. */
+  when: string;
+  /** The error codes the UI handles for it. Any other code shows its message. */
+  errors: readonly ErrorCode[];
+  /** `core`: args and result are core's types for one of its endpoints. `ui`: defined by the UI. */
+  definedBy: "core" | "ui";
+}
+
+const READ: readonly ErrorCode[] = ["not_found", "unauthorized", "unavailable"];
+const LIST: readonly ErrorCode[] = ["invalid_input", "unauthorized", "unavailable"];
+const EDIT: readonly ErrorCode[] = [
+  "not_found",
+  "version_conflict",
+  "not_allowed",
+  "invalid_input",
+  "invalid_transition",
+  "unauthorized",
+  "unavailable",
+];
+const DECIDER: readonly ErrorCode[] = [...EDIT, "not_the_decider"];
+const SERVICE: readonly ErrorCode[] = ["not_allowed", "invalid_input", "unauthorized", "unavailable", "rate_limited"];
+const LOCAL: readonly ErrorCode[] = ["invalid_input", "unavailable"];
+
+export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
+  decisions_who_am_i: {
+    method: "whoAmI",
+    when: "At start-up and after the connection changes. Core's `whoAmI`. With no service connected, answers with the app user's GitHub login, admin false, device null, so the restricted store still works.",
+    errors: ["unauthorized", "unavailable"],
+    definedBy: "core",
+  },
+  decisions_needs_me: {
+    method: "needsMe",
+    when: "Needs me, the sidebar count and the palette. The viewer's decisions in status needsYou, team and restricted together, in core's Needs me order (`Register::needs_me` over both stores).",
+    errors: ["unauthorized", "unavailable"],
+    definedBy: "ui",
+  },
+  decisions_list: {
+    method: "list",
+    when: "Needs me's Grading and Deferred sections and the pull request tags (status `draft,grading,needsYou,deferred`, importance order). Core's `listDecisions`, restricted decisions merged in.",
+    errors: LIST,
+    definedBy: "core",
+  },
+  decisions_read: {
+    method: "read",
+    when: "Opening a decision, and again after any change event for it. Core's `readDecision`; an `L-` id reads the restricted store.",
+    errors: READ,
+    definedBy: "core",
+  },
+  decisions_find: {
+    method: "find",
+    when: "The new-decision form, before filing, to show similar questions. Core's `findDecisions`, restricted decisions included.",
+    errors: LIST,
+    definedBy: "core",
+  },
+  decisions_file: {
+    method: "file",
+    when: "New decision. Core's `fileDecision`. Visibility `restricted` files into the local store (an `L-` id) and never reaches the service.",
+    errors: [...SERVICE, "invalid_input"],
+    definedBy: "core",
+  },
+  decisions_update: {
+    method: "update",
+    when: "Hand to a teammate (`decider`), and the importance override after filing (`level`). Core's `updateDecision`.",
+    errors: DECIDER,
+    definedBy: "core",
+  },
+  decisions_add_option: { method: "addOption", when: "Add an option. Core's `addOption`.", errors: EDIT, definedBy: "core" },
+  decisions_edit_option: { method: "editOption", when: "Edit an option. Core's `editOption`.", errors: EDIT, definedBy: "core" },
+  decisions_remove_option: {
+    method: "removeOption",
+    when: "Remove an option. Core's `removeOption`.",
+    errors: EDIT,
+    definedBy: "core",
+  },
+  decisions_add_link: { method: "addLink", when: "Add a link. Core's `addLink`.", errors: EDIT, definedBy: "core" },
+  decisions_remove_link: { method: "removeLink", when: "Remove a link. Core's `removeLink`.", errors: EDIT, definedBy: "core" },
+  decisions_preview_plan: {
+    method: "previewPlan",
+    when: "The deciding sheet, each time the answer changes, before anything is recorded. Core's `previewPlan`.",
+    errors: [...READ, "invalid_input"],
+    definedBy: "core",
+  },
+  decisions_record_outcome: {
+    method: "recordOutcome",
+    when: "\"Record this answer\" in the deciding sheet. Core's `recordOutcome`. Nothing runs yet: the actions await confirmation.",
+    errors: DECIDER,
+    definedBy: "core",
+  },
+  decisions_confirm_plan: {
+    method: "confirmPlan",
+    when: "\"Run these now\", \"Run the planned actions\", and Retry on a failed action. Core's `confirmPlan`, plus: actions that failed go back to planned (the retry). Answers with every action of the decision as `ActionView`s.",
+    errors: DECIDER,
+    definedBy: "ui",
+  },
+  decisions_actions: {
+    method: "actions",
+    when: "The decision page of an answered decision, and after its `actionsChanged` events. Core's `listDecisionActions`, each with `queuedReason` set while a start waits for a free pull request slot.",
+    errors: READ,
+    definedBy: "ui",
+  },
+  decisions_defer: { method: "defer", when: "Defer, until a date or a named event. Core's `defer`.", errors: DECIDER, definedBy: "core" },
+  decisions_resume: { method: "resume", when: "Bring back a deferred decision. Core's `resume`.", errors: DECIDER, definedBy: "core" },
+  decisions_withdraw: { method: "withdraw", when: "Withdraw. Core's `withdraw`.", errors: EDIT, definedBy: "core" },
+  decisions_replace: { method: "replace", when: "Replace by another decision. Core's `replace`.", errors: DECIDER, definedBy: "core" },
+  decisions_not_a_decision: {
+    method: "notADecision",
+    when: "\"Not a decision\", with a reason. Core's `markNotADecision`.",
+    errors: DECIDER,
+    definedBy: "core",
+  },
+  decisions_request_regrade: {
+    method: "requestRegrade",
+    when: "\"Grade again\", offered when the view says the grading may be out of date. Core's `requestRegrade`.",
+    errors: EDIT,
+    definedBy: "core",
+  },
+  decisions_ask_follow_up: {
+    method: "askFollowUp",
+    when: "Desktop only. \"Ask a follow-up\": sends the text to the grading's T3 thread (`grading.thread`) through `t3 thread send`, only while \"This computer carries out decisions\" is on. The answer arrives later as a new grading. Nothing comes back.",
+    errors: ["not_found", "not_allowed", "invalid_input", "unavailable"],
+    definedBy: "ui",
+  },
+  decisions_comment: {
+    method: "comment",
+    when: "The comment box under a decision's history. Core's `addComment`; restricted decisions keep theirs in the local store.",
+    errors: [...READ, "invalid_input", "invalid_transition"],
+    definedBy: "core",
+  },
+  decisions_move_to_team: {
+    method: "moveToTeam",
+    when: "Desktop only, the decider of a restricted decision: \"Move to the team register\". Files the decision in the service as a team decision (a new `D-` id, history kept as one event), then marks the local one replaced by it. Never runs by itself, and nothing moves the other way.",
+    errors: [...DECIDER, "rate_limited"],
+    definedBy: "ui",
+  },
+  decisions_events: {
+    method: "events",
+    when: "A decision's history (`decision` set) and the team log (`kind: decided` with filters, paged). Core's `listEvents`, restricted events merged in for their decider only. `area` is an extra filter defined by the UI.",
+    errors: LIST,
+    definedBy: "core",
+  },
+  decisions_inbox: { method: "inbox", when: "The inbox and its sidebar count. Core's `listDrafts`.", errors: LIST, definedBy: "core" },
+  decisions_confirm_draft: {
+    method: "confirmDraft",
+    when: "\"File it\" in the inbox, after the person completed the form. Core's `confirmDraft`.",
+    errors: [...EDIT, "rate_limited"],
+    definedBy: "core",
+  },
+  decisions_dismiss_draft: {
+    method: "dismissDraft",
+    when: "\"Dismiss\" in the inbox, with a short reason. Core's `dismissDraft`.",
+    errors: EDIT,
+    definedBy: "core",
+  },
+  decisions_goals: {
+    method: "goals",
+    when: "Goals: each roadmap epic and milestone with its pull requests (from the app's snapshot), the open decisions in its way (ordered) and the viewer's next step, and the three open decisions that free the most.",
+    errors: ["unauthorized", "unavailable"],
+    definedBy: "ui",
+  },
+  decisions_people: { method: "people", when: "Settings, People. Core's `listPeople`.", errors: ["not_allowed", "unauthorized", "unavailable"], definedBy: "core" },
+  decisions_add_person: { method: "addPerson", when: "Settings, People (admin). Core's `addPerson`.", errors: SERVICE, definedBy: "core" },
+  decisions_remove_person: {
+    method: "removePerson",
+    when: "Settings, People (admin). Core's `removePerson`.",
+    errors: ["not_found", ...SERVICE],
+    definedBy: "core",
+  },
+  decisions_devices: {
+    method: "devices",
+    when: "Settings, Devices: the viewer's own (the UI sends `{}`). Core's `listDevices`.",
+    errors: ["not_allowed", "unauthorized", "unavailable"],
+    definedBy: "core",
+  },
+  decisions_create_device: {
+    method: "createDevice",
+    when: "Settings, Devices, \"Add a device\". Core's `createDevice`. The token is in this answer only; the UI shows it once.",
+    errors: SERVICE,
+    definedBy: "core",
+  },
+  decisions_revoke_device: {
+    method: "revokeDevice",
+    when: "Settings, Devices, \"Revoke\". Core's `revokeDevice`.",
+    errors: ["not_found", ...SERVICE],
+    definedBy: "core",
+  },
+  decisions_connection: {
+    method: "connection",
+    when: "At start-up and in Settings: the service's address and how reaching it goes.",
+    errors: LOCAL,
+    definedBy: "ui",
+  },
+  decisions_set_address: {
+    method: "setAddress",
+    when: "Settings, \"Save\" beside the address (null forgets it). Kept in the app's config. An address that is not https (or http on this computer or a local name) is refused with `invalid_input`.",
+    errors: LOCAL,
+    definedBy: "ui",
+  },
+  decisions_sign_in: {
+    method: "signIn",
+    when: "Settings, \"Sign in\" with a device token pasted once. The backend checks it with `whoAmI` and keeps it only in the system keychain (service `org.dash.prstatus`, account `decisions:<address>`), never in the config or the UI. A token the service refuses is not kept.",
+    errors: ["unauthorized", "invalid_input", "unavailable"],
+    definedBy: "ui",
+  },
+  decisions_sign_out: {
+    method: "signOut",
+    when: "Settings, \"Sign out\": deletes the keychain token. The service's device stays until revoked.",
+    errors: LOCAL,
+    definedBy: "ui",
+  },
+  decisions_runner_settings: {
+    method: "runnerSettings",
+    when: "Desktop only, Settings, \"This computer carries out decisions\".",
+    errors: LOCAL,
+    definedBy: "ui",
+  },
+  decisions_set_runner_settings: {
+    method: "setRunnerSettings",
+    when: "Desktop only, Settings: the switch (off by default), the daily cap on new threads (1 to 50) and \"Grade new decisions on this computer\". Only with `enabled` may the app run `t3 thread send` and `t3 thread start`.",
+    errors: LOCAL,
+    definedBy: "ui",
+  },
+};
+
+/** The Tauri event the backend emits on every change, with a `DecisionsChange` payload. */
+export const TAURI_EVENT = "decisions-changed";
+
+// ===========================================================================
+// The interface every implementation offers.
+// ===========================================================================
+
+/** What this backend can do beyond the shared register. The UI offers nothing it does not have. */
+export interface DecisionsFeatures {
+  /** Restricted ("Only on this Mac") decisions, and moving one to the team register. */
+  restricted: boolean;
+  /** "Ask a follow-up" to the grading's thread. */
+  followUp: boolean;
+  /** The Goals view. */
+  goals: boolean;
+  /** The runner switch. */
+  runner: boolean;
+  /** Setting the service's address and signing in with a device token. */
+  connectionSettings: boolean;
+}
+
+export interface DecisionsApi {
+  /** Which implementation this is. */
+  readonly kind: "tauri" | "http" | "mock";
+  readonly features: DecisionsFeatures;
+  /** For the web page: where "Sign in with GitHub" goes. null in the app. */
+  readonly signInUrl: string | null;
+
+  whoAmI(): Promise<MeResponse>;
+  /** The viewer's decisions waiting for them, in the backend's order. */
+  needsMe(): Promise<DecisionView[]>;
+  list(query: ListDecisionsQuery): Promise<Page<DecisionView>>;
+  read(id: DecisionId): Promise<DecisionView>;
+  find(query: FindDecisionsQuery): Promise<DecisionView[]>;
+  file(request: FileDecisionRequest): Promise<FileDecisionResponse>;
+  update(id: DecisionId, request: UpdateDecisionRequest): Promise<DecisionView>;
+  addOption(id: DecisionId, request: AddOptionRequest): Promise<DecisionView>;
+  editOption(id: DecisionId, option: OptionId, request: EditOptionRequest): Promise<DecisionView>;
+  removeOption(id: DecisionId, option: OptionId, query: VersionQuery): Promise<DecisionView>;
+  addLink(id: DecisionId, request: AddLinkRequest): Promise<AddLinkResponse>;
+  removeLink(id: DecisionId, link: LinkId, query: VersionQuery): Promise<DecisionView>;
+  previewPlan(id: DecisionId, request: PreviewPlanRequest): Promise<PlanResponse>;
+  recordOutcome(id: DecisionId, request: RecordOutcomeRequest): Promise<RecordOutcomeResponse>;
+  /** Lets the planned actions run; also the retry of failed ones. */
+  confirmPlan(id: DecisionId, request: ConfirmPlanRequest): Promise<ActionView[]>;
+  actions(id: DecisionId): Promise<ActionView[]>;
+  defer(id: DecisionId, request: DeferRequest): Promise<DecisionView>;
+  resume(id: DecisionId, request: ResumeRequest): Promise<DecisionView>;
+  withdraw(id: DecisionId, request: WithdrawRequest): Promise<DecisionView>;
+  replace(id: DecisionId, request: ReplaceRequest): Promise<DecisionView>;
+  notADecision(id: DecisionId, request: NotADecisionRequest): Promise<DecisionView>;
+  requestRegrade(id: DecisionId, request: RegradeRequest): Promise<RegradeResponse>;
+  askFollowUp(id: DecisionId, request: FollowUpRequest): Promise<void>;
+  comment(id: DecisionId, request: AddCommentRequest): Promise<Event>;
+  moveToTeam(id: DecisionId, request: MoveToTeamRequest): Promise<DecisionView>;
+  events(query: ListEventsQuery): Promise<Page<LogEntry>>;
+  inbox(query: ListDraftsQuery): Promise<Page<InboxDraft>>;
+  confirmDraft(draft: DraftId, request: ConfirmDraftRequest): Promise<ConfirmDraftResponse>;
+  dismissDraft(draft: DraftId, request: DismissDraftRequest): Promise<InboxDraft>;
+  goals(): Promise<GoalsView>;
+  people(): Promise<Person[]>;
+  addPerson(request: AddPersonRequest): Promise<Person>;
+  removePerson(login: Login): Promise<void>;
+  devices(query?: ListDevicesQuery): Promise<Device[]>;
+  /** The token is in this answer only. Show it once; never store it. */
+  createDevice(request: CreateDeviceRequest): Promise<CreateDeviceResponse>;
+  revokeDevice(device: DeviceId): Promise<void>;
+  connection(): Promise<DecisionsConnection>;
+  setAddress(address: string | null): Promise<DecisionsConnection>;
+  /** Hands the token to the backend, which keeps it in the keychain. The UI forgets it at once. */
+  signIn(token: string): Promise<DecisionsConnection>;
+  signOut(): Promise<DecisionsConnection>;
+  runnerSettings(): Promise<RunnerSettings>;
+  setRunnerSettings(settings: RunnerSettings): Promise<RunnerSettings>;
+  onChange(cb: (change: DecisionsChange) => void): Promise<Unsubscribe>;
+}
+
+// ===========================================================================
+// Errors.
+// ===========================================================================
+
+/** A failed call, as core's `ApiError` body, thrown by every implementation. */
+export class DecisionsError extends Error implements ApiError {
+  readonly code: ErrorCode;
+  readonly problems: Problem[];
+  readonly currentVersion: number | null;
+  readonly retryAfterSeconds: number | null;
+
+  constructor(body: Partial<ApiError> & { code: ErrorCode; message: string }) {
+    super(body.message);
+    this.name = "DecisionsError";
+    this.code = body.code;
+    this.problems = Array.isArray(body.problems) ? body.problems : [];
+    this.currentVersion = typeof body.currentVersion === "number" ? body.currentVersion : null;
+    this.retryAfterSeconds = typeof body.retryAfterSeconds === "number" ? body.retryAfterSeconds : null;
+  }
+}
+
+const ERROR_CODES: readonly ErrorCode[] = [
+  "not_found",
+  "version_conflict",
+  "not_allowed",
+  "not_the_decider",
+  "invalid_transition",
+  "invalid_input",
+  "rate_limited",
+  "unauthorized",
+  "unavailable",
+];
+
+function isApiErrorBody(value: unknown): value is Partial<ApiError> & { code: ErrorCode; message: string } {
+  if (!value || typeof value !== "object") return false;
+  const v = value as { code?: unknown; message?: unknown };
+  return typeof v.code === "string" && ERROR_CODES.includes(v.code as ErrorCode) && typeof v.message === "string";
+}
+
+/**
+ * Reads whatever a call rejected with as a `DecisionsError`: an `ApiError`
+ * body (as an object or as JSON text), an `Error`, or a plain sentence. A
+ * plain sentence or a failed request counts as `unavailable`.
+ */
+export function toDecisionsError(e: unknown): DecisionsError {
+  if (e instanceof DecisionsError) return e;
+  if (isApiErrorBody(e)) return new DecisionsError(e);
+  if (typeof e === "string") {
+    try {
+      const parsed: unknown = JSON.parse(e);
+      if (isApiErrorBody(parsed)) return new DecisionsError(parsed);
+    } catch {
+      // A plain sentence.
+    }
+    return new DecisionsError({ code: "unavailable", message: e });
+  }
+  if (e instanceof Error) return new DecisionsError({ code: "unavailable", message: e.message });
+  return new DecisionsError({ code: "unavailable", message: "Something went wrong." });
+}
+
+/** True when `e` is a failed call with this code. */
+export function hasCode(e: unknown, code: ErrorCode): e is DecisionsError {
+  return e instanceof DecisionsError && e.code === code;
+}
+
+// ===========================================================================
+// Tauri.
+// ===========================================================================
+
+export function isTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+const ALL_FEATURES: DecisionsFeatures = {
+  restricted: true,
+  followUp: true,
+  goals: true,
+  runner: true,
+  connectionSettings: true,
+};
+
+export function createTauriDecisionsApi(): DecisionsApi {
+  const call = async <K extends TauriCommand>(
+    command: K,
+    args: TauriContract[K]["args"],
+  ): Promise<TauriContract[K]["result"]> => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    try {
+      return await invoke<TauriContract[K]["result"]>(command, args as Record<string, unknown>);
+    } catch (e) {
+      throw toDecisionsError(e);
+    }
+  };
+  const view = async (pending: Promise<DecisionResponse>) => (await pending).decision;
+
+  return {
+    kind: "tauri",
+    features: ALL_FEATURES,
+    signInUrl: null,
+    whoAmI: () => call("decisions_who_am_i", {}),
+    needsMe: () => call("decisions_needs_me", {}),
+    list: (query) => call("decisions_list", { query }),
+    read: (id) => view(call("decisions_read", { id })),
+    find: async (query) => (await call("decisions_find", { query })).decisions,
+    file: (request) => call("decisions_file", { request }),
+    update: (id, request) => view(call("decisions_update", { id, request })),
+    addOption: (id, request) => view(call("decisions_add_option", { id, request })),
+    editOption: (id, option, request) => view(call("decisions_edit_option", { id, option, request })),
+    removeOption: (id, option, query) => view(call("decisions_remove_option", { id, option, query })),
+    addLink: (id, request) => call("decisions_add_link", { id, request }),
+    removeLink: (id, link, query) => view(call("decisions_remove_link", { id, link, query })),
+    previewPlan: (id, request) => call("decisions_preview_plan", { id, request }),
+    recordOutcome: (id, request) => call("decisions_record_outcome", { id, request }),
+    confirmPlan: async (id, request) => (await call("decisions_confirm_plan", { id, request })).actions,
+    actions: async (id) => (await call("decisions_actions", { id })).actions,
+    defer: (id, request) => view(call("decisions_defer", { id, request })),
+    resume: (id, request) => view(call("decisions_resume", { id, request })),
+    withdraw: (id, request) => view(call("decisions_withdraw", { id, request })),
+    replace: (id, request) => view(call("decisions_replace", { id, request })),
+    notADecision: (id, request) => view(call("decisions_not_a_decision", { id, request })),
+    requestRegrade: (id, request) => call("decisions_request_regrade", { id, request }),
+    askFollowUp: async (id, request) => {
+      await call("decisions_ask_follow_up", { id, request });
+    },
+    comment: async (id, request) => (await call("decisions_comment", { id, request })).event,
+    moveToTeam: (id, request) => view(call("decisions_move_to_team", { id, request })),
+    events: (query) => call("decisions_events", { query }),
+    inbox: (query) => call("decisions_inbox", { query }),
+    confirmDraft: (draft, request) => call("decisions_confirm_draft", { draft, request }),
+    dismissDraft: async (draft, request) => (await call("decisions_dismiss_draft", { draft, request })).draft,
+    goals: () => call("decisions_goals", {}),
+    people: async () => (await call("decisions_people", {})).people,
+    addPerson: async (request) => (await call("decisions_add_person", { request })).person,
+    removePerson: async (login) => {
+      await call("decisions_remove_person", { login });
+    },
+    devices: async (query = {}) => (await call("decisions_devices", { query })).devices,
+    createDevice: (request) => call("decisions_create_device", { request }),
+    revokeDevice: async (device) => {
+      await call("decisions_revoke_device", { device });
+    },
+    connection: () => call("decisions_connection", {}),
+    setAddress: (address) => call("decisions_set_address", { address }),
+    signIn: (token) => call("decisions_sign_in", { token }),
+    signOut: () => call("decisions_sign_out", {}),
+    runnerSettings: () => call("decisions_runner_settings", {}),
+    setRunnerSettings: (settings) => call("decisions_set_runner_settings", { settings }),
+    onChange: async (cb) => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen<DecisionsChange>(TAURI_EVENT, (e) => cb(e.payload));
+    },
+  };
+}
+
+// ===========================================================================
+// HTTP: the web page served by the decisions service.
+// ===========================================================================
+
+/**
+ * Core's `api::routes` constants, verbatim. A name in braces is one path
+ * segment filled with an id (`fillRoute`).
+ */
+export const ROUTES = {
+  PREFIX: "/api/v1",
+  DECISIONS: "/api/v1/decisions",
+  DECISIONS_FIND: "/api/v1/decisions/find",
+  DECISION: "/api/v1/decisions/{decision}",
+  DECISION_OPTIONS: "/api/v1/decisions/{decision}/options",
+  DECISION_OPTION: "/api/v1/decisions/{decision}/options/{option}",
+  DECISION_LINKS: "/api/v1/decisions/{decision}/links",
+  DECISION_LINK: "/api/v1/decisions/{decision}/links/{link}",
+  DECISION_GRADING: "/api/v1/decisions/{decision}/grading",
+  DECISION_REGRADE: "/api/v1/decisions/{decision}/regrade",
+  DECISION_PLAN: "/api/v1/decisions/{decision}/plan",
+  DECISION_OUTCOME: "/api/v1/decisions/{decision}/outcome",
+  DECISION_ACTIONS: "/api/v1/decisions/{decision}/actions",
+  DECISION_ACTIONS_CONFIRM: "/api/v1/decisions/{decision}/actions/confirm",
+  DECISION_DEFER: "/api/v1/decisions/{decision}/defer",
+  DECISION_RESUME: "/api/v1/decisions/{decision}/resume",
+  DECISION_WITHDRAW: "/api/v1/decisions/{decision}/withdraw",
+  DECISION_REPLACE: "/api/v1/decisions/{decision}/replace",
+  DECISION_COMMENTS: "/api/v1/decisions/{decision}/comments",
+  DECISION_NOT_A_DECISION: "/api/v1/decisions/{decision}/not-a-decision",
+  ACTIONS: "/api/v1/actions",
+  ACTION_CLAIM: "/api/v1/actions/{action}/claim",
+  ACTION_COMPLETE: "/api/v1/actions/{action}/complete",
+  ACTION_FAIL: "/api/v1/actions/{action}/fail",
+  JOBS: "/api/v1/jobs",
+  JOB_CLAIM: "/api/v1/jobs/{job}/claim",
+  JOB_COMPLETE: "/api/v1/jobs/{job}/complete",
+  JOB_FAIL: "/api/v1/jobs/{job}/fail",
+  INBOX: "/api/v1/inbox",
+  INBOX_CONFIRM: "/api/v1/inbox/{draft}/confirm",
+  INBOX_DISMISS: "/api/v1/inbox/{draft}/dismiss",
+  PULL_REQUESTS_OBSERVED: "/api/v1/pull-requests/observed",
+  EVENTS: "/api/v1/events",
+  STREAM: "/api/v1/stream",
+  ME: "/api/v1/me",
+  PEOPLE: "/api/v1/people",
+  PERSON: "/api/v1/people/{login}",
+  DEVICES: "/api/v1/devices",
+  DEVICE: "/api/v1/devices/{device}",
+  HEALTH: "/api/v1/health",
+  EXPORT: "/api/v1/export",
+} as const;
+
+/** Core's `routes::STREAM_EVENT_NAME`: the server-sent event that carries a `ChangeEvent`. */
+export const STREAM_EVENT_NAME = "change";
+
+/** Where the web page sends a person to sign in with GitHub. Not under the API prefix. */
+export const SIGN_IN_PATH = "/auth/login";
+
+/** Fills a route's placeholders in order, as core's `port::fill` does. Each segment is escaped. */
+export function fillRoute(route: string, ...segments: string[]): string {
+  let i = 0;
+  return route.replace(/\{[^}]+\}/g, (placeholder) =>
+    i < segments.length ? encodeURIComponent(segments[i++]) : placeholder,
+  );
+}
+
+/**
+ * A query string for a flat request type, as axum's `Query` reads it:
+ * missing, null and empty values are left out. Starts with `?` when there is
+ * anything to send.
+ */
+export function queryString(query: object): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value == null || value === "") continue;
+    params.append(key, String(value));
+  }
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+const HTTP_STATUS_CODES: Record<number, ErrorCode> = {
+  400: "invalid_input",
+  401: "unauthorized",
+  403: "not_allowed",
+  404: "not_found",
+  409: "invalid_transition",
+  422: "invalid_input",
+  429: "rate_limited",
+  503: "unavailable",
+};
+
+/** The error for an answer that is not a success: its `ApiError` body, or one made from the status. */
+export function httpError(status: number, body: string): DecisionsError {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (isApiErrorBody(parsed)) return new DecisionsError(parsed);
+  } catch {
+    // Not JSON: a proxy's page, or nothing.
+  }
+  const code = HTTP_STATUS_CODES[status] ?? "unavailable";
+  const message =
+    code === "unauthorized"
+      ? "You are signed out. Sign in with GitHub to see the team's decisions."
+      : code === "not_found"
+        ? "The decisions service has no such thing."
+        : `The decisions service answered ${status}.`;
+  return new DecisionsError({ code, message });
+}
+
+export const UNREACHABLE_MESSAGE = "The decisions service could not be reached. Check your connection and try again.";
+
+export interface HttpOptions {
+  /** The service's origin. Default: the page's own (`""`, relative paths). */
+  baseUrl?: string;
+  fetch?: typeof fetch;
+  /** The `EventSource` constructor, or null where there is none. */
+  eventSource?: (new (url: string) => EventSource) | null;
+}
+
+const WEB_FEATURES: DecisionsFeatures = {
+  restricted: false,
+  followUp: false,
+  goals: false,
+  runner: false,
+  connectionSettings: false,
+};
+
+function notOnTheWeb(what: string): Promise<never> {
+  return Promise.reject(new DecisionsError({ code: "not_allowed", message: `${what} is only in the PR Status app.` }));
+}
+
+export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi {
+  const base = options.baseUrl ?? "";
+  const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const Source =
+    options.eventSource !== undefined ? options.eventSource : typeof EventSource === "undefined" ? null : EventSource;
+  let me: Promise<MeResponse> | null = null;
+
+  const request = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+    let response: Response;
+    try {
+      response = await doFetch(`${base}${path}`, {
+        method,
+        credentials: "same-origin",
+        headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      throw new DecisionsError({ code: "unavailable", message: UNREACHABLE_MESSAGE });
+    }
+    const text = await response.text();
+    if (!response.ok) {
+      if (response.status === 401) me = null;
+      throw httpError(response.status, text);
+    }
+    return (text ? JSON.parse(text) : {}) as T;
+  };
+  const get = <T>(path: string, query?: object) => request<T>("GET", `${path}${query ? queryString(query) : ""}`);
+  const post = <T>(path: string, body: unknown) => request<T>("POST", path, body);
+  const decision = (route: string, id: DecisionId) => fillRoute(route, id);
+  const view = async (pending: Promise<DecisionResponse>) => (await pending).decision;
+  const withoutQueue = (actions: ActionsResponse): ActionView[] =>
+    actions.actions.map((action) => ({ action, queuedReason: null }));
+  const whoAmI = () => {
+    me ??= get<MeResponse>(ROUTES.ME).catch((e: unknown) => {
+      me = null;
+      throw e;
+    });
+    return me;
+  };
+  const connection = async (): Promise<DecisionsConnection> => {
+    const address = typeof window === "undefined" ? base || null : base || window.location.origin;
+    try {
+      const who = await whoAmI();
+      return { address, state: "connected", login: who.login, message: null };
+    } catch (e) {
+      const error = toDecisionsError(e);
+      if (error.code === "unauthorized") {
+        return { address, state: "signedOut", login: null, message: "Sign in with GitHub to see the team's decisions." };
+      }
+      return { address, state: "unreachable", login: null, message: error.message };
+    }
+  };
+
+  return {
+    kind: "http",
+    features: WEB_FEATURES,
+    signInUrl: `${base}${SIGN_IN_PATH}`,
+    whoAmI,
+    needsMe: async () => {
+      const { login } = await whoAmI();
+      const page = await get<Page<DecisionView>>(ROUTES.DECISIONS, {
+        decider: login,
+        status: "needsYou",
+        order: "importance",
+        limit: 200,
+      });
+      return page.items;
+    },
+    list: (query) => get(ROUTES.DECISIONS, query),
+    read: (id) => view(get(decision(ROUTES.DECISION, id))),
+    find: async (query) => (await get<FindDecisionsResponse>(ROUTES.DECISIONS_FIND, query)).decisions,
+    file: (body) => post(ROUTES.DECISIONS, body),
+    update: (id, body) => view(request("PATCH", decision(ROUTES.DECISION, id), body)),
+    addOption: (id, body) => view(post(decision(ROUTES.DECISION_OPTIONS, id), body)),
+    editOption: (id, option, body) => view(request("PUT", fillRoute(ROUTES.DECISION_OPTION, id, option), body)),
+    removeOption: (id, option, query) =>
+      view(request("DELETE", `${fillRoute(ROUTES.DECISION_OPTION, id, option)}${queryString(query)}`)),
+    addLink: (id, body) => post(decision(ROUTES.DECISION_LINKS, id), body),
+    removeLink: (id, link, query) =>
+      view(request("DELETE", `${fillRoute(ROUTES.DECISION_LINK, id, link)}${queryString(query)}`)),
+    previewPlan: (id, body) => post(decision(ROUTES.DECISION_PLAN, id), body),
+    recordOutcome: (id, body) => post(decision(ROUTES.DECISION_OUTCOME, id), body),
+    confirmPlan: async (id, body) => withoutQueue(await post(decision(ROUTES.DECISION_ACTIONS_CONFIRM, id), body)),
+    actions: async (id) => withoutQueue(await get(decision(ROUTES.DECISION_ACTIONS, id))),
+    defer: (id, body) => view(post(decision(ROUTES.DECISION_DEFER, id), body)),
+    resume: (id, body) => view(post(decision(ROUTES.DECISION_RESUME, id), body)),
+    withdraw: (id, body) => view(post(decision(ROUTES.DECISION_WITHDRAW, id), body)),
+    replace: (id, body) => view(post(decision(ROUTES.DECISION_REPLACE, id), body)),
+    notADecision: (id, body) => view(post(decision(ROUTES.DECISION_NOT_A_DECISION, id), body)),
+    requestRegrade: (id, body) => post(decision(ROUTES.DECISION_REGRADE, id), body),
+    askFollowUp: () => notOnTheWeb("Asking the grader a follow-up"),
+    comment: async (id, body) =>
+      (await post<CommentResponse>(decision(ROUTES.DECISION_COMMENTS, id), body)).event,
+    moveToTeam: () => notOnTheWeb("Moving a decision to the team register"),
+    events: (query) => get(ROUTES.EVENTS, query),
+    inbox: (query) => get(ROUTES.INBOX, query),
+    confirmDraft: (draft, body) => post(fillRoute(ROUTES.INBOX_CONFIRM, draft), body),
+    dismissDraft: async (draft, body) => (await post<DraftResponse>(fillRoute(ROUTES.INBOX_DISMISS, draft), body)).draft,
+    goals: () => notOnTheWeb("Goals"),
+    people: async () => (await get<PeopleResponse>(ROUTES.PEOPLE)).people,
+    addPerson: async (body) => (await post<PersonResponse>(ROUTES.PEOPLE, body)).person,
+    removePerson: async (login) => {
+      await request<Empty>("DELETE", fillRoute(ROUTES.PERSON, login));
+    },
+    devices: async (query = {}) => (await get<DevicesResponse>(ROUTES.DEVICES, query)).devices,
+    createDevice: (body) => post(ROUTES.DEVICES, body),
+    revokeDevice: async (device) => {
+      await request<Empty>("DELETE", fillRoute(ROUTES.DEVICE, device));
+    },
+    connection,
+    setAddress: () => notOnTheWeb("Setting the service's address"),
+    signIn: () => notOnTheWeb("Signing in with a device token"),
+    signOut: () => notOnTheWeb("Signing out a device"),
+    runnerSettings: () => notOnTheWeb("Carrying out decisions"),
+    setRunnerSettings: () => notOnTheWeb("Carrying out decisions"),
+    onChange: async (cb) => {
+      if (!Source) return () => undefined;
+      // The browser reconnects by itself and sends the last `seq` it saw as
+      // Last-Event-ID, which the service reads as `after`.
+      const source = new Source(`${base}${ROUTES.STREAM}`);
+      const onMessage = (e: MessageEvent<string>) => {
+        try {
+          cb(JSON.parse(e.data) as ChangeEvent);
+        } catch {
+          // A message that is not a change is ignored.
+        }
+      };
+      source.addEventListener(STREAM_EVENT_NAME, onMessage as EventListener);
+      return () => {
+        source.removeEventListener(STREAM_EVENT_NAME, onMessage as EventListener);
+        source.close();
+      };
+    },
+  };
+}

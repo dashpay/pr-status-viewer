@@ -14,6 +14,8 @@ import { TrackContributorDialog } from "../people/TrackContributorDialog";
 import { viewTitle } from "./Header";
 import { Sidebar, type SidebarProps } from "./Sidebar";
 import { formatAgo, useNow } from "./time";
+import { NEEDS_ME, screenTitle, listOf, sameScreen } from "../../decisions/nav";
+import { useDecisions } from "../../decisions/state/store";
 import "./PhoneShell.css";
 
 export const DRAWER_ID = "phone-drawer";
@@ -32,6 +34,7 @@ const TABS: { view: View; label: string; key: "mine" | "following" | "needsMe" }
 
 export function PhoneShell({ banner, children, onAddProject, onBrowse, onRemove, onClone }: PhoneShellProps) {
   const view = useApp((s) => s.view);
+  const decisionScreen = useApp((s) => s.decisionScreen);
   const [drawerOpen, setDrawerOpen] = useState(() => devParam("drawer") === "1");
   const drawerButton = useRef<HTMLButtonElement>(null);
 
@@ -47,6 +50,13 @@ export function PhoneShell({ banner, children, onAddProject, onBrowse, onRemove,
     lastView.current = view;
     setDrawerOpen(false);
   }, [view]);
+  // So does choosing a screen of the Decisions area.
+  const lastScreen = useRef(decisionScreen);
+  useEffect(() => {
+    if (sameScreen(lastScreen.current, decisionScreen)) return;
+    lastScreen.current = decisionScreen;
+    setDrawerOpen(false);
+  }, [decisionScreen]);
 
   // An action that opens a dialog closes the drawer first, so the sheet is not stacked on it.
   const fromDrawer =
@@ -59,7 +69,7 @@ export function PhoneShell({ banner, children, onAddProject, onBrowse, onRemove,
   return (
     <div className="phone-shell">
       <TopBar drawerOpen={drawerOpen} drawerButton={drawerButton} onOpenDrawer={() => setDrawerOpen(true)} />
-      <main className="phone-main" aria-label="Pull requests">
+      <main className="phone-main" aria-label={decisionScreen ? "Decisions" : "Pull requests"}>
         {banner}
         <div className="phone-scroll">{children}</div>
       </main>
@@ -71,6 +81,7 @@ export function PhoneShell({ banner, children, onAddProject, onBrowse, onRemove,
           onRemove={fromDrawer(onRemove)}
           onClone={onClone && fromDrawer(onClone)}
           people={<DrawerPeople onTrack={() => closeDrawer(false)} />}
+          onDecisionsAction={() => closeDrawer(false)}
         />
       </Drawer>
     </div>
@@ -87,14 +98,17 @@ function TopBar({
   onOpenDrawer(): void;
 }) {
   const view = useApp((s) => s.view);
+  const decisionScreen = useApp((s) => s.decisionScreen);
   const setPaletteOpen = useApp((s) => s.setPaletteOpen);
   const openCount = useApp((s) => {
     const v = s.view;
+    if (s.decisionScreen) return null;
     if (v.kind === "project") return s.snapshot?.projects.find((p) => p.repo === v.repo)?.openCount ?? null;
     if (v.kind === "contributor") return contributorCount(viewCounts(s.snapshot), v.login);
     return null;
   });
-  const title = viewTitle(view);
+  // A decision shows as a full screen of its own; the bar names the list under it.
+  const title = decisionScreen ? screenTitle(listOf(decisionScreen)) : viewTitle(view);
 
   return (
     <header className="phone-bar">
@@ -165,11 +179,15 @@ function TabBar() {
   const view = useApp((s) => s.view);
   const setView = useApp((s) => s.setView);
   const snapshot = useApp((s) => s.snapshot);
+  const decisionScreen = useApp((s) => s.decisionScreen);
+  const setDecisionScreen = useApp((s) => s.setDecisionScreen);
+  const decisions = useDecisions((s) => s.enabled && s.mode === "app");
+  const waiting = useDecisions((s) => (s.status === "ready" ? s.needsMe.length : null));
   const counts = viewCounts(snapshot);
   return (
     <nav className="phone-tabs" aria-label="Views">
       {TABS.map(({ view: v, label, key }) => {
-        const on = sameView(view, v);
+        const on = !decisionScreen && sameView(view, v);
         return (
           <button
             key={key}
@@ -194,11 +212,33 @@ function TabBar() {
           </button>
         );
       })}
+      {decisions && (
+        <button
+          type="button"
+          className="phone-tab"
+          aria-current={decisionScreen ? "page" : undefined}
+          onClick={() => {
+            if (!decisionScreen || decisionScreen.kind !== "needsMe") setDecisionScreen(NEEDS_ME);
+          }}
+        >
+          <TabIcon kind="decisions" />
+          <span className="phone-tab__label">
+            Decisions
+            {waiting != null && (
+              <>
+                {" "}
+                <span className="phone-tab__n">{waiting}</span>
+                <span className="sr-only"> waiting for you</span>
+              </>
+            )}
+          </span>
+        </button>
+      )}
     </nav>
   );
 }
 
-function TabIcon({ kind }: { kind: "mine" | "following" | "needsMe" }) {
+function TabIcon({ kind }: { kind: "mine" | "following" | "needsMe" | "decisions" }) {
   const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" } as const;
   return (
     <svg className="phone-tab__icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
@@ -218,6 +258,12 @@ function TabIcon({ kind }: { kind: "mine" | "following" | "needsMe" }) {
         <>
           <path d="M5 13.6V9a5 5 0 0 1 10 0v4.6l1.4 1.6H3.6Z" {...stroke} />
           <path d="M8.2 17.4a1.9 1.9 0 0 0 3.6 0" {...stroke} />
+        </>
+      )}
+      {kind === "decisions" && (
+        <>
+          <path d="M10 2.8v14.4M10 5.2 3.6 7.4M10 5.2l6.4 2.2" {...stroke} />
+          <path d="M1.8 12.4 3.6 7.4l1.8 5a1.9 1.9 0 0 1-3.6 0ZM14.6 12.4l1.8-5 1.8 5a1.9 1.9 0 0 1-3.6 0ZM6.6 17.2h6.8" {...stroke} />
         </>
       )}
     </svg>

@@ -50,7 +50,8 @@ export function selfReviewPaletteLabel(pr: PullRequest): string | null {
  * comes back unchanged.
  */
 export function rowNextStepWithCue(pr: PullRequest, label: string): string {
-  return pr.selfReview.state === "wanted" ? `${label}: self-review` : label;
+  // "Your move: decide" (a decision of the viewer's in the way) already says what the move is.
+  return pr.selfReview.state === "wanted" && pr.nextStep?.stage !== "decision" ? `${label}: self-review` : label;
 }
 
 /** A piece of text, marked when it is the slash command, so it can be set in the monospace font. */

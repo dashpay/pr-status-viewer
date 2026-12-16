@@ -1,0 +1,375 @@
+// One decision: the question and the plain explanation; notices (it changed
+// while open, the grading may be out of date); the picks side by side; the
+// answer and what it runs; the options; the grader's reasoning; what it
+// blocks and waits on; history with a comment box. The actions the viewer may
+// take sit in a bar: on a desktop under the heading, on a phone pinned to
+// the bottom of the full screen.
+//
+// Who may do what is read from the view (its next statuses) and from who the
+// viewer is; the backend checks again and its refusal is shown as it says it.
+
+import { useEffect, useRef, useState } from "react";
+import { useDecisions } from "../state/store";
+import type { DecisionView } from "../types";
+import {
+  LEVEL_LABEL,
+  RESTRICTED_LABEL,
+  answerText,
+  ageText,
+  dueText,
+  isOpen,
+  isRestricted,
+  letterOf,
+  sameLogin,
+  staleText,
+} from "../lib/text";
+import { exactLocal, relativeAgo } from "../../lib/format";
+import { focusIsBusy, isDialogActive } from "../../lib/keys";
+import { useIsPhone } from "../../lib/layout";
+import { useNow } from "../../lib/useNow";
+import { Menu, MenuItem } from "../../components/ui/Menu";
+import { IrreversibleMark, LevelPill, RestrictedTag, StatusPill } from "./Marks";
+import { OptionCard } from "./OptionCard";
+import { GradingDetails, Picks } from "./Grading";
+import { LinksPanel } from "./LinksPanel";
+import { ActionsPanel } from "./ActionsPanel";
+import { History } from "./History";
+import { DecideSheet, type DecideStart } from "./DecideSheet";
+import { PhoneScreen } from "./PhoneScreen";
+import {
+  AddLinkDialog,
+  AddOptionDialog,
+  DeferDialog,
+  FollowUpDialog,
+  HandDialog,
+  MoveToTeamDialog,
+  NotADecisionDialog,
+  ReplaceDialog,
+  WithdrawDialog,
+  type PageDialog,
+} from "./ActionDialogs";
+import "./DecisionPage.css";
+
+interface DecisionPageProps {
+  id: string;
+  /** Where Back goes, in words: "Needs me". */
+  backLabel: string;
+  onBack(): void;
+  onOpenDecision(id: string): void;
+}
+
+export function DecisionPage({ id, backLabel, onBack, onOpenDecision }: DecisionPageProps) {
+  const isPhone = useIsPhone();
+  const load = useDecisions((s) => s.load);
+  const view = useDecisions(
+    (s) => s.views[id] ?? s.needsMe.find((v) => v.decision.id === id) ?? s.open.find((v) => v.decision.id === id),
+  );
+  const missing = useDecisions((s) => s.missing[id]);
+
+  useEffect(() => {
+    void load(id);
+  }, [id, load]);
+
+  // Esc goes back, as it closes an open pull request, unless a dialog or a field has the keys.
+  useEffect(() => {
+    if (isPhone) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || isDialogActive() || focusIsBusy()) return;
+      e.preventDefault();
+      onBack();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isPhone, onBack]);
+
+  const body = view ? (
+    <DecisionBody view={view} onOpenDecision={onOpenDecision} isPhone={isPhone} />
+  ) : (
+    <p className="dl-page__wait" role="status">
+      {missing ?? "Loading the decision…"}
+    </p>
+  );
+
+  if (isPhone) {
+    return (
+      <PhoneScreen title={view ? view.decision.id : id} backLabel="Back" onBack={onBack}>
+        {body}
+      </PhoneScreen>
+    );
+  }
+  return (
+    <article className="dl-page" aria-label={`Decision ${id}`}>
+      <div className="dl-page__bar">
+        <button type="button" className="btn ghost dl-page__back" onClick={onBack}>
+          <span aria-hidden="true">‹ </span>
+          {backLabel}
+        </button>
+      </div>
+      {body}
+    </article>
+  );
+}
+
+function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; onOpenDecision(id: string): void; isPhone: boolean }) {
+  const d = view.decision;
+  const me = useDecisions((s) => s.me?.login ?? null);
+  const features = useDecisions((s) => s.features);
+  const notice = useDecisions((s) => s.notices[d.id]);
+  const dismissNotice = useDecisions((s) => s.dismissNotice);
+  const actions = useDecisions((s) => s.actions[d.id]);
+  const history = useDecisions((s) => s.history[d.id]);
+  const regrade = useDecisions((s) => s.regrade);
+  const resume = useDecisions((s) => s.resume);
+  const now = useNow();
+  const [decide, setDecide] = useState<DecideStart | null>(null);
+  const [dialog, setDialog] = useState<PageDialog | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const moreRef = useRef<HTMLButtonElement>(null);
+
+  const isDecider = sameLogin(d.decider, me);
+  const isOwner = isDecider || sameLogin(d.filedBy.login, me);
+  const next = view.nextStatuses;
+  const open = isOpen(d.status);
+  const restricted = isRestricted(d);
+  const canDecide = isDecider && next.includes("decided");
+  const canRegrade = next.includes("grading") && d.grading != null;
+  const grading = d.grading;
+  const due = dueText(d.dueAt, now);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await fn();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const more: { key: string; label: string; run(): void; danger?: boolean }[] = [];
+  if (features.followUp && !isPhone && grading && open) more.push({ key: "followUp", label: "Ask the grader a follow-up…", run: () => setDialog("followUp") });
+  if (canRegrade) more.push({ key: "regrade", label: "Grade again", run: () => void act(() => regrade(d.id, null)) });
+  if (open) more.push({ key: "addOption", label: "Add an option…", run: () => setDialog("addOption") });
+  if (isOwner && next.length > 0) more.push({ key: "addLink", label: "Add a link…", run: () => setDialog("addLink") });
+  if (isDecider && open) more.push({ key: "hand", label: "Hand to a teammate…", run: () => setDialog("hand") });
+  if (isDecider && next.includes("replaced")) more.push({ key: "replace", label: "Replace…", run: () => setDialog("replace") });
+  if (isDecider && next.includes("notADecision")) more.push({ key: "notADecision", label: "Not a decision…", run: () => setDialog("notADecision") });
+  if (features.restricted && !isPhone && restricted && isDecider && open) {
+    more.push({ key: "moveToTeam", label: "Move to the team register…", run: () => setDialog("moveToTeam") });
+  }
+  if (isOwner && next.includes("withdrawn")) more.push({ key: "withdraw", label: "Withdraw…", run: () => setDialog("withdraw"), danger: true });
+
+  const firstChoice: DecideStart = grading ? { kind: "option", option: grading.report.pick.option } : d.options[0] ? { kind: "option", option: d.options[0].id } : { kind: "other" };
+
+  const bar = (
+    <div className="dl-bar" role="group" aria-label="Actions">
+      {canDecide && isPhone && (
+        <button type="button" className="btn primary" onClick={() => setDecide(firstChoice)}>
+          Decide
+        </button>
+      )}
+      {canDecide && (
+        <button type="button" className="btn" onClick={() => setDecide({ kind: "other" })}>
+          Give another answer
+        </button>
+      )}
+      {isDecider && next.includes("deferred") && d.status.state !== "deferred" && (
+        <button type="button" className="btn" onClick={() => setDialog("defer")}>
+          Defer…
+        </button>
+      )}
+      {isDecider && d.status.state === "deferred" && (
+        <button type="button" className="btn" disabled={busy} onClick={() => void act(() => resume(d.id, d.version))}>
+          Bring it back
+        </button>
+      )}
+      {more.length > 0 && (
+        <button
+          ref={moreRef}
+          type="button"
+          className="btn"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((o) => !o)}
+        >
+          More…
+        </button>
+      )}
+      {menuOpen && (
+        <Menu
+          anchor={moreRef}
+          label="More actions"
+          align="start"
+          onClose={(refocus) => {
+            setMenuOpen(false);
+            if (refocus) moreRef.current?.focus();
+          }}
+        >
+          {more.map((item) => (
+            <MenuItem
+              key={item.key}
+              danger={item.danger}
+              onSelect={() => {
+                setMenuOpen(false);
+                moreRef.current?.focus();
+                item.run();
+              }}
+            >
+              {item.label}
+            </MenuItem>
+          ))}
+        </Menu>
+      )}
+      {message && (
+        <span className="dl-bar__msg" role="alert">
+          {message}
+        </span>
+      )}
+    </div>
+  );
+  const showBar = canDecide || more.length > 0 || (isDecider && (next.includes("deferred") || d.status.state === "deferred"));
+
+  return (
+    <div className="dl-body">
+      <header className="dl-head">
+        <div className="dl-head__marks">
+          <span className="mono dl-head__id selectable">{d.id}</span>
+          <StatusPill status={d.status} />
+          {open && <LevelPill level={view.level} overridden={d.importance.overridden != null} />}
+          {open && d.importance.overridden && <span className="dl-head__rules dim">The rules say {LEVEL_LABEL[view.computedLevel]}</span>}
+          {d.cannotBeUndone && <IrreversibleMark />}
+          {restricted && <RestrictedTag />}
+        </div>
+        <h2 className="dl-head__question selectable">{d.question}</h2>
+        <p className="dl-head__why selectable">{d.whyItMatters}</p>
+        <dl className="dl-head__facts">
+          <div>
+            <dt>Decider</dt>
+            <dd>{isDecider ? `You (${d.decider})` : d.decider}</dd>
+          </div>
+          <div>
+            <dt>Filed</dt>
+            <dd title={exactLocal(d.createdAt) ?? undefined}>
+              {ageText(d.createdAt, now).replace(/^Filed /, "")} by {d.filedBy.login}
+              {d.filedBy.thread && (
+                <>
+                  {" "}
+                  through thread <span className="mono selectable">{d.filedBy.thread}</span>
+                </>
+              )}
+            </dd>
+          </div>
+          {(d.project || d.area) && (
+            <div>
+              <dt>Project</dt>
+              <dd>{[d.project, d.area].filter(Boolean).join(" · ")}</dd>
+            </div>
+          )}
+          {due && (
+            <div>
+              <dt>Due</dt>
+              <dd title={exactLocal(d.dueAt) ?? undefined}>{due}</dd>
+            </div>
+          )}
+          <div>
+            <dt>What answering frees</dt>
+            <dd>{view.freesText.replace(/^Frees: /, "")}</dd>
+          </div>
+        </dl>
+        {restricted && (
+          <p className="dl-head__restricted dim">
+            {RESTRICTED_LABEL}: kept and graded on this computer, never sent to the team's service, and never commented on GitHub.
+          </p>
+        )}
+      </header>
+
+      {showBar && !isPhone && bar}
+
+      {notice && (
+        <div className="dl-notice" role="status">
+          <span>{notice}</span>
+          <button type="button" className="btn ghost" onClick={() => dismissNotice(d.id)}>
+            OK
+          </button>
+        </div>
+      )}
+
+      {view.stale.length > 0 && (
+        <section className="dl-stale" aria-labelledby="dl-stale-title">
+          <h3 id="dl-stale-title" className="dl-stale__title">
+            <span aria-hidden="true">⚠ </span>May be out of date
+          </h3>
+          <ul>
+            {view.stale.map((reason, i) => (
+              <li key={i}>{staleText(reason)}</li>
+            ))}
+          </ul>
+          {canRegrade && (
+            <button type="button" className="btn" disabled={busy} onClick={() => void act(() => regrade(d.id, "The grading may be out of date."))}>
+              Grade again
+            </button>
+          )}
+        </section>
+      )}
+
+      <Picks view={view} />
+
+      {d.outcome && (
+        <section className="dl-section dl-outcome" aria-labelledby="dl-outcome-title">
+          <h3 className="dl-section__title" id="dl-outcome-title">
+            The answer
+          </h3>
+          <p className="dl-outcome__answer selectable">{answerText(d.outcome.answer, d)}</p>
+          <p className="dl-outcome__by dim">
+            By {d.outcome.decidedBy},{" "}
+            <span title={exactLocal(d.outcome.decidedAt) ?? undefined}>{relativeAgo(d.outcome.decidedAt, now)}</span>
+          </p>
+          {d.outcome.note && <p className="dl-outcome__note selectable">{d.outcome.note}</p>}
+        </section>
+      )}
+
+      {actions && actions.length > 0 && <ActionsPanel id={d.id} version={d.version} actions={actions} canConfirm={isDecider} />}
+
+      <section className="dl-section" aria-labelledby="dl-options-title">
+        <h3 className="dl-section__title" id="dl-options-title">
+          Options
+        </h3>
+        <div className="dl-options">
+          {d.options.map((o) => (
+            <OptionCard
+              key={o.id}
+              option={o}
+              grade={grading?.report.grades.find((g) => g.option === o.id)}
+              letter={letterOf(view, o.id)}
+              graderPick={grading?.report.pick.option === o.id}
+              authorPick={d.authorPick?.option === o.id}
+              chosen={d.outcome?.answer.kind === "option" && d.outcome.answer.option === o.id}
+              onChoose={canDecide ? () => setDecide({ kind: "option", option: o.id }) : undefined}
+            />
+          ))}
+        </div>
+      </section>
+
+      <GradingDetails view={view} now={now} onOpenDecision={onOpenDecision} />
+      <LinksPanel decision={d} onOpenDecision={onOpenDecision} canEdit={isOwner && next.length > 0} />
+      <History id={d.id} entries={history ?? []} now={now} canComment={!d.status.state.match(/^(withdrawn|replaced|notADecision)$/)} />
+
+      {showBar && isPhone && bar}
+
+      {decide && <DecideSheet view={view} start={decide} onClose={() => setDecide(null)} />}
+      {dialog === "defer" && <DeferDialog view={view} onClose={() => setDialog(null)} />}
+      {dialog === "hand" && <HandDialog view={view} onClose={() => setDialog(null)} />}
+      {dialog === "withdraw" && <WithdrawDialog view={view} onClose={() => setDialog(null)} />}
+      {dialog === "notADecision" && <NotADecisionDialog view={view} onClose={() => setDialog(null)} />}
+      {dialog === "replace" && <ReplaceDialog view={view} onClose={() => setDialog(null)} />}
+      {dialog === "followUp" && <FollowUpDialog view={view} onClose={() => setDialog(null)} />}
+      {dialog === "moveToTeam" && <MoveToTeamDialog view={view} onClose={() => setDialog(null)} onMoved={onOpenDecision} />}
+      {dialog === "addOption" && <AddOptionDialog view={view} onClose={() => setDialog(null)} />}
+      {dialog === "addLink" && <AddLinkDialog view={view} onClose={() => setDialog(null)} />}
+    </div>
+  );
+}
