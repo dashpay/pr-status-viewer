@@ -25,6 +25,8 @@ import type {
   Snapshot,
 } from "../types";
 import { sameLogin, type View } from "../lib/select";
+import type { DecisionScreen } from "../decisions/nav";
+import { applyPrDecisions, NO_PR_DECISIONS, type PrDecisions } from "../decisions/lib/prLinks";
 
 export type GroupBy = "project" | "status";
 export type SortBy = "finishesFirst" | "updated";
@@ -119,6 +121,18 @@ export interface AppState {
   /** Remembered between runs. */
   runPrefs: RunPrefs;
 
+  /**
+   * The Decisions area's screen while it shows, or null while a pull request
+   * view shows. Choosing a view (`setView`) leaves the area. Not remembered.
+   */
+  decisionScreen: DecisionScreen | null;
+  /**
+   * Open decisions in the way of pull requests (decisions/lib/prLinks.ts).
+   * `snapshot` is the backend's with the viewer's put in: a pull request that
+   * waits on their decision needs them. Empty without decisions.
+   */
+  prDecisions: PrDecisions;
+
   /** Loads the first snapshot and config, then follows backend events. */
   init(): Promise<Unsubscribe>;
   refresh(): Promise<void>;
@@ -207,6 +221,8 @@ export interface AppState {
   /** Opens the complete log file. Rejects with a readable message. */
   runOpenLog(): Promise<void>;
   setRunPanelOpen(open: boolean): void;
+  setDecisionScreen(screen: DecisionScreen | null): void;
+  setPrDecisions(index: PrDecisions): void;
 }
 
 export type AppStore = StoreApi<AppState>;
@@ -290,6 +306,12 @@ export function createAppStore(api: Api): AppStore {
       set(patch);
       savePrefs(get());
     };
+    // The backend's latest snapshot; `snapshot` is it with the viewer's decisions put in.
+    let backendSnapshot: Snapshot | null = null;
+    const shown = (snapshot: Snapshot): Snapshot => {
+      backendSnapshot = snapshot;
+      return applyPrDecisions(snapshot, get().prDecisions);
+    };
     return {
       snapshot: null,
       config: null,
@@ -319,10 +341,12 @@ export function createAppStore(api: Api): AppStore {
       runLog: [],
       runPanelOpen: false,
       runPrefs: cleanRunPrefs(prefs.runPrefs),
+      decisionScreen: null,
+      prDecisions: NO_PR_DECISIONS,
 
       async init() {
         const unsubs = await Promise.all([
-          api.onSnapshot((snapshot) => set({ snapshot, loading: false, loadError: null })),
+          api.onSnapshot((snapshot) => set({ snapshot: shown(snapshot), loading: false, loadError: null })),
           api.onSyncState(({ syncing }) => set({ syncing })),
           api.onRunJob((runJob) =>
             // A new job starts with an empty log.
@@ -354,7 +378,7 @@ export function createAppStore(api: Api): AppStore {
           const [snapshot, config] = await Promise.all([api.getSnapshot(), api.getConfig()]);
           // A null snapshot means the first sync is still running; stay in
           // `loading` until the snapshot event arrives.
-          set(snapshot ? { snapshot, config, loading: false, loadError: null } : { config, loadError: null });
+          set(snapshot ? { snapshot: shown(snapshot), config, loading: false, loadError: null } : { config, loadError: null });
           const view = get().view;
           if (view.kind === "project" && !config.projects.includes(view.repo)) {
             set({ view: { kind: "mine" } });
@@ -376,7 +400,7 @@ export function createAppStore(api: Api): AppStore {
         }
       },
 
-      setView: (view) => setAndSave({ view, expandedId: null, focusedId: null }),
+      setView: (view) => setAndSave({ view, expandedId: null, focusedId: null, decisionScreen: null }),
       setGroupBy: (groupBy) => setAndSave({ groupBy }),
       setSortBy: (sortBy) => setAndSave({ sortBy }),
       setBySubcrate: (bySubcrate) => setAndSave({ bySubcrate }),
@@ -489,6 +513,12 @@ export function createAppStore(api: Api): AppStore {
       runCancel: () => api.runCancel(),
       runOpenLog: () => api.runOpenLog(),
       setRunPanelOpen: (runPanelOpen) => set({ runPanelOpen }),
+      setDecisionScreen: (decisionScreen) => set({ decisionScreen }),
+      setPrDecisions(prDecisions) {
+        if (prDecisions.key === get().prDecisions.key) return;
+        const snapshot = backendSnapshot ?? get().snapshot;
+        set({ prDecisions, snapshot: snapshot && applyPrDecisions(snapshot, prDecisions) });
+      },
     };
   });
 }

@@ -1,0 +1,291 @@
+// Words for the Decisions area: labels for core's values and plain sentences
+// for what the backend sends. Pure. Nothing here decides a rule: importance,
+// order, letters, the plan's summary and the allowed next statuses all come
+// from the backend's view; this file only says them in words.
+
+import type {
+  ActionKind,
+  ActionView,
+  Answer,
+  Confidence,
+  ConnectionState,
+  Decision,
+  DecisionView,
+  DeferUntil,
+  Direction,
+  Level,
+  LinkTarget,
+  OptionEffort,
+  Scores,
+  StaleReason,
+  Status,
+  StatusKind,
+} from "../types";
+import { relativeAgo } from "../../lib/format";
+
+export const LEVEL_LABEL: Record<Level, string> = {
+  critical: "Critical",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+};
+
+/** Core's `StatusKind::label`. */
+export const STATUS_LABEL: Record<StatusKind, string> = {
+  draft: "Draft",
+  grading: "Grading",
+  needsYou: "Needs you",
+  decided: "Decided",
+  carriedOut: "Carried out",
+  done: "Done",
+  deferred: "Deferred",
+  withdrawn: "Withdrawn",
+  replaced: "Replaced",
+  notADecision: "Not a decision",
+};
+
+/**
+ * Core's `StatusKind::is_open`: draft, grading, needs you and deferred. Used
+ * to ask the backend for open decisions and to tell which links stand in a
+ * pull request's way.
+ */
+export const OPEN_STATUSES: readonly StatusKind[] = ["draft", "grading", "needsYou", "deferred"];
+
+/** The `status` query value for every open decision. */
+export const OPEN_STATUS_FILTER = OPEN_STATUSES.join(",");
+
+export function isOpen(status: Status): boolean {
+  return OPEN_STATUSES.includes(status.state);
+}
+
+export const EFFORT_LABEL: Record<OptionEffort, string> = {
+  none: "Nothing to do",
+  small: "Small: hours",
+  medium: "Medium: days",
+  large: "Large: weeks or more",
+};
+
+export const CONFIDENCE_LABEL: Record<Confidence, string> = {
+  low: "Low confidence",
+  medium: "Medium confidence",
+  high: "High confidence",
+};
+
+/** The six scores in the grader's order, each with its name and what 10 means. */
+export const SCORE_NAMES: { key: keyof Scores; name: string; high: string }[] = [
+  { key: "fit", name: "Fit to the goal", high: "10 is a complete fit" },
+  { key: "safety", name: "Consensus and security", high: "10 is the safest" },
+  { key: "undo", name: "Easy to undo", high: "10 is undone at no cost" },
+  { key: "effort", name: "Little work", high: "10 is nothing to do" },
+  { key: "speed", name: "Frees the work fast", high: "10 frees it at once" },
+  { key: "rules", name: "Agrees with the rules", high: "10 agrees with all of them" },
+];
+
+/** GitHub logins are case-insensitive. */
+export function sameLogin(a: string | null | undefined, b: string | null | undefined): boolean {
+  return a != null && b != null && a.toLowerCase() === b.toLowerCase();
+}
+
+/**
+ * True for a decision kept only on this computer: an `L-` id or restricted
+ * visibility. Such a decision is never offered for sharing.
+ */
+export function isRestricted(decision: Pick<Decision, "id" | "visibility">): boolean {
+  return decision.id.startsWith("L-") || decision.visibility === "restricted";
+}
+
+export const RESTRICTED_LABEL = "Only on this Mac";
+
+/** The team service's connection, in words. */
+export const CONNECTION_LABEL: Record<ConnectionState, string> = {
+  connected: "Connected",
+  signedOut: "Signed out",
+  unreachable: "Cannot be reached",
+  notSetUp: "Not set up",
+};
+
+/** "the 5.2 release", "Wed 30 Dec 2026". */
+export function deferText(until: DeferUntil): string {
+  if (until.kind === "event") return until.name.trim();
+  const t = Date.parse(until.at);
+  if (Number.isNaN(t)) return until.at;
+  return new Date(t).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+}
+
+/** "Needs you", "Deferred until the 5.2 release", "Replaced by D-7". */
+export function statusText(status: Status): string {
+  switch (status.state) {
+    case "deferred":
+      return `Deferred until ${deferText(status.until)}`;
+    case "replaced":
+      return `Replaced by ${status.by}`;
+    default:
+      return STATUS_LABEL[status.state];
+  }
+}
+
+/** The letter the grader gave its own pick, or null when there is no grading. */
+export function graderPick(view: DecisionView): { option: string; letter: string | null } | null {
+  const grading = view.decision.grading;
+  if (!grading) return null;
+  const option = grading.report.pick.option;
+  return { option, letter: letterOf(view, option) };
+}
+
+/** The letter of one option, from the view. null when it is not graded. */
+export function letterOf(view: DecisionView, option: string): string | null {
+  return view.letters.find((l) => l.option === option)?.letter ?? null;
+}
+
+/**
+ * Whether the author agrees with the grader, as the Needs me row says it:
+ * "Not graded yet", "Grading out of date", "Author agrees", "Author picks A"
+ * or "No pick from the author".
+ */
+export function agreementText(view: DecisionView): string {
+  if (view.picks === "notGraded") return "Not graded yet";
+  if (view.stale.length > 0) return "Grading out of date";
+  switch (view.picks) {
+    case "agree":
+      return "Author agrees";
+    case "disagree":
+      return `Author picks ${view.decision.authorPick?.option ?? "another option"}`;
+    case "noAuthorPick":
+      return "No pick from the author";
+  }
+}
+
+/** Core's `StaleReason::describe`. */
+export function staleText(reason: StaleReason): string {
+  switch (reason.reason) {
+    case "readAtChanged":
+      return "The decision now names other commits than the ones the grading read.";
+    case "pullRequestMoved":
+      return `Pull request ${reason.repo}#${reason.number} has new commits since the grading.`;
+    case "optionNotGraded":
+      return `Option ${reason.option} has no grade: it was added after the grading.`;
+    case "optionGone":
+      return `The grading covers option ${reason.option}, which the decision no longer has.`;
+  }
+}
+
+/** `B, "Rename it now"` for an option of the decision, or the decider's own words. */
+export function answerText(answer: Answer, decision: Decision): string {
+  if (answer.kind === "other") return answer.text.trim();
+  const option = decision.options.find((o) => o.id === answer.option);
+  return option ? `${answer.option}, “${option.title.trim()}”` : answer.option;
+}
+
+export function githubUrl(repo: string, number: number, kind: "pull" | "issues"): string {
+  return `https://github.com/${repo}/${kind}/${number}`;
+}
+
+/** What a link points at, in a few plain words. */
+export function linkTargetText(target: LinkTarget): string {
+  switch (target.kind) {
+    case "pullRequest":
+      return `Pull request ${target.repo}#${target.number}`;
+    case "issue":
+      return `Issue ${target.repo}#${target.number}`;
+    case "epic":
+      return `${target.release ? "Release epic" : "Epic"} ${target.repo}#${target.number}${target.nextStep ? ", its next step" : ""}`;
+    case "thread":
+      return `T3 Code thread ${target.thread}, waiting`;
+    case "questionCard":
+      return `Question card in T3 Code thread ${target.thread}`;
+    case "work":
+      return target.started
+        ? `Work started as thread ${target.started}: ${target.brief.title}`
+        : `Work not started yet: ${target.brief.title}`;
+    case "decision":
+      return `Decision ${target.decision}`;
+  }
+}
+
+export const DIRECTION_LABEL: Record<Direction, string> = {
+  blocks: "Blocks",
+  blockedBy: "Waits on",
+};
+
+/** One action of a plan, in plain words: which thread gets a message, which work starts, and so on. */
+export function actionText(kind: ActionKind): string {
+  switch (kind.kind) {
+    case "messageThread":
+      return `Message the waiting T3 Code thread ${kind.thread} with the answer`;
+    case "answerCard":
+      return `Answer the question card in thread ${kind.thread}: “${kind.answer}”`;
+    case "startThread":
+      return `Start a new thread “${kind.brief.title}” in ${kind.brief.t3Project}, from ${kind.brief.baseBranch}, with ${kind.brief.model} at ${kind.brief.effort} effort`;
+    case "comment":
+      return `Comment the answer on ${kind.repo}#${kind.number}`;
+    case "releaseDecision":
+      return `Release decision ${kind.target}, which waits on this one`;
+  }
+}
+
+/** Where a confirmed action stands, in words. */
+export type ActionStatus =
+  | { tone: "wait"; text: string }
+  | { tone: "run"; text: string }
+  | { tone: "done"; text: string; link: { label: string; url: string } | null; mono: string | null }
+  | { tone: "fail"; text: string };
+
+export const WAITING_FOR_SLOT = "Waiting for a free pull request slot";
+
+export function actionStatus(view: ActionView): ActionStatus {
+  const state = view.action.state;
+  switch (state.state) {
+    case "awaitingConfirmation":
+      return { tone: "wait", text: "Waiting for you to confirm" };
+    case "planned":
+      return view.queuedReason
+        ? { tone: "wait", text: `${WAITING_FOR_SLOT}: ${view.queuedReason}` }
+        : { tone: "wait", text: "Waiting for a computer" };
+    case "claimed":
+      return { tone: "run", text: `Running on ${state.claim.computer}` };
+    case "failed":
+      return { tone: "fail", text: `Failed: ${state.error}` };
+    case "done": {
+      const result = state.result;
+      switch (result.kind) {
+        case "threadStarted":
+          return { tone: "done", text: "Done: started thread", link: null, mono: result.thread };
+        case "commented":
+          return {
+            tone: "done",
+            text: "Done: comment posted",
+            link: result.url ? { label: "Open the comment", url: result.url } : null,
+            mono: null,
+          };
+        case "sent":
+          return { tone: "done", text: "Done: message sent", link: null, mono: null };
+        case "answered":
+          return { tone: "done", text: "Done: card answered", link: null, mono: null };
+        case "released":
+          return { tone: "done", text: "Done: decision released", link: null, mono: null };
+      }
+    }
+  }
+}
+
+/** "Due in 5 d", "Due today", "Overdue by 2 d". */
+export function dueText(dueAt: string | null, now: number): string | null {
+  if (!dueAt) return null;
+  const t = Date.parse(dueAt);
+  if (Number.isNaN(t)) return null;
+  const days = Math.round((t - now) / 86_400_000);
+  if (days > 0) return `Due in ${days} d`;
+  if (days === 0) return "Due today";
+  return `Overdue by ${-days} d`;
+}
+
+/** "Filed 3 d ago". */
+export function ageText(createdAt: string, now: number): string {
+  const ago = relativeAgo(createdAt, now);
+  return ago ? `Filed ${ago}` : "Filed";
+}
+
+/** "1 decision", "3 decisions". */
+export function countText(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}

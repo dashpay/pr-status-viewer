@@ -1,0 +1,470 @@
+// The decision page's smaller dialogs: defer, hand to a teammate, withdraw,
+// "Not a decision", replace, ask a follow-up, move to the team register, add
+// an option, add a link. Each says what it does, sends one call, and shows
+// the backend's answer when it refuses.
+
+import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { Dialog } from "../../components/ui/Dialog";
+import { toDecisionsError } from "../api";
+import { CHANGED_NOTICE, useDecisions } from "../state/store";
+import type { DecisionView, Direction, Problem } from "../types";
+import { LINK_KIND_HINT, LINK_KIND_LABEL, parseLinkInput, type LinkKind } from "../lib/linkInput";
+import { DIRECTION_LABEL } from "../lib/text";
+import { emptyOption, nextOptionId, OptionFields, optionFromDraft, type OptionDraft } from "./OptionFields";
+import "./ActionDialogs.css";
+
+export type PageDialog =
+  | "defer"
+  | "hand"
+  | "withdraw"
+  | "notADecision"
+  | "replace"
+  | "followUp"
+  | "moveToTeam"
+  | "addOption"
+  | "addLink";
+
+/** One call, with its busy state, the backend's sentence and its problems. */
+function useRun(onDone: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    setProblems([]);
+    try {
+      await fn();
+      onDone();
+    } catch (e) {
+      const err = toDecisionsError(e);
+      setError(err.code === "version_conflict" ? CHANGED_NOTICE : err.message);
+      setProblems(err.problems);
+      setBusy(false);
+    }
+  };
+  return { busy, error, problems, run };
+}
+
+function Frame({
+  title,
+  description,
+  onClose,
+  onSubmit,
+  submit,
+  busy,
+  error,
+  danger = false,
+  disabled = false,
+  size = "md",
+  children,
+}: {
+  title: string;
+  description?: ReactNode;
+  onClose(): void;
+  onSubmit(): void;
+  submit: string;
+  busy: boolean;
+  error: string | null;
+  danger?: boolean;
+  disabled?: boolean;
+  size?: "sm" | "md" | "lg";
+  children?: ReactNode;
+}) {
+  const send = (e: FormEvent) => {
+    e.preventDefault();
+    if (!busy && !disabled) onSubmit();
+  };
+  return (
+    <Dialog title={title} description={description} onClose={onClose} size={size}>
+      <form className="dl-dialog-form" onSubmit={send}>
+        <div className="dialog-body dl-dialog">
+          {children}
+          {error && (
+            <p className="dialog-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className={danger ? "btn danger" : "btn primary"} disabled={busy || disabled}>
+            {busy ? "Working…" : submit}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+interface DialogProps {
+  view: DecisionView;
+  onClose(): void;
+}
+
+function todayPlus(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function DeferDialog({ view, onClose }: DialogProps) {
+  const defer = useDecisions((s) => s.defer);
+  const { busy, error, run } = useRun(onClose);
+  const [kind, setKind] = useState<"date" | "event">("date");
+  const [date, setDate] = useState(todayPlus(7));
+  const [name, setName] = useState("");
+  const id = useId();
+  const d = view.decision;
+  const ready = kind === "date" ? /^\d{4}-\d{2}-\d{2}$/.test(date) : name.trim() !== "";
+  return (
+    <Frame
+      title="Defer"
+      description="Put it aside. It comes back to you on the date, or when you bring it back after the event."
+      onClose={onClose}
+      onSubmit={() =>
+        void run(() => {
+          const [y, m, day] = date.split("-").map(Number);
+          const until =
+            kind === "date"
+              ? { kind: "date" as const, at: new Date(y, m - 1, day, 9).toISOString() }
+              : { kind: "event" as const, name: name.trim() };
+          return defer(d.id, d.version, until);
+        })
+      }
+      submit="Defer"
+      busy={busy}
+      error={error}
+      disabled={!ready}
+    >
+      <div className="seg dl-dialog__seg" role="group" aria-label="Defer until">
+        <button type="button" aria-pressed={kind === "date"} onClick={() => setKind("date")}>
+          A date
+        </button>
+        <button type="button" aria-pressed={kind === "event"} onClick={() => setKind("event")}>
+          An event
+        </button>
+      </div>
+      {kind === "date" ? (
+        <>
+          <label className="dialog-label" htmlFor={id}>
+            Until
+          </label>
+          <input id={id} className="input" type="date" min={todayPlus(1)} value={date} onChange={(e) => setDate(e.target.value)} />
+        </>
+      ) : (
+        <>
+          <label className="dialog-label" htmlFor={id}>
+            Until this happens
+          </label>
+          <input id={id} className="input" placeholder="the 5.2 release" value={name} onChange={(e) => setName(e.target.value)} />
+        </>
+      )}
+    </Frame>
+  );
+}
+
+export function HandDialog({ view, onClose }: DialogProps) {
+  const handTo = useDecisions((s) => s.handTo);
+  const { busy, error, run } = useRun(onClose);
+  const [login, setLogin] = useState("");
+  const id = useId();
+  const d = view.decision;
+  return (
+    <Frame
+      title="Hand to a teammate"
+      description="They become the decider. Only they can answer it after this."
+      onClose={onClose}
+      onSubmit={() => void run(() => handTo(d.id, d.version, login))}
+      submit="Hand over"
+      busy={busy}
+      error={error}
+      disabled={!login.trim()}
+    >
+      <label className="dialog-label" htmlFor={id}>
+        Their GitHub login
+      </label>
+      <input id={id} className="input" autoComplete="off" spellCheck={false} placeholder="octocat" value={login} onChange={(e) => setLogin(e.target.value)} />
+    </Frame>
+  );
+}
+
+export function WithdrawDialog({ view, onClose }: DialogProps) {
+  const withdraw = useDecisions((s) => s.withdraw);
+  const { busy, error, run } = useRun(onClose);
+  const [reason, setReason] = useState("");
+  const id = useId();
+  const d = view.decision;
+  return (
+    <Frame
+      title={`Withdraw ${d.id}?`}
+      description="It leaves every list and cannot come back. Its history stays."
+      onClose={onClose}
+      onSubmit={() => void run(() => withdraw(d.id, d.version, reason.trim() || null))}
+      submit="Withdraw"
+      danger
+      busy={busy}
+      error={error}
+      size="sm"
+    >
+      <label className="dialog-label" htmlFor={id}>
+        Why <span className="dim">(optional)</span>
+      </label>
+      <textarea id={id} className="input dl-dialog__area" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+    </Frame>
+  );
+}
+
+export const NOT_A_DECISION_REASONS = ["The agent should take it itself", "Already decided", "Duplicate"];
+
+export function NotADecisionDialog({ view, onClose }: DialogProps) {
+  const mark = useDecisions((s) => s.notADecision);
+  const { busy, error, run } = useRun(onClose);
+  const [choice, setChoice] = useState(NOT_A_DECISION_REASONS[0]);
+  const [other, setOther] = useState("");
+  const d = view.decision;
+  const reason = choice === "other" ? other.trim() : choice;
+  return (
+    <Frame
+      title="Not a decision"
+      description="Close it as a choice that did not need you. The reason guides agents and the sweeper next time."
+      onClose={onClose}
+      onSubmit={() => void run(() => mark(d.id, d.version, reason || null))}
+      submit="Mark as not a decision"
+      busy={busy}
+      error={error}
+      disabled={choice === "other" && !other.trim()}
+    >
+      <ReasonChoices name="dl-nad" reasons={NOT_A_DECISION_REASONS} choice={choice} onChoice={setChoice} other={other} onOther={setOther} />
+    </Frame>
+  );
+}
+
+/** A short list of reasons, plus one in the person's own words. */
+export function ReasonChoices({
+  name,
+  reasons,
+  choice,
+  onChoice,
+  other,
+  onOther,
+}: {
+  name: string;
+  reasons: string[];
+  choice: string;
+  onChoice(choice: string): void;
+  other: string;
+  onOther(text: string): void;
+}) {
+  const otherId = useId();
+  return (
+    <fieldset className="dl-reasons">
+      <legend className="dialog-label">Why</legend>
+      {reasons.map((r) => (
+        <label key={r} className="dl-check">
+          <input type="radio" name={name} checked={choice === r} onChange={() => onChoice(r)} />
+          <span>{r}</span>
+        </label>
+      ))}
+      <label className="dl-check">
+        <input type="radio" name={name} checked={choice === "other"} onChange={() => onChoice("other")} />
+        <span>Another reason</span>
+      </label>
+      {choice === "other" && (
+        <>
+          <label className="sr-only" htmlFor={otherId}>
+            The reason
+          </label>
+          <input id={otherId} className="input" value={other} onChange={(e) => onOther(e.target.value)} autoFocus />
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+export function ReplaceDialog({ view, onClose }: DialogProps) {
+  const replace = useDecisions((s) => s.replace);
+  const { busy, error, run } = useRun(onClose);
+  const [by, setBy] = useState("");
+  const id = useId();
+  const d = view.decision;
+  const valid = /^[DL]-[1-9][0-9]*$/i.test(by.trim());
+  return (
+    <Frame
+      title={`Replace ${d.id}`}
+      description="Another decision takes its place. This one closes and points to it."
+      onClose={onClose}
+      onSubmit={() => void run(() => replace(d.id, d.version, by.trim().toUpperCase()))}
+      submit="Replace"
+      busy={busy}
+      error={error}
+      disabled={!valid}
+    >
+      <label className="dialog-label" htmlFor={id}>
+        Replaced by
+      </label>
+      <input id={id} className="input mono" autoComplete="off" spellCheck={false} placeholder="D-24" value={by} onChange={(e) => setBy(e.target.value)} />
+    </Frame>
+  );
+}
+
+export function FollowUpDialog({ view, onClose }: DialogProps) {
+  const ask = useDecisions((s) => s.askFollowUp);
+  const [sent, setSent] = useState(false);
+  const { busy, error, run } = useRun(() => setSent(true));
+  const [text, setText] = useState("");
+  const id = useId();
+  const d = view.decision;
+  if (sent) {
+    return (
+      <Dialog title="Question sent" description="The grader answers in its thread; the card updates when it does." onClose={onClose} size="sm">
+        <div className="dialog-actions">
+          <button type="button" className="btn primary" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+  return (
+    <Frame
+      title="Ask the grader a follow-up"
+      description={
+        <>
+          Sent to the grading's thread in T3 Code, <span className="mono">{d.grading?.thread}</span>, from this computer.
+        </>
+      }
+      onClose={onClose}
+      onSubmit={() => void run(() => ask(d.id, text.trim()))}
+      submit="Send to the grader"
+      busy={busy}
+      error={error}
+      disabled={!text.trim()}
+    >
+      <label className="dialog-label" htmlFor={id}>
+        Your question
+      </label>
+      <textarea id={id} className="input dl-dialog__area" rows={3} value={text} onChange={(e) => setText(e.target.value)} />
+    </Frame>
+  );
+}
+
+export function MoveToTeamDialog({ view, onClose, onMoved }: DialogProps & { onMoved(id: string): void }) {
+  const moveToTeam = useDecisions((s) => s.moveToTeam);
+  const { busy, error, run } = useRun(onClose);
+  const d = view.decision;
+  return (
+    <Frame
+      title="Move to the team register?"
+      description={`${d.id} is only on this Mac now. Once moved, everyone on the team can read it, and it cannot be moved back by itself.`}
+      onClose={onClose}
+      onSubmit={() =>
+        void run(async () => {
+          const moved = await moveToTeam(d.id, d.version);
+          onMoved(moved.decision.id);
+        })
+      }
+      submit="Move to the team register"
+      danger
+      busy={busy}
+      error={error}
+      size="sm"
+    />
+  );
+}
+
+export function AddOptionDialog({ view, onClose }: DialogProps) {
+  const addOption = useDecisions((s) => s.addOption);
+  const { busy, error, problems, run } = useRun(onClose);
+  const d = view.decision;
+  const [draft, setDraft] = useState<OptionDraft>(() => emptyOption(nextOptionId(d.options.map((o) => o.id))));
+  return (
+    <Frame
+      title={`Add option ${draft.id}`}
+      description="Anyone may propose one. A graded decision is graded again to cover it."
+      onClose={onClose}
+      onSubmit={() => void run(() => addOption(d.id, d.version, optionFromDraft(draft)))}
+      submit="Add option"
+      busy={busy}
+      error={problems.length ? null : error}
+      size="lg"
+      disabled={!draft.title.trim()}
+    >
+      <OptionFields value={draft} onChange={setDraft} problems={problems} index={null} />
+    </Frame>
+  );
+}
+
+export function AddLinkDialog({ view, onClose }: DialogProps) {
+  const addLink = useDecisions((s) => s.addLink);
+  const { busy, error, problems, run } = useRun(onClose);
+  const [kind, setKind] = useState<LinkKind>("pullRequest");
+  const [text, setText] = useState("");
+  const [direction, setDirection] = useState<Direction>("blocks");
+  const [release, setRelease] = useState(false);
+  const [nextStep, setNextStep] = useState(false);
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const kindId = useId();
+  const textId = useId();
+  const d = view.decision;
+  const submit = () => {
+    const target = parseLinkInput(kind, text, { release, nextStep });
+    if (typeof target === "string") {
+      setInvalid(target);
+      return;
+    }
+    setInvalid(null);
+    void run(() => addLink(d.id, d.version, { target, direction, onChoice: [] }));
+  };
+  const problem = invalid ?? problems.find((p) => p.field.includes("target"))?.message ?? null;
+  return (
+    <Frame title="Add a link" onClose={onClose} onSubmit={submit} submit="Add link" busy={busy} error={problems.length ? null : error} disabled={!text.trim()}>
+      <div className="seg dl-dialog__seg" role="group" aria-label="Which way">
+        {(["blocks", "blockedBy"] as Direction[]).map((dir) => (
+          <button key={dir} type="button" aria-pressed={direction === dir} onClick={() => setDirection(dir)}>
+            {dir === "blocks" ? "It blocks this" : "It waits on this"}
+          </button>
+        ))}
+      </div>
+      <span className="sr-only">{DIRECTION_LABEL[direction]}</span>
+      <label className="dialog-label" htmlFor={kindId}>
+        What
+      </label>
+      <select id={kindId} className="input dl-dialog__select" value={kind} onChange={(e) => setKind(e.target.value as LinkKind)}>
+        {(Object.keys(LINK_KIND_LABEL) as LinkKind[]).map((k) => (
+          <option key={k} value={k}>
+            {LINK_KIND_LABEL[k]}
+          </option>
+        ))}
+      </select>
+      <label className="dialog-label" htmlFor={textId}>
+        {LINK_KIND_LABEL[kind]}
+      </label>
+      <input
+        id={textId}
+        className="input"
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={LINK_KIND_HINT[kind]}
+        aria-invalid={problem ? true : undefined}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      {kind === "epic" && (
+        <>
+          <label className="dl-check">
+            <input type="checkbox" checked={release} onChange={(e) => setRelease(e.target.checked)} />
+            <span>It is a release epic</span>
+          </label>
+          <label className="dl-check">
+            <input type="checkbox" checked={nextStep} onChange={(e) => setNextStep(e.target.checked)} />
+            <span>It holds up the epic's next step</span>
+          </label>
+        </>
+      )}
+      {problem && <p className="dialog-error">{problem}</p>}
+    </Frame>
+  );
+}

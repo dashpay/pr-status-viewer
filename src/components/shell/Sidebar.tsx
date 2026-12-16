@@ -9,6 +9,7 @@ import type { FeedHealth, ProjectSnapshot } from "../../types";
 import { Menu, MenuItem } from "../ui/Menu";
 import { AreaFilter } from "./AreaFilter";
 import { T3RemoteLine } from "../t3/T3RemoteLine";
+import { DecisionsNav } from "../../decisions/components/DecisionsNav";
 import "./Sidebar.css";
 
 /** Which projects have their area list open. Per viewer, a convenience only. */
@@ -39,6 +40,8 @@ export interface SidebarProps {
   onClone?(repo: string): void;
   /** Shown after the projects: the phone's people section (on the desktop they are in the header). */
   people?: ReactNode;
+  /** Called before the Decisions group opens a dialog (the phone closes its drawer first). */
+  onDecisionsAction?(): void;
 }
 
 const VIEWS: { view: View; label: string; key: "mine" | "following" | "needsMe" }[] = [
@@ -47,10 +50,12 @@ const VIEWS: { view: View; label: string; key: "mine" | "following" | "needsMe" 
   { view: { kind: "needsMe" }, label: "Needs me", key: "needsMe" },
 ];
 
-export function Sidebar({ onAddProject, onBrowse, onRemove, onClone, people }: SidebarProps) {
+export function Sidebar({ onAddProject, onBrowse, onRemove, onClone, people, onDecisionsAction }: SidebarProps) {
   const snapshot = useApp((s) => s.snapshot);
   const projects = useApp((s) => s.config?.projects);
   const view = useApp((s) => s.view);
+  // While the Decisions area shows, no pull request view is the current one.
+  const decisionsOpen = useApp((s) => s.decisionScreen != null);
   const setView = useApp((s) => s.setView);
   const counts = viewCounts(snapshot);
   const byRepo = new Map<string, ProjectSnapshot>(snapshot?.projects.map((p) => [p.repo, p]) ?? []);
@@ -71,7 +76,7 @@ export function Sidebar({ onAddProject, onBrowse, onRemove, onClone, people }: S
         </h2>
         <ul className="nav-list">
           {VIEWS.map(({ view: v, label, key }) => {
-            const on = sameView(view, v);
+            const on = !decisionsOpen && sameView(view, v);
             return (
               <li key={key} className="nav-row">
                 <button
@@ -92,6 +97,8 @@ export function Sidebar({ onAddProject, onBrowse, onRemove, onClone, people }: S
         </ul>
       </nav>
 
+      <DecisionsNav onAction={onDecisionsAction} />
+
       <nav className="sidebar-section sidebar-projects" aria-labelledby="sidebar-projects">
         <h2 id="sidebar-projects" className="sidebar-heading">
           Projects
@@ -103,7 +110,7 @@ export function Sidebar({ onAddProject, onBrowse, onRemove, onClone, people }: S
               repo={repo}
               project={byRepo.get(repo)}
               count={counts.byProject[repo]}
-              on={view.kind === "project" && view.repo === repo}
+              on={!decisionsOpen && view.kind === "project" && view.repo === repo}
               areasOpen={openAreas.includes(repo)}
               onToggleAreas={() => toggleOpen(repo)}
               onSelect={() => setView({ kind: "project", repo })}

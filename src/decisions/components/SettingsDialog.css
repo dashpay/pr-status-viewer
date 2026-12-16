@@ -1,0 +1,57 @@
+.dl-settings { gap: 16px; overflow-y: auto; font-size: 12.5px; }
+.dl-settings__section { display: flex; flex-direction: column; gap: 6px; }
+.dl-settings__title { margin: 0; font-size: 12px; font-weight: 650; }
+.dl-settings__text { margin: 0; overflow-wrap: anywhere; }
+.dl-settings__status { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
+.dl-settings__address { font-size: 11.5px; overflow-wrap: anywhere; }
+
+/* The state is always written out; the colour only repeats it. */
+.dl-settings__state { font-weight: 650; }
+.dl-settings__state.connected { color: var(--success); }
+.dl-settings__state.signedOut,
+.dl-settings__state.unreachable { color: var(--warning); }
+.dl-settings__state.notSetUp { color: var(--dim); }
+
+.dl-settings__row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; }
+.dl-settings__hint { grid-column: 2 / -1; }
+.dl-settings__link { align-self: flex-start; text-decoration: none; }
+.dl-settings__signout { align-self: flex-start; }
+
+/* The runner switch: a real checkbox with the switch role, its name and its state in words. */
+.dl-settings__switch { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.dl-settings__switch input { flex: none; margin: 0; width: 14px; height: 14px; accent-color: var(--info); }
+.dl-settings__switch-label { flex: 1; }
+.dl-settings__switch-state { font-weight: 600; color: var(--dim); }
+.dl-settings__sub { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 6px 0 0 22px; border: 0; min-width: 0; }
+.dl-settings__sub:disabled { opacity: 0.55; }
+.dl-settings__number { width: 80px; }
+
+.dl-settings__list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.dl-settings__list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.dl-settings__list li:last-child { border-bottom: 0; }
+.dl-settings__name { font-weight: 600; overflow-wrap: anywhere; }
+
+.dl-settings__token {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+}
+.dl-settings__token-actions { display: flex; gap: 6px; }
+
+:root[data-layout="phone"] .dl-settings { font-size: 15px; }
+:root[data-layout="phone"] .dl-settings__title { font-size: 15px; }
+:root[data-layout="phone"] .dl-settings__row { grid-template-columns: minmax(0, 1fr); }
+:root[data-layout="phone"] .dl-settings__hint { grid-column: auto; }
+:root[data-layout="phone"] .dl-settings__list li { grid-template-columns: minmax(0, 1fr) auto; }
+:root[data-layout="phone"] .dl-settings__list li > .dim { grid-column: 1; }

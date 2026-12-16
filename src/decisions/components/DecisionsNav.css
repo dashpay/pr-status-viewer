@@ -1,0 +1,14 @@
+/* The inbox count stands out while drafts wait: a small filled badge, the number written in it. */
+.nav .n.dl-nav__badge {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--foreground);
+  font-weight: 600;
+  text-align: center;
+}
+.dl-nav__actions { display: flex; flex-direction: column; gap: 1px; }
+.dl-nav__settings { color: var(--dim); }
+
+:root[data-layout="phone"] .nav .n.dl-nav__badge { min-width: 22px; padding: 0 6px; }

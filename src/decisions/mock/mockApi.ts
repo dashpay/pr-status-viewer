@@ -1,0 +1,847 @@
+// An in-memory stand-in for the decisions backend, used in a plain browser
+// (`npm run dev`) and in tests. It applies every change in memory, so each
+// flow can be clicked through: decide, confirm, defer, comment, file, the
+// inbox, settings. Its rules come from `engine.ts`, a rough copy of core's.
+
+import type { DecisionsApi, DecisionsFeatures, Unsubscribe } from "../api";
+import { DecisionsError, SIGN_IN_PATH } from "../api";
+import type {
+  Action,
+  ActionView,
+  Decision,
+  DecisionId,
+  DecisionView,
+  DecisionsChange,
+  DecisionsConnection,
+  Device,
+  Event,
+  EventKind,
+  FieldChange,
+  InboxDraft,
+  Login,
+  NewDecision,
+  Person,
+  Problem,
+  RunnerSettings,
+  Status,
+} from "../types";
+import { MOCK_ADDRESS, MOCK_COMPUTER, MOCK_VIEWER, mockData, type MockData } from "./data";
+import { actionsFrom, compareViews, freesMost, isOpenStatus, planFor, planSummary, viewOf } from "./engine";
+
+export type MockDecisionsState = "signedOut" | "unreachable" | "empty" | "loading";
+
+export interface MockDecisionsOptions {
+  /** Milliseconds each call takes. 0 in tests. Default 150. */
+  latencyMs?: number;
+  /** The clock the made-up data is built around. Default: now. */
+  now?: number;
+  /** `app`: the desktop app's backend (restricted decisions, goals, the runner). `web`: the decisions service's own page. */
+  mode?: "app" | "web";
+  /** Start in one of these states (`?decisionsState=` in a browser). */
+  state?: MockDecisionsState;
+  /** Pretend a computer carries out confirmed actions a moment later. Default: when `latencyMs` is above 0. */
+  simulateRunner?: boolean;
+}
+
+export interface MockDecisionsApi extends DecisionsApi {
+  /**
+   * Someone else changes the decision: its version goes up by one, as on the
+   * service. `notify: false` holds back the change event, as a stream that
+   * has not caught up yet.
+   */
+  simulateEdit(id: DecisionId, notify?: boolean): void;
+}
+
+export const MOCK_QUEUED_REASON = "dashpay/platform has 5 open pull requests of yours.";
+export const MOCK_BAD_TOKEN = "bad-token";
+
+const APP_FEATURES: DecisionsFeatures = { restricted: true, followUp: true, goals: true, runner: true, connectionSettings: true };
+const WEB_FEATURES: DecisionsFeatures = { restricted: false, followUp: false, goals: false, runner: false, connectionSettings: false };
+
+const fail = (code: DecisionsError["code"], message: string, extra: Partial<DecisionsError> = {}) =>
+  new DecisionsError({ code, message, ...extra });
+
+const same = (a: string | null | undefined, b: string | null | undefined) =>
+  a != null && b != null && a.toLowerCase() === b.toLowerCase();
+
+/** The problems core's `validate_filing` would find, with its field names. */
+export function filingProblems(filing: NewDecision): Problem[] {
+  const problems: Problem[] = [];
+  const add = (field: string, message: string) => problems.push({ field, message });
+  const question = filing.question.trim();
+  if (!question) add("question", "The question is empty.");
+  else if (!question.endsWith("?")) add("question", "The question must end in a question mark.");
+  if (!filing.whyItMatters.trim()) add("whyItMatters", "\"Why it matters\" is empty.");
+  if (!filing.decider) add("decider", "There is no decider. Name the one person whose call this is.");
+  if (filing.options.length < 2) {
+    add("options", `A decision needs at least 2 options; this has ${filing.options.length}. "Do nothing" and "decide later" count.`);
+  }
+  filing.options.forEach((o, i) => {
+    if (filing.options.slice(0, i).some((e) => same(e.id, o.id))) add(`options[${i}].id`, `Two options have the id ${o.id}.`);
+    if (!o.title.trim()) add(`options[${i}].title`, "The option's title is empty.");
+    if (!o.whatItMeans.trim()) add(`options[${i}].whatItMeans`, "\"What it means\" is empty.");
+    if (!o.whatHappensNext.trim()) add(`options[${i}].whatHappensNext`, "\"What happens next\" is empty.");
+  });
+  if (filing.authorPick) {
+    if (!filing.options.some((o) => o.id === filing.authorPick!.option)) {
+      add("authorPick.option", `The author's pick names option ${filing.authorPick.option}, which does not exist.`);
+    }
+    if (!filing.authorPick.reason.trim()) add("authorPick.reason", "The reason for the author's pick is empty.");
+  }
+  filing.links.forEach((l, i) => {
+    const t = l.target;
+    if ((t.kind === "pullRequest" || t.kind === "issue" || t.kind === "epic") && t.number < 1) {
+      add(`links[${i}].target.number`, "Issue and pull request numbers start at 1.");
+    }
+    if (t.kind === "decision" && filing.visibility === "team" && t.decision.startsWith("L-")) {
+      add(`links[${i}].target.decision`, `A team decision cannot name the restricted decision ${t.decision}.`);
+    }
+  });
+  return problems;
+}
+
+export function createMockDecisionsApi(options: MockDecisionsOptions = {}): MockDecisionsApi {
+  const latency = options.latencyMs ?? 150;
+  const mode = options.mode ?? "app";
+  const state = options.state;
+  const start = options.now ?? Date.now();
+  const simulateRunner = options.simulateRunner ?? latency > 0;
+  const data: MockData =
+    state === "empty"
+      ? { ...mockData(start), decisions: [], actions: [], events: [], drafts: [], goals: { goals: [] } }
+      : mockData(start);
+
+  let decisions: Decision[] = data.decisions.filter((d) => mode === "app" || !d.id.startsWith("L-"));
+  let actions: Action[] = data.actions;
+  let events: Event[] = data.events.filter((e) => mode === "app" || !e.decision.startsWith("L-"));
+  let drafts: InboxDraft[] = data.drafts;
+  let people: Person[] = data.people;
+  let devices: Device[] = data.devices;
+  const queued = new Map<string, string>([["a_5", MOCK_QUEUED_REASON]]);
+  const filedKeys = new Map<string, DecisionId>();
+  let seq = 100;
+  let actionNo = 100;
+  let eventNo = 1000;
+  let runner: RunnerSettings = { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true };
+  let connection: DecisionsConnection =
+    state === "signedOut"
+      ? { address: MOCK_ADDRESS, state: "signedOut", login: null, message: "The service did not accept this computer's token. Sign in again." }
+      : state === "unreachable"
+        ? { address: MOCK_ADDRESS, state: "unreachable", login: null, message: "The service did not answer. Check the address and your connection." }
+        : { address: MOCK_ADDRESS, state: "connected", login: MOCK_VIEWER, message: null };
+  const listeners = new Set<(change: DecisionsChange) => void>();
+
+  const now = () => (options.now != null ? options.now : Date.now());
+  const iso = () => new Date(now()).toISOString();
+  const wait = async () => {
+    if (state === "loading") await new Promise<never>(() => undefined);
+    if (latency > 0) await new Promise<void>((r) => setTimeout(r, latency));
+  };
+
+  /** The team's service answers in the app only while connected; the web page has nothing else. */
+  const serviceUp = () => connection.state === "connected";
+  const serviceError = () =>
+    connection.state === "unreachable"
+      ? fail("unavailable", "The decisions service could not be reached. Check your connection and try again.")
+      : fail("unauthorized", "You are signed out. Sign in to see the team's decisions.");
+  /** Throws on the web page while the service refuses; the app still has its local store. */
+  const guardWeb = () => {
+    if (mode === "web" && !serviceUp()) throw serviceError();
+  };
+  const guardService = () => {
+    if (!serviceUp()) throw serviceError();
+  };
+  const reachable = (d: Pick<Decision, "id">) => d.id.startsWith("L-") || serviceUp();
+
+  const views = () => decisions.filter(reachable).map((d) => viewOf(d, decisions, now()));
+  const view = (d: Decision) => viewOf(d, decisions, now());
+  const find = (id: DecisionId) => {
+    const d = decisions.find((x) => x.id === id);
+    if (!d || !reachable(d)) {
+      if (d && !serviceUp()) throw serviceError();
+      throw fail("not_found", `There is no decision ${id}.`);
+    }
+    return d;
+  };
+  const emit = (change: DecisionsChange) => {
+    for (const cb of listeners) cb(change);
+  };
+  const changed = (d: Decision, change: Extract<DecisionsChange, { subject: "decision" }>["change"]) =>
+    emit({ subject: "decision", seq: ++seq, at: iso(), decision: d.id, version: d.version, change });
+  const store = (d: Decision) => {
+    decisions = decisions.map((x) => (x.id === d.id ? d : x));
+    return d;
+  };
+  const checkVersion = (d: Decision, expected: number) => {
+    if (d.version !== expected) {
+      throw fail("version_conflict", `The decision has changed since it was read: it is at version ${d.version}, not ${expected}.`, {
+        currentVersion: d.version,
+      });
+    }
+  };
+  const isDecider = (d: Decision) => same(d.decider, MOCK_VIEWER);
+  const requireDecider = (d: Decision) => {
+    if (!isDecider(d)) throw fail("not_the_decider", `Only the decider, ${d.decider}, may do this.`);
+  };
+  const requireNext = (d: Decision, to: Status["state"]) => {
+    if (!view(d).nextStatuses.includes(to)) {
+      throw fail("invalid_transition", `A decision in status "${d.status.state}" cannot move to "${to}".`);
+    }
+  };
+  const bump = (d: Decision, patch: Partial<Decision>): Decision => store({ ...d, ...patch, version: d.version + 1, updatedAt: iso() });
+  const record = (decision: DecisionId, kind: EventKind, summary: string, detail: unknown = null): Event => {
+    const e: Event = { id: `e${++eventNo}`, decision, who: { login: MOCK_VIEWER, thread: null }, at: iso(), kind, summary, detail };
+    events = [...events, e];
+    return e;
+  };
+  const nextId = (prefix: "D-" | "L-") =>
+    `${prefix}${Math.max(0, ...decisions.filter((d) => d.id.startsWith(prefix)).map((d) => Number(d.id.slice(2)))) + 1}`;
+  const actionViews = (id: DecisionId): ActionView[] =>
+    actions.filter((a) => a.decision === id).map((action) => ({
+      action,
+      queuedReason: action.state.state === "planned" ? (queued.get(action.id) ?? null) : null,
+    }));
+  const page = <T>(items: T[], cursor: string | null | undefined, limit: number | null | undefined) => {
+    const offset = Number(cursor ?? 0) || 0;
+    const size = Math.max(1, Math.min(200, limit ?? 50));
+    const slice = items.slice(offset, offset + size);
+    return { items: slice, nextCursor: offset + size < items.length ? String(offset + size) : null };
+  };
+  const words = (hay: string, text: string | null | undefined) => {
+    const q = (text ?? "").trim().toLowerCase();
+    return !q || q.split(/\s+/).every((w) => hay.toLowerCase().includes(w));
+  };
+
+  /** Pretends this computer takes confirmed actions and runs them. */
+  const runLater = (id: DecisionId) => {
+    if (!simulateRunner) return;
+    const touch = (fn: (a: Action) => Action) => {
+      actions = actions.map((a) => (a.decision === id && a.state.state === "planned" && !queued.has(a.id) ? fn(a) : a));
+      const d = decisions.find((x) => x.id === id);
+      if (d) changed(d, "actionsChanged");
+    };
+    setTimeout(() => {
+      touch((a) => ({
+        ...a,
+        attempts: a.attempts + 1,
+        updatedAt: iso(),
+        state: { state: "claimed", claim: { device: "mac-studio", computer: MOCK_COMPUTER, claimedAt: iso(), expiresAt: new Date(now() + 600_000).toISOString() } },
+      }));
+      setTimeout(() => {
+        actions = actions.map((a) => {
+          if (a.decision !== id || a.state.state !== "claimed") return a;
+          const result: Action["state"] =
+            a.kind.kind === "startThread"
+              ? { state: "done", result: { kind: "threadStarted", thread: `thr_${a.id}` }, at: iso() }
+              : a.kind.kind === "comment"
+                ? { state: "done", result: { kind: "commented", url: `https://github.com/${a.kind.repo}/pull/${a.kind.number}#issuecomment-1` }, at: iso() }
+                : a.kind.kind === "answerCard"
+                  ? { state: "done", result: { kind: "answered" }, at: iso() }
+                  : a.kind.kind === "releaseDecision"
+                    ? { state: "done", result: { kind: "released" }, at: iso() }
+                    : { state: "done", result: { kind: "sent" }, at: iso() };
+          return { ...a, state: result, updatedAt: iso() };
+        });
+        const d = decisions.find((x) => x.id === id);
+        if (d) changed(d, "actionsChanged");
+      }, 2500);
+    }, 1500);
+  };
+
+  const applyChange = (d: Decision, change: FieldChange): Decision => {
+    switch (change.field) {
+      case "question":
+        return { ...d, question: change.value.trim() };
+      case "whyItMatters":
+        return { ...d, whyItMatters: change.value.trim() };
+      case "decider":
+        return { ...d, decider: change.value };
+      case "project":
+        return { ...d, project: change.value };
+      case "area":
+        return { ...d, area: change.value };
+      case "cannotBeUndone":
+        return { ...d, cannotBeUndone: change.value };
+      case "authorPick":
+        return { ...d, authorPick: change.value };
+      case "linkedDecisions":
+        return { ...d, linkedDecisions: change.value };
+      case "readAt":
+        return { ...d, readAt: change.value };
+      case "dueAt":
+        return { ...d, dueAt: change.value };
+      case "level":
+        return {
+          ...d,
+          importance: { ...d.importance, overridden: change.value ? { level: change.value, by: MOCK_VIEWER, at: iso() } : null },
+        };
+    }
+  };
+
+  const fileDecision = (filing: NewDecision): Decision => {
+    const problems = filingProblems(filing);
+    if (problems.length) {
+      throw fail("invalid_input", problems.length === 1 ? `${problems[0].field}: ${problems[0].message}` : `${problems.length} things need fixing. The first: ${problems[0].field}: ${problems[0].message}`, { problems });
+    }
+    const restricted = filing.visibility === "restricted";
+    if (restricted && mode !== "app") throw fail("invalid_input", "A restricted decision is kept only on its decider's computer.");
+    if (!restricted) guardService();
+    const id = nextId(restricted ? "L-" : "D-");
+    const d: Decision = {
+      id,
+      question: filing.question.trim(),
+      whyItMatters: filing.whyItMatters.trim(),
+      decider: filing.decider!,
+      filedBy: { login: MOCK_VIEWER, thread: null },
+      project: filing.project,
+      area: filing.area,
+      importance: { level: "low", overridden: null },
+      cannotBeUndone: filing.cannotBeUndone,
+      options: filing.options.map((o) => ({ ...o, source: "filer" })),
+      authorPick: filing.authorPick,
+      links: filing.links.map((l, i) => ({ ...l, id: String(i + 1), addedBy: MOCK_VIEWER })),
+      linkedDecisions: filing.linkedDecisions,
+      readAt: filing.readAt,
+      dueAt: filing.dueAt,
+      visibility: filing.visibility,
+      status: { state: "draft" },
+      outcome: null,
+      grading: null,
+      version: 1,
+      createdAt: iso(),
+      updatedAt: iso(),
+    };
+    decisions = [...decisions, d];
+    events = [...events, { id: `e${++eventNo}`, decision: id, who: { login: MOCK_VIEWER, thread: null }, at: iso(), kind: "filed", summary: `Filed the decision for ${d.decider} to answer.`, detail: null }];
+    changed(d, "filed");
+    return d;
+  };
+
+  const move = (id: DecisionId, expected: number, to: Status, kind: EventKind, summary: string, deciderOnly = true) => {
+    const d = find(id);
+    checkVersion(d, expected);
+    if (deciderOnly) requireDecider(d);
+    requireNext(d, to.state);
+    const next = bump(d, { status: to });
+    record(id, kind, summary);
+    changed(next, "statusChanged");
+    return view(next);
+  };
+
+  const api: MockDecisionsApi = {
+    kind: "mock",
+    features: mode === "app" ? APP_FEATURES : WEB_FEATURES,
+    signInUrl: mode === "web" ? SIGN_IN_PATH : null,
+
+    async whoAmI() {
+      await wait();
+      guardWeb();
+      return { login: MOCK_VIEWER, admin: true, device: mode === "app" ? devices[0] : null };
+    },
+    async needsMe() {
+      await wait();
+      guardWeb();
+      return views()
+        .filter((v) => v.decision.status.state === "needsYou" && same(v.decision.decider, MOCK_VIEWER))
+        .sort(compareViews);
+    },
+    async list(query) {
+      await wait();
+      guardWeb();
+      const statuses = query.status ? query.status.split(",").map((s) => s.trim()).filter(Boolean) : null;
+      const rows = views()
+        .filter((v) => !query.decider || same(v.decision.decider, query.decider))
+        .filter((v) => !statuses || statuses.includes(v.decision.status.state))
+        .filter((v) => !query.project || same(v.decision.project, query.project))
+        .filter((v) => words(`${v.decision.question} ${v.decision.whyItMatters}`, query.text))
+        .sort(
+          query.order === "recent"
+            ? (a, b) => Date.parse(b.decision.updatedAt) - Date.parse(a.decision.updatedAt)
+            : compareViews,
+        );
+      return page(rows, query.cursor, query.limit);
+    },
+    async read(id) {
+      await wait();
+      guardWeb();
+      return view(find(id));
+    },
+    async find(query) {
+      await wait();
+      guardWeb();
+      const includeClosed = query.includeClosed ?? true;
+      return views()
+        .filter((v) => includeClosed || isOpenStatus(v.decision.status))
+        .filter((v) => !query.project || same(v.decision.project, query.project))
+        .filter((v) => !query.decider || same(v.decision.decider, query.decider))
+        .filter((v) => query.text.trim() !== "" && words(`${v.decision.question} ${v.decision.options.map((o) => o.title).join(" ")}`, query.text))
+        .slice(0, query.limit ?? 5);
+    },
+    async file(request) {
+      await wait();
+      guardWeb();
+      const known = filedKeys.get(request.key);
+      if (known) return { decision: view(find(known)), alreadyExisted: true };
+      const d = fileDecision(request.filing);
+      filedKeys.set(request.key, d.id);
+      return { decision: view(d), alreadyExisted: false };
+    },
+    async update(id, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      checkVersion(d, request.expectedVersion);
+      if (!isOpenStatus(d.status)) throw fail("invalid_transition", `A decision in status "${d.status.state}" can no longer be changed this way.`);
+      if (request.changes.some((c) => c.field === "decider" || c.field === "level")) requireDecider(d);
+      let next = d;
+      for (const change of request.changes) next = applyChange(next, change);
+      next = bump(d, next);
+      record(id, "updated", `Changed ${request.changes.map((c) => (c.field === "decider" ? "the decider" : c.field === "level" ? "the importance" : `the ${c.field}`)).join(" and ")}.`);
+      changed(next, "edited");
+      return view(next);
+    },
+    async addOption(id, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      checkVersion(d, request.expectedVersion);
+      const problems = filingProblems({ ...emptyFiling(), question: "x?", whyItMatters: "x", decider: "x", options: [...d.options, request.option] }).filter((p) =>
+        p.field.startsWith(`options[${d.options.length}]`),
+      );
+      if (problems.length) throw fail("invalid_input", problems[0].message, { problems: problems.map((p) => ({ ...p, field: p.field.replace(/^options\[\d+\]/, "option") })) });
+      const next = bump(d, { options: [...d.options, { ...request.option, source: same(d.filedBy.login, MOCK_VIEWER) ? "filer" : "person" }] });
+      record(id, "optionsChanged", `Added option ${request.option.id}.`);
+      changed(next, "edited");
+      return view(next);
+    },
+    async editOption(id, option, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      checkVersion(d, request.expectedVersion);
+      const existing = d.options.find((o) => o.id === option);
+      if (!existing) throw fail("not_found", `The decision has no option ${option}.`);
+      const next = bump(d, { options: d.options.map((o) => (o.id === option ? { ...request.option, source: existing.source } : o)) });
+      record(id, "optionsChanged", `Edited option ${option}.`);
+      changed(next, "edited");
+      return view(next);
+    },
+    async removeOption(id, option, query) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      checkVersion(d, query.expectedVersion);
+      if (!d.options.some((o) => o.id === option)) throw fail("not_found", `The decision has no option ${option}.`);
+      if (d.options.length <= 2) throw fail("invalid_input", "A decision needs at least 2 options.", { problems: [{ field: "options", message: "A decision needs at least 2 options." }] });
+      const next = bump(d, { options: d.options.filter((o) => o.id !== option) });
+      record(id, "optionsChanged", `Removed option ${option}.`);
+      changed(next, "edited");
+      return view(next);
+    },
+    async addLink(id, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      checkVersion(d, request.expectedVersion);
+      const t = request.link.target;
+      if ((t.kind === "pullRequest" || t.kind === "issue" || t.kind === "epic") && t.number < 1) {
+        throw fail("invalid_input", "Issue and pull request numbers start at 1.", { problems: [{ field: "link.target.number", message: "Issue and pull request numbers start at 1." }] });
+      }
+      if (t.kind === "decision" && d.visibility === "team" && t.decision.startsWith("L-")) {
+        throw fail("invalid_input", `A team decision cannot name the restricted decision ${t.decision}.`, {
+          problems: [{ field: "link.target.decision", message: `A team decision cannot name the restricted decision ${t.decision}.` }],
+        });
+      }
+      const linkId = String(Math.max(0, ...d.links.map((l) => Number(l.id) || 0)) + 1);
+      const next = bump(d, { links: [...d.links, { ...request.link, id: linkId, addedBy: MOCK_VIEWER }] });
+      record(id, "linksChanged", "Added a link.");
+      changed(next, "edited");
+      return { decision: view(next), link: linkId };
+    },
+    async removeLink(id, link, query) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      checkVersion(d, query.expectedVersion);
+      if (!d.links.some((l) => l.id === link)) throw fail("not_found", `The decision has no link ${link}.`);
+      const next = bump(d, { links: d.links.filter((l) => l.id !== link) });
+      record(id, "linksChanged", "Removed a link.");
+      changed(next, "edited");
+      return view(next);
+    },
+    async previewPlan(id, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      const planned = planFor(d, request.answer, request.note, decisions);
+      return { plan: { actions: planned }, summary: planSummary(planned, request.answer) };
+    },
+    async recordOutcome(id, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      checkVersion(d, request.expectedVersion);
+      requireDecider(d);
+      requireNext(d, "decided");
+      if (request.answer.kind === "option" && !d.options.some((o) => o.id === (request.answer as { option: string }).option)) {
+        throw fail("invalid_input", `The decision has no option ${request.answer.option}.`, { problems: [{ field: "answer.option", message: `The decision has no option ${request.answer.option}.` }] });
+      }
+      if (request.answer.kind === "other" && !request.answer.text.trim()) {
+        throw fail("invalid_input", "The answer is empty.", { problems: [{ field: "answer.text", message: "The answer is empty." }] });
+      }
+      const note = request.note?.trim() || null;
+      const planned = planFor(d, request.answer, note, decisions);
+      const next = bump(d, {
+        status: { state: "decided" },
+        outcome: { answer: request.answer, note, decidedBy: d.decider, decidedAt: iso() },
+      });
+      const created = actionsFrom(planned, id, () => `a_${++actionNo}`, iso());
+      actions = [...actions, ...created];
+      const chosen = request.answer.kind === "option" ? next.options.find((o) => o.id === (request.answer as { option: string }).option) : null;
+      record(id, "decided", `Answered: ${request.answer.kind === "option" ? `option ${request.answer.option}, "${chosen?.title ?? ""}"` : request.answer.text.trim()}.`, { note });
+      changed(next, "decided");
+      return { decision: view(next), actions: created, summary: planSummary(planned, request.answer) };
+    },
+    async confirmPlan(id, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      checkVersion(d, request.expectedVersion);
+      requireDecider(d);
+      const mine = actions.filter((a) => a.decision === id);
+      if (!mine.some((a) => a.state.state === "awaitingConfirmation" || a.state.state === "failed")) {
+        throw fail("invalid_transition", "This was already confirmed.");
+      }
+      const confirming = mine.filter((a) => a.state.state === "awaitingConfirmation").length;
+      actions = actions.map((a) =>
+        a.decision === id && (a.state.state === "awaitingConfirmation" || a.state.state === "failed")
+          ? { ...a, state: { state: "planned" }, updatedAt: iso() }
+          : a,
+      );
+      if (confirming > 0) record(id, "planConfirmed", `Confirmed the answer. ${confirming === 1 ? "1 action runs" : `${confirming} actions run`}.`);
+      changed(d, "actionsChanged");
+      runLater(id);
+      return actionViews(id);
+    },
+    async actions(id) {
+      await wait();
+      guardWeb();
+      find(id);
+      return actionViews(id);
+    },
+    async defer(id, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      if (request.until.kind === "date" && Date.parse(request.until.at) <= now()) {
+        checkVersion(d, request.expectedVersion);
+        throw fail("invalid_input", "The date to defer until has already passed.", { problems: [{ field: "until.at", message: "The date to defer until has already passed." }] });
+      }
+      if (request.until.kind === "event" && !request.until.name.trim()) {
+        checkVersion(d, request.expectedVersion);
+        throw fail("invalid_input", "The event's name is empty.", { problems: [{ field: "until.name", message: "The event's name is empty." }] });
+      }
+      const returnTo = d.status.state === "deferred" ? d.status.returnTo : (d.status.state as "draft" | "grading" | "needsYou");
+      const until = request.until;
+      const label = until.kind === "date" ? until.at.slice(0, 10) : until.name.trim();
+      return move(id, request.expectedVersion, { state: "deferred", until, returnTo }, "deferred", `Deferred until ${label}.`);
+    },
+    async resume(id, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      if (d.status.state !== "deferred") throw fail("invalid_transition", "Only a deferred decision can be brought back.");
+      const to = d.status.returnTo;
+      return move(id, request.expectedVersion, { state: to } as Status, "resumed", `Brought back. It is now "${to}".`);
+    },
+    async withdraw(id, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      if (!isDecider(d) && !same(d.filedBy.login, MOCK_VIEWER)) throw fail("not_allowed", `Only the decider, ${d.decider}, or whoever filed the decision may do this.`);
+      return move(id, request.expectedVersion, { state: "withdrawn" }, "withdrawn", "Withdrew the decision.", false);
+    },
+    async replace(id, request) {
+      await wait();
+      guardWeb();
+      if (request.by === id) throw fail("invalid_transition", "A decision cannot replace itself.");
+      if (id.startsWith("D-") && request.by.startsWith("L-")) throw fail("invalid_transition", "A decision in the team register cannot be replaced by a restricted one.");
+      return move(id, request.expectedVersion, { state: "replaced", by: request.by }, "replaced", `Replaced by ${request.by}.`);
+    },
+    async notADecision(id, request) {
+      await wait();
+      guardWeb();
+      return move(id, request.expectedVersion, { state: "notADecision" }, "notADecision", "Marked as not a decision.");
+    },
+    async requestRegrade(id, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      requireNext(d, "grading");
+      const next = bump(d, { status: { state: "grading" } });
+      record(id, "gradingRequested", request.reason ? `Sent to be graded again: ${request.reason}` : "Sent to be graded again.");
+      changed(next, "statusChanged");
+      if (simulateRunner && next.grading) {
+        setTimeout(() => {
+          const current = decisions.find((x) => x.id === id);
+          if (!current || current.status.state !== "grading" || !current.grading) return;
+          const fresh = store({
+            ...current,
+            status: { state: "needsYou" },
+            readAt: current.grading.readAt,
+            links: current.links.map((l) =>
+              l.target.kind === "pullRequest" && l.target.observed
+                ? { ...l, target: { ...l.target, observed: null } }
+                : l,
+            ),
+            grading: { ...current.grading, gradedAt: iso(), readAt: current.readAt },
+            version: current.version + 1,
+            updatedAt: iso(),
+          });
+          record(id, "graded", `Graded again by ${fresh.grading!.model}.`);
+          changed(fresh, "graded");
+        }, 3000);
+      }
+      return {
+        decision: view(next),
+        job: { id: `job_${id}`, decision: id, effort: "high", runBy: next.filedBy.login, state: { state: "queued" }, attempts: 0, createdAt: iso(), updatedAt: iso() },
+      };
+    },
+    async askFollowUp(id, request) {
+      await wait();
+      if (mode !== "app") throw fail("not_allowed", "Asking the grader a follow-up is only in the PR Status app.");
+      const d = find(id);
+      if (!d.grading) throw fail("invalid_transition", "There is no grading to ask about yet.");
+      if (!request.text.trim()) throw fail("invalid_input", "The question is empty.", { problems: [{ field: "text", message: "The question is empty." }] });
+    },
+    async comment(id, request) {
+      await wait();
+      guardWeb();
+      const d = find(id);
+      if (!request.text.trim()) throw fail("invalid_input", "The comment is empty.", { problems: [{ field: "text", message: "The comment is empty." }] });
+      const text = request.text.trim();
+      const e = record(d.id, "commented", text.length > 300 ? `${text.slice(0, 297).trimEnd()}...` : text, { text });
+      changed(d, "commented");
+      return e;
+    },
+    async moveToTeam(id, request) {
+      await wait();
+      if (mode !== "app") throw fail("not_allowed", "Moving a decision to the team register is only in the PR Status app.");
+      guardService();
+      const d = find(id);
+      checkVersion(d, request.expectedVersion);
+      requireDecider(d);
+      if (!d.id.startsWith("L-")) throw fail("invalid_transition", "This decision is already in the team register.");
+      const teamId = nextId("D-");
+      const team: Decision = { ...d, id: teamId, visibility: "team", version: 1, updatedAt: iso() };
+      decisions = [...decisions.map((x) => (x.id === id ? { ...x, status: { state: "replaced", by: teamId } as Status, version: x.version + 1 } : x)), team];
+      record(teamId, "filed", `Moved from the restricted store (${id}) to the team register.`);
+      changed(team, "filed");
+      return view(team);
+    },
+    async events(query) {
+      await wait();
+      guardWeb();
+      const questions = new Map(decisions.map((d) => [d.id, d]));
+      const rows = events
+        .filter((e) => reachable({ id: e.decision }))
+        .filter((e) => !query.decision || e.decision === query.decision)
+        .filter((e) => !query.person || same(e.who.login, query.person))
+        .filter((e) => !query.kind || e.kind === query.kind)
+        .filter((e) => !query.project || same(questions.get(e.decision)?.project, query.project))
+        .filter((e) => !query.area || same(questions.get(e.decision)?.area, query.area))
+        .filter((e) => !query.from || Date.parse(e.at) >= Date.parse(query.from))
+        .filter((e) => !query.to || Date.parse(e.at) < Date.parse(query.to))
+        .filter((e) => words(`${e.summary} ${questions.get(e.decision)?.question ?? ""}`, query.text))
+        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id))
+        .map((event) => {
+          const d = questions.get(event.decision);
+          return { event, question: d?.question ?? "", project: d?.project ?? null, area: d?.area ?? null };
+        });
+      return page(rows, query.cursor, query.limit);
+    },
+    async inbox(query) {
+      await wait();
+      guardWeb();
+      const want = query.state ?? "new";
+      return page(
+        drafts.filter((d) => d.state.state === want).sort((a, b) => Date.parse(b.foundAt) - Date.parse(a.foundAt)),
+        query.cursor,
+        query.limit,
+      );
+    },
+    async confirmDraft(draftId, request) {
+      await wait();
+      guardWeb();
+      const draft = drafts.find((d) => d.id === draftId);
+      if (!draft) throw fail("not_found", `There is no draft ${draftId}.`);
+      if (draft.state.state !== "new") throw fail("invalid_transition", "This draft has already been confirmed or dismissed.");
+      const d = fileDecision(request.filing ?? draft.filing);
+      const settled: InboxDraft = { ...draft, state: { state: "confirmed", decision: d.id, at: iso() } };
+      drafts = drafts.map((x) => (x.id === draftId ? settled : x));
+      emit({ subject: "inbox", seq: ++seq, at: iso(), draft: draftId });
+      return { draft: settled, decision: view(d) };
+    },
+    async dismissDraft(draftId, request) {
+      await wait();
+      guardWeb();
+      const draft = drafts.find((d) => d.id === draftId);
+      if (!draft) throw fail("not_found", `There is no draft ${draftId}.`);
+      if (draft.state.state !== "new") throw fail("invalid_transition", "This draft has already been confirmed or dismissed.");
+      if (!request.reason.trim()) throw fail("invalid_input", "Say why it is not a decision to file.", { problems: [{ field: "reason", message: "Say why it is not a decision to file." }] });
+      const settled: InboxDraft = { ...draft, state: { state: "dismissed", reason: request.reason.trim(), at: iso() } };
+      drafts = drafts.map((x) => (x.id === draftId ? settled : x));
+      emit({ subject: "inbox", seq: ++seq, at: iso(), draft: draftId });
+      return settled;
+    },
+    async goals() {
+      await wait();
+      if (mode !== "app") throw fail("not_allowed", "Goals are only in the PR Status app.");
+      const open = views().filter((v) => isOpenStatus(v.decision.status));
+      const openIds = new Set(open.map((v) => v.decision.id));
+      return {
+        goals: data.goals.goals.map((g) => ({ ...g, decisions: g.decisions.filter((id) => openIds.has(id)) })),
+        topDecisions: open
+          .filter((v) => v.decision.status.state === "needsYou")
+          .sort(freesMost)
+          .slice(0, 3)
+          .map((v) => v.decision.id),
+      };
+    },
+    async people() {
+      await wait();
+      guardService();
+      return people;
+    },
+    async addPerson(request) {
+      await wait();
+      guardService();
+      const login = request.login.trim().replace(/^@/, "");
+      if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(login)) {
+        throw fail("invalid_input", `"${request.login}" is not a valid GitHub login.`, { problems: [{ field: "login", message: `"${request.login}" is not a valid GitHub login.` }] });
+      }
+      if (people.some((p) => same(p.login, login))) throw fail("invalid_input", `${login} is already on the list.`);
+      const person: Person = { login, admin: false, addedBy: MOCK_VIEWER, addedAt: iso() };
+      people = [...people, person];
+      return person;
+    },
+    async removePerson(login: Login) {
+      await wait();
+      guardService();
+      if (same(login, MOCK_VIEWER)) throw fail("not_allowed", "You cannot take yourself off the list.");
+      if (!people.some((p) => same(p.login, login))) throw fail("not_found", `There is no person ${login}.`);
+      people = people.filter((p) => !same(p.login, login));
+    },
+    async devices() {
+      await wait();
+      guardService();
+      return devices;
+    },
+    async createDevice(request) {
+      await wait();
+      guardService();
+      const name = request.name.trim();
+      if (!name) throw fail("invalid_input", "Give the device a name.", { problems: [{ field: "name", message: "Give the device a name." }] });
+      const device: Device = { id: `dev-${devices.length + 1}`, name, owner: MOCK_VIEWER, createdAt: iso(), lastSeenAt: null, revokedAt: null };
+      devices = [...devices, device];
+      return { device, token: `dt_live_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 12)}` };
+    },
+    async revokeDevice(id) {
+      await wait();
+      guardService();
+      const device = devices.find((d) => d.id === id);
+      if (!device) throw fail("not_found", `There is no device ${id}.`);
+      devices = devices.map((d) => (d.id === id ? { ...d, revokedAt: iso() } : d));
+    },
+    async connection() {
+      await wait();
+      if (mode === "web") {
+        return serviceUp()
+          ? { address: MOCK_ADDRESS, state: "connected", login: MOCK_VIEWER, message: null }
+          : connection.state === "unreachable"
+            ? connection
+            : { address: MOCK_ADDRESS, state: "signedOut", login: null, message: "Sign in with GitHub to see the team's decisions." };
+      }
+      return connection;
+    },
+    async setAddress(address) {
+      await wait();
+      if (mode !== "app") throw fail("not_allowed", "Setting the service's address is only in the PR Status app.");
+      const trimmed = address?.trim().replace(/\/+$/, "") ?? null;
+      if (trimmed && !/^https:\/\//.test(trimmed) && !/^http:\/\/(localhost|127\.|[^/]+\.local)/.test(trimmed)) {
+        throw fail("invalid_input", "Use an https:// address.", { problems: [{ field: "address", message: "Use an https:// address." }] });
+      }
+      connection = trimmed
+        ? { address: trimmed, state: "signedOut", login: null, message: "Sign in with a device token made on the service's page." }
+        : { address: null, state: "notSetUp", login: null, message: "Set the address of your team's decisions service." };
+      emit({ subject: "connection", connection });
+      return connection;
+    },
+    async signIn(token) {
+      await wait();
+      if (mode !== "app") throw fail("not_allowed", "Signing in with a device token is only in the PR Status app.");
+      if (!connection.address) throw fail("invalid_input", "Set the service's address first.");
+      if (!token.trim()) throw fail("invalid_input", "Paste the device token.", { problems: [{ field: "token", message: "Paste the device token." }] });
+      if (token.trim() === MOCK_BAD_TOKEN) throw fail("unauthorized", "The service did not accept that token. Make a new one and try again.");
+      connection = { address: connection.address, state: "connected", login: MOCK_VIEWER, message: null };
+      emit({ subject: "connection", connection });
+      return connection;
+    },
+    async signOut() {
+      await wait();
+      if (mode !== "app") throw fail("not_allowed", "Signing out a device is only in the PR Status app.");
+      connection = { address: connection.address, state: connection.address ? "signedOut" : "notSetUp", login: null, message: "Sign in with a device token made on the service's page." };
+      emit({ subject: "connection", connection });
+      return connection;
+    },
+    async runnerSettings() {
+      await wait();
+      if (mode !== "app") throw fail("not_allowed", "Carrying out decisions is only in the PR Status app.");
+      return runner;
+    },
+    async setRunnerSettings(settings) {
+      await wait();
+      if (mode !== "app") throw fail("not_allowed", "Carrying out decisions is only in the PR Status app.");
+      if (!Number.isInteger(settings.maxStartsPerDay) || settings.maxStartsPerDay < 1 || settings.maxStartsPerDay > 50) {
+        throw fail("invalid_input", "Choose between 1 and 50 threads a day.", { problems: [{ field: "maxStartsPerDay", message: "Choose between 1 and 50 threads a day." }] });
+      }
+      runner = settings;
+      return runner;
+    },
+    onChange(cb): Promise<Unsubscribe> {
+      listeners.add(cb);
+      return Promise.resolve(() => void listeners.delete(cb));
+    },
+    simulateEdit(id, notify = true) {
+      const d = decisions.find((x) => x.id === id);
+      if (!d) return;
+      const next = store({ ...d, version: d.version + 1, updatedAt: iso() });
+      if (notify) changed(next, "edited");
+    },
+  };
+  return api;
+}
+
+function emptyFiling(): NewDecision {
+  return {
+    question: "",
+    whyItMatters: "",
+    decider: null,
+    project: null,
+    area: null,
+    cannotBeUndone: false,
+    options: [],
+    authorPick: null,
+    links: [],
+    linkedDecisions: [],
+    readAt: [],
+    dueAt: null,
+    visibility: "team",
+  };
+}
+
+/** The views a test can look at without a store: the same made-up data, worked out. */
+export function mockViews(now: number = Date.now()): DecisionView[] {
+  const { decisions } = mockData(now);
+  return decisions.map((d) => viewOf(d, decisions, now));
+}

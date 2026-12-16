@@ -1,0 +1,65 @@
+/* The bar above a Decisions list: the same height, padding and type as the
+   pull request toolbar. */
+.dl-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 41px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  min-width: 0;
+}
+.dl-toolbar__main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.dl-toolbar__actions { flex: none; display: flex; align-items: center; gap: 6px; }
+
+.dl-empty {
+  margin: 0;
+  padding: 56px 24px;
+  text-align: center;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+/* A folding section under a list: "Grading 2 Not ready yet". */
+.dl-fold__head { margin: 0; font-size: 12px; font-weight: 400; }
+.dl-fold__toggle {
+  appearance: none;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px 6px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 12px;
+  text-align: left;
+  cursor: default;
+}
+@media (hover: hover) {
+  .dl-fold__toggle:hover { background: var(--hover); }
+}
+.dl-fold__chevron { align-self: center; color: var(--dim); transition: transform 0.12s ease; }
+.dl-fold__toggle[aria-expanded="true"] .dl-fold__chevron { transform: rotate(90deg); }
+.dl-fold__title { font-weight: 650; }
+.dl-fold__count { color: var(--dim); font-family: var(--font-mono); font-size: 11px; }
+.dl-fold__hint { font-size: 11.5px; }
+
+:root[data-layout="phone"] .dl-toolbar {
+  min-height: var(--touch);
+  padding: 8px calc(var(--phone-gutter) + var(--safe-right)) 8px calc(var(--phone-gutter) + var(--safe-left));
+  font-size: 14px;
+}
+:root[data-layout="phone"] .dl-empty { padding: 48px var(--phone-gutter); font-size: 15px; }
+:root[data-layout="phone"] .dl-fold__toggle {
+  min-height: var(--touch);
+  align-items: center;
+  padding: 8px calc(var(--phone-gutter) + var(--safe-right)) 8px calc(var(--phone-gutter) + var(--safe-left));
+  font-size: 14px;
+  background: color-mix(in srgb, var(--secondary) 70%, var(--card));
+}
+:root[data-layout="phone"] .dl-fold__count,
+:root[data-layout="phone"] .dl-fold__hint { font-size: 13px; }

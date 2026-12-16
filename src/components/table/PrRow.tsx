@@ -18,6 +18,7 @@ import { useApp } from "../../state/store";
 import { FindingBubbles } from "./FindingBubbles";
 import { PrDetail } from "./PrDetail";
 import { TraitButtons } from "./Traits";
+import { DecisionTag } from "../../decisions/components/DecisionTag";
 import "./PrRow.css";
 
 /** A DOM-safe id fragment for a PR id like `owner/name#123`. */
@@ -160,6 +161,7 @@ function PrRowImpl({ pr, now, showRepo, expanded, focused, tabStop, stack, onTog
                 {t3Tag.label}
               </span>
             )}
+            <DecisionTag pr={pr} />
             {pr.hasConflicts && (
               <span className="pr-row__conflicts" role="img" aria-label={conflictText(pr)} title={conflictText(pr)}>
                 <ConflictIcon />

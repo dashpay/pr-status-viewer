@@ -17,6 +17,7 @@ import { useApp } from "../../state/store";
 import { FindingBubble } from "./FindingBubbles";
 import { CiMark, ConflictIcon, conflictText } from "./PrRow";
 import { TraitIcon } from "./Traits";
+import { DecisionTag } from "../../decisions/components/DecisionTag";
 import "./PrCard.css";
 
 interface PrCardProps {
@@ -132,6 +133,7 @@ export function PrPills({ pr, now, stack }: { pr: PullRequest; now: number; stac
       <span className={cell.tone === "draft" ? "pill draft" : "pr-card__pill pr-card__note"}>{cell.text}</span>
     )}
     {next && <span className="pr-card__pill pr-card__next">{rowNextStepWithCue(pr, next)}</span>}
+    <DecisionTag pr={pr} />
     {t3Tag && <span className={`pr-row__t3 ${t3Tag.state}`}>{t3Tag.label}</span>}
     {running && <span className="pr-row__run">{running}</span>}
     {pr.hasConflicts && (

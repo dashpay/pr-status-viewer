@@ -1,0 +1,12 @@
+.dl-dialog-form { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+.dl-dialog { overflow-y: auto; font-size: 12.5px; }
+.dl-dialog__seg { align-self: flex-start; margin-bottom: 4px; }
+.dl-dialog__area { resize: vertical; min-height: 44px; font-family: inherit; }
+.dl-dialog__select { font-family: inherit; }
+
+.dl-reasons { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.dl-reasons legend { padding: 0; margin-bottom: 4px; }
+
+:root[data-layout="phone"] .dl-dialog { font-size: 15px; }
+:root[data-layout="phone"] .dl-dialog__seg { align-self: stretch; display: flex; }
+:root[data-layout="phone"] .dl-dialog__seg > button { flex: 1; }

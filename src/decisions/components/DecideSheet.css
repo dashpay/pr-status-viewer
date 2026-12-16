@@ -1,0 +1,47 @@
+/* The deciding sheet: a dialog on a desktop, a sheet from the bottom on a phone (Dialog.css). */
+.dl-decide-form { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+.dl-decide { gap: 8px; overflow-y: auto; font-size: 12.5px; }
+.dl-decide__text { margin: 0; overflow-wrap: anywhere; }
+.dl-decide__changed {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--warning);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  font-weight: 600;
+}
+
+.dl-decide__choices { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.dl-decide__choices legend { padding: 0; margin-bottom: 4px; }
+.dl-decide__choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.dl-decide__choice:hover { background: var(--hover); }
+.dl-decide__choice:has(input:checked) { background: var(--selected); font-weight: 600; }
+.dl-decide__choice input { flex: none; margin: 2px 0 0; accent-color: var(--info); }
+.dl-decide__area { resize: vertical; min-height: 44px; font-family: inherit; }
+
+.dl-decide__preview {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--hover);
+}
+.dl-decide__summary { margin: 0; font-weight: 650; }
+.dl-decide__plan { display: flex; flex-direction: column; gap: 3px; margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+
+.dl-decide__confirm { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+.dl-decide__warn { margin: 0; color: var(--destructive); font-weight: 600; }
+
+:root[data-layout="phone"] .dl-decide { font-size: 15px; gap: 10px; }
+:root[data-layout="phone"] .dl-decide__choice { min-height: var(--touch); align-items: center; padding: 8px 10px; }
+:root[data-layout="phone"] .dl-decide__choice input { margin: 0; }
+:root[data-layout="phone"] .dl-decide__preview { padding: 10px 12px; }

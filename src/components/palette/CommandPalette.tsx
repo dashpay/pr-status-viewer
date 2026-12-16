@@ -23,6 +23,7 @@ import { possessive } from "../../lib/people";
 import { remotePaletteLabel } from "../../lib/t3Remote";
 import { GithubSignOutDialog } from "../github/GithubSignOutDialog";
 import { offersSignIn, offersSignOut } from "../github/signIn";
+import { useDecisionCommands } from "../../decisions/components/useDecisionCommands";
 import "./CommandPalette.css";
 
 const MAX_PRS = 50;
@@ -114,6 +115,10 @@ function Palette({ onRun, onSelfReview, onTrack, onSignOut }: PaletteProps) {
   const setT3RemoteOpen = useApp((s) => s.setT3RemoteOpen);
   const appInfo = useApp((s) => s.appInfo);
   const setGithubSignInOpen = useApp((s) => s.setGithubSignInOpen);
+  // Empty unless the Decisions area is wired in.
+  const decisionCommands = useDecisionCommands();
+  // A pull request view chosen while the Decisions area shows leaves the area.
+  const decisionsOpen = useApp((s) => s.decisionScreen != null);
 
   const [text, setText] = useState("");
   const [active, setActive] = useState(0);
@@ -138,7 +143,7 @@ function Palette({ onRun, onSelfReview, onTrack, onSignOut }: PaletteProps) {
   };
 
   const goTo = (target: View) => {
-    if (!sameView(view, target)) setView(target);
+    if (decisionsOpen || !sameView(view, target)) setView(target);
     dismiss();
   };
 
@@ -184,6 +189,16 @@ function Palette({ onRun, onSelfReview, onTrack, onSignOut }: PaletteProps) {
     { kind: "command", key: "go:mine", label: "Go to Mine", hint: "View", run: () => goTo({ kind: "mine" }) },
     { kind: "command", key: "go:following", label: "Go to Following", hint: "View", run: () => goTo({ kind: "following" }) },
     { kind: "command", key: "go:needsMe", label: "Go to Needs me", hint: "View", run: () => goTo({ kind: "needsMe" }) },
+    ...decisionCommands.map<Item>((c) => ({
+      kind: "command",
+      key: c.key,
+      label: c.label,
+      hint: c.hint,
+      run: () => {
+        dismiss();
+        c.run();
+      },
+    })),
     ...repos.map<Item>((repo) => ({
       kind: "command",
       key: `go:${repo}`,
@@ -284,6 +299,8 @@ function Palette({ onRun, onSelfReview, onTrack, onSignOut }: PaletteProps) {
     if (switching) {
       const login = config?.contributors.find((c) => sameLogin(c, pr.author)) ?? pr.author;
       setView(isListed(pr) ? { kind: "project", repo: pr.repo } : { kind: "contributor", login });
+    } else if (decisionsOpen) {
+      setView(view);
     }
     setQuery("");
     // The palette searches every PR; if this one is a draft while drafts are
@@ -298,7 +315,7 @@ function Palette({ onRun, onSelfReview, onTrack, onSignOut }: PaletteProps) {
       const off = hiddenAreas[pr.repo] ?? [];
       for (const area of titleAreas(pr.title)) if (off.includes(area)) toggleArea(pr.repo, area);
     }
-    if (switching || expandedId !== pr.id) toggleExpanded(pr.id);
+    if (switching || decisionsOpen || expandedId !== pr.id) toggleExpanded(pr.id);
     else setFocused(pr.id);
     setPaletteOpen(false);
     // The table moves focus to the row when focus or expansion changes; if

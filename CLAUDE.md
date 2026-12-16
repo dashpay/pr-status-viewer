@@ -345,6 +345,19 @@ Rules that must not be broken:
 Docker is not needed to work on it. `crates/decisions-service/Dockerfile`
 builds only this binary; build it from the top of the repository.
 
+## The Decisions area (`src/decisions/`)
+
+- `types.ts` mirrors `crates/decisions-core` field for field. Types marked "Defined by the UI" have no core counterpart yet. Change core first.
+- `api.ts` is the only file in the area that talks to a backend. It holds `DecisionsApi`, the Tauri command contract table (`TAURI_CONTRACT`, one `decisions_*` command per method, plus the `decisions-changed` event), the Tauri implementation, and the HTTP implementation for the web page (core's routes under `/api/v1` on the same origin, the cookie session, `EventSource` on the stream). `ROUTES` copies core's `api/routes.rs`; a test reads that file and fails when they differ. `backend.ts` chooses Tauri or the mock; `web/main.tsx` builds the HTTP backend.
+- The mock (`mock/`) is the backend in a browser and in tests. Its `engine.ts` copies core's rules; only the mock may use it. The UI shows what the backend's `DecisionView` says and never works out importance, order, letters, next statuses or a plan's summary itself.
+- State lives in `state/store.ts` (`useDecisions`); without a `DecisionsProvider` the hooks read an inert store, so screens and tests that do not wire the area in see nothing of it. Every edit passes the version the person was looking at; on `version_conflict` the store reads the decision again and keeps one sentence in `notices`.
+- Navigation is `decisionScreen` in the app store (`nav.ts`); the web page mirrors it into the hash (`#/needs-me`, `#/d/D-12`, `#/log`, `#/inbox`).
+- Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
+- `L-` ids and `visibility: "restricted"` are "Only on this Mac": never offered for sharing, except "Move to the team register" on the desktop.
+- On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, follow-up, "Only on this Mac", moving to the team.
+- The screens and dialogs are loaded lazily from `App.tsx`; keep the main chunk under 500 kB.
+- Same UI rules as the rest: tokens only, one `.css` per component, every state in words, sentence case, tests beside the code.
+
 ## Commands
 
 ```

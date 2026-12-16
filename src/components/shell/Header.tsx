@@ -9,6 +9,7 @@ import { formatAgo, useNow } from "./time";
 import { RunStatus } from "../run/RunStatus";
 import { PeopleSwitcher } from "../people/PeopleSwitcher";
 import { useCanRun } from "../../lib/layout";
+import { screenTitle } from "../../decisions/nav";
 import "./Header.css";
 
 export function viewTitle(view: View): string {
@@ -28,19 +29,23 @@ export function viewTitle(view: View): string {
 
 export function Header({ runStatusRef }: { runStatusRef?: Ref<HTMLButtonElement> }) {
   const view = useApp((s) => s.view);
+  const decisionScreen = useApp((s) => s.decisionScreen);
   const canRun = useCanRun();
   const project = useApp((s) =>
-    s.view.kind === "project" ? s.snapshot?.projects.find((p) => p.repo === (s.view as { repo: string }).repo) : undefined,
+    s.view.kind === "project" && !s.decisionScreen
+      ? s.snapshot?.projects.find((p) => p.repo === (s.view as { repo: string }).repo)
+      : undefined,
   );
 
   const contributorOpen = useApp((s) =>
-    s.view.kind === "contributor" ? contributorCount(viewCounts(s.snapshot), s.view.login) : null,
+    s.view.kind === "contributor" && !s.decisionScreen ? contributorCount(viewCounts(s.snapshot), s.view.login) : null,
   );
+  const title = decisionScreen ? screenTitle(decisionScreen) : viewTitle(view);
 
   return (
     <header className="header">
-      <h1 className="header-title" title={viewTitle(view)}>
-        {viewTitle(view)}
+      <h1 className="header-title" title={title}>
+        {title}
       </h1>
       {project && <span className="header-sub dim">{project.openCount} open</span>}
       {contributorOpen != null && <span className="header-sub dim">{contributorOpen} open</span>}

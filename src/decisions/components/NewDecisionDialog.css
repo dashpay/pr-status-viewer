@@ -1,0 +1,49 @@
+/* The new-decision form: one scrolling column inside the dialog (a sheet on a phone). */
+.dl-new { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+.dl-new__body { gap: 10px; overflow-y: auto; font-size: 12.5px; }
+.dl-new__body textarea.input { font-family: inherit; resize: vertical; }
+.dl-new__body select.input { font-family: inherit; }
+
+.dl-new__legend { padding: 0; font-size: 12px; font-weight: 650; }
+.dl-new__options,
+.dl-new__links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.dl-new__option {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.dl-new__option-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dl-new__option-id {
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--secondary);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.dl-new__add { align-self: flex-start; }
+
+.dl-new__similar { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.dl-new__similar ul { margin: 0; padding-left: 18px; }
+
+.dl-new__link-list { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.dl-new__link-list li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; overflow-wrap: anywhere; }
+.dl-new__link-add { display: grid; grid-template-columns: 120px 140px minmax(0, 1fr) auto; gap: 6px; }
+.dl-new__problems { display: flex; flex-direction: column; gap: 2px; }
+
+:root[data-layout="phone"] .dl-new__body { font-size: 15px; gap: 14px; }
+:root[data-layout="phone"] .dl-new__legend { font-size: 15px; }
+:root[data-layout="phone"] .dl-new__link-add { grid-template-columns: minmax(0, 1fr); }
+:root[data-layout="phone"] .dl-new__add { align-self: stretch; }
