@@ -1,8 +1,9 @@
 #!/bin/bash
 #
 # Shows how the decisions service on this Mac is doing: whether its agents
-# are loaded, its process, its health answer, the database's size, the
-# newest backup and the last lines of its log. Changes nothing.
+# are loaded, its process, its health answer, its version and the last
+# check for a release, the database's size, the newest backup and the last
+# lines of its log. Changes nothing.
 #
 # Exits 0 when the service is loaded and answers, 1 otherwise.
 
@@ -47,6 +48,11 @@ if [ -f "$BACKUP_PLIST" ]; then
 else
   say "  $LABEL_BACKUP: not installed"
 fi
+if [ -f "$UPDATE_PLIST" ]; then
+  agent_line "$LABEL_UPDATE" || true
+else
+  say "  $LABEL_UPDATE: not installed"
+fi
 
 say ""
 say "Health"
@@ -59,6 +65,20 @@ elif answer="$(curl -fsS --max-time 3 "http://$bind/api/v1/health" 2>&1)"; then
 else
   say "  http://$bind/api/v1/health did not answer: $answer"
   healthy=0
+fi
+
+say ""
+say "Updates"
+say "  installed version: $(installed_version || true)"
+if [ ! -f "$UPDATE_PLIST" ]; then
+  say "  automatic updates are off (run install.sh without --no-auto-update to turn them on)"
+elif [ -f "$UPDATE_LAST_CHECK" ]; then
+  say "  last check: $(head -n 1 "$UPDATE_LAST_CHECK")"
+else
+  say "  no check has run yet"
+fi
+if [ -f "$UPDATE_SKIPPED" ]; then
+  say "  skipped after a failed install: $(head -n 1 "$UPDATE_SKIPPED") (see $UPDATE_LOG)"
 fi
 
 say ""

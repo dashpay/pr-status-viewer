@@ -49,8 +49,8 @@ container ghcr.io/dashpay/decisions-service:stable
   command line, but it has no package for Caddy or `age`, and its updates
   are locked to a release version, so staying current by itself takes
   extra work.
-- arm64 because Graviton instances cost less for the same size. The image
-  is built for amd64 too, so an amd64 instance also works.
+- arm64 because Graviton instances cost less for the same size, and the
+  image is built for arm64 only: an amd64 instance cannot run it.
 
 ## Files
 
@@ -208,17 +208,16 @@ it in a chat. `device list` and `device revoke <id>` manage them.
 
 ## How a deploy happens
 
-1. Set `version` in `crates/decisions-service/Cargo.toml`, and merge.
-2. Tag that commit and push the tag:
+The service is released with PR Status, under the same version.
 
-   ```sh
-   git tag decisions-service-v0.2.0
-   git push origin decisions-service-v0.2.0
-   ```
-
-3. `.github/workflows/decisions-service-image.yml` builds the page and the
-   image for amd64 and arm64 and publishes `:0.2.0` and `:stable`.
-4. Within about five minutes the instance pulls `stable`, sees a new image,
+1. Make a PR Status release (the repository's `README.md`, "Continuous
+   integration and releases"): set the version, merge, push the tag
+   `v0.2.0`, and publish the draft release it makes.
+2. Publishing the release starts
+   `.github/workflows/decisions-service-image.yml`, which builds the page
+   and the image for arm64 and publishes `:0.2.0` and `:stable`.
+   A prerelease publishes nothing.
+3. Within about five minutes the instance pulls `stable`, sees a new image,
    and restarts the container. That takes a few seconds; open apps
    reconnect their stream.
 
@@ -229,7 +228,7 @@ To see what it did: `journalctl -u decisions-pull --since -1h`.
 Either way, the instance picks it up within five minutes.
 
 - **For everyone:** run the image workflow by hand ("Run workflow") on the
-  older tag, such as `decisions-service-v0.1.0`. It publishes that version
+  older release's tag, such as `v0.1.0`. It publishes that version
   as `stable` again.
 - **On this instance only:** pin the image, and start a pull at once:
 

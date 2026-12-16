@@ -1,23 +1,22 @@
 name: Decisions service image
 
-# Builds the decisions service's image, with its web page, for linux/amd64
-# and linux/arm64, and publishes it to ghcr.io/dashpay/decisions-service
-# tagged with the version and `stable`. Servers pull `stable` every few
+# Builds the decisions service's image, with its web page, for linux/arm64
+# only, and publishes it to ghcr.io/dashpay/decisions-service tagged with
+# the version and `stable`. Servers pull `stable` every few
 # minutes (deploy/ec2/README.md), so publishing here is a deploy; this
 # workflow holds no credential for any server.
 #
-# To release, set `version` in crates/decisions-service/Cargo.toml, merge,
-# then push a matching tag:
+# It runs when a PR Status release is published (release.yml makes the
+# draft from a tag such as v0.2.0; publishing it is done by hand). A
+# prerelease is left alone. The tag must match `version` in
+# crates/decisions-service/Cargo.toml, which release.yml checks too.
 #
-#   git tag decisions-service-v0.2.0
-#   git push origin decisions-service-v0.2.0
-#
-# "Run workflow" on such a tag publishes that version again, and moves
+# "Run workflow" on a release's tag publishes that version again, and moves
 # `stable` to it: that is how to roll back. It runs on nothing else: never
-# on pull requests or on pushes to branches.
+# on pull requests or on pushes to branches or tags.
 on:
-  push:
-    tags: ["decisions-service-v*"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 concurrency:
@@ -34,6 +33,7 @@ env:
 jobs:
   version:
     name: Check the tag
+    if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -50,13 +50,13 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           case "$REF_TYPE:$REF_NAME" in
-            tag:decisions-service-v*) ;;
+            tag:v[0-9]*) ;;
             *)
-              echo "::error::Run this on a tag decisions-service-v<version>, not on the $REF_TYPE $REF_NAME."
+              echo "::error::Run this on a release's tag, such as v0.2.0, not on the $REF_TYPE $REF_NAME."
               exit 1
               ;;
           esac
-          version="${REF_NAME#decisions-service-v}"
+          version="${REF_NAME#v}"
           crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/decisions-service/Cargo.toml | head -n 1)"
           if [ "$version" != "$crate" ]; then
             echo "::error::Tag $REF_NAME does not match version $crate in crates/decisions-service/Cargo.toml."
@@ -65,22 +65,13 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   image:
-    name: Image (${{ matrix.arch }})
+    name: Image (arm64) as ${{ needs.version.outputs.version }} and stable
     needs: version
     permissions:
       contents: read
       packages: write
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          # Each architecture builds on its own kind of runner: building
-          # Rust under emulation would take far longer.
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+    # An arm64 runner: building Rust under emulation would take far longer.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,9 +89,8 @@ jobs:
 
       # Plain docker commands rather than Docker's actions, so that every
       # action this workflow runs is pinned to a commit.
-      - name: Build and push the ${{ matrix.arch }} image
+      - name: Build and push the image
         env:
-          ARCH: ${{ matrix.arch }}
           VERSION: ${{ needs.version.outputs.version }}
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_TOKEN: ${{ github.token }}
@@ -110,44 +100,16 @@ jobs:
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
           docker buildx build \
             --file crates/decisions-service/Dockerfile \
-            --platform "linux/$ARCH" \
+            --platform linux/arm64 \
             --provenance=false \
             --label "org.opencontainers.image.source=$SOURCE" \
             --label "org.opencontainers.image.revision=$REVISION" \
             --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.description=The decisions register's web service and its web page" \
-            --tag "$IMAGE:$VERSION-$ARCH" \
-            --push \
-            .
-
-      - name: Log out of the registry
-        if: always()
-        run: docker logout ghcr.io
-
-  publish:
-    name: Publish ${{ needs.version.outputs.version }} and stable
-    needs: [version, image]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      # One tag for both architectures; a server pulls the one it runs on.
-      - name: Tag the version and stable
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-          REGISTRY_USER: ${{ github.actor }}
-          REGISTRY_TOKEN: ${{ github.token }}
-          SOURCE: ${{ github.server_url }}/${{ github.repository }}
-        run: |
-          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
-          docker buildx imagetools create \
-            --annotation "index:org.opencontainers.image.source=$SOURCE" \
             --tag "$IMAGE:$VERSION" \
             --tag "$IMAGE:stable" \
-            "$IMAGE:$VERSION-amd64" \
-            "$IMAGE:$VERSION-arm64"
+            --push \
+            .
           docker buildx imagetools inspect "$IMAGE:$VERSION"
 
       - name: Log out of the registry

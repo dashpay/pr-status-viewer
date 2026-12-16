@@ -20,7 +20,8 @@ Usage: deploy/local/install.sh [options]
 
 Builds the decisions service and its web page from this repository, installs
 them for your user, and starts the service with launchd. Run it again to
-upgrade; the database is kept.
+upgrade; the database is kept. After that the service follows published
+PR Status releases by itself, unless you pass --no-auto-update.
 
 Options:
   --login <login>   Your GitHub login. Needed on the first install only: it
@@ -34,6 +35,8 @@ Options:
                     dist-decisions-web/) instead of building.
   --no-web          Do not build or install the web page.
   --no-backup       Do not install the nightly backup agent.
+  --no-auto-update  Do not install the agent that follows PR Status
+                    releases (see "Automatic updates" in the README).
   -h, --help        Show this help.
 EOF
 }
@@ -44,6 +47,7 @@ address=""
 skip_build=0
 web=1
 backup=1
+auto_update=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -86,6 +90,10 @@ while [ $# -gt 0 ]; do
       backup=0
       shift
       ;;
+    --no-auto-update)
+      auto_update=0
+      shift
+      ;;
     -h | --help)
       usage
       exit 0
@@ -97,6 +105,13 @@ while [ $# -gt 0 ]; do
 done
 
 require_macos_user
+
+# Releases carry a build of the service for Apple silicon only, so there is
+# nothing for the update agent to install on an Intel Mac.
+if [ "$auto_update" -eq 1 ] && [ "$(uname -m)" != "arm64" ]; then
+  say "This is an Intel Mac, and releases are for Apple silicon only: the update agent is not installed. Run this script again to upgrade."
+  auto_update=0
+fi
 
 # ---- Check everything before changing anything ------------------------------
 
@@ -259,23 +274,31 @@ if [ "$backup" -eq 1 ]; then
   chmod 700 "$BIN_DIR/.backup.sh.new"
 fi
 
-# Loads an agent, retrying briefly: right after an unload, launchd can
-# refuse with "Input/output error" for a moment.
-load() {
-  local label="$1" plist="$2" tries=0
-  launchctl enable "$GUI_DOMAIN/$label" >/dev/null 2>&1 || true
-  until launchctl bootstrap "$GUI_DOMAIN" "$plist" 2>/dev/null; do
-    tries=$((tries + 1))
-    if [ "$tries" -ge 5 ]; then
-      die "launchd would not load $plist. Are you logged in to this Mac's desktop? LaunchAgents run in your desktop session. To see why, run: launchctl bootstrap $GUI_DOMAIN \"$plist\""
-    fi
-    sleep 1
-  done
-}
+staged_update_plist="$DATA_DIR/.$LABEL_UPDATE.plist.new"
+if [ "$auto_update" -eq 1 ]; then
+  [ -e "$UPDATE_LOG" ] || : >"$UPDATE_LOG"
+  chmod 600 "$UPDATE_LOG"
+  render "$here/org.dash.decisions.update.plist" "$staged_update_plist" \
+    -item ProgramArguments.1 "$UPDATE_SCRIPT" \
+    StandardOutPath "$UPDATE_LOG" \
+    StandardErrorPath "$UPDATE_LOG"
+  cp "$here/update.sh" "$BIN_DIR/.update.sh.new"
+  cp "$here/common.sh" "$BIN_DIR/.common.sh.new"
+  chmod 700 "$BIN_DIR/.update.sh.new"
+  chmod 600 "$BIN_DIR/.common.sh.new"
+fi
 
 # ---- Stop, swap, start ------------------------------------------------------
 # Everything is built and checked by now, so the service is down only for
 # the few seconds this takes.
+
+# The update agent first, so that it cannot swap the same files meanwhile.
+update_was_loaded=0
+if is_loaded "$LABEL_UPDATE"; then
+  update_was_loaded=1
+  boot_out "$LABEL_UPDATE"
+fi
+rm -rf -- "$DATA_DIR/.update.work" "$DATA_DIR/.update.lock"
 
 boot_out "$LABEL_SERVICE"
 mv -f "$staged_bin" "$BIN"
@@ -323,6 +346,26 @@ until answer="$(curl -fsS --max-time 2 "$health_url" 2>/dev/null)"; do
 done
 say "The service answers: $answer"
 
+# Loaded last, and only once the service answers: it looks for a release
+# as soon as it is loaded, and may restart the service to install one.
+if [ "$auto_update" -eq 1 ]; then
+  mv -f "$BIN_DIR/.common.sh.new" "$COMMON_SCRIPT"
+  mv -f "$BIN_DIR/.update.sh.new" "$UPDATE_SCRIPT"
+  mv -f "$staged_update_plist" "$UPDATE_PLIST"
+  load "$LABEL_UPDATE" "$UPDATE_PLIST"
+  updates="on: follows published PR Status releases, checked every 15 minutes"
+elif [ -f "$UPDATE_PLIST" ]; then
+  say "--no-auto-update: the update agent that is already installed is left as it is."
+  if [ "$update_was_loaded" -eq 1 ]; then
+    load "$LABEL_UPDATE" "$UPDATE_PLIST"
+    updates="on (installed earlier)"
+  else
+    updates="installed earlier, and not loaded"
+  fi
+else
+  updates="off"
+fi
+
 who="${login:-<your GitHub login>}"
 cat <<EOF
 
@@ -331,6 +374,7 @@ Installed.
   Database:  $DB
   Backups:   $BACKUP_DIR
   Logs:      $LOG_DIR
+  Updates:   $updates
 
 Next steps (each token is printed once, on its own line; this script makes none):
 

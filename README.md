@@ -115,15 +115,9 @@ This builds a release version and packages it. The bundles land in
 | Linux    | Debian package (`.deb`)         | `deb/`        |
 | Linux    | AppImage (`.AppImage`)          | `appimage/`   |
 
-To build one macOS app that runs on both Apple silicon and Intel Macs:
-
-```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-npm run tauri build -- --target universal-apple-darwin
-```
-
-The bundles then land in
-`target/universal-apple-darwin/release/bundle/`.
+The build is for the computer it runs on. Releases are made for arm64
+only: Apple silicon Macs and arm64 Linux. For an Intel Mac or x64 Linux,
+build from source there with the same command.
 
 The bundles are not code signed yet. On macOS, the first time you open the
 app, Control-click it in Finder and choose Open, then confirm.
@@ -671,8 +665,15 @@ Ubuntu system: Caddy for HTTPS, the image from
 `ghcr.io/dashpay/decisions-service` pulled when a new one is published,
 and an encrypted nightly copy to S3. Each folder's README is its runbook.
 The EC2 one has not been run yet: rehearse it once, restore included,
-before the team uses it. Pushing a tag `decisions-service-v<version>`
-publishes the image (`.github/workflows/decisions-service-image.yml`).
+before the team uses it.
+
+Both follow PR Status releases, so publishing a release is a deploy of
+the service. A Mac checks every 15 minutes for a newer published release and
+installs its build of the service, going back to the old one when the new
+one does not start (`deploy/local/README.md`, "Automatic updates").
+Publishing a release also publishes the image
+(`.github/workflows/decisions-service-image.yml`), which a server pulls
+within five minutes.
 
 ## The `decide` tool
 
@@ -882,17 +883,22 @@ and tests every Rust crate in the workspace on macOS and Ubuntu; then builds
 the macOS and Linux bundles and keeps them as downloadable workflow artifacts
 for 14 days.
 
-To make a release, set `version` in `src-tauri/tauri.conf.json`, merge it,
-then push a matching tag:
+To make a release, set the same `version` in `src-tauri/tauri.conf.json`
+and in `crates/decisions-service/Cargo.toml` (the service is released with
+the app; run `cargo check -p decisions-service` so `Cargo.lock` follows),
+merge it, then push a matching tag:
 
 ```sh
 git tag v0.2.0
 git push origin v0.2.0
 ```
 
-`.github/workflows/release.yml` then builds a universal macOS app and disk
-image and a Linux `.deb` and AppImage, and attaches them to a draft release
-on GitHub. Check the draft, then publish it.
+`.github/workflows/release.yml` then builds, for arm64 only, a macOS app
+and disk image (Apple silicon), a Linux `.deb` and AppImage, and the
+decisions service for macOS (`decisions-service-v0.2.0-macos-arm64.tar.gz`
+and its `SHA256SUMS`), and attaches them to a draft release on GitHub. Check the
+draft, then publish it. Publishing is what deploys the decisions service:
+see "Deploying" above.
 
 ### App icon
 

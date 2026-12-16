@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template for the LaunchAgent that keeps the decisions service at the
+  newest published PR Status release. install.sh copies it to
+  ~/Library/LaunchAgents/ and fills in the paths under your home folder.
+  Do not load this file itself.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>org.dash.decisions.update</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__UPDATE_SCRIPT__</string>
+  </array>
+
+  <!--
+    Once when it is loaded (at login), then every 15 minutes. When the Mac
+    is asleep then, launchd runs it once when the Mac wakes.
+  -->
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>900</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+
+  <!-- umask 077 (63 in decimal): what it downloads and logs is for its owner only. -->
+  <key>Umask</key>
+  <integer>63</integer>
+
+  <key>StandardOutPath</key>
+  <string>__UPDATE_LOG__</string>
+  <key>StandardErrorPath</key>
+  <string>__UPDATE_LOG__</string>
+</dict>
+</plist>
