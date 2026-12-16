@@ -389,7 +389,7 @@ builds this binary and copies in the prebuilt Decisions web page: run
 repository.
 
 - `deploy/` is how the decisions service runs: `deploy/local/` (launchd on one Mac) and `deploy/ec2/` (one EC2 instance). No real names, account ids, bucket names or secrets in it; use the placeholders already there (`decisions.example.org`, `EXAMPLE_BUCKET`, `CHANGE_ME`). Scripts use `set -euo pipefail` and must pass `shellcheck`; the local ones must run on macOS's bash 3.2.
-- A change to the service's settings, port, paths or commands updates `deploy/` in the same pull request. Servers pull `ghcr.io/dashpay/decisions-service:stable`; CI never holds a credential for a server, and `decisions-service-image.yml` runs only on a `decisions-service-v*` tag or by hand.
+- A change to the service's settings, port, paths or commands updates `deploy/` in the same pull request. The service is released with the app, under the same version: `release.yml` refuses a tag that does not match both. Publishing a release is the deploy. A Mac's `deploy/local/update.sh` installs the release's `decisions-service-<tag>-macos-<arch>.tar.gz` (made by `deploy/package-service.sh`), and servers pull `ghcr.io/dashpay/decisions-service:stable`, which `decisions-service-image.yml` publishes when a release is published, or by hand on a release's tag. CI never holds a credential for a server. After changing `deploy/local/`, run `deploy/local/test-update.sh` by hand; CI does not.
 
 ## `decisions-client`
 

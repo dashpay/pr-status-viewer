@@ -1,7 +1,8 @@
 # shellcheck shell=bash disable=SC2034  # the names here are used by the scripts that source it
 #
-# Shared by install.sh, uninstall.sh and status.sh in this folder. It is
-# sourced, never run on its own. Written for macOS's own /bin/bash (3.2).
+# Shared by install.sh, uninstall.sh, status.sh and update.sh in this folder.
+# It is sourced, never run on its own. install.sh also puts a copy next to
+# the installed update.sh. Written for macOS's own /bin/bash (3.2).
 
 if [ -z "${HOME:-}" ]; then
   printf 'error: HOME is not set.\n' >&2
@@ -10,6 +11,7 @@ fi
 
 readonly LABEL_SERVICE="org.dash.decisions.service"
 readonly LABEL_BACKUP="org.dash.decisions.backup"
+readonly LABEL_UPDATE="org.dash.decisions.update"
 
 # Everything the service keeps lives here. The service itself uses the same
 # folder for its database when DECISIONS_DB is not set.
@@ -17,17 +19,25 @@ readonly DATA_DIR="$HOME/Library/Application Support/org.dash.decisions"
 readonly BIN_DIR="$DATA_DIR/bin"
 readonly BIN="$BIN_DIR/decisions-service"
 readonly BACKUP_SCRIPT="$BIN_DIR/backup.sh"
+readonly UPDATE_SCRIPT="$BIN_DIR/update.sh"
+readonly COMMON_SCRIPT="$BIN_DIR/common.sh"
 readonly SITE_DIR="$DATA_DIR/site"
 readonly DB="$DATA_DIR/decisions.sqlite3"
 readonly BACKUP_DIR="$DATA_DIR/backups"
+# One line: when update.sh last looked for a release, and what it found.
+readonly UPDATE_LAST_CHECK="$DATA_DIR/update-last-check"
+# The release update.sh could not install, so it does not try it every hour.
+readonly UPDATE_SKIPPED="$DATA_DIR/update-skipped-release"
 
 readonly LOG_DIR="$HOME/Library/Logs/org.dash.decisions"
 readonly SERVICE_LOG="$LOG_DIR/service.log"
 readonly BACKUP_LOG="$LOG_DIR/backup.log"
+readonly UPDATE_LOG="$LOG_DIR/update.log"
 
 readonly AGENTS_DIR="$HOME/Library/LaunchAgents"
 readonly SERVICE_PLIST="$AGENTS_DIR/$LABEL_SERVICE.plist"
 readonly BACKUP_PLIST="$AGENTS_DIR/$LABEL_BACKUP.plist"
+readonly UPDATE_PLIST="$AGENTS_DIR/$LABEL_UPDATE.plist"
 
 GUI_DOMAIN="gui/$(id -u)"
 readonly GUI_DOMAIN
@@ -80,5 +90,27 @@ boot_out() {
 installed_bind() {
   if [ -f "$SERVICE_PLIST" ]; then
     plutil -extract EnvironmentVariables.DECISIONS_BIND raw -o - "$SERVICE_PLIST" 2>/dev/null || true
+  fi
+}
+
+# Loads an agent, retrying briefly: right after an unload, launchd can
+# refuse with "Input/output error" for a moment.
+load() {
+  local label="$1" plist="$2" tries=0
+  launchctl enable "$GUI_DOMAIN/$label" >/dev/null 2>&1 || true
+  until launchctl bootstrap "$GUI_DOMAIN" "$plist" 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 5 ]; then
+      die "launchd would not load $plist. Are you logged in to this Mac's desktop? LaunchAgents run in your desktop session. To see why, run: launchctl bootstrap $GUI_DOMAIN \"$plist\""
+    fi
+    sleep 1
+  done
+}
+
+# The version the installed service's program reports, such as 0.2.0, or
+# nothing when it is not installed or does not say.
+installed_version() {
+  if [ -x "$BIN" ]; then
+    "$BIN" --version 2>/dev/null | sed -n 's/^decisions-service \([0-9][0-9.]*\)$/\1/p' | head -n 1
   fi
 }

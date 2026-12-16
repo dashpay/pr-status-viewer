@@ -14,12 +14,14 @@ runbook for this one way of running it.
 | --- | --- |
 | The program | `~/Library/Application Support/org.dash.decisions/bin/decisions-service` |
 | The nightly backup script | `~/Library/Application Support/org.dash.decisions/bin/backup.sh` |
+| The update script | `~/Library/Application Support/org.dash.decisions/bin/update.sh`, with `common.sh` beside it |
 | The web page | `~/Library/Application Support/org.dash.decisions/site/` |
 | The database | `~/Library/Application Support/org.dash.decisions/decisions.sqlite3`, with its `-wal` and `-shm` files |
 | Backups | `~/Library/Application Support/org.dash.decisions/backups/` |
-| Logs | `~/Library/Logs/org.dash.decisions/service.log` and `backup.log` |
+| Logs | `~/Library/Logs/org.dash.decisions/service.log`, `backup.log` and `update.log` |
 | The service's agent | `~/Library/LaunchAgents/org.dash.decisions.service.plist` |
 | The backup's agent | `~/Library/LaunchAgents/org.dash.decisions.backup.plist` |
+| The update's agent | `~/Library/LaunchAgents/org.dash.decisions.update.plist` |
 
 The data folder and the log folder are for you only (mode 0700), and so
 are the files in them.
@@ -54,9 +56,74 @@ Options:
 
 It refuses to run as root, and on anything but macOS.
 
-## Upgrade
+## Automatic updates
 
-Pull the new code and run the same script again, without `--login`:
+Once installed, the service follows PR Status releases by itself. Every
+hour, and at login, the update agent runs `update.sh`, which:
+
+1. Asks GitHub for the newest **published** release of
+   `dashpay/pr-status-viewer`. Drafts and prereleases do not count. It
+   stops there unless that release is newer than what is installed, so it
+   never goes back to an older version, and a build you installed from a
+   newer checkout is left alone.
+2. Downloads that release's build of the service for this Mac
+   (`decisions-service-v0.2.0-macos-arm64.tar.gz`, or `-x64`), checks it
+   against the release's `decisions-service-v0.2.0-SHA256SUMS`, and checks
+   that the program in it runs and reports the release's version. Up to
+   here nothing on the Mac has changed.
+3. Stops the service, copies the database to
+   `backups/before-update-<time>-v0.2.0.sqlite3`, swaps the program and the
+   web page, starts the service and waits up to 30 seconds for it to answer
+   with the new version. The service is down for a few seconds; open apps
+   reconnect, and `decide` keeps what it could not send and sends it later.
+4. When the new version does not answer, puts the old program and page
+   back. When the old program can then no longer open the database,
+   because the new one changed it, the copy from step 3 goes back too and
+   the changed file is kept beside it as
+   `decisions.sqlite3.failed-update-<time>`. That release is then skipped
+   until you run `update.sh --retry`, or a newer one is published.
+
+A notice on the desktop says when an update was installed or failed. The
+copies from the last three updates are kept; the old program stays at
+`bin/decisions-service.previous`.
+
+```sh
+update="$HOME/Library/Application Support/org.dash.decisions/bin/update.sh"
+"$update" --check    # what a run would do; changes nothing
+"$update"            # look for a release now
+"$update" --retry    # try again a release that failed to install
+tail ~/Library/Logs/org.dash.decisions/update.log
+```
+
+`status.sh` shows the installed version and what the last check found.
+
+What to know before relying on it:
+
+- **Publishing a release is a deploy.** Whoever can publish a release in
+  the repository decides what this Mac runs. The SHA-256 list comes from
+  the same release, so it catches a broken download, not a release made by
+  the wrong person.
+- A release made before this existed, or whose service build failed, has
+  no archive attached. The update leaves it alone and looks again the next
+  hour.
+- An update replaces the program, the page and the three scripts next to
+  the program. It does not change the LaunchAgents. A release that needs
+  that says so in its notes; run `install.sh` from a checkout of it then.
+- It reaches GitHub without signing in, about once an hour.
+
+To turn it off, and on again:
+
+```sh
+launchctl bootout "gui/$(id -u)/org.dash.decisions.update"
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/org.dash.decisions.update.plist
+```
+
+To install without it, pass `--no-auto-update` to `install.sh`.
+
+## Upgrade by hand
+
+To run a build that is not a release, pull the code and run the same
+script again, without `--login`:
 
 ```sh
 git pull
@@ -65,7 +132,9 @@ deploy/local/install.sh
 
 It builds first and stops the service only to swap the files, for a few
 seconds. It keeps the port and address the service already uses unless
-you give new ones. The database is never touched.
+you give new ones. The database is never touched. The update agent will
+replace such a build as soon as a release with a higher version is
+published.
 
 ## Check on it
 
@@ -222,8 +291,8 @@ plain HTTP, and anyone on the same network could read the tokens.
 deploy/local/uninstall.sh
 ```
 
-It stops both agents and removes them, the program, the backup script and
-the web page. It never deletes the database, the backups or the logs; it
+It stops the agents and removes them, the program, the backup and update
+scripts and the web page. It never deletes the database, the backups or the logs; it
 prints where they are. Running `install.sh` again later picks up the same
 database.
 
@@ -232,5 +301,15 @@ database.
 The scripts pass `bash -n` (with macOS's own bash 3.2) and `shellcheck`,
 and the agent templates pass `plutil -lint`. Filling in the templates and
 the backup's naming, checking and pruning were tried in a scratch folder
-with a stand-in for the service. The full install has not been run on a
-Mac yet; the first real install is its test.
+with a stand-in for the service. The install has been run on one Mac.
+
+`deploy/local/test-update.sh` tries the install, the update and the
+uninstall end to end in a scratch home folder: launchd and GitHub are
+stand-ins, the service is the real program. It covers no release, an
+equal release, a release without a build, a wrong sum, a program that
+reports another version, a version that cannot serve (the old one comes
+back), a version that changes the database and then cannot serve (the copy
+comes back), `--check`, `--retry` and an archive with a path that leaves
+its folder. Nothing in CI runs it; run it by hand after changing these
+scripts. What it cannot show is the download from a real release: the
+first published release with a service build is the test of that.

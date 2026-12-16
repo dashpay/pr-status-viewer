@@ -671,8 +671,15 @@ Ubuntu system: Caddy for HTTPS, the image from
 `ghcr.io/dashpay/decisions-service` pulled when a new one is published,
 and an encrypted nightly copy to S3. Each folder's README is its runbook.
 The EC2 one has not been run yet: rehearse it once, restore included,
-before the team uses it. Pushing a tag `decisions-service-v<version>`
-publishes the image (`.github/workflows/decisions-service-image.yml`).
+before the team uses it.
+
+Both follow PR Status releases, so publishing a release is a deploy of
+the service. A Mac checks every hour for a newer published release and
+installs its build of the service, going back to the old one when the new
+one does not start (`deploy/local/README.md`, "Automatic updates").
+Publishing a release also publishes the image
+(`.github/workflows/decisions-service-image.yml`), which a server pulls
+within five minutes.
 
 ## The `decide` tool
 
@@ -882,8 +889,10 @@ and tests every Rust crate in the workspace on macOS and Ubuntu; then builds
 the macOS and Linux bundles and keeps them as downloadable workflow artifacts
 for 14 days.
 
-To make a release, set `version` in `src-tauri/tauri.conf.json`, merge it,
-then push a matching tag:
+To make a release, set the same `version` in `src-tauri/tauri.conf.json`
+and in `crates/decisions-service/Cargo.toml` (the service is released with
+the app; run `cargo check -p decisions-service` so `Cargo.lock` follows),
+merge it, then push a matching tag:
 
 ```sh
 git tag v0.2.0
@@ -891,8 +900,11 @@ git push origin v0.2.0
 ```
 
 `.github/workflows/release.yml` then builds a universal macOS app and disk
-image and a Linux `.deb` and AppImage, and attaches them to a draft release
-on GitHub. Check the draft, then publish it.
+image, a Linux `.deb` and AppImage, and the decisions service for macOS
+(`decisions-service-v0.2.0-macos-arm64.tar.gz`, `-x64`, and their
+`SHA256SUMS`), and attaches them to a draft release on GitHub. Check the
+draft, then publish it. Publishing is what deploys the decisions service:
+see "Deploying" above.
 
 ### App icon
 

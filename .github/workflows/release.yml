@@ -1,8 +1,13 @@
 name: Release
 
-# Push a tag such as v0.2.0 to build the macOS and Linux bundles and attach
-# them to a draft GitHub release. Review the draft, then publish it by hand.
-# The tag must match `version` in src-tauri/tauri.conf.json.
+# Push a tag such as v0.2.0 to build the macOS and Linux bundles and the
+# decisions service for macOS, and attach them to a draft GitHub release.
+# Review the draft, then publish it by hand. The tag must match `version`
+# in src-tauri/tauri.conf.json and in crates/decisions-service/Cargo.toml.
+#
+# Publishing is a deploy of the decisions service: a Mac that runs it with
+# deploy/local/ installs the published release within the hour, and
+# decisions-service-image.yml publishes the image that servers pull.
 on:
   push:
     tags: ["v*"]
@@ -39,6 +44,18 @@ jobs:
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
           if [ "$TAG" != "v$version" ]; then
             echo "::error::Tag $TAG does not match version $version in src-tauri/tauri.conf.json"
+            exit 1
+          fi
+
+      # The service is released with the app, under the same number: a
+      # computer that runs it compares that number with the release's tag.
+      - name: Check the tag matches the decisions service's version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          service="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/decisions-service/Cargo.toml | head -n 1)"
+          if [ "$TAG" != "v$service" ]; then
+            echo "::error::Tag $TAG does not match version $service in crates/decisions-service/Cargo.toml"
             exit 1
           fi
 
@@ -122,3 +139,58 @@ jobs:
         with:
           releaseId: ${{ needs.create-release.outputs.release-id }}
           args: ${{ matrix.args }}
+
+  # The decisions service for macOS, with its web page, as the archives
+  # deploy/local/update.sh downloads. Servers use the image instead
+  # (decisions-service-image.yml).
+  service:
+    name: Decisions service (macOS)
+    needs: create-release
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-15
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+          key: decisions-service
+
+      - run: npm ci
+      - run: npm run build:decisions-web
+
+      - name: Build and pack the service
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          for pair in arm64:aarch64-apple-darwin x64:x86_64-apple-darwin; do
+            arch="${pair%%:*}"
+            target="${pair#*:}"
+            cargo build --release --locked -p decisions-service --target "$target"
+            deploy/package-service.sh "$TAG" "$arch" \
+              "target/$target/release/decisions-service" dist-decisions-web out
+          done
+          cd out
+          shasum -a 256 decisions-service-*.tar.gz > "decisions-service-$TAG-SHA256SUMS"
+          cat "decisions-service-$TAG-SHA256SUMS"
+
+      # `gh release upload` finds a draft release by its tag.
+      - name: Attach them to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" out/decisions-service-* --repo "$GITHUB_REPOSITORY"
