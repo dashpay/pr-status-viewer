@@ -674,7 +674,7 @@ The EC2 one has not been run yet: rehearse it once, restore included,
 before the team uses it.
 
 Both follow PR Status releases, so publishing a release is a deploy of
-the service. A Mac checks every hour for a newer published release and
+the service. A Mac checks every 15 minutes for a newer published release and
 installs its build of the service, going back to the old one when the new
 one does not start (`deploy/local/README.md`, "Automatic updates").
 Publishing a release also publishes the image

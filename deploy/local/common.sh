@@ -26,7 +26,7 @@ readonly DB="$DATA_DIR/decisions.sqlite3"
 readonly BACKUP_DIR="$DATA_DIR/backups"
 # One line: when update.sh last looked for a release, and what it found.
 readonly UPDATE_LAST_CHECK="$DATA_DIR/update-last-check"
-# The release update.sh could not install, so it does not try it every hour.
+# The release update.sh could not install, so it does not try it on every run.
 readonly UPDATE_SKIPPED="$DATA_DIR/update-skipped-release"
 
 readonly LOG_DIR="$HOME/Library/Logs/org.dash.decisions"

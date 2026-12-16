@@ -59,7 +59,7 @@ It refuses to run as root, and on anything but macOS.
 ## Automatic updates
 
 Once installed, the service follows PR Status releases by itself. Every
-hour, and at login, the update agent runs `update.sh`, which:
+15 minutes, and at login, the update agent runs `update.sh`, which:
 
 1. Asks GitHub for the newest **published** release of
    `dashpay/pr-status-viewer`. Drafts and prereleases do not count. It
@@ -104,12 +104,13 @@ What to know before relying on it:
   the same release, so it catches a broken download, not a release made by
   the wrong person.
 - A release made before this existed, or whose service build failed, has
-  no archive attached. The update leaves it alone and looks again the next
-  hour.
+  no archive attached. The update leaves it alone and looks again on the
+  next run.
 - An update replaces the program, the page and the three scripts next to
   the program. It does not change the LaunchAgents. A release that needs
   that says so in its notes; run `install.sh` from a checkout of it then.
-- It reaches GitHub without signing in, about once an hour.
+- It reaches GitHub without signing in, four times an hour. GitHub allows
+  60 such calls an hour from one network address.
 
 To turn it off, and on again:
 

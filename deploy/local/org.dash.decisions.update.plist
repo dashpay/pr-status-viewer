@@ -18,13 +18,13 @@
   </array>
 
   <!--
-    Once when it is loaded (at login), then every hour. When the Mac is
-    asleep at the hour, launchd runs it once when the Mac wakes.
+    Once when it is loaded (at login), then every 15 minutes. When the Mac
+    is asleep then, launchd runs it once when the Mac wakes.
   -->
   <key>RunAtLoad</key>
   <true/>
   <key>StartInterval</key>
-  <integer>3600</integer>
+  <integer>900</integer>
   <key>ProcessType</key>
   <string>Background</string>
 

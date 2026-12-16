@@ -346,7 +346,7 @@ if [ "$auto_update" -eq 1 ]; then
   mv -f "$BIN_DIR/.update.sh.new" "$UPDATE_SCRIPT"
   mv -f "$staged_update_plist" "$UPDATE_PLIST"
   load "$LABEL_UPDATE" "$UPDATE_PLIST"
-  updates="on: follows published PR Status releases, checked every hour"
+  updates="on: follows published PR Status releases, checked every 15 minutes"
 elif [ -f "$UPDATE_PLIST" ]; then
   say "--no-auto-update: the update agent that is already installed is left as it is."
   if [ "$update_was_loaded" -eq 1 ]; then

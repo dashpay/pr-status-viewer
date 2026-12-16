@@ -6,7 +6,7 @@ name: Release
 # in src-tauri/tauri.conf.json and in crates/decisions-service/Cargo.toml.
 #
 # Publishing is a deploy of the decisions service: a Mac that runs it with
-# deploy/local/ installs the published release within the hour, and
+# deploy/local/ installs the published release within 15 minutes, and
 # decisions-service-image.yml publishes the image that servers pull.
 on:
   push:

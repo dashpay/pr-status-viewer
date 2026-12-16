@@ -1,8 +1,9 @@
 #!/bin/bash
 #
 # Keeps the decisions service on this Mac at the newest published PR Status
-# release. The LaunchAgent org.dash.decisions.update runs this every hour;
-# install.sh puts a copy of it, and of common.sh, next to the service.
+# release. The LaunchAgent org.dash.decisions.update runs this every 15
+# minutes; install.sh puts a copy of it, and of common.sh, next to the
+# service.
 #
 # What one run does:
 #   1. Asks GitHub for the newest published release (drafts and prereleases
@@ -42,7 +43,7 @@ Usage: update.sh [--check | --retry]
 
 Installs the newest published PR Status release's build of the decisions
 service, when it is newer than the one installed. With no option it does
-that now, the same as the hourly agent.
+that now, the same as the agent that runs every 15 minutes.
 
 Options:
   --check     Say what a run would do, and change nothing.
@@ -173,8 +174,9 @@ fi
 lock="$DATA_DIR/.update.lock"
 work="$DATA_DIR/.update.work"
 if [ "$check_only" -eq 0 ]; then
-  # A lock left by a run that was killed is taken over after an hour.
-  if [ -d "$lock" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then
+  # A lock left by a run that was killed is taken over after half an hour,
+  # which is longer than the slowest run can take.
+  if [ -d "$lock" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then
     rmdir "$lock" 2>/dev/null || true
   fi
   if ! mkdir "$lock" 2>/dev/null; then
@@ -244,7 +246,7 @@ if ! status="$(fetch "$from/$sums" "$work/$sums" 60)"; then
 fi
 if [ "$status" = "404" ]; then
   # A release published before its service build was attached, or one made
-  # without it. Looked at again next hour.
+  # without it. Looked at again on the next run.
   record "version $installed is installed; $tag has no build of the service attached (yet)"
   log "$tag has no $sums attached; nothing to install."
   exit 0
