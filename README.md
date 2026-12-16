@@ -115,15 +115,9 @@ This builds a release version and packages it. The bundles land in
 | Linux    | Debian package (`.deb`)         | `deb/`        |
 | Linux    | AppImage (`.AppImage`)          | `appimage/`   |
 
-To build one macOS app that runs on both Apple silicon and Intel Macs:
-
-```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-npm run tauri build -- --target universal-apple-darwin
-```
-
-The bundles then land in
-`target/universal-apple-darwin/release/bundle/`.
+The build is for the computer it runs on. Releases are made for arm64
+only: Apple silicon Macs and arm64 Linux. For an Intel Mac or x64 Linux,
+build from source there with the same command.
 
 The bundles are not code signed yet. On macOS, the first time you open the
 app, Control-click it in Finder and choose Open, then confirm.
@@ -899,10 +893,10 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-`.github/workflows/release.yml` then builds a universal macOS app and disk
-image, a Linux `.deb` and AppImage, and the decisions service for macOS
-(`decisions-service-v0.2.0-macos-arm64.tar.gz`, `-x64`, and their
-`SHA256SUMS`), and attaches them to a draft release on GitHub. Check the
+`.github/workflows/release.yml` then builds, for arm64 only, a macOS app
+and disk image (Apple silicon), a Linux `.deb` and AppImage, and the
+decisions service for macOS (`decisions-service-v0.2.0-macos-arm64.tar.gz`
+and its `SHA256SUMS`), and attaches them to a draft release on GitHub. Check the
 draft, then publish it. Publishing is what deploys the decisions service:
 see "Deploying" above.
 

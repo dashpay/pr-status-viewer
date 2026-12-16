@@ -9,7 +9,7 @@
 #   1. Asks GitHub for the newest published release (drafts and prereleases
 #      do not count) and stops there unless it is newer than what is
 #      installed. It never goes back to an older version.
-#   2. Downloads that release's build of the service for this Mac, checks it
+#   2. Downloads that release's build of the service (Apple silicon), checks it
 #      against the release's list of SHA-256 sums, and checks that the
 #      program in it runs and reports the release's version.
 #   3. Stops the service, copies the database, swaps the program and the web
@@ -158,11 +158,10 @@ fi
 bind="$(installed_bind)"
 [ -n "$bind" ] || fail "there is no $SERVICE_PLIST. Run deploy/local/install.sh again."
 
-case "$(uname -m)" in
-  arm64) arch=arm64 ;;
-  x86_64) arch=x64 ;;
-  *) fail "there is no build of the service for a $(uname -m) Mac." ;;
-esac
+# Releases carry a build for Apple silicon only.
+if [ "$(uname -m)" != "arm64" ]; then
+  fail "releases have no build of the service for an Intel Mac. Build it from a checkout with deploy/local/install.sh, and turn this agent off (see the README)."
+fi
 
 if [ "$retry" -eq 1 ] && [ -f "$UPDATE_SKIPPED" ]; then
   log "forgetting that $(head -n 1 "$UPDATE_SKIPPED") failed to install."
@@ -228,7 +227,7 @@ if [ -f "$UPDATE_SKIPPED" ] && [ "$(head -n 1 "$UPDATE_SKIPPED")" = "$tag" ]; th
   exit 0
 fi
 
-asset="decisions-service-$tag-macos-$arch.tar.gz"
+asset="decisions-service-$tag-macos-arm64.tar.gz"
 sums="decisions-service-$tag-SHA256SUMS"
 from="$downloads/$repo/releases/download/$tag"
 
@@ -257,7 +256,7 @@ if ! status="$(fetch "$from/$asset" "$work/$asset" 900)"; then
   fail "could not download $asset."
 fi
 if [ "$status" = "404" ]; then
-  record "version $installed is installed; $tag has no build of the service for this Mac ($asset)"
+  record "version $installed is installed; $tag has no build of the service attached ($asset)"
   log "$tag has no $asset attached; nothing to install."
   exit 0
 fi

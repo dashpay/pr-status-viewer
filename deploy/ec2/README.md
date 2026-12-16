@@ -49,8 +49,8 @@ container ghcr.io/dashpay/decisions-service:stable
   command line, but it has no package for Caddy or `age`, and its updates
   are locked to a release version, so staying current by itself takes
   extra work.
-- arm64 because Graviton instances cost less for the same size. The image
-  is built for amd64 too, so an amd64 instance also works.
+- arm64 because Graviton instances cost less for the same size, and the
+  image is built for arm64 only: an amd64 instance cannot run it.
 
 ## Files
 
@@ -215,7 +215,7 @@ The service is released with PR Status, under the same version.
    `v0.2.0`, and publish the draft release it makes.
 2. Publishing the release starts
    `.github/workflows/decisions-service-image.yml`, which builds the page
-   and the image for amd64 and arm64 and publishes `:0.2.0` and `:stable`.
+   and the image for arm64 and publishes `:0.2.0` and `:stable`.
    A prerelease publishes nothing.
 3. Within about five minutes the instance pulls `stable`, sees a new image,
    and restarts the container. That takes a few seconds; open apps

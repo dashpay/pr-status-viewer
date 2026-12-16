@@ -8,8 +8,8 @@
 #   - GitHub is a stand-in on 127.0.0.1 that serves "the newest release" and
 #     its files from a scratch folder.
 #
-# It needs two builds of the service that report different versions, the
-# built page, and python3:
+# It needs an Apple silicon Mac, two builds of the service that report
+# different versions, the built page, and python3:
 #
 #   deploy/local/test-update.sh <older program> <newer program> <page folder>
 #
@@ -211,8 +211,7 @@ publish() {
   if [ "$program" = "none" ]; then
     return 0
   fi
-  out="$("$repo_dir/deploy/package-service.sh" "$tag" arm64 "$program" "$page" "$dir")"
-  cp "$out" "$dir/decisions-service-$tag-macos-x64.tar.gz"
+  out="$("$repo_dir/deploy/package-service.sh" "$tag" "$program" "$page" "$dir")"
   (cd "$dir" && shasum -a 256 decisions-service-*.tar.gz >"decisions-service-$tag-SHA256SUMS")
   if [ "$how" = "bad-sum" ]; then
     printf 'changed' >>"$out"
@@ -335,7 +334,6 @@ mkdir -p "$dir" "$scratch/evil/inner"
 printf 'v9.1.0\n' >"$github/latest"
 : >"$scratch/evil/outside"
 (cd "$scratch/evil/inner" && tar -czf "$dir/decisions-service-v9.1.0-macos-arm64.tar.gz" ../outside 2>/dev/null)
-cp "$dir/decisions-service-v9.1.0-macos-arm64.tar.gz" "$dir/decisions-service-v9.1.0-macos-x64.tar.gz"
 (cd "$dir" && shasum -a 256 decisions-service-*.tar.gz >decisions-service-v9.1.0-SHA256SUMS)
 pid_before="$(service_pid)"
 check "update.sh fails" bash -c '! "$0"' "$update"

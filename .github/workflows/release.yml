@@ -2,6 +2,7 @@ name: Release
 
 # Push a tag such as v0.2.0 to build the macOS and Linux bundles and the
 # decisions service for macOS, and attach them to a draft GitHub release.
+# Releases are for arm64 only: Apple silicon Macs and arm64 Linux.
 # Review the draft, then publish it by hand. The tag must match `version`
 # in src-tauri/tauri.conf.json and in crates/decisions-service/Cargo.toml.
 #
@@ -84,16 +85,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # One universal binary (Apple silicon and Intel) in a .app and .dmg.
-          - name: macOS universal
+          # Apple silicon only; macos-latest is an arm64 runner.
+          - name: macOS arm64
             os: macos-latest
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: --target universal-apple-darwin --bundles app,dmg
+            args: --bundles app,dmg
           # The oldest supported Ubuntu, so the AppImage and .deb run on
           # distributions with an older glibc.
-          - name: Linux x64
-            os: ubuntu-22.04
-            rust-targets: ""
+          - name: Linux arm64
+            os: ubuntu-22.04-arm
             args: --bundles deb,appimage
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -114,7 +113,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-15
         with:
           toolchain: stable
-          targets: ${{ matrix.rust-targets }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -140,11 +138,11 @@ jobs:
           releaseId: ${{ needs.create-release.outputs.release-id }}
           args: ${{ matrix.args }}
 
-  # The decisions service for macOS, with its web page, as the archives
-  # deploy/local/update.sh downloads. Servers use the image instead
+  # The decisions service for Apple silicon Macs, with its web page, as the
+  # archive deploy/local/update.sh downloads. Servers use the image instead
   # (decisions-service-image.yml).
   service:
-    name: Decisions service (macOS)
+    name: Decisions service (macOS arm64)
     needs: create-release
     runs-on: macos-latest
     timeout-minutes: 60
@@ -163,7 +161,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-15
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -177,13 +174,8 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          for pair in arm64:aarch64-apple-darwin x64:x86_64-apple-darwin; do
-            arch="${pair%%:*}"
-            target="${pair#*:}"
-            cargo build --release --locked -p decisions-service --target "$target"
-            deploy/package-service.sh "$TAG" "$arch" \
-              "target/$target/release/decisions-service" dist-decisions-web out
-          done
+          cargo build --release --locked -p decisions-service
+          deploy/package-service.sh "$TAG" target/release/decisions-service dist-decisions-web out
           cd out
           shasum -a 256 decisions-service-*.tar.gz > "decisions-service-$TAG-SHA256SUMS"
           cat "decisions-service-$TAG-SHA256SUMS"

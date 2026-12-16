@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Sets up the decisions service on a fresh Ubuntu 24.04 LTS EC2 instance
-# (arm64, or amd64): Docker, Caddy, automatic security updates, a system
+# (arm64 only: the image is built for no other): Docker, Caddy, automatic security updates, a system
 # user and /var/lib/decisions, the settings, the systemd units, and starts
 # everything.
 #

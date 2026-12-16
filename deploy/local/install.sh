@@ -106,6 +106,13 @@ done
 
 require_macos_user
 
+# Releases carry a build of the service for Apple silicon only, so there is
+# nothing for the update agent to install on an Intel Mac.
+if [ "$auto_update" -eq 1 ] && [ "$(uname -m)" != "arm64" ]; then
+  say "This is an Intel Mac, and releases are for Apple silicon only: the update agent is not installed. Run this script again to upgrade."
+  auto_update=0
+fi
+
 # ---- Check everything before changing anything ------------------------------
 
 for tool in launchctl plutil curl; do

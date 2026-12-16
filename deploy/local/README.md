@@ -66,8 +66,8 @@ Once installed, the service follows PR Status releases by itself. Every
    stops there unless that release is newer than what is installed, so it
    never goes back to an older version, and a build you installed from a
    newer checkout is left alone.
-2. Downloads that release's build of the service for this Mac
-   (`decisions-service-v0.2.0-macos-arm64.tar.gz`, or `-x64`), checks it
+2. Downloads that release's build of the service
+   (`decisions-service-v0.2.0-macos-arm64.tar.gz`), checks it
    against the release's `decisions-service-v0.2.0-SHA256SUMS`, and checks
    that the program in it runs and reports the release's version. Up to
    here nothing on the Mac has changed.
@@ -109,6 +109,8 @@ What to know before relying on it:
 - An update replaces the program, the page and the three scripts next to
   the program. It does not change the LaunchAgents. A release that needs
   that says so in its notes; run `install.sh` from a checkout of it then.
+- Releases are for Apple silicon Macs only. On an Intel Mac `install.sh`
+  does not install the update agent; upgrade by hand, as below.
 - It reaches GitHub without signing in, four times an hour. GitHub allows
   60 such calls an hour from one network address.
 
