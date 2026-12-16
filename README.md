@@ -455,6 +455,138 @@ its configuration folder: `~/Library/Application Support/org.dash.prstatus/`
 on macOS, and `~/.config/org.dash.prstatus/` on Linux (or under
 `$XDG_CONFIG_HOME` if you set it).
 
+## Decisions service
+
+The decisions register is a record of the decisions that only a person can
+take: one entry per decision, filed by agents and people, graded, answered
+by its decider, and followed until the work it freed has landed. The team's
+copy is kept by a small web service in this repository,
+`crates/decisions-service`. It is one program and one SQLite file.
+
+Nothing in it is public. Every call needs a device token or a browser
+sign-in, and only people on the service's own list are let in. It holds no
+credential for any repository and never writes to GitHub.
+
+### Run it on your own computer
+
+```sh
+cargo build --release -p decisions-service
+BIN=target/release/decisions-service
+
+# The first person on an empty list is made an admin.
+"$BIN" person add your-github-login
+
+# A token for this computer. It is printed once, on standard output, and
+# is not stored: put it in your keychain.
+"$BIN" device create --login your-github-login --name "My Mac"
+
+"$BIN" serve
+```
+
+It listens on `http://127.0.0.1:8787`, which only this computer can reach.
+To check it:
+
+```sh
+curl http://127.0.0.1:8787/api/v1/health
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:8787/api/v1/me
+```
+
+The commands work directly on the database file, also while the service
+runs:
+
+| Command | What it does |
+| --- | --- |
+| `serve` | Serves the register over HTTP |
+| `person add <login> [--admin]` | Puts a GitHub login on the list of people who may sign in |
+| `person remove <login>` | Takes a login off the list, ends their sessions and revokes their devices. The last admin cannot be removed |
+| `person list` | Lists everyone on the list |
+| `device create --login <login> --name <computer>` | Makes a token for a computer or phone and prints it once |
+| `device list` | Lists every device, with when it was last seen |
+| `device revoke <id>` | Revokes a device's token |
+| `export` | Prints everything in the register as one JSON document |
+| `backup <path>` | Writes a consistent copy of the database file |
+
+### Settings
+
+Each is an environment variable, or the flag of the same name
+(`DECISIONS_BIND` is `--bind`).
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `DECISIONS_BIND` | `127.0.0.1:8787` | The address the service listens on |
+| `DECISIONS_DB` | See below | The database file |
+| `DECISIONS_SITE_DIR` | Not set | A folder of the web page's files, served at `/` |
+| `DECISIONS_BODY_LIMIT` | `2097152` | The largest request body accepted, in bytes |
+| `DECISIONS_TRUSTED_PROXY` | Not set | Set to `1` when a web server of yours sits in front and sets `X-Forwarded-For`. Only then is that header believed, for rate limits |
+| `DECISIONS_PUBLIC_ORIGIN` | Not set | The address people open the page at, such as `https://decisions.example.org` |
+| `DECISIONS_SIGNIN_CLIENT_ID` | Not set | The client id of the GitHub App used for sign-in |
+| `DECISIONS_SIGNIN_CLIENT_SECRET_FILE` | Not set | A file that holds that App's client secret |
+| `DECISIONS_SIGNIN_CLIENT_SECRET` | Not set | The client secret itself. Prefer the file |
+| `RUST_LOG` | `info` | How much is logged, to standard error |
+
+"Sign in with GitHub" for browsers is off until the origin, the client id
+and a client secret are all set. Set some of them and not the others, and
+the service refuses to start. The GitHub App needs no permissions at all:
+the service reads who signed in and revokes the token at once. Register
+`<origin>/auth/callback` as the App's callback address. Without sign-in,
+the service is used with device tokens only.
+
+A browser session that changes anything must come from the page at
+`DECISIONS_PUBLIC_ORIGIN`. A device token is sent as
+`Authorization: Bearer <token>` and has no such rule.
+
+### The database file
+
+When `DECISIONS_DB` is not set, the file is `decisions.sqlite3` in the
+platform's data folder for `org.dash.decisions`:
+
+- macOS: `~/Library/Application Support/org.dash.decisions/decisions.sqlite3`
+- Linux: `~/.local/share/org.dash.decisions/decisions.sqlite3`, or under
+  `$XDG_DATA_HOME` when that is set
+
+The folder and the file are made for their owner only. Keep the file on a
+local disk: SQLite's write-ahead logging needs real file locks, and the
+service refuses to start when it cannot turn it on, as on a network file
+share. Beside the file SQLite keeps two more, ending in `-wal` and `-shm`;
+they belong to it.
+
+### Back it up
+
+```sh
+target/release/decisions-service backup /somewhere/safe/decisions-2026-12-16.sqlite3
+```
+
+This writes a consistent copy while the service keeps running. It refuses
+to write over a file that is already there. Do not copy the database file
+by hand while the service runs: without its `-wal` file the copy can be
+incomplete. To restore, stop the service and put the copy in the database
+file's place.
+
+The copy holds everything the database holds, so keep it as carefully.
+Tokens are not in it, only their SHA-256, but the decisions are.
+
+`export` prints the whole register as JSON instead: every decision, every
+grading, the history, drafts, people and devices, without any token or
+session. It is for reading and for moving the data elsewhere, not for
+restoring.
+
+### In a container
+
+`crates/decisions-service/Dockerfile` builds an image with only this
+program. Build it from the top of the repository:
+
+```sh
+docker build -f crates/decisions-service/Dockerfile -t decisions-service .
+docker run -p 127.0.0.1:8787:8080 -v decisions-data:/data decisions-service
+```
+
+Inside the container it listens on port 8080 and keeps its database in
+`/data`, which must be a local volume. It runs as a user that is not root.
+The operator's commands run the same way, for example
+`docker run -v decisions-data:/data decisions-service person add <login>`.
+Put a web server that holds the certificate in front of it, and publish
+the port on the loopback address only.
+
 ## Development
 
 The app is built with [Tauri 2](https://v2.tauri.app): a Rust backend fetches

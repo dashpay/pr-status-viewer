@@ -129,7 +129,17 @@ impl fmt::Debug for DeviceToken {
     }
 }
 
-/// The caller's devices.
+/// Which devices to list. Sent as a query string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListDevicesQuery {
+    /// True: every person's devices, which only an admin may ask for.
+    /// False (the default): the caller's own.
+    pub all: Option<bool>,
+}
+
+/// A list of devices: the caller's own, or everyone's for an admin who
+/// asked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DevicesResponse {

@@ -1,0 +1,8 @@
+# The build context is the top of the repository; send only what the build
+# needs.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/
+crates/*/target
+!src-tauri/Cargo.toml

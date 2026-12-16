@@ -1,0 +1,677 @@
+//! Calls about decisions themselves: filing, finding, reading, editing,
+//! commenting and closing.
+
+use std::collections::HashSet;
+
+use chrono::{DateTime, Utc};
+use decisions_core::api::{
+    AddCommentRequest, AddLinkRequest, AddLinkResponse, AddOptionRequest, ApiError, ChangeKind,
+    CommentResponse, DecisionResponse, DecisionView, DeferRequest, EditOptionRequest, ErrorCode,
+    FileDecisionRequest, FileDecisionResponse, FindDecisionsQuery, FindDecisionsResponse,
+    ListDecisionsQuery, ListOrder, NotADecisionRequest, Page, ReplaceRequest, ResumeRequest,
+    UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+};
+use decisions_core::decision::{Actor, Decision};
+use decisions_core::edit::{FieldChange, RuleError};
+use decisions_core::event::{Event, EventKind};
+use decisions_core::ids::{DecisionId, LinkId, OptionId};
+use decisions_core::limits::{
+    DEFAULT_FIND_LIMIT, MAX_COMMENT_CHARS, MAX_PAGE_SIZE, MAX_SEARCH_CHARS, MAX_SHORT_REASON_CHARS,
+    chars, page_size,
+};
+use decisions_core::status::{DeferUntil, ResumeStatus, Status, check_transition};
+use decisions_core::validate::{Problem, ready_for_decider};
+
+use super::{Caller, Ctx, Register, TickReport};
+use crate::fail::{Fail, Run};
+use crate::rows::{self, Filed};
+use crate::text::{self, Cursor};
+
+/// Refuses a reason that is longer than a short reason may be.
+fn check_reason(reason: Option<&str>) -> Run<()> {
+    match reason {
+        Some(reason) if chars(reason) > MAX_SHORT_REASON_CHARS => Err(Fail::invalid(
+            "reason",
+            format!(
+                "The reason is {} characters long; the most is {MAX_SHORT_REASON_CHARS}.",
+                chars(reason)
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The numbers of the decisions whose text has every word of `text`, or
+/// `None` when no text was given.
+fn matching(ctx: &Ctx<'_>, text: Option<&str>) -> Run<Option<HashSet<u64>>> {
+    let Some(text) = text.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    check_search(text)?;
+    Ok(Some(match text::fts_query(text, true) {
+        Some(query) => rows::search(ctx.conn, &query)?.into_iter().collect(),
+        None => HashSet::new(),
+    }))
+}
+
+fn check_search(text: &str) -> Run<()> {
+    if chars(text) > MAX_SEARCH_CHARS {
+        return Err(Fail::invalid(
+            "text",
+            format!(
+                "The search text is {} characters long; the most is {MAX_SEARCH_CHARS}.",
+                chars(text)
+            ),
+        ));
+    }
+    Ok(())
+}
+
+impl Register {
+    /// Files a decision. It gets the next id of this store, a "filed" line
+    /// of history, and goes straight for grading, with a job queued for
+    /// the computers of whoever filed it. A retry with the same key
+    /// answers with the first decision and `already_existed` set.
+    pub fn file_decision(
+        &self,
+        caller: &Caller,
+        request: FileDecisionRequest,
+        now: DateTime<Utc>,
+    ) -> Result<FileDecisionResponse, ApiError> {
+        self.write(now, |ctx| {
+            match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
+                Some(Filed::Decision(id)) => {
+                    return Ok(FileDecisionResponse {
+                        decision: ctx.fresh_view(&id)?,
+                        already_existed: true,
+                    });
+                }
+                Some(Filed::Draft(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already filed a draft. Use a new key for a decision.",
+                    ));
+                }
+                None => {}
+            }
+            let filed_by = Actor {
+                login: caller.login.clone(),
+                thread: request.thread,
+            };
+            let id = ctx.file(filed_by, request.filing)?;
+            rows::remember_filing(
+                ctx.conn,
+                &caller.login,
+                &request.key,
+                &Filed::Decision(id.clone()),
+                now,
+            )?;
+            Ok(FileDecisionResponse {
+                decision: ctx.fresh_view(&id)?,
+                already_existed: false,
+            })
+        })
+    }
+
+    /// Looks for decisions like one about to be filed: any of the words,
+    /// best match first.
+    pub fn find_decisions(
+        &self,
+        _caller: &Caller,
+        query: FindDecisionsQuery,
+        now: DateTime<Utc>,
+    ) -> Result<FindDecisionsResponse, ApiError> {
+        self.read(now, |ctx| {
+            let text = query.text.trim();
+            check_search(text)?;
+            let Some(search) = text::fts_query(text, false) else {
+                return Err(Fail::invalid("text", "Give at least one word to look for."));
+            };
+            let limit = query
+                .limit
+                .unwrap_or(DEFAULT_FIND_LIMIT)
+                .clamp(1, MAX_PAGE_SIZE) as usize;
+            let include_closed = query.include_closed.unwrap_or(true);
+            let index = ctx.index();
+            let decisions = rows::search(ctx.conn, &search)?
+                .into_iter()
+                .filter_map(|number| ctx.world.iter().find(|d| d.id.number() == number))
+                .filter(|d| query.project.is_none() || d.project == query.project)
+                .filter(|d| query.decider.as_ref().is_none_or(|who| d.is_decider(who)))
+                .filter(|d| include_closed || d.is_open())
+                .take(limit)
+                .map(|d| DecisionView::of(d, &index, now))
+                .collect();
+            Ok(FindDecisionsResponse { decisions })
+        })
+    }
+
+    /// Lists decisions, a page at a time, in importance order (the order
+    /// of "Needs me") or most recently changed first.
+    pub fn list_decisions(
+        &self,
+        _caller: &Caller,
+        query: ListDecisionsQuery,
+        now: DateTime<Utc>,
+    ) -> Result<Page<DecisionView>, ApiError> {
+        self.read(now, |ctx| {
+            let limit = page_size(query.limit) as usize;
+            let order = query.order.unwrap_or_default();
+            let cursor = query.cursor.as_deref().map(Cursor::decode).transpose()?;
+            let with_text = matching(ctx, query.text.as_deref())?;
+            let index = ctx.index();
+            let picked: Vec<&Decision> = ctx
+                .world
+                .iter()
+                .filter(|d| query.decider.as_ref().is_none_or(|who| d.is_decider(who)))
+                .filter(|d| {
+                    query
+                        .status
+                        .as_ref()
+                        .is_none_or(|status| status.allows(d.status.kind()))
+                })
+                .filter(|d| query.project.is_none() || d.project == query.project)
+                .filter(|d| {
+                    with_text
+                        .as_ref()
+                        .is_none_or(|numbers| numbers.contains(&d.id.number()))
+                })
+                .collect();
+            let ordered: Vec<&Decision> = match order {
+                ListOrder::Importance => index
+                    .in_order(picked.iter().map(|d| &d.id), now)
+                    .into_iter()
+                    .map(|ranked| ranked.decision)
+                    .collect(),
+                ListOrder::Recent => {
+                    let mut recent = picked;
+                    recent.sort_by(|a, b| {
+                        (b.updated_at, b.id.number()).cmp(&(a.updated_at, a.id.number()))
+                    });
+                    recent
+                }
+            };
+            let start = match (cursor, order) {
+                (None, _) => 0,
+                (Some(Cursor::Importance { after, offset }), ListOrder::Importance) => ordered
+                    .iter()
+                    .position(|d| d.id.as_str() == after)
+                    .map_or_else(
+                        || usize::try_from(offset).unwrap_or(usize::MAX),
+                        |position| position + 1,
+                    ),
+                (Some(Cursor::Recent { at, number }), ListOrder::Recent) => {
+                    let below = (rows::parse_ts(&at).map_err(|_| Cursor::refused())?, number);
+                    ordered
+                        .iter()
+                        .position(|d| (d.updated_at, d.id.number()) < below)
+                        .unwrap_or(ordered.len())
+                }
+                (Some(_), _) => return Err(Cursor::refused()),
+            };
+            let start = start.min(ordered.len());
+            let page = &ordered[start..(start + limit).min(ordered.len())];
+            let next_cursor = match page.last() {
+                Some(last) if start + page.len() < ordered.len() => Some(
+                    match order {
+                        ListOrder::Importance => Cursor::Importance {
+                            after: last.id.to_string(),
+                            offset: (start + page.len()) as u64,
+                        },
+                        ListOrder::Recent => Cursor::Recent {
+                            at: rows::ts(last.updated_at),
+                            number: last.id.number(),
+                        },
+                    }
+                    .encode(),
+                ),
+                _ => None,
+            };
+            Ok(Page {
+                items: page
+                    .iter()
+                    .map(|d| DecisionView::of(d, &index, now))
+                    .collect(),
+                next_cursor,
+            })
+        })
+    }
+
+    /// Reads one decision.
+    pub fn read_decision(
+        &self,
+        _caller: &Caller,
+        decision: &DecisionId,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.read(now, |ctx| {
+            Ok(DecisionResponse {
+                decision: ctx.view(decision)?,
+            })
+        })
+    }
+
+    /// Changes fields of a decision.
+    pub fn update_decision(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        request: UpdateDecisionRequest,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.write(now, |ctx| {
+            let mut changed = ctx.find(decision)?.clone();
+            changed.check_version(request.expected_version)?;
+            for change in &request.changes {
+                if let FieldChange::Decider(next) = change
+                    && let Some(problem) = ctx.decider_problem(next, "changes")?
+                {
+                    return Err(ApiError::invalid(vec![problem]).into());
+                }
+            }
+            changed.apply_changes(&request.changes, &caller.login, now)?;
+            ctx.put(changed)?;
+            let mut fields: Vec<&str> = Vec::new();
+            for change in &request.changes {
+                if !fields.contains(&change.label()) {
+                    fields.push(change.label());
+                }
+            }
+            let actor = caller.actor();
+            ctx.history(decision, ChangeKind::Edited, |event| {
+                Event::updated(event, decision, actor.clone(), now, &fields)
+            })?;
+            ctx.settle_open(decision, &actor)?;
+            Ok(DecisionResponse {
+                decision: ctx.fresh_view(decision)?,
+            })
+        })
+    }
+
+    /// Adds an option. Anyone signed in may propose one while the decision
+    /// is open. A graded decision is then graded again.
+    pub fn add_option(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        request: AddOptionRequest,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        let option = request.option.id.clone();
+        self.edit_options(
+            caller,
+            decision,
+            request.expected_version,
+            now,
+            "Added",
+            &option,
+            |d| d.add_option(request.option, &caller.login, now),
+        )
+    }
+
+    /// Replaces an option. Its id must be the one in the path.
+    pub fn edit_option(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        option: &OptionId,
+        request: EditOptionRequest,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        if &request.option.id != option {
+            return Err(ApiError::invalid(vec![Problem::new(
+                "option.id",
+                format!(
+                    "The option sent is {}, but the path names option {option}.",
+                    request.option.id
+                ),
+            )]));
+        }
+        self.edit_options(
+            caller,
+            decision,
+            request.expected_version,
+            now,
+            "Edited",
+            option,
+            |d| d.edit_option(request.option, &caller.login, now),
+        )
+    }
+
+    /// Removes an option.
+    pub fn remove_option(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        option: &OptionId,
+        query: VersionQuery,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.edit_options(
+            caller,
+            decision,
+            query.expected_version,
+            now,
+            "Removed",
+            option,
+            |d| d.remove_option(option, &caller.login, now),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn edit_options(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        expected_version: u64,
+        now: DateTime<Utc>,
+        what: &str,
+        option: &OptionId,
+        edit: impl FnOnce(&mut Decision) -> Result<(), RuleError>,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.write(now, |ctx| {
+            let mut changed = ctx.find(decision)?.clone();
+            changed.check_version(expected_version)?;
+            edit(&mut changed)?;
+            ctx.put(changed)?;
+            let actor = caller.actor();
+            ctx.history(decision, ChangeKind::Edited, |event| {
+                Event::options_changed(event, decision, actor.clone(), now, what, option)
+            })?;
+            ctx.settle_open(decision, &actor)?;
+            Ok(DecisionResponse {
+                decision: ctx.fresh_view(decision)?,
+            })
+        })
+    }
+
+    /// Adds a link. Answers with the id it got.
+    pub fn add_link(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        request: AddLinkRequest,
+        now: DateTime<Utc>,
+    ) -> Result<AddLinkResponse, ApiError> {
+        self.write(now, |ctx| {
+            let mut changed = ctx.find(decision)?.clone();
+            changed.check_version(request.expected_version)?;
+            let label = request.link.target.kind_label();
+            let link = changed.add_link(request.link, &caller.login, now)?;
+            ctx.put(changed)?;
+            let actor = caller.actor();
+            ctx.history(decision, ChangeKind::Edited, |event| {
+                Event::new(
+                    event,
+                    decision.clone(),
+                    actor.clone(),
+                    now,
+                    EventKind::LinksChanged,
+                    format!("Added link {link}, to a {label}."),
+                )
+            })?;
+            ctx.finish_if_landed(decision, &actor)?;
+            Ok(AddLinkResponse {
+                decision: ctx.fresh_view(decision)?,
+                link,
+            })
+        })
+    }
+
+    /// Removes a link.
+    pub fn remove_link(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        link: &LinkId,
+        query: VersionQuery,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.write(now, |ctx| {
+            let mut changed = ctx.find(decision)?.clone();
+            changed.check_version(query.expected_version)?;
+            changed.remove_link(link, &caller.login, now)?;
+            ctx.put(changed)?;
+            let actor = caller.actor();
+            ctx.history(decision, ChangeKind::Edited, |event| {
+                Event::new(
+                    event,
+                    decision.clone(),
+                    actor.clone(),
+                    now,
+                    EventKind::LinksChanged,
+                    format!("Removed link {link}."),
+                )
+            })?;
+            ctx.finish_if_landed(decision, &actor)?;
+            Ok(DecisionResponse {
+                decision: ctx.fresh_view(decision)?,
+            })
+        })
+    }
+
+    /// Comments on a decision. Anyone signed in may, in any status. The
+    /// comment joins the decision's history; its version does not move.
+    pub fn add_comment(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        request: AddCommentRequest,
+        now: DateTime<Utc>,
+    ) -> Result<CommentResponse, ApiError> {
+        self.write(now, |ctx| {
+            ctx.find(decision)?;
+            let text = request.text.trim();
+            if text.is_empty() {
+                return Err(Fail::invalid("text", "The comment is empty."));
+            }
+            if chars(text) > MAX_COMMENT_CHARS {
+                return Err(Fail::invalid(
+                    "text",
+                    format!(
+                        "The comment is {} characters long; the most is {MAX_COMMENT_CHARS}.",
+                        chars(text)
+                    ),
+                ));
+            }
+            let actor = caller.actor();
+            let event = ctx.history(decision, ChangeKind::Commented, |event| {
+                Event::commented(event, decision, actor, now, text)
+            })?;
+            Ok(CommentResponse { event })
+        })
+    }
+
+    /// Puts a decision aside until a date or an event. Only its decider
+    /// may.
+    pub fn defer(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        request: DeferRequest,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.write(now, |ctx| {
+            let held = ctx.find(decision)?;
+            held.check_version(request.expected_version)?;
+            let to = match held.status.deferred(request.until.clone()) {
+                Some(to) => to,
+                None => {
+                    // Not a status that can be put aside: core words why.
+                    check_transition(
+                        &held.status,
+                        &Status::Deferred {
+                            until: request.until,
+                            return_to: ResumeStatus::NeedsYou,
+                        },
+                    )?;
+                    return Err(Fail::refused(
+                        ErrorCode::InvalidTransition,
+                        "The decision cannot be put aside now.",
+                    ));
+                }
+            };
+            ctx.move_status(decision, to, &caller.actor(), None)?;
+            Ok(DecisionResponse {
+                decision: ctx.fresh_view(decision)?,
+            })
+        })
+    }
+
+    /// Brings a deferred decision back. Only its decider may. It returns
+    /// to the status it had, or to grading when its grading no longer
+    /// holds.
+    pub fn resume(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        request: ResumeRequest,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.write(now, |ctx| {
+            ctx.find(decision)?
+                .check_version(request.expected_version)?;
+            ctx.bring_back(decision, &caller.actor(), None)?;
+            Ok(DecisionResponse {
+                decision: ctx.fresh_view(decision)?,
+            })
+        })
+    }
+
+    /// Withdraws a decision. Its decider or whoever filed it may.
+    pub fn withdraw(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        request: WithdrawRequest,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.close(
+            caller,
+            decision,
+            request.expected_version,
+            Status::Withdrawn,
+            request.reason.as_deref(),
+            now,
+        )
+    }
+
+    /// Says another decision took this one's place. Only its decider may.
+    pub fn replace(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        request: ReplaceRequest,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.close(
+            caller,
+            decision,
+            request.expected_version,
+            Status::Replaced { by: request.by },
+            None,
+            now,
+        )
+    }
+
+    /// Marks a decision as one an agent should have taken itself. Only its
+    /// decider may. The reason is kept in the history as guidance.
+    pub fn mark_not_a_decision(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        request: NotADecisionRequest,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.close(
+            caller,
+            decision,
+            request.expected_version,
+            Status::NotADecision,
+            request.reason.as_deref(),
+            now,
+        )
+    }
+
+    fn close(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        expected_version: u64,
+        to: Status,
+        reason: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.write(now, |ctx| {
+            check_reason(reason)?;
+            let held = ctx.find(decision)?;
+            held.check_version(expected_version)?;
+            // A decision can only be replaced by one this store can see,
+            // when it is one this store would hold.
+            if let Status::Replaced { by } = &to
+                && by.store() == ctx.kind
+                && by != decision
+            {
+                ctx.find(by)?;
+            }
+            ctx.move_status(decision, to, &caller.actor(), reason)?;
+            Ok(DecisionResponse {
+                decision: ctx.fresh_view(decision)?,
+            })
+        })
+    }
+
+    /// The periodic step a host runs, about once a minute: deferred
+    /// decisions whose date has come are brought back, and the level the
+    /// rules give each decision is worked out again (a due date draws
+    /// nearer as time passes). Nothing else expires here: a claim whose
+    /// lease has run out is simply free for the next computer that asks.
+    pub fn tick(&self, now: DateTime<Utc>) -> Result<TickReport, ApiError> {
+        self.write(now, |ctx| {
+            let due: Vec<(DecisionId, Actor)> = ctx
+                .world
+                .iter()
+                .filter(|d| {
+                    matches!(
+                        &d.status,
+                        Status::Deferred { until: DeferUntil::Date { at }, .. } if *at <= now
+                    )
+                })
+                .map(|d| (d.id.clone(), Actor::person(d.decider.clone())))
+                .collect();
+            let mut report = TickReport::default();
+            for (id, decider) in due {
+                // The store brings it back as the decider, as core allows.
+                ctx.bring_back(
+                    &id,
+                    &decider,
+                    Some("The date it was put aside until has come."),
+                )?;
+                report.resumed.push(id);
+            }
+            report.levels_changed = ctx.refresh_levels(true)?;
+            Ok(report)
+        })
+    }
+}
+
+impl Ctx<'_> {
+    /// Brings a deferred decision back: to the status it had, or to
+    /// grading when it was with its decider and is no longer ready.
+    fn bring_back(&mut self, id: &DecisionId, actor: &Actor, why: Option<&str>) -> Run<()> {
+        let decision = self.find(id)?;
+        let Some(back) = decision.status.resumed() else {
+            return Err(Fail::refused(
+                ErrorCode::InvalidTransition,
+                "The decision is not put aside, so there is nothing to bring back.",
+            ));
+        };
+        let to = if back == Status::NeedsYou && !ready_for_decider(decision).is_empty() {
+            Status::Grading
+        } else {
+            back
+        };
+        self.move_status(id, to, actor, why)?;
+        self.settle_open(id, actor)
+    }
+}

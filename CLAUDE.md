@@ -247,6 +247,104 @@ dependencies to the short list in its manifest. Its JSON is pinned by
 `crates/decisions-core/tests/fixtures/`: change those files only together
 with the types, and on purpose.
 
+## `decisions-register`
+
+`crates/decisions-register` is the engine of the decisions register: every
+call of `decisions_core::port`, over one SQLite file, with no HTTP in it.
+Two things use it and so behave the same: the team's web service (ids
+`D-<number>`), and a person's own computer for restricted decisions that
+never leave it (ids `L-<number>`), where a command line tool and the app
+call it directly. One engine, two transports.
+
+- `store.rs` opens the file (`SqliteStore`): write-ahead logging (opening is
+  refused when it cannot be turned on, as on a network file system), foreign
+  keys, a busy timeout, and the tables. `MIGRATIONS` holds one entry per
+  schema version; a released entry is never edited, a change is a new entry
+  at the end. A file notes which kind of register it is and never opens as
+  the other kind.
+- `rows.rs` reads and writes each table and knows no rule. A decision is
+  one row: its record as JSON, the columns lists filter and order by, and
+  its text in the search table (SQLite FTS5).
+- `engine/` is the `Register`: one public method per call, each taking the
+  `Caller`, the ids from the path, the request and the current time. A call
+  that changes decisions is one transaction (`Register::write`): it loads
+  every decision, asks core, stores what core allowed, appends events, and
+  only after the commit sends the changes to subscribers.
+- `secret.rs` makes device tokens and random ids and hashes them.
+
+Rules that must not be broken:
+
+- **Every rule about a decision is core's.** The engine changes a decision
+  only through `decisions_core::edit` and the claim functions of actions and
+  jobs, and never decides by itself who may do what. Do not copy a rule
+  here: call it.
+- **No clock, no HTTP, no async runtime.** The current time is a parameter
+  of every call, so tests run on a fixed clock.
+- **Each kind of decision stays in its store.** A team register refuses a
+  restricted filing, and a restricted draft too, so the text of a
+  restricted decision never reaches the service. A local register refuses
+  team ones.
+- **Events are only ever added.** Every change gets the next number in the
+  `events` table; the change stream and paging read from it. A change to a
+  decision by a person raises its version; what a machine observes (a pull
+  request's state, the level the rules give) does not.
+- **Never more than one unfinished grading job per decision**
+  (`Ctx::ensure_job`).
+- **Secrets are never stored.** A device token, a session id and a sign-in
+  id are kept only as their SHA-256 and compared in constant time. The
+  token is returned once, by `create_device`. `export` holds no hash.
+- No `unwrap`, `expect` or `panic!` outside tests. Its errors are the
+  contract's `ApiError` for calls and `StoreError` for opening the file.
+- Its tests run against the in-memory store with the fixed clock in
+  `testing.rs`. They never touch the network.
+
+## `decisions-service`
+
+`crates/decisions-service` is the team's register as a small web service
+(axum), and the operator's command line for its database file. It adds a
+transport around the engine and holds no rule about decisions.
+
+- `routes.rs` mounts the calls. Each line of its table names an endpoint
+  type from `decisions_core::port` and the engine method that answers it;
+  the path, the method and the request and response types come from the
+  endpoint. A test compares what is mounted with `port::ENDPOINTS`, so a
+  call added to the contract fails there until it is mounted.
+- `app.rs` holds the state, decides who is calling (`AppState::authenticate`)
+  and writes a refusal as the contract's error body. Engine calls run on a
+  blocking thread (`AppState::run`).
+- `stream.rs` is the change stream as server-sent events: replay from the
+  file after the reader's last number, then changes as they happen.
+- `auth.rs` and `github.rs` are "Sign in with GitHub" for browsers, off
+  until configured. `limit.rs` is the rate limits, `site.rs` the optional
+  static page, `operator.rs` the `person`, `device`, `export` and `backup`
+  commands, `config.rs` the `DECISIONS_*` settings.
+
+Rules that must not be broken:
+
+- **Nothing is public.** Only the health call and the sign-in routes answer
+  without a sign-in. Every other request under `/api`, whether or not it is
+  a call and whether or not the thing exists, gets the same 401 body. Who
+  is calling is decided before anything else is read.
+- **A browser session that changes something must come from the service's
+  own page**: its `Origin` has to equal the configured public origin. A
+  device token needs no `Origin`.
+- **No repository credential, and nothing is written to GitHub.** The
+  sign-in App has no permissions; the service reads the login once and
+  revokes the token at once. Only a login on the register's own list gets a
+  session; anyone else gets a plain "not on the list" page.
+- **It never talks to T3 Code.** Only a person's own computer does.
+- **It never calls GitHub in tests.** GitHub is behind the `SignInApi`
+  trait and tests use the fake in `tests/common`. The real client is tested
+  against a stand-in on a loopback port.
+- **Never log a secret**: no `Authorization` or `Cookie` header, token,
+  session id, sign-in code, state, verifier or the client secret, and never
+  a query string. `tests/logs.rs` captures the log through sign-ins and
+  token calls and fails when one appears; add new paths to it.
+- The service listens on the loopback address unless told otherwise.
+
+Docker is not needed to work on it. `crates/decisions-service/Dockerfile`
+builds only this binary; build it from the top of the repository.
+
 ## Commands
 
 ```
@@ -262,6 +360,8 @@ npx tauri ios build --debug --target aarch64-sim   # the iPhone app, for the sim
 cargo run -p pr-status-viewer --example snapshot_dump -- owner/name   # one real sync, printed as JSON
 cargo run -p pr-status-viewer --example run_smoke -- 'owner/name#N' --list   # what could be run for a PR (read-only)
 cargo run -p decisions-core --example write_schemas     # regenerate schemas/*.schema.json
+cargo test -p decisions-register -p decisions-service   # the register's engine and its web service
+cargo run -p decisions-service -- serve                 # the decisions service on 127.0.0.1:8787 (see the README)
 ```
 
 Run `cargo` at the top of the repository: it is one Cargo workspace, and the

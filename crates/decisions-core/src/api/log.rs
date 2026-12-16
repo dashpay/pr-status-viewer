@@ -127,6 +127,25 @@ pub enum ChangeKind {
     /// A linked pull request was seen in a new state, or its level by the
     /// rules changed. The version did not move.
     Observed,
+    /// Someone commented. The version did not move.
+    Commented,
+}
+
+/// Comments on a decision. Anyone who is signed in may.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddCommentRequest {
+    /// The comment, in plain words.
+    pub text: String,
+}
+
+/// The answer to commenting: the comment, as the history event it became
+/// (kind `commented`, with the whole comment as `detail.text`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentResponse {
+    /// The event.
+    pub event: Event,
 }
 
 /// Reports what an app saw of pull requests on GitHub, so that what

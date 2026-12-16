@@ -1,0 +1,44 @@
+[package]
+name = "decisions-service"
+version = "0.1.0"
+description = "The team's decisions register as a small web service: the contract's calls over HTTP, a change stream, sign-in, and an operator's command line"
+authors = ["QuantumExplorer"]
+license = "MIT"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "decisions-service"
+path = "src/main.rs"
+
+[dependencies]
+decisions-core = { path = "../decisions-core" }
+# The engine. This crate adds HTTP and sign-in around it, and no rule.
+decisions-register = { path = "../decisions-register" }
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower-http = { version = "0.6", features = ["fs", "set-header", "timeout"] }
+http-body-util = "0.1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Query strings into the contract's request types.
+serde_urlencoded = "0.7"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+thiserror = "2"
+# The three calls a sign-in makes to GitHub. The same features as the app's
+# crate, without gzip, so the workspace builds one copy.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# The PKCE challenge of a sign-in.
+sha2 = "0.10"
+base64 = "0.22"
+# Where the database file goes when nobody says.
+dirs = "7"
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+pretty_assertions = "1"

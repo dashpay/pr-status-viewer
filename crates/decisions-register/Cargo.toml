@@ -1,0 +1,30 @@
+[package]
+name = "decisions-register"
+version = "0.1.0"
+description = "The decisions register's engine: every call of the contract over one SQLite file, with no HTTP in it"
+authors = ["QuantumExplorer"]
+license = "MIT"
+edition = "2024"
+
+# One engine behind two transports: the team's web service, and a person's
+# own computer for restricted decisions. No HTTP, no async runtime and no
+# clock reads here: the current time is always passed in.
+[dependencies]
+decisions-core = { path = "../decisions-core" }
+# The same version and feature as the app's crate, so the workspace builds
+# SQLite once. `bundled` compiles it in, with full-text search (FTS5).
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
+thiserror = "2"
+# Device tokens, session ids and sign-in secrets: made from the operating
+# system's random source, kept only as SHA-256, compared in constant time.
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.3"
+subtle = "2"
+
+[dev-dependencies]
+tempfile = "3"
+pretty_assertions = "1"
