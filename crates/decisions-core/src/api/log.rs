@@ -1,0 +1,232 @@
+//! Calls about what happened: the team log, the change stream, and the
+//! reports of what apps saw of linked pull requests.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::event::{Event, EventKind};
+use crate::ids::{CommitSha, DecisionId, DraftId, Login, Repo};
+use crate::link::{PullRequestObserved, PullRequestState};
+
+/// Which events to list: the team log, or one decision's history. Sent as
+/// a query string. Answers with a [`crate::api::Page`] of [`LogEntry`],
+/// newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListEventsQuery {
+    /// Only events of this decision: its history.
+    pub decision: Option<DecisionId>,
+    /// Only events by this person.
+    pub person: Option<Login>,
+    /// Only events of decisions about this repository.
+    pub project: Option<Repo>,
+    /// Only events of this kind. `decided` gives the log of answers.
+    pub kind: Option<EventKind>,
+    /// Only events whose summary, or whose decision's question, has these
+    /// words.
+    pub text: Option<String>,
+    /// Only events at or after this time.
+    pub from: Option<DateTime<Utc>>,
+    /// Only events before this time.
+    pub to: Option<DateTime<Utc>>,
+    /// Where the page starts: the `nextCursor` of the page before.
+    pub cursor: Option<String>,
+    /// How many rows to return.
+    pub limit: Option<u32>,
+}
+
+/// One row of the team log: an event, with enough of its decision to show
+/// the row without another call.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+    /// The event.
+    pub event: Event,
+    /// The decision's question as it is now.
+    pub question: String,
+    /// The repository the decision is about.
+    pub project: Option<Repo>,
+    /// The part of the project.
+    pub area: Option<String>,
+}
+
+/// Where to pick the change stream up. Sent as a query string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamQuery {
+    /// Send only changes numbered after this one. A client that lost its
+    /// connection passes the last `seq` it saw. Without it the stream
+    /// starts with what happens next.
+    pub after: Option<u64>,
+}
+
+/// One message of the change stream: something changed, go and read it.
+/// It is sent as a server-sent event named
+/// [`crate::api::routes::STREAM_EVENT_NAME`], with this as its JSON data
+/// and `seq` as its id. It carries no content of a decision, only which
+/// one changed and how.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "subject",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ChangeEvent {
+    /// A decision changed.
+    Decision {
+        /// The number of this change. Each is one more than the last.
+        seq: u64,
+        /// When it happened.
+        at: DateTime<Utc>,
+        /// The decision that changed.
+        decision: DecisionId,
+        /// Its version after the change.
+        version: u64,
+        /// What happened to it.
+        change: ChangeKind,
+    },
+    /// Someone's inbox changed: a draft arrived, or was confirmed or
+    /// dismissed. Sent only to that person.
+    Inbox {
+        /// The number of this change.
+        seq: u64,
+        /// When it happened.
+        at: DateTime<Utc>,
+        /// The draft that changed.
+        draft: DraftId,
+    },
+}
+
+impl ChangeEvent {
+    /// The number of this change.
+    pub fn seq(&self) -> u64 {
+        match self {
+            ChangeEvent::Decision { seq, .. } | ChangeEvent::Inbox { seq, .. } => *seq,
+        }
+    }
+}
+
+/// How a decision changed, for the change stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangeKind {
+    /// It was filed.
+    Filed,
+    /// Its fields, options or links were edited.
+    Edited,
+    /// A grading arrived.
+    Graded,
+    /// Its status moved.
+    StatusChanged,
+    /// Its decider answered.
+    Decided,
+    /// Its actions changed: confirmed, taken, done or failed.
+    ActionsChanged,
+    /// A grading job for it was queued, taken or finished.
+    JobsChanged,
+    /// A linked pull request was seen in a new state, or its level by the
+    /// rules changed. The version did not move.
+    Observed,
+}
+
+/// Reports what an app saw of pull requests on GitHub, so that what
+/// decisions free can be counted where GitHub is not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportPullRequestsRequest {
+    /// One entry per pull request seen.
+    pub pull_requests: Vec<PullRequestReport>,
+}
+
+/// What an app saw of one pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestReport {
+    /// The repository.
+    pub repo: Repo,
+    /// The pull request's number.
+    pub number: u64,
+    /// Open, merged or closed.
+    pub state: PullRequestState,
+    /// Its head commit, when the app knew it.
+    pub head: Option<CommitSha>,
+    /// When the app saw it.
+    pub observed_at: DateTime<Utc>,
+}
+
+impl PullRequestReport {
+    /// The observation to note on the links to this pull request (see
+    /// [`crate::decision::Decision::observe_pull_request`]).
+    pub fn observed(&self) -> PullRequestObserved {
+        PullRequestObserved {
+            state: self.state,
+            head: self.head.clone(),
+            observed_at: self.observed_at,
+        }
+    }
+}
+
+/// The answer to a report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportPullRequestsResponse {
+    /// The decisions on which something new was noted.
+    pub changed: Vec<DecisionId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::testing::{at, repo, sha};
+
+    #[test]
+    fn should_write_a_change_tagged_by_its_subject() {
+        let change = ChangeEvent::Decision {
+            seq: 41,
+            at: at(0),
+            decision: DecisionId::service(7),
+            version: 3,
+            change: ChangeKind::Decided,
+        };
+        assert_eq!(
+            serde_json::to_value(&change).unwrap(),
+            serde_json::json!({
+                "subject": "decision",
+                "seq": 41,
+                "at": "2026-12-16T12:00:00Z",
+                "decision": "D-7",
+                "version": 3,
+                "change": "decided"
+            })
+        );
+        assert_eq!(change.seq(), 41);
+        let inbox = ChangeEvent::Inbox {
+            seq: 42,
+            at: at(1),
+            draft: DraftId::parse("i1").unwrap(),
+        };
+        assert_eq!(serde_json::to_value(&inbox).unwrap()["subject"], "inbox");
+        assert_eq!(inbox.seq(), 42);
+    }
+
+    #[test]
+    fn should_turn_a_report_into_an_observation() {
+        let report = PullRequestReport {
+            repo: repo("dashpay/platform"),
+            number: 5,
+            state: PullRequestState::Merged,
+            head: Some(sha('a')),
+            observed_at: at(3),
+        };
+        assert_eq!(
+            report.observed(),
+            PullRequestObserved {
+                state: PullRequestState::Merged,
+                head: Some(sha('a')),
+                observed_at: at(3),
+            }
+        );
+    }
+}

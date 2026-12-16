@@ -45,9 +45,6 @@ jobs:
         os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: src-tauri
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,7 +52,6 @@ jobs:
 
       - name: Install Linux system packages
         if: runner.os == 'Linux'
-        working-directory: .
         run: scripts/install-linux-deps.sh
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-15
@@ -63,20 +59,21 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
 
-      # The cache key includes a hash of Cargo.lock.
+      # The cache key includes a hash of Cargo.lock. The workspace's build
+      # folder is `target/` at the repository root.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
 
       # tauri-build expects build.frontendDist (../dist) to exist. This job
       # does not need the real UI, so an empty directory is enough.
       - name: Create the frontend dist directory
-        working-directory: .
         run: mkdir -p dist
 
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      # Run at the repository root, so they cover every crate in the workspace.
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
 
   build:
     name: Bundle (${{ matrix.os }})
@@ -88,13 +85,13 @@ jobs:
           - os: macos-latest
             bundles: app,dmg
             artifact: pr-status-macos
-            paths: src-tauri/target/release/bundle/dmg/*.dmg
+            paths: target/release/bundle/dmg/*.dmg
           - os: ubuntu-latest
             bundles: deb,appimage
             artifact: pr-status-linux
             paths: |
-              src-tauri/target/release/bundle/deb/*.deb
-              src-tauri/target/release/bundle/appimage/*.AppImage
+              target/release/bundle/deb/*.deb
+              target/release/bundle/appimage/*.AppImage
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -117,7 +114,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
 
       - run: npm ci
 

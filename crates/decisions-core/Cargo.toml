@@ -1,0 +1,22 @@
+[package]
+name = "decisions-core"
+version = "0.1.0"
+description = "The decisions register's record, rules and API types, shared by the service, the command line tool and the app"
+authors = ["QuantumExplorer"]
+license = "MIT"
+edition = "2024"
+
+# Pure data and rules: no I/O, no network, no async and no clock reads, so it
+# builds for every target the app builds for (macOS, Linux, iOS). Keep the
+# dependencies to this short list.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+# No `clock`: the current time is always passed in.
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
+# Generates `schemas/*.schema.json` at the repository root.
+schemars = { version = "1", features = ["chrono04"] }
+
+[dev-dependencies]
+pretty_assertions = "1"

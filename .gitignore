@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Cargo's build folder for the whole workspace
+/target/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

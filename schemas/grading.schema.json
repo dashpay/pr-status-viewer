@@ -1,0 +1,291 @@
+{
+  "$defs": {
+    "Confidence": {
+      "description": "How sure you are of your pick: `low`, `medium` or `high`.",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
+    "DecisionId": {
+      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a restricted store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
+      "type": "string"
+    },
+    "Level": {
+      "description": "How important a decision is, from `critical` (most) to `low` (least). `critical`: it holds up a release epic, or five or more pull requests or threads, or has a date within seven days. `high`: it holds up two or more pull requests or threads, or the next step of an epic. `medium`: it holds up one thing. `low`: it holds up nothing right now.",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ],
+      "type": "string"
+    },
+    "OptionEffort": {
+      "description": "How much work an option is: `none` (nothing to do, as in \"do nothing\"), `small` (hours), `medium` (days) or `large` (weeks or more).",
+      "enum": [
+        "none",
+        "small",
+        "medium",
+        "large"
+      ],
+      "type": "string"
+    },
+    "OptionGrade": {
+      "additionalProperties": false,
+      "description": "Your grade of one option.",
+      "properties": {
+        "cons": {
+          "description": "Reasons against this option, each one plain sentence. At least one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "option": {
+          "$ref": "#/$defs/OptionId",
+          "description": "The id of the option this grades: one of the decision's options, or one you added in `addedOptions`."
+        },
+        "pros": {
+          "description": "Reasons for this option, each one plain sentence. At least one. Write your own after checking the code; do not copy the author's.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scores": {
+          "$ref": "#/$defs/Scores",
+          "description": "The six scores. A letter from A to F is worked out from them later; do not give one yourself."
+        }
+      },
+      "required": [
+        "cons",
+        "option",
+        "pros",
+        "scores"
+      ],
+      "type": "object"
+    },
+    "OptionId": {
+      "description": "The id of an option within its decision: short, such as `A`. 1 to 12 letters, digits, `_` or `-`.",
+      "type": "string"
+    },
+    "Pick": {
+      "additionalProperties": false,
+      "description": "A choice of one option, with the reason for it.",
+      "properties": {
+        "option": {
+          "$ref": "#/$defs/OptionId",
+          "description": "The id of the option chosen."
+        },
+        "reason": {
+          "description": "Why this option, in a few plain sentences.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "option",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "PickConflict": {
+      "additionalProperties": false,
+      "description": "A linked decision that your pick would not agree with.",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/DecisionId",
+          "description": "The id of the linked decision, such as `D-12`."
+        },
+        "explanation": {
+          "description": "What does not agree, and which of the two would have to change.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision",
+        "explanation"
+      ],
+      "type": "object"
+    },
+    "ProposedOption": {
+      "additionalProperties": false,
+      "description": "An option you add because the author missed it.",
+      "properties": {
+        "canBeUndone": {
+          "description": "Whether choosing it can be undone later.",
+          "type": "boolean"
+        },
+        "effort": {
+          "$ref": "#/$defs/OptionEffort",
+          "description": "How much work it is: `none` (nothing to do), `small` (hours), `medium` (days) or `large` (weeks or more)."
+        },
+        "id": {
+          "$ref": "#/$defs/OptionId",
+          "description": "A short id that no existing option uses, such as the next free letter. 1 to 12 letters, digits, `_` or `-`."
+        },
+        "title": {
+          "description": "A few words naming the option.",
+          "type": "string"
+        },
+        "whatHappensNext": {
+          "description": "What happens next if it is chosen.",
+          "type": "string"
+        },
+        "whatItMeans": {
+          "description": "What choosing it means, in plain words for someone who has not read the code.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canBeUndone",
+        "effort",
+        "id",
+        "title",
+        "whatHappensNext",
+        "whatItMeans"
+      ],
+      "type": "object"
+    },
+    "Scores": {
+      "additionalProperties": false,
+      "description": "The six scores of one option. Each is a whole number from 0 to 10, and in every one of them 10 is the good end.",
+      "properties": {
+        "effort": {
+          "description": "The work it takes. A whole number from 0 to 10; 10 is the least effort (nothing to do) and 0 the most.",
+          "type": "integer"
+        },
+        "fit": {
+          "description": "Fit to the goal: how well the option does what the question is really after. A whole number from 0 to 10; 10 is a complete fit.",
+          "type": "integer"
+        },
+        "rules": {
+          "description": "Agreement with the project's rules: its CLAUDE.md, its coding conventions and earlier decisions. A whole number from 0 to 10; 10 agrees with all of them and 0 breaks a rule outright.",
+          "type": "integer"
+        },
+        "safety": {
+          "description": "Risk to consensus and security. A whole number from 0 to 10; 10 is the safest (no risk you can find) and 0 the most dangerous.",
+          "type": "integer"
+        },
+        "speed": {
+          "description": "How fast it frees the blocked work. A whole number from 0 to 10; 10 frees it at once and 0 leaves it blocked.",
+          "type": "integer"
+        },
+        "undo": {
+          "description": "How easily it is undone later. A whole number from 0 to 10; 10 is undone at no cost and 0 cannot be undone at all.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "effort",
+        "fit",
+        "rules",
+        "safety",
+        "speed",
+        "undo"
+      ],
+      "type": "object"
+    },
+    "VerifiedFact": {
+      "additionalProperties": false,
+      "description": "A stated fact that you checked and found true.",
+      "properties": {
+        "fact": {
+          "description": "The fact, as one plain sentence.",
+          "type": "string"
+        },
+        "links": {
+          "description": "Where you saw it: links to the code at the commit you read (a file and line on GitHub), or to the pull request or issue. At least one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "fact",
+        "links"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The graded record of one decision. This is all you return.\n\nYou are given a decision: its question, its options, what it blocks, and the commits to read the code at. Check each stated fact in the code at those commits, grade every option, and choose one. You were not told which option the author prefers; do not try to find out. Your work is read-only: no pushes, pull requests, comments or messages.",
+  "properties": {
+    "addedOptions": {
+      "description": "Options the author missed, if any. Always consider \"do nothing\" and \"decide later\"; add them if they are real choices and not listed. Empty when the list was complete.",
+      "items": {
+        "$ref": "#/$defs/ProposedOption"
+      },
+      "type": "array"
+    },
+    "confidence": {
+      "$ref": "#/$defs/Confidence",
+      "description": "How sure you are of your pick: `low`, `medium` or `high`."
+    },
+    "conflicts": {
+      "description": "The linked decisions, open or already answered, that your pick does not agree with. Empty when it agrees with all of them.",
+      "items": {
+        "$ref": "#/$defs/PickConflict"
+      },
+      "type": "array"
+    },
+    "grades": {
+      "description": "One grade for every option: each option of the decision, and each option you add in `addedOptions`. No option twice, none left out.",
+      "items": {
+        "$ref": "#/$defs/OptionGrade"
+      },
+      "type": "array"
+    },
+    "pick": {
+      "$ref": "#/$defs/Pick",
+      "description": "The option you would choose and why. It must be one you graded. Give the reason in a few plain sentences that someone who has not read the code can follow."
+    },
+    "proposedCannotBeUndone": {
+      "description": "True when the decision cannot be undone once taken: it sets a consensus rule, touches anything a shipped protocol version selects, or fixes a public interface, cryptography or fees.",
+      "type": "boolean"
+    },
+    "proposedLevel": {
+      "$ref": "#/$defs/Level",
+      "description": "The importance you would give it: `critical` (it holds up a release epic, or five or more pull requests or threads, or has a date within seven days), `high` (two or more pull requests or threads, or the next step of an epic), `medium` (one thing) or `low` (nothing right now)."
+    },
+    "unverified": {
+      "description": "The stated facts you could not check, or found to be wrong, each as one plain sentence that says which it is. Empty when there are none.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "verified": {
+      "description": "The stated facts you checked in the code and found true, each with where you saw it.",
+      "items": {
+        "$ref": "#/$defs/VerifiedFact"
+      },
+      "type": "array"
+    },
+    "wouldChangeMind": {
+      "description": "What would change your mind: the findings or events that would make you choose another option, each as one plain sentence.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "addedOptions",
+    "confidence",
+    "conflicts",
+    "grades",
+    "pick",
+    "proposedCannotBeUndone",
+    "proposedLevel",
+    "unverified",
+    "verified",
+    "wouldChangeMind"
+  ],
+  "title": "Grading report (version 1)",
+  "type": "object"
+}

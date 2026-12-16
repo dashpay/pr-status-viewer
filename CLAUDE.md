@@ -195,6 +195,58 @@ only ever started by the user or by `examples/run_smoke.rs`, and never on a
 device that holds the user's own data. The step a cancelled job was in goes
 back to `pending` with its start time kept; the UI shows that as "Stopped".
 
+## Workspace and `decisions-core`
+
+The repository is one Cargo workspace (the root `Cargo.toml`): the app's
+crate in `src-tauri/`, and every crate under `crates/`, which the `crates/*`
+glob picks up. There is one `Cargo.lock` and one build folder, `target/`,
+both at the top. Release profiles are in the root manifest, because Cargo
+ignores them in a member's. The app does not depend on any crate under
+`crates/` yet.
+
+`crates/decisions-core` is the shared contract of the decisions register: a
+record of the decisions that only a person can take, which a web service, a
+command line tool for agents and this app will all build on. Whatever the
+three have in common is defined there, once, so they cannot drift apart. It
+owns:
+
+- **The record**: `Decision` and its options, links, outcome and latest
+  grading (`decision.rs`, `link.rs`, `outcome.rs`, `filing.rs`), and the
+  checked ids (`ids.rs`). `D-<number>` is a decision in the team's service,
+  `L-<number>` one in a restricted store on one computer; a restricted
+  decision never gets a `D-` id and never produces a comment.
+- **The status rules**: `status::check_transition` is the one table of
+  moves, `Decision::check_move` adds who may make each (only the decider
+  records an outcome), and `edit.rs` holds every way a stored decision
+  changes. A store changes a decision only through those.
+- **Importance and order** (`importance.rs`): what a decision holds up,
+  counted through the decisions that wait on it; the level that follows; and
+  the order of "Needs me".
+- **Grading** (`grading.rs`): the report a grading agent returns, the letter
+  (always worked out from the six scores, never stored), the effort (high or
+  xhigh, nothing above), when a grading is out of date, and the grader's
+  view of a decision, which leaves out the author's pick.
+- **What runs after an answer** (`action.rs`, `job.rs`, `claim.rs`): the
+  plan with its one-line preview, the wording of every message, and how a
+  computer takes an action or a grading job and gives it up.
+- **The API types** (`api/`, `port.rs`): the body of every request and
+  answer, the paths under `/api/v1`, the one error body with its fixed
+  codes, and each call described as a type (`port::Endpoint`).
+- **The schemas** (`schema.rs`): `schemas/decision.schema.json` and
+  `schemas/grading.schema.json` are generated from the types and committed.
+  A test fails when they differ; regenerate them with
+  `cargo run -p decisions-core --example write_schemas`. The grading schema
+  is what a grading agent is held to, so the doc comments on `GradingReport`
+  and the types inside it are that agent's instructions: write them to the
+  agent, and keep every field required.
+
+Rules for that crate: no I/O, no network, no async and no clock (the current
+time is always a parameter), so it builds for every target the app builds
+for. Its errors are its own typed ones, not `AppResult`. Keep its
+dependencies to the short list in its manifest. Its JSON is pinned by
+`crates/decisions-core/tests/fixtures/`: change those files only together
+with the types, and on purpose.
+
 ## Commands
 
 ```
@@ -202,14 +254,18 @@ npm run typecheck        # tsc
 npm test                 # vitest, UI unit tests
 npm run dev              # UI alone in a browser on :1420, mock data
 npm run tauri dev        # the real app
-cd src-tauri && cargo test
-cd src-tauri && cargo clippy --all-targets -- -D warnings
-cd src-tauri && cargo fmt
-cd src-tauri && cargo clippy --target aarch64-apple-ios-sim -- -D warnings   # the phone build
+cargo test --workspace                                   # every Rust crate; -p <crate> for one
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+cargo clippy -p pr-status-viewer --target aarch64-apple-ios-sim -- -D warnings   # the phone build
 npx tauri ios build --debug --target aarch64-sim   # the iPhone app, for the simulator
-cd src-tauri && cargo run --example snapshot_dump -- owner/name   # one real sync, printed as JSON
-cd src-tauri && cargo run --example run_smoke -- 'owner/name#N' --list   # what could be run for a PR (read-only)
+cargo run -p pr-status-viewer --example snapshot_dump -- owner/name   # one real sync, printed as JSON
+cargo run -p pr-status-viewer --example run_smoke -- 'owner/name#N' --list   # what could be run for a PR (read-only)
+cargo run -p decisions-core --example write_schemas     # regenerate schemas/*.schema.json
 ```
+
+Run `cargo` at the top of the repository: it is one Cargo workspace, and the
+build folder is `target/` there.
 
 In a browser, `?snapshot=<url>` loads a captured snapshot instead of the mock
 data (see the README).

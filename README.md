@@ -106,7 +106,7 @@ npm run tauri build
 ```
 
 This builds a release version and packages it. The bundles land in
-`src-tauri/target/release/bundle/`:
+`target/release/bundle/` at the top of the repository:
 
 | Platform | Bundle                          | Folder        |
 | -------- | ------------------------------- | ------------- |
@@ -123,7 +123,7 @@ npm run tauri build -- --target universal-apple-darwin
 ```
 
 The bundles then land in
-`src-tauri/target/universal-apple-darwin/release/bundle/`.
+`target/universal-apple-darwin/release/bundle/`.
 
 The bundles are not code signed yet. On macOS, the first time you open the
 app, Control-click it in Finder and choose Open, then confirm.
@@ -466,9 +466,14 @@ and merges the data, and a React and TypeScript UI shows it.
 | `npm run tauri dev`                                    | The real app                               |
 | `npm run typecheck`                                    | Type-checks the UI                         |
 | `npm test`                                             | UI unit tests (Vitest)                     |
-| `cd src-tauri && cargo test`                           | Rust tests                                 |
-| `cd src-tauri && cargo clippy --all-targets -- -D warnings` | Rust lints                            |
-| `cd src-tauri && cargo fmt`                            | Formats the Rust code                      |
+| `cargo test --workspace`                               | Rust tests, every crate                    |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Rust lints, every crate                   |
+| `cargo fmt --all`                                      | Formats the Rust code                      |
+
+The repository is one Cargo workspace, so run `cargo` at the top of the
+repository. Add `-p <crate>` to work on one crate, for example
+`cargo test -p pr-status-viewer` for the app alone. Cargo's build folder is
+`target/` at the top of the repository.
 
 `npm run dev` serves the UI at <http://localhost:1420>. In a plain browser
 there is no Rust backend, so the UI uses a mock backend with made-up pull
@@ -479,9 +484,8 @@ To look at real data in the browser, capture a snapshot from the backend and
 point the UI at it:
 
 ```sh
-cd src-tauri
-cargo run --example snapshot_dump -- owner/name 'owner/name#123' > ../public/live.json
-cd .. && npm run dev        # then open http://localhost:1420/?snapshot=/live.json
+cargo run -p pr-status-viewer --example snapshot_dump -- owner/name 'owner/name#123' > public/live.json
+npm run dev        # then open http://localhost:1420/?snapshot=/live.json
 ```
 
 `snapshot_dump` runs the real sync once without a window and prints what the
@@ -514,6 +518,11 @@ src/                 React UI
 src-tauri/src/       Rust backend: github/ and feed/ fetch, merge.rs combines,
                      model.rs is the data the UI receives
 src-tauri/tests/     test fixtures
+crates/              the other Rust crates of the workspace
+  decisions-core/    the decisions register's record, rules and API types
+schemas/             JSON Schemas generated from decisions-core
+Cargo.toml           the workspace: src-tauri and every crate under crates/
+target/              Cargo's build folder (not in git)
 ```
 
 `CLAUDE.md` has more detail on how the data flows and the code conventions.
@@ -522,8 +531,9 @@ src-tauri/tests/     test fixtures
 
 `.github/workflows/ci.yml` runs on every pull request and every push to
 `master`. It type-checks, tests and builds the UI; checks formatting, lints
-and tests the Rust code on macOS and Ubuntu; then builds the macOS and Linux
-bundles and keeps them as downloadable workflow artifacts for 14 days.
+and tests every Rust crate in the workspace on macOS and Ubuntu; then builds
+the macOS and Linux bundles and keeps them as downloadable workflow artifacts
+for 14 days.
 
 To make a release, set `version` in `src-tauri/tauri.conf.json`, merge it,
 then push a matching tag:

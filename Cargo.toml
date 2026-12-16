@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+# The app's crate stays in `src-tauri/`. Every other crate lives under
+# `crates/` and is picked up by the glob, so adding one needs no change here.
+members = ["src-tauri", "crates/*"]
+
+# Profiles are read only from the workspace root; a `[profile.*]` section in
+# a member's manifest is ignored.
+[profile.release]
+# No `panic = "abort"`: the sync engine isolates each source in its own task and
+# relies on a panic there being caught, in release builds too.
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true

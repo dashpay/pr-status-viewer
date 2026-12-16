@@ -1,0 +1,92 @@
+{
+  "grades": [
+    {
+      "option": "A",
+      "scores": {
+        "fit": 6,
+        "safety": 9,
+        "undo": 9,
+        "effort": 10,
+        "speed": 3,
+        "rules": 8
+      },
+      "pros": [
+        "Nothing changes, so nothing can break."
+      ],
+      "cons": [
+        "The two pull requests stay blocked."
+      ]
+    },
+    {
+      "option": "B",
+      "scores": {
+        "fit": 9,
+        "safety": 8,
+        "undo": 7,
+        "effort": 7,
+        "speed": 9,
+        "rules": 9
+      },
+      "pros": [
+        "It frees both pull requests this week."
+      ],
+      "cons": [
+        "Callers of the old name need a one-line change."
+      ]
+    },
+    {
+      "option": "C",
+      "scores": {
+        "fit": 7,
+        "safety": 8,
+        "undo": 9,
+        "effort": 8,
+        "speed": 5,
+        "rules": 8
+      },
+      "pros": [
+        "It keeps the choice open until the release is cut."
+      ],
+      "cons": [
+        "The blocked work waits two more weeks."
+      ]
+    }
+  ],
+  "addedOptions": [
+    {
+      "id": "C",
+      "title": "Decide after the release is cut",
+      "whatItMeans": "Leave the name as it is until 5.2 ships, then choose.",
+      "whatHappensNext": "The decision is deferred until the 5.2 release.",
+      "effort": "none",
+      "canBeUndone": true
+    }
+  ],
+  "pick": {
+    "option": "B",
+    "reason": "The rename is small, it can be undone, and it frees two pull requests now."
+  },
+  "confidence": "high",
+  "verified": [
+    {
+      "fact": "The old name is used in 14 places, all inside packages/rs-sdk.",
+      "links": [
+        "https://github.com/dashpay/platform/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/packages/rs-sdk/src/lib.rs#L40"
+      ]
+    }
+  ],
+  "unverified": [
+    "Could not check: that no application outside the repository uses the old name."
+  ],
+  "wouldChangeMind": [
+    "A published application that calls the old name and cannot be updated."
+  ],
+  "conflicts": [
+    {
+      "decision": "D-9",
+      "explanation": "D-9 chose to keep every public name until 6.0, so one of the two has to give."
+    }
+  ],
+  "proposedLevel": "high",
+  "proposedCannotBeUndone": false
+}

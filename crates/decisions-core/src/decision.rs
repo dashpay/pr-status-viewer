@@ -1,0 +1,410 @@
+//! The record: one decision and its options.
+
+use chrono::{DateTime, Utc};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::grading::Grading;
+use crate::ids::{CommitSha, DecisionId, Login, OptionId, Repo, StoreKind, ThreadId};
+use crate::link::Link;
+use crate::outcome::Outcome;
+use crate::status::Status;
+
+/// One decision that a person has to take, with everything known about it.
+///
+/// This is the stored record. Values worked out from it and from the other
+/// decisions (what it frees, its place in "Needs me") are not kept here: see
+/// [`crate::importance`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Decision {
+    /// `D-<number>` in the team's service, `L-<number>` in a restricted
+    /// store on one computer.
+    pub id: DecisionId,
+    /// One plain sentence ending in a question mark.
+    pub question: String,
+    /// One or two sentences for someone who has not read the code.
+    pub why_it_matters: String,
+    /// The one person whose call it is.
+    pub decider: Login,
+    /// Who filed it.
+    pub filed_by: Actor,
+    /// The repository it is about, such as `dashpay/platform`, when there is
+    /// one.
+    pub project: Option<Repo>,
+    /// The part of the project, such as `sdk`, when there is one.
+    pub area: Option<String>,
+    /// How important it is: the level the rules give, and a person's
+    /// override when there is one.
+    pub importance: Importance,
+    /// Set for consensus rules, anything a shipped protocol version selects,
+    /// public interfaces, cryptography and fees. Separate from importance.
+    pub cannot_be_undone: bool,
+    /// The options, at least two.
+    pub options: Vec<DecisionOption>,
+    /// What whoever filed it would choose, and why.
+    pub author_pick: Option<Pick>,
+    /// What this decision blocks and what blocks it.
+    pub links: Vec<Link>,
+    /// Decisions whose answers must agree with this one's.
+    pub linked_decisions: Vec<DecisionId>,
+    /// The commits and pull request heads the facts were read at.
+    pub read_at: Vec<ReadAt>,
+    /// When an answer is needed by, if there is a date.
+    pub due_at: Option<DateTime<Utc>>,
+    /// Who may see it.
+    pub visibility: Visibility,
+    /// Where it stands.
+    pub status: Status,
+    /// The answer, once the decider has given one.
+    pub outcome: Option<Outcome>,
+    /// The latest grading, once there is one. Earlier gradings are kept by
+    /// the store, not here.
+    pub grading: Option<Grading>,
+    /// Goes up by one with every change. An edit names the version it was
+    /// made against, so two edits cannot overwrite each other.
+    pub version: u64,
+    /// When it was filed.
+    pub created_at: DateTime<Utc>,
+    /// When it last changed.
+    pub updated_at: DateTime<Utc>,
+}
+
+impl Decision {
+    /// The option with this id, if the decision has one.
+    pub fn option(&self, id: &OptionId) -> Option<&DecisionOption> {
+        self.options.iter().find(|option| &option.id == id)
+    }
+
+    /// Which store the decision lives in, read from its id.
+    pub fn store(&self) -> StoreKind {
+        self.id.store()
+    }
+
+    /// True when `who` is the decider.
+    pub fn is_decider(&self, who: &Login) -> bool {
+        &self.decider == who
+    }
+
+    /// True when `who` is the decider or the person it was filed for. These
+    /// two may edit the record; anyone else may only propose options.
+    pub fn is_owner(&self, who: &Login) -> bool {
+        self.is_decider(who) || &self.filed_by.login == who
+    }
+
+    /// True while the decision still waits for its answer: draft, grading,
+    /// needs you or deferred.
+    pub fn is_open(&self) -> bool {
+        self.status.is_open()
+    }
+}
+
+/// A person, and the T3 Code thread that acted for them when one did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Actor {
+    /// The person's GitHub login.
+    pub login: Login,
+    /// The T3 Code thread that acted for them, when an agent did it.
+    pub thread: Option<ThreadId>,
+}
+
+impl Actor {
+    /// A person acting by themselves.
+    pub fn person(login: Login) -> Self {
+        Self {
+            login,
+            thread: None,
+        }
+    }
+
+    /// A T3 Code thread acting for a person.
+    pub fn thread(login: Login, thread: ThreadId) -> Self {
+        Self {
+            login,
+            thread: Some(thread),
+        }
+    }
+}
+
+/// How important a decision is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Importance {
+    /// The level the rules gave when the store last worked it out.
+    pub level: Level,
+    /// A person's own level, which wins over the rules while it is set.
+    pub overridden: Option<LevelOverride>,
+}
+
+impl Importance {
+    /// Importance by the rules alone, with no override.
+    pub fn computed(level: Level) -> Self {
+        Self {
+            level,
+            overridden: None,
+        }
+    }
+
+    /// The level to show and order by: the override when there is one,
+    /// otherwise the level the rules gave.
+    pub fn effective(&self) -> Level {
+        self.overridden
+            .as_ref()
+            .map_or(self.level, |overridden| overridden.level)
+    }
+}
+
+/// A level a person set by hand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelOverride {
+    /// The level they chose.
+    pub level: Level,
+    /// Who chose it.
+    pub by: Login,
+    /// When.
+    pub at: DateTime<Utc>,
+}
+
+/// How important a decision is, from `critical` (most) to `low` (least).
+/// `critical`: it holds up a release epic, or five or more pull requests or
+/// threads, or has a date within seven days. `high`: it holds up two or more
+/// pull requests or threads, or the next step of an epic. `medium`: it holds
+/// up one thing. `low`: it holds up nothing right now.
+// The variants carry no doc comments on purpose: with them the JSON Schema
+// becomes a `oneOf` of constants, and the grading schema must stay a plain
+// `enum` for the tools that enforce it. A test in `schema` checks that.
+#[allow(missing_docs)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Level {
+    Critical,
+    High,
+    Medium,
+    Low,
+}
+
+impl Level {
+    /// A number to order by: 3 for critical down to 0 for low.
+    pub fn rank(self) -> u8 {
+        match self {
+            Level::Critical => 3,
+            Level::High => 2,
+            Level::Medium => 1,
+            Level::Low => 0,
+        }
+    }
+
+    /// The word shown to people: "Critical", "High", "Medium" or "Low".
+    pub fn label(self) -> &'static str {
+        match self {
+            Level::Critical => "Critical",
+            Level::High => "High",
+            Level::Medium => "Medium",
+            Level::Low => "Low",
+        }
+    }
+}
+
+/// One way to answer a decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionOption {
+    /// Short and unique within the decision, such as `A`.
+    pub id: OptionId,
+    /// A few words naming the option.
+    pub title: String,
+    /// What choosing it means, in plain words.
+    pub what_it_means: String,
+    /// Reasons for it. May be empty when filed; at least one is needed
+    /// before the decision reaches its decider.
+    #[serde(default)]
+    pub pros: Vec<String>,
+    /// Reasons against it. May be empty when filed; at least one is needed
+    /// before the decision reaches its decider.
+    #[serde(default)]
+    pub cons: Vec<String>,
+    /// What happens next if it is chosen.
+    pub what_happens_next: String,
+    /// How much work it is.
+    pub effort: OptionEffort,
+    /// Whether choosing it can be undone later.
+    pub can_be_undone: bool,
+    /// Who put the option on the decision.
+    #[serde(default)]
+    pub source: OptionSource,
+}
+
+/// How much work an option is: `none` (nothing to do, as in "do nothing"),
+/// `small` (hours), `medium` (days) or `large` (weeks or more).
+// No doc comments on the variants: see `Level`.
+#[allow(missing_docs)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum OptionEffort {
+    None,
+    Small,
+    Medium,
+    Large,
+}
+
+/// Who put an option on a decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum OptionSource {
+    /// Whoever filed the decision.
+    #[default]
+    Filer,
+    /// The grader found it missing and added it.
+    Grader,
+    /// A person proposed it later.
+    Person,
+}
+
+/// A choice of one option, with the reason for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Pick {
+    /// The id of the option chosen.
+    pub option: OptionId,
+    /// Why this option, in a few plain sentences.
+    pub reason: String,
+}
+
+/// Where a fact was read: a commit, or the head of a pull request. When the
+/// code there moves, the decision may be out of date.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ReadAt {
+    /// A commit of a repository.
+    Commit {
+        /// The repository.
+        repo: Repo,
+        /// The commit that was read.
+        commit: CommitSha,
+    },
+    /// A pull request, at the head commit it had when it was read.
+    PullRequest {
+        /// The repository.
+        repo: Repo,
+        /// The pull request's number.
+        number: u64,
+        /// Its head commit when it was read.
+        head: CommitSha,
+    },
+}
+
+/// Who may see a decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Visibility {
+    /// Everyone on the team. Kept in the team's service.
+    Team,
+    /// Only its decider, on their own computer. Never sent to the service.
+    /// This is the default, so a filing that does not say is kept private.
+    #[default]
+    Restricted,
+}
+
+impl Visibility {
+    /// The store a decision with this visibility must live in.
+    pub fn store(self) -> StoreKind {
+        match self {
+            Visibility::Team => StoreKind::Service,
+            Visibility::Restricted => StoreKind::Local,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{decision, login};
+
+    #[test]
+    fn should_let_the_override_win_over_the_computed_level() {
+        let mut importance = Importance::computed(Level::Low);
+        assert_eq!(importance.effective(), Level::Low);
+        importance.overridden = Some(LevelOverride {
+            level: Level::Critical,
+            by: login("sam"),
+            at: crate::testing::at(0),
+        });
+        assert_eq!(importance.effective(), Level::Critical);
+        assert_eq!(importance.level, Level::Low);
+    }
+
+    #[test]
+    fn should_rank_levels_from_critical_down_to_low() {
+        let mut levels = [Level::Low, Level::Critical, Level::Medium, Level::High];
+        levels.sort_by_key(|level| std::cmp::Reverse(level.rank()));
+        assert_eq!(
+            levels,
+            [Level::Critical, Level::High, Level::Medium, Level::Low]
+        );
+    }
+
+    #[test]
+    fn should_default_a_filing_to_restricted() {
+        assert_eq!(Visibility::default(), Visibility::Restricted);
+        assert_eq!(Visibility::Restricted.store(), StoreKind::Local);
+        assert_eq!(Visibility::Team.store(), StoreKind::Service);
+    }
+
+    #[test]
+    fn should_know_the_decider_and_the_filer_whatever_the_letter_case() {
+        let record = decision(1);
+        assert!(record.is_decider(&login("SAM")));
+        assert!(!record.is_decider(&login("ana")));
+        assert!(record.is_owner(&login("Ana")));
+        assert!(!record.is_owner(&login("bob")));
+    }
+
+    #[test]
+    fn should_find_an_option_by_its_id() {
+        let record = decision(1);
+        assert_eq!(
+            record
+                .option(&crate::testing::option_id("B"))
+                .map(|o| o.title.as_str()),
+            Some("Option B")
+        );
+        assert!(record.option(&crate::testing::option_id("Z")).is_none());
+    }
+
+    #[test]
+    fn should_write_read_at_references_tagged_by_kind() {
+        let commit = ReadAt::Commit {
+            repo: crate::testing::repo("dashpay/platform"),
+            commit: crate::testing::sha('a'),
+        };
+        let json = serde_json::to_value(&commit).unwrap();
+        assert_eq!(json["kind"], "commit");
+        let pull = ReadAt::PullRequest {
+            repo: crate::testing::repo("dashpay/platform"),
+            number: 7,
+            head: crate::testing::sha('b'),
+        };
+        let json = serde_json::to_value(&pull).unwrap();
+        assert_eq!(json["kind"], "pullRequest");
+        assert_eq!(json["number"], 7);
+        assert_eq!(serde_json::from_value::<ReadAt>(json).unwrap(), pull);
+    }
+
+    #[test]
+    fn should_read_an_option_without_pros_cons_or_source() {
+        let option: DecisionOption = serde_json::from_str(
+            r#"{"id":"A","title":"Wait","whatItMeans":"Do nothing.",
+                "whatHappensNext":"Nothing.","effort":"none","canBeUndone":true}"#,
+        )
+        .unwrap();
+        assert!(option.pros.is_empty());
+        assert!(option.cons.is_empty());
+        assert_eq!(option.source, OptionSource::Filer);
+    }
+}

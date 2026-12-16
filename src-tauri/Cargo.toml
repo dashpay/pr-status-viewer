@@ -52,10 +52,5 @@ tempfile = "3"
 pretty_assertions = "1"
 tokio = { version = "1", features = ["test-util"] }
 
-[profile.release]
-# No `panic = "abort"`: the sync engine isolates each source in its own task and
-# relies on a panic there being caught, in release builds too.
-codegen-units = 1
-lto = true
-opt-level = 3
-strip = true
+# The release profile is in the workspace's root `Cargo.toml`: Cargo ignores
+# profiles in a member's manifest.
