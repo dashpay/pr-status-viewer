@@ -19,6 +19,7 @@ use decisions_core::job::{GradingJob, JobState, next_jobs};
 use decisions_core::limits::{
     DEFAULT_ACTION_LEASE_SECONDS, DEFAULT_JOB_LEASE_SECONDS, MAX_GRADINGS_AT_ONCE,
 };
+use decisions_core::port::{self, Endpoint};
 
 use super::grading::check_grading_envelope;
 use super::{Caller, Ctx, Register};
@@ -46,6 +47,7 @@ impl Register {
         query: ListActionsQuery,
         now: DateTime<Utc>,
     ) -> Result<ActionsResponse, ApiError> {
+        caller.gate(port::ListActions::NAME)?;
         self.read(now, |ctx| {
             let mut actions: Vec<Action> = rows::work_for(ctx.conn, &caller.login)?;
             if query.claimable.unwrap_or(true) {
@@ -70,6 +72,7 @@ impl Register {
         request: ClaimRequest,
         now: DateTime<Utc>,
     ) -> Result<ActionResponse, ApiError> {
+        caller.gate(port::ClaimAction::NAME)?;
         self.write(now, |ctx| {
             let (device, computer) = caller.computer()?;
             let mut action = rows::action(ctx.conn, action)?;
@@ -106,6 +109,7 @@ impl Register {
         request: CompleteActionRequest,
         now: DateTime<Utc>,
     ) -> Result<ActionResponse, ApiError> {
+        caller.gate(port::CompleteAction::NAME)?;
         self.write(now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut action = rows::action(ctx.conn, action)?;
@@ -138,6 +142,7 @@ impl Register {
         request: FailRequest,
         now: DateTime<Utc>,
     ) -> Result<ActionResponse, ApiError> {
+        caller.gate(port::FailAction::NAME)?;
         self.write(now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut action = rows::action(ctx.conn, action)?;
@@ -158,6 +163,7 @@ impl Register {
         query: ListJobsQuery,
         now: DateTime<Utc>,
     ) -> Result<JobsResponse, ApiError> {
+        caller.gate(port::ListJobs::NAME)?;
         self.read(now, |ctx| {
             let jobs: Vec<GradingJob> = rows::work_for(ctx.conn, &caller.login)?;
             if !query.claimable.unwrap_or(true) {
@@ -185,6 +191,7 @@ impl Register {
         request: ClaimRequest,
         now: DateTime<Utc>,
     ) -> Result<ClaimJobResponse, ApiError> {
+        caller.gate(port::ClaimJob::NAME)?;
         self.write(now, |ctx| {
             let (device, computer) = caller.computer()?;
             let mut job = rows::job(ctx.conn, job)?;
@@ -238,6 +245,7 @@ impl Register {
         request: CompleteJobRequest,
         now: DateTime<Utc>,
     ) -> Result<CompleteJobResponse, ApiError> {
+        caller.gate(port::CompleteJob::NAME)?;
         self.write(now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut job = rows::job(ctx.conn, job)?;
@@ -271,6 +279,7 @@ impl Register {
         request: FailRequest,
         now: DateTime<Utc>,
     ) -> Result<JobResponse, ApiError> {
+        caller.gate(port::FailJob::NAME)?;
         self.write(now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut job = rows::job(ctx.conn, job)?;

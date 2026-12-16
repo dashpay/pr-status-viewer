@@ -712,10 +712,14 @@ export interface PersonResponse {
   person: Person;
 }
 
+/** Who holds a device's token. An agent's token cannot answer a decision. */
+export type DeviceKind = "person" | "agent";
+
 export interface Device {
   id: DeviceId;
   name: string;
   owner: Login;
+  kind: DeviceKind;
   createdAt: string;
   lastSeenAt: string | null;
   revokedAt: string | null;
@@ -732,6 +736,8 @@ export interface DevicesResponse {
 
 export interface CreateDeviceRequest {
   name: string;
+  /** Left out, the service makes a person's device. */
+  kind?: DeviceKind;
 }
 
 /** The only time a device's token is ever sent. Show it once; never keep it. */

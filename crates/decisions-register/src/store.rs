@@ -157,6 +157,12 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (login, key)
     ) WITHOUT ROWID;
     ",
+    // 2: what holds a device's token. A device made before this is a
+    // person's own; one a tool for agents holds can never answer a
+    // decision.
+    "
+    ALTER TABLE devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'person';
+    ",
 ];
 
 /// Why a store could not be opened, pinned to a kind, or copied.
@@ -490,6 +496,33 @@ mod tests {
             .unwrap();
         assert_eq!(body, "kept");
         assert_eq!(author, None);
+    }
+
+    #[test]
+    fn should_bring_a_file_of_the_first_version_forward_with_its_devices_as_a_persons() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("register.sqlite3");
+        {
+            let store = SqliteStore::open_with(&path, &MIGRATIONS[..1]).unwrap();
+            assert_eq!(store.schema_version().unwrap(), 1);
+            store
+                .conn
+                .execute(
+                    "INSERT INTO devices (number, id, owner, name, token_hash, created_at)
+                     VALUES (1, 'dev_1', 'sam', 'Mac', x'00', '2026-12-16T12:00:00Z')",
+                    [],
+                )
+                .unwrap();
+        }
+        let store = SqliteStore::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len() as i64);
+        let kind: String = store
+            .conn
+            .query_row("SELECT kind FROM devices WHERE id = 'dev_1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(kind, "person");
     }
 
     #[test]

@@ -1,0 +1,743 @@
+{
+  "$defs": {
+    "CardId": {
+      "description": "The id of a T3 Code question card (a pending request), as T3 Code gives it. Any text of 1 to 200 characters without spaces, control characters or `/`.",
+      "pattern": "^[^\\s/]{1,200}$",
+      "type": "string"
+    },
+    "CommitSha": {
+      "description": "A git commit id: 7 to 64 hexadecimal digits. Equal without regard to letter case. Use the full id whenever it is known: a short id is not equal to the full one.",
+      "pattern": "^[0-9A-Fa-f]{7,64}$",
+      "type": "string"
+    },
+    "DecisionId": {
+      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a restricted store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
+      "pattern": "^[DL]-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "DecisionOption": {
+      "description": "One way to answer a decision.",
+      "properties": {
+        "canBeUndone": {
+          "description": "Whether choosing it can be undone later.",
+          "type": "boolean"
+        },
+        "cons": {
+          "default": [],
+          "description": "Reasons against it. May be empty when filed; at least one is needed before the decision reaches its decider.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "effort": {
+          "$ref": "#/$defs/OptionEffort",
+          "description": "How much work it is."
+        },
+        "id": {
+          "$ref": "#/$defs/OptionId",
+          "description": "Short and unique within the decision, such as `A`."
+        },
+        "pros": {
+          "default": [],
+          "description": "Reasons for it. May be empty when filed; at least one is needed before the decision reaches its decider.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/$defs/OptionSource",
+          "default": "filer",
+          "description": "Who put the option on the decision."
+        },
+        "title": {
+          "description": "A few words naming the option.",
+          "type": "string"
+        },
+        "whatHappensNext": {
+          "description": "What happens next if it is chosen.",
+          "type": "string"
+        },
+        "whatItMeans": {
+          "description": "What choosing it means, in plain words.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canBeUndone",
+        "effort",
+        "id",
+        "title",
+        "whatHappensNext",
+        "whatItMeans"
+      ],
+      "type": "object"
+    },
+    "Direction": {
+      "description": "Which side of a link waits.",
+      "oneOf": [
+        {
+          "const": "blocks",
+          "description": "The target waits on this decision.",
+          "type": "string"
+        },
+        {
+          "const": "blockedBy",
+          "description": "This decision waits on the target.",
+          "type": "string"
+        }
+      ]
+    },
+    "Effect": {
+      "description": "What happens to a link's target for one option.\n\nWithout an entry, a target gets what its kind gets by default. A waiting thread is messaged, a question card is answered, another decision is released, and an issue, epic or pull request gets a comment (never for a restricted decision). Work that has not started is the exception: it is started only for the options that say `run`.",
+      "oneOf": [
+        {
+          "description": "Leave the target alone for this option.",
+          "properties": {
+            "do": {
+              "const": "skip",
+              "description": "Always `skip`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Do what this kind of target gets.",
+          "properties": {
+            "do": {
+              "const": "run",
+              "description": "Always `run`: it says which form this is.",
+              "type": "string"
+            },
+            "text": {
+              "description": "Extra text for this option: a further line in the message to a thread, or the answer to give a question card. Not used for other targets.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LinkTarget": {
+      "description": "The thing a link points at. In JSON it is an object tagged by `kind`.",
+      "oneOf": [
+        {
+          "description": "A pull request.",
+          "properties": {
+            "kind": {
+              "const": "pullRequest",
+              "description": "Always `pullRequest`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The pull request's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "observed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PullRequestObserved"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What an app last saw of it. `None` until one has reported."
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An issue.",
+          "properties": {
+            "kind": {
+              "const": "issue",
+              "description": "Always `issue`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The issue's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A roadmap epic (an issue that tracks a larger piece of work).",
+          "properties": {
+            "kind": {
+              "const": "epic",
+              "description": "Always `epic`: it says which form this is.",
+              "type": "string"
+            },
+            "nextStep": {
+              "description": "True when the decision holds up the epic's next step, not a later one. That is High.",
+              "type": "boolean"
+            },
+            "number": {
+              "description": "The epic's issue number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "release": {
+              "description": "True when it is a release epic. Holding one up is Critical.",
+              "type": "boolean"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "nextStep",
+            "number",
+            "release",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A T3 Code thread that has ended its turn and waits for the answer.",
+          "properties": {
+            "kind": {
+              "const": "thread",
+              "description": "Always `thread`: it says which form this is.",
+              "type": "string"
+            },
+            "thread": {
+              "$ref": "#/$defs/ThreadId",
+              "description": "The thread."
+            }
+          },
+          "required": [
+            "kind",
+            "thread"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A T3 Code question card: a question a thread put to the user.",
+          "properties": {
+            "card": {
+              "$ref": "#/$defs/CardId",
+              "description": "The card (T3 Code's pending request)."
+            },
+            "kind": {
+              "const": "questionCard",
+              "description": "Always `questionCard`: it says which form this is.",
+              "type": "string"
+            },
+            "thread": {
+              "$ref": "#/$defs/ThreadId",
+              "description": "The thread that asked."
+            }
+          },
+          "required": [
+            "card",
+            "kind",
+            "thread"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Work that has not started, with the brief to start it from.",
+          "properties": {
+            "brief": {
+              "$ref": "#/$defs/WorkBrief",
+              "description": "What to start."
+            },
+            "kind": {
+              "const": "work",
+              "description": "Always `work`: it says which form this is.",
+              "type": "string"
+            },
+            "started": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ThreadId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The thread it was started as, once it has been."
+            }
+          },
+          "required": [
+            "brief",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Another decision.",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId",
+              "description": "That decision."
+            },
+            "kind": {
+              "const": "decision",
+              "description": "Always `decision`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Login": {
+      "description": "A GitHub login: 1 to 39 letters, digits or hyphens, not starting or ending with a hyphen. Two logins are equal when they differ only in letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$",
+      "type": "string"
+    },
+    "NewLink": {
+      "description": "A link as it is given when filing or adding: a [`Link`] without its id.",
+      "properties": {
+        "direction": {
+          "$ref": "#/$defs/Direction",
+          "description": "Which of the two waits on the other."
+        },
+        "onChoice": {
+          "default": [],
+          "description": "What should happen to the target for particular options.",
+          "items": {
+            "$ref": "#/$defs/OnChoice"
+          },
+          "type": "array"
+        },
+        "target": {
+          "$ref": "#/$defs/LinkTarget",
+          "description": "What is linked."
+        }
+      },
+      "required": [
+        "direction",
+        "target"
+      ],
+      "type": "object"
+    },
+    "OnChoice": {
+      "description": "What should happen to a link's target when one particular option is chosen.",
+      "properties": {
+        "effect": {
+          "$ref": "#/$defs/Effect",
+          "description": "What happens to the target then."
+        },
+        "option": {
+          "$ref": "#/$defs/OptionId",
+          "description": "The option this entry is for."
+        }
+      },
+      "required": [
+        "effect",
+        "option"
+      ],
+      "type": "object"
+    },
+    "OptionEffort": {
+      "description": "How much work an option is: `none` (nothing to do, as in \"do nothing\"), `small` (hours), `medium` (days) or `large` (weeks or more).",
+      "enum": [
+        "none",
+        "small",
+        "medium",
+        "large"
+      ],
+      "type": "string"
+    },
+    "OptionId": {
+      "description": "The id of an option within its decision: short, such as `A`. 1 to 12 letters, digits, `_` or `-`.",
+      "pattern": "^[A-Za-z0-9_-]{1,12}$",
+      "type": "string"
+    },
+    "OptionSource": {
+      "description": "Who put an option on a decision.",
+      "oneOf": [
+        {
+          "const": "filer",
+          "description": "Whoever filed the decision.",
+          "type": "string"
+        },
+        {
+          "const": "grader",
+          "description": "The grader found it missing and added it.",
+          "type": "string"
+        },
+        {
+          "const": "person",
+          "description": "A person proposed it later.",
+          "type": "string"
+        }
+      ]
+    },
+    "Pick": {
+      "additionalProperties": false,
+      "description": "A choice of one option, with the reason for it.",
+      "properties": {
+        "option": {
+          "$ref": "#/$defs/OptionId",
+          "description": "The id of the option chosen."
+        },
+        "reason": {
+          "description": "Why this option, in a few plain sentences.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "option",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "PullRequestObserved": {
+      "description": "The last state of a pull request that an app reported. The stores do not treat it as the truth, only as the last thing seen, so that what a decision frees can be counted where GitHub is not read.",
+      "properties": {
+        "head": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitSha"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its head commit, when the app knew it."
+        },
+        "observedAt": {
+          "description": "When this state and head were first seen. A later report of the same state and head does not move it.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/PullRequestState",
+          "description": "Open, merged or closed."
+        }
+      },
+      "required": [
+        "observedAt",
+        "state"
+      ],
+      "type": "object"
+    },
+    "PullRequestState": {
+      "description": "The state of a pull request.",
+      "oneOf": [
+        {
+          "const": "open",
+          "description": "Still open.",
+          "type": "string"
+        },
+        {
+          "const": "merged",
+          "description": "Merged.",
+          "type": "string"
+        },
+        {
+          "const": "closed",
+          "description": "Closed without merging.",
+          "type": "string"
+        }
+      ]
+    },
+    "ReadAt": {
+      "description": "Where a fact was read: a commit, or the head of a pull request. When the code there moves, the decision may be out of date.",
+      "oneOf": [
+        {
+          "description": "A commit of a repository.",
+          "properties": {
+            "commit": {
+              "$ref": "#/$defs/CommitSha",
+              "description": "The commit that was read."
+            },
+            "kind": {
+              "const": "commit",
+              "description": "Always `commit`: it says which form this is.",
+              "type": "string"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "commit",
+            "kind",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A pull request, at the head commit it had when it was read.",
+          "properties": {
+            "head": {
+              "$ref": "#/$defs/CommitSha",
+              "description": "Its head commit when it was read."
+            },
+            "kind": {
+              "const": "pullRequest",
+              "description": "Always `pullRequest`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The pull request's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "head",
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Repo": {
+      "description": "A GitHub repository as `owner/name`, such as `dashpay/platform`. Equal without regard to letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$",
+      "type": "string"
+    },
+    "ThreadEffort": {
+      "description": "How hard the model of a started thread works. There is no level above `xhigh` here on purpose.",
+      "oneOf": [
+        {
+          "const": "low",
+          "description": "The least.",
+          "type": "string"
+        },
+        {
+          "const": "medium",
+          "description": "The middle.",
+          "type": "string"
+        },
+        {
+          "const": "high",
+          "description": "The usual level for real work.",
+          "type": "string"
+        },
+        {
+          "const": "xhigh",
+          "description": "The most that is ever used.",
+          "type": "string"
+        }
+      ]
+    },
+    "ThreadId": {
+      "description": "The id of a T3 Code thread, as T3 Code gives it. Not ours to shape: any text of 1 to 200 characters without spaces, control characters or `/`.",
+      "pattern": "^[^\\s/]{1,200}$",
+      "type": "string"
+    },
+    "Visibility": {
+      "description": "Who may see a decision.",
+      "oneOf": [
+        {
+          "const": "team",
+          "description": "Everyone on the team. Kept in the team's service.",
+          "type": "string"
+        },
+        {
+          "const": "restricted",
+          "description": "Only its decider, on their own computer. Never sent to the service. This is the default, so a filing that does not say is kept private.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkBrief": {
+      "description": "Everything needed to start a piece of work as a new T3 Code thread.",
+      "properties": {
+        "baseBranch": {
+          "description": "The branch the thread's worktree starts from.",
+          "type": "string"
+        },
+        "effort": {
+          "$ref": "#/$defs/ThreadEffort",
+          "description": "How hard the model should work."
+        },
+        "model": {
+          "description": "The model, such as `claude-fable-5-2`.",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "The first message of the thread.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The T3 Code provider instance, such as `claudeAgent_cliproxy`.",
+          "type": "string"
+        },
+        "t3Project": {
+          "description": "The T3 Code project to start it in: its id, or a path inside it.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The new thread's title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "baseBranch",
+        "effort",
+        "model",
+        "prompt",
+        "provider",
+        "t3Project",
+        "title"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A decision as it is filed: everything the filer knows, and nothing a store gives (the id, who filed it, the status, the times).",
+  "properties": {
+    "area": {
+      "description": "The part of the project, when there is one.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "authorPick": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Pick"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "What the filer would choose, and why."
+    },
+    "cannotBeUndone": {
+      "default": false,
+      "description": "Set for consensus rules, anything a shipped protocol version selects, public interfaces, cryptography and fees.",
+      "type": "boolean"
+    },
+    "decider": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Login"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The one person whose call it is. A filing without one is refused."
+    },
+    "dueAt": {
+      "description": "When an answer is needed by, if there is a date.",
+      "format": "date-time",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "linkedDecisions": {
+      "default": [],
+      "description": "Decisions whose answers must agree with this one's.",
+      "items": {
+        "$ref": "#/$defs/DecisionId"
+      },
+      "type": "array"
+    },
+    "links": {
+      "default": [],
+      "description": "What the decision blocks and what blocks it.",
+      "items": {
+        "$ref": "#/$defs/NewLink"
+      },
+      "type": "array"
+    },
+    "options": {
+      "description": "The options, at least two. \"Do nothing\" and \"decide later\" are always worth considering.",
+      "items": {
+        "$ref": "#/$defs/DecisionOption"
+      },
+      "type": "array"
+    },
+    "project": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Repo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The repository it is about, when there is one."
+    },
+    "question": {
+      "description": "One plain sentence ending in a question mark.",
+      "type": "string"
+    },
+    "readAt": {
+      "default": [],
+      "description": "The commits and pull request heads the facts were read at.",
+      "items": {
+        "$ref": "#/$defs/ReadAt"
+      },
+      "type": "array"
+    },
+    "visibility": {
+      "$ref": "#/$defs/Visibility",
+      "default": "restricted",
+      "description": "Who may see it. Restricted when the filing does not say, so that a filer who is unsure keeps it private."
+    },
+    "whyItMatters": {
+      "description": "One or two sentences for someone who has not read the code.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "options",
+    "question",
+    "whyItMatters"
+  ],
+  "title": "Filing (version 1)",
+  "type": "object"
+}

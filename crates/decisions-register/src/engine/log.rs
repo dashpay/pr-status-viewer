@@ -11,6 +11,7 @@ use decisions_core::event::{Event, EventKind};
 use decisions_core::ids::DecisionId;
 use decisions_core::limits::{MAX_PULL_REQUEST_REPORTS, MAX_SEARCH_CHARS, chars, page_size};
 use decisions_core::link::{LinkTarget, PullRequestObserved, PullRequestState};
+use decisions_core::port::{self, Endpoint};
 use decisions_core::status::Status;
 
 use super::{Caller, Ctx, Register};
@@ -45,9 +46,10 @@ impl Register {
     /// decision's history. Comments are among them.
     pub fn list_events(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         query: ListEventsQuery,
     ) -> Result<Page<LogEntry>, ApiError> {
+        caller.gate(port::ListEvents::NAME)?;
         self.plain_read(|conn| {
             if let Some(text) = &query.text
                 && chars(text) > MAX_SEARCH_CHARS
@@ -93,6 +95,7 @@ impl Register {
         request: ReportPullRequestsRequest,
         now: DateTime<Utc>,
     ) -> Result<ReportPullRequestsResponse, ApiError> {
+        caller.gate(port::ReportPullRequests::NAME)?;
         self.write(now, |ctx| {
             if request.pull_requests.len() > MAX_PULL_REQUEST_REPORTS {
                 return Err(Fail::invalid(

@@ -10,7 +10,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use chrono::Utc;
-use decisions_core::api::{ApiError, FileDecisionRequest};
+use decisions_core::api::{ApiError, DeviceKind, FileDecisionRequest};
 use decisions_core::decision::{DecisionOption, OptionEffort, OptionSource, Pick, Visibility};
 use decisions_core::filing::NewDecision;
 use decisions_core::ids::{IdempotencyKey, Login, OptionId, Repo, StoreKind};
@@ -76,11 +76,21 @@ pub fn service_with_signin(github: &FakeGithub, options: Options) -> Fixture {
 }
 
 impl Fixture {
-    /// A token for a new device of `who`.
+    /// A token for a new device of `who`, their own.
     pub fn token(&self, who: &str, name: &str) -> String {
+        self.token_of_kind(who, name, DeviceKind::Person)
+    }
+
+    /// A token for the tool `who`'s agents use: it files and never
+    /// answers.
+    pub fn agent_token(&self, who: &str, name: &str) -> String {
+        self.token_of_kind(who, name, DeviceKind::Agent)
+    }
+
+    fn token_of_kind(&self, who: &str, name: &str, kind: DeviceKind) -> String {
         self.state
             .register()
-            .operator_create_device(&login(who), name, Utc::now())
+            .operator_create_device(&login(who), name, kind, Utc::now())
             .unwrap()
             .token
             .expose()

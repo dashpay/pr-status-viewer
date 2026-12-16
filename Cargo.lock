@@ -985,6 +985,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "decide"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "decisions-client",
+ "decisions-core",
+ "decisions-register",
+ "decisions-service",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "decisions-client"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "decisions-core",
+ "decisions-register",
+ "decisions-service",
+ "http-body-util",
+ "pretty_assertions",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "url",
+]
+
+[[package]]
 name = "decisions-core"
 version = "0.1.0"
 dependencies = [

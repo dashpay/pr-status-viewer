@@ -2,7 +2,8 @@
 
 use chrono::TimeDelta;
 use decisions_core::api::{
-    AddPersonRequest, CreateDeviceRequest, ErrorCode, FileDecisionRequest, ListDevicesQuery,
+    AddPersonRequest, CreateDeviceRequest, DeviceKind, ErrorCode, FileDecisionRequest,
+    ListDevicesQuery,
 };
 use pretty_assertions::assert_eq;
 
@@ -22,6 +23,7 @@ fn device(register: &Register, who: &str, name: &str) -> (decisions_core::api::D
             &person(who),
             CreateDeviceRequest {
                 name: name.to_owned(),
+                kind: DeviceKind::Person,
             },
             at(0),
         )
@@ -134,6 +136,7 @@ fn should_hand_out_a_token_once_and_know_its_device_by_it() {
             login: login("ana"),
             device: Some(device.id.clone()),
             computer: Some("Ana's Mac Studio".to_owned()),
+            kind: DeviceKind::Person,
             admin: false,
         }
     );
@@ -248,6 +251,7 @@ fn should_let_a_person_manage_their_own_devices_and_an_admin_any() {
             &mac("ana"),
             CreateDeviceRequest {
                 name: "Second".to_owned(),
+                kind: DeviceKind::Person,
             },
             at(5),
         ),
@@ -258,13 +262,14 @@ fn should_let_a_person_manage_their_own_devices_and_an_admin_any() {
             &person("ana"),
             CreateDeviceRequest {
                 name: "  ".to_owned(),
+                kind: DeviceKind::Person,
             },
             at(5),
         ),
         ErrorCode::InvalidInput,
     );
     refused(
-        register.operator_create_device(&login("stranger"), "Mac", at(5)),
+        register.operator_create_device(&login("stranger"), "Mac", DeviceKind::Person, at(5)),
         ErrorCode::NotAllowed,
     );
     refused(

@@ -66,6 +66,46 @@ pub struct PersonResponse {
     pub person: Person,
 }
 
+/// What holds a device's token, which decides what the token may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceKind {
+    /// A person's own computer or phone. Its token is kept in the system
+    /// keychain and may do whatever the person may. This is the default, so
+    /// a device recorded before kinds existed reads as a person's.
+    #[default]
+    Person,
+    /// A command line tool that agents use, which keeps its token in a
+    /// file. Its token can file decisions and describe them, and never
+    /// answer one: see [`crate::agent`].
+    Agent,
+}
+
+impl DeviceKind {
+    /// The kind as it is written in JSON: `person` or `agent`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeviceKind::Person => "person",
+            DeviceKind::Agent => "agent",
+        }
+    }
+
+    /// Reads the JSON form. `None` for anything else.
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "person" => Some(DeviceKind::Person),
+            "agent" => Some(DeviceKind::Agent),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for DeviceKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// A computer or phone that holds a token. The token itself is never part
 /// of this.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +115,10 @@ pub struct Device {
     pub id: DeviceId,
     /// The name its owner gave it, such as "Sam's Mac Studio".
     pub name: String,
+    /// What holds its token: a person's own device, or a tool for agents.
+    /// A device written before kinds existed is a person's.
+    #[serde(default)]
+    pub kind: DeviceKind,
     /// Whose it is. It acts as this person.
     pub owner: Login,
     /// When its token was made.
@@ -91,6 +135,11 @@ pub struct Device {
 pub struct CreateDeviceRequest {
     /// A name to know it by, such as "Sam's Mac Studio".
     pub name: String,
+    /// What will hold the token. A person's own device when not given.
+    /// Say `agent` for a token that a tool for agents keeps in a file: it
+    /// can file decisions and never answer one.
+    #[serde(default)]
+    pub kind: DeviceKind,
 }
 
 /// The answer to making a token. This is the only time the token is ever
@@ -210,6 +259,7 @@ mod tests {
             device: Device {
                 id: device("mac"),
                 name: "Sam's Mac Studio".to_owned(),
+                kind: DeviceKind::Person,
                 owner: login("sam"),
                 created_at: at(0),
                 last_seen_at: None,
@@ -233,6 +283,7 @@ mod tests {
         let listed = serde_json::to_value(Device {
             id: device("mac"),
             name: "Mac".to_owned(),
+            kind: DeviceKind::Agent,
             owner: login("sam"),
             created_at: at(0),
             last_seen_at: Some(at(5)),
@@ -246,7 +297,58 @@ mod tests {
             .map(String::as_str)
             .collect();
         assert!(!keys.iter().any(|key| key.to_lowercase().contains("token")));
-        assert_eq!(keys.len(), 6);
+        assert_eq!(keys.len(), 7);
+        assert_eq!(listed["kind"], "agent");
+    }
+
+    #[test]
+    fn should_read_a_device_without_a_kind_as_a_persons() {
+        // What a store wrote, and a client sent, before kinds existed.
+        let old: Device = serde_json::from_value(serde_json::json!({
+            "id": "dev_1",
+            "name": "Mac",
+            "owner": "sam",
+            "createdAt": "2026-12-16T12:00:00Z",
+            "lastSeenAt": null,
+            "revokedAt": null
+        }))
+        .unwrap();
+        assert_eq!(old.kind, DeviceKind::Person);
+        let request: CreateDeviceRequest =
+            serde_json::from_value(serde_json::json!({"name": "Mac"})).unwrap();
+        assert_eq!(request.kind, DeviceKind::Person);
+        let request: CreateDeviceRequest =
+            serde_json::from_value(serde_json::json!({"name": "decide", "kind": "agent"})).unwrap();
+        assert_eq!(request.kind, DeviceKind::Agent);
+        assert!(
+            serde_json::from_value::<CreateDeviceRequest>(
+                serde_json::json!({"name": "x", "kind": "robot"})
+            )
+            .is_err()
+        );
+        assert_eq!(DeviceKind::Agent.to_string(), "agent");
+        assert_eq!(DeviceKind::from_key("person"), Some(DeviceKind::Person));
+        assert_eq!(DeviceKind::from_key("Agent"), None);
+    }
+
+    #[test]
+    fn should_show_the_kind_of_the_calling_device_in_who_am_i() {
+        let me = MeResponse {
+            login: login("sam"),
+            admin: false,
+            device: Some(Device {
+                id: device("tool"),
+                name: "decide on the Mac Studio".to_owned(),
+                kind: DeviceKind::Agent,
+                owner: login("sam"),
+                created_at: at(0),
+                last_seen_at: None,
+                revoked_at: None,
+            }),
+        };
+        let json = serde_json::to_value(&me).unwrap();
+        assert_eq!(json["device"]["kind"], "agent");
+        assert_eq!(serde_json::from_value::<MeResponse>(json).unwrap(), me);
     }
 
     #[test]

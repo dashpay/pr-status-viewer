@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
+use decisions_core::agent::check_changes;
 use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddLinkResponse, AddOptionRequest, ApiError, ChangeKind,
     CommentResponse, DecisionResponse, DecisionView, DeferRequest, EditOptionRequest, ErrorCode,
@@ -19,6 +20,7 @@ use decisions_core::limits::{
     DEFAULT_FIND_LIMIT, MAX_COMMENT_CHARS, MAX_PAGE_SIZE, MAX_SEARCH_CHARS, MAX_SHORT_REASON_CHARS,
     chars, page_size,
 };
+use decisions_core::port::{self, Endpoint};
 use decisions_core::status::{DeferUntil, ResumeStatus, Status, check_transition};
 use decisions_core::validate::{Problem, ready_for_decider};
 
@@ -78,6 +80,7 @@ impl Register {
         request: FileDecisionRequest,
         now: DateTime<Utc>,
     ) -> Result<FileDecisionResponse, ApiError> {
+        caller.gate(port::FileDecision::NAME)?;
         self.write(now, |ctx| {
             match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
                 Some(Filed::Decision(id)) => {
@@ -117,10 +120,11 @@ impl Register {
     /// best match first.
     pub fn find_decisions(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         query: FindDecisionsQuery,
         now: DateTime<Utc>,
     ) -> Result<FindDecisionsResponse, ApiError> {
+        caller.gate(port::FindDecisions::NAME)?;
         self.read(now, |ctx| {
             let text = query.text.trim();
             check_search(text)?;
@@ -150,10 +154,11 @@ impl Register {
     /// of "Needs me") or most recently changed first.
     pub fn list_decisions(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         query: ListDecisionsQuery,
         now: DateTime<Utc>,
     ) -> Result<Page<DecisionView>, ApiError> {
+        caller.gate(port::ListDecisions::NAME)?;
         self.read(now, |ctx| {
             let limit = page_size(query.limit) as usize;
             let order = query.order.unwrap_or_default();
@@ -240,10 +245,11 @@ impl Register {
     /// Reads one decision.
     pub fn read_decision(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         decision: &DecisionId,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::ReadDecision::NAME)?;
         self.read(now, |ctx| {
             Ok(DecisionResponse {
                 decision: ctx.view(decision)?,
@@ -259,6 +265,10 @@ impl Register {
         request: UpdateDecisionRequest,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::UpdateDecision::NAME)?;
+        // The one call an agent's device may make in part: the decider and
+        // the importance set by hand stay a person's to change.
+        check_changes(caller.kind, &request.changes)?;
         self.write(now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(request.expected_version)?;
@@ -297,6 +307,7 @@ impl Register {
         request: AddOptionRequest,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::AddOption::NAME)?;
         let option = request.option.id.clone();
         self.edit_options(
             caller,
@@ -318,6 +329,7 @@ impl Register {
         request: EditOptionRequest,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::EditOption::NAME)?;
         if &request.option.id != option {
             return Err(ApiError::invalid(vec![Problem::new(
                 "option.id",
@@ -347,6 +359,7 @@ impl Register {
         query: VersionQuery,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::RemoveOption::NAME)?;
         self.edit_options(
             caller,
             decision,
@@ -393,6 +406,7 @@ impl Register {
         request: AddLinkRequest,
         now: DateTime<Utc>,
     ) -> Result<AddLinkResponse, ApiError> {
+        caller.gate(port::AddLink::NAME)?;
         self.write(now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(request.expected_version)?;
@@ -427,6 +441,7 @@ impl Register {
         query: VersionQuery,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::RemoveLink::NAME)?;
         self.write(now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(query.expected_version)?;
@@ -459,6 +474,7 @@ impl Register {
         request: AddCommentRequest,
         now: DateTime<Utc>,
     ) -> Result<CommentResponse, ApiError> {
+        caller.gate(port::AddComment::NAME)?;
         self.write(now, |ctx| {
             ctx.find(decision)?;
             let text = request.text.trim();
@@ -491,6 +507,7 @@ impl Register {
         request: DeferRequest,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::Defer::NAME)?;
         self.write(now, |ctx| {
             let held = ctx.find(decision)?;
             held.check_version(request.expected_version)?;
@@ -528,6 +545,7 @@ impl Register {
         request: ResumeRequest,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::Resume::NAME)?;
         self.write(now, |ctx| {
             ctx.find(decision)?
                 .check_version(request.expected_version)?;
@@ -546,6 +564,7 @@ impl Register {
         request: WithdrawRequest,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::Withdraw::NAME)?;
         self.close(
             caller,
             decision,
@@ -564,6 +583,7 @@ impl Register {
         request: ReplaceRequest,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::Replace::NAME)?;
         self.close(
             caller,
             decision,
@@ -583,6 +603,7 @@ impl Register {
         request: NotADecisionRequest,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::MarkNotADecision::NAME)?;
         self.close(
             caller,
             decision,

@@ -1,0 +1,735 @@
+//! A token that a tool for agents keeps in a file: it files decisions and
+//! describes them, and can never answer one.
+
+use decisions_core::agent::{AgentAccess, agent_access};
+use decisions_core::api::{
+    AddCommentRequest, AddLinkRequest, AddOptionRequest, AddPersonRequest, ApiError, ClaimRequest,
+    CompleteActionRequest, CompleteJobRequest, ConfirmDraftRequest, ConfirmPlanRequest,
+    CreateDeviceRequest, DecisionView, DeferRequest, DeviceKind, DismissDraftRequest,
+    EditOptionRequest, Empty, ErrorCode, FailRequest, FileDecisionRequest, FileDraftRequest,
+    FindDecisionsQuery, ListActionsQuery, ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery,
+    ListEventsQuery, ListJobsQuery, NotADecisionRequest, PreviewPlanRequest, RecordOutcomeRequest,
+    RegradeRequest, ReplaceRequest, ReportPullRequestsRequest, ResumeRequest, SubmitGradingRequest,
+    UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+};
+use decisions_core::edit::FieldChange;
+use decisions_core::grading::GradingEffort;
+use decisions_core::link::{LinkTarget, NewLink};
+use decisions_core::outcome::Answer;
+use decisions_core::port::ENDPOINTS;
+use decisions_core::status::{DeferUntil, Status};
+use decisions_core::{ActionResult, Level};
+use pretty_assertions::assert_eq;
+
+use super::refused;
+use crate::testing::*;
+use crate::{Caller, Register};
+
+/// `name` on the tool an agent uses, with a token of the agent kind.
+fn tool(name: &str) -> Caller {
+    on(name, &format!("tool-{name}")).with_kind(DeviceKind::Agent)
+}
+
+/// True for the refusal an agent's device gets because of what it is.
+fn refused_as_an_agent(error: &ApiError) -> bool {
+    error.code == ErrorCode::NotAllowed && error.message.starts_with("An agent's token cannot")
+}
+
+/// Makes the call named `call` as `caller`, with arguments that are well
+/// formed and about `decision`. What comes back does not matter here, only
+/// whether the caller was let through to the call at all.
+///
+/// Every call of the contract has an arm. A new call fails this test until
+/// it has one, and so until someone has decided what an agent may do with
+/// it.
+fn attempt(
+    register: &Register,
+    caller: &Caller,
+    call: &str,
+    decision: &DecisionView,
+) -> Result<(), ApiError> {
+    let id = &decision.decision.id;
+    let version = decision.decision.version;
+    let now = at(30);
+    let action = "a_1".parse().unwrap();
+    let job = "j_1".parse().unwrap();
+    let draft = "i_1".parse().unwrap();
+    let fail = || FailRequest {
+        error: "It did not work.".to_owned(),
+    };
+    match call {
+        "fileDecision" => register
+            .file_decision(
+                caller,
+                FileDecisionRequest {
+                    key: key("key-walk-0000"),
+                    filing: filing(),
+                    thread: Some(thread("t-agent")),
+                },
+                now,
+            )
+            .map(drop),
+        "findDecisions" => register
+            .find_decisions(
+                caller,
+                FindDecisionsQuery {
+                    text: "host".to_owned(),
+                    ..FindDecisionsQuery::default()
+                },
+                now,
+            )
+            .map(drop),
+        "listDecisions" => register
+            .list_decisions(caller, ListDecisionsQuery::default(), now)
+            .map(drop),
+        "readDecision" => register.read_decision(caller, id, now).map(drop),
+        "updateDecision" => register
+            .update_decision(
+                caller,
+                id,
+                UpdateDecisionRequest {
+                    expected_version: version,
+                    changes: vec![FieldChange::Area(Some("deploy".to_owned()))],
+                },
+                now,
+            )
+            .map(drop),
+        "addOption" => register
+            .add_option(
+                caller,
+                id,
+                AddOptionRequest {
+                    expected_version: version,
+                    option: option("C"),
+                },
+                now,
+            )
+            .map(drop),
+        "editOption" => register
+            .edit_option(
+                caller,
+                id,
+                &option_id("A"),
+                EditOptionRequest {
+                    expected_version: version,
+                    option: option("A"),
+                },
+                now,
+            )
+            .map(drop),
+        "removeOption" => register
+            .remove_option(
+                caller,
+                id,
+                &option_id("Z"),
+                VersionQuery {
+                    expected_version: version,
+                },
+                now,
+            )
+            .map(drop),
+        "addLink" => register
+            .add_link(
+                caller,
+                id,
+                AddLinkRequest {
+                    expected_version: version,
+                    link: NewLink::blocks(LinkTarget::pull_request(repo("dashpay/platform"), 7)),
+                },
+                now,
+            )
+            .map(drop),
+        "removeLink" => register
+            .remove_link(
+                caller,
+                id,
+                &"99".parse().unwrap(),
+                VersionQuery {
+                    expected_version: version,
+                },
+                now,
+            )
+            .map(drop),
+        "submitGrading" => register
+            .submit_grading(
+                caller,
+                id,
+                SubmitGradingRequest {
+                    report: report_for(&decision.decision),
+                    model: "claude-fable-5-2".to_owned(),
+                    effort: GradingEffort::High,
+                    read_at: Vec::new(),
+                    thread: thread("t-grader"),
+                },
+                now,
+            )
+            .map(drop),
+        "requestRegrade" => register
+            .request_regrade(caller, id, RegradeRequest::default(), now)
+            .map(drop),
+        "previewPlan" => register
+            .preview_plan(
+                caller,
+                id,
+                PreviewPlanRequest {
+                    answer: Answer::option(option_id("A")),
+                    note: None,
+                },
+                now,
+            )
+            .map(drop),
+        "recordOutcome" => register
+            .record_outcome(
+                caller,
+                id,
+                RecordOutcomeRequest {
+                    expected_version: version,
+                    answer: Answer::option(option_id("A")),
+                    note: None,
+                },
+                now,
+            )
+            .map(drop),
+        "listDecisionActions" => register
+            .list_decision_actions(caller, id, Empty {}, now)
+            .map(drop),
+        "confirmPlan" => register
+            .confirm_plan(
+                caller,
+                id,
+                ConfirmPlanRequest {
+                    expected_version: version,
+                },
+                now,
+            )
+            .map(drop),
+        "defer" => register
+            .defer(
+                caller,
+                id,
+                DeferRequest {
+                    expected_version: version,
+                    until: DeferUntil::Event {
+                        name: "the release".to_owned(),
+                    },
+                },
+                now,
+            )
+            .map(drop),
+        "resume" => register
+            .resume(
+                caller,
+                id,
+                ResumeRequest {
+                    expected_version: version,
+                },
+                now,
+            )
+            .map(drop),
+        "withdraw" => register
+            .withdraw(
+                caller,
+                id,
+                WithdrawRequest {
+                    expected_version: version,
+                    reason: None,
+                },
+                now,
+            )
+            .map(drop),
+        "replace" => register
+            .replace(
+                caller,
+                id,
+                ReplaceRequest {
+                    expected_version: version,
+                    by: did("D-99"),
+                },
+                now,
+            )
+            .map(drop),
+        "markNotADecision" => register
+            .mark_not_a_decision(
+                caller,
+                id,
+                NotADecisionRequest {
+                    expected_version: version,
+                    reason: None,
+                },
+                now,
+            )
+            .map(drop),
+        "addComment" => register
+            .add_comment(
+                caller,
+                id,
+                AddCommentRequest {
+                    text: "Measured: 40 ms.".to_owned(),
+                },
+                now,
+            )
+            .map(drop),
+        "listActions" => register
+            .list_actions(caller, ListActionsQuery::default(), now)
+            .map(drop),
+        "claimAction" => register
+            .claim_action(caller, &action, ClaimRequest::default(), now)
+            .map(drop),
+        "completeAction" => register
+            .complete_action(
+                caller,
+                &action,
+                CompleteActionRequest {
+                    result: ActionResult::Released,
+                },
+                now,
+            )
+            .map(drop),
+        "failAction" => register.fail_action(caller, &action, fail(), now).map(drop),
+        "listJobs" => register
+            .list_jobs(caller, ListJobsQuery::default(), now)
+            .map(drop),
+        "claimJob" => register
+            .claim_job(caller, &job, ClaimRequest::default(), now)
+            .map(drop),
+        "completeJob" => register
+            .complete_job(
+                caller,
+                &job,
+                CompleteJobRequest {
+                    report: report_for(&decision.decision),
+                    model: "claude-fable-5-2".to_owned(),
+                    read_at: Vec::new(),
+                    thread: thread("t-grader"),
+                },
+                now,
+            )
+            .map(drop),
+        "failJob" => register.fail_job(caller, &job, fail(), now).map(drop),
+        "fileDraft" => register
+            .file_draft(
+                caller,
+                FileDraftRequest {
+                    key: key("key-walk-draft-0000"),
+                    filing: filing(),
+                    source_thread: thread("t-swept"),
+                    quote: "Should this run on a plain server?".to_owned(),
+                },
+                now,
+            )
+            .map(drop),
+        "listDrafts" => register
+            .list_drafts(caller, ListDraftsQuery::default())
+            .map(drop),
+        "confirmDraft" => register
+            .confirm_draft(caller, &draft, ConfirmDraftRequest { filing: None }, now)
+            .map(drop),
+        "dismissDraft" => register
+            .dismiss_draft(
+                caller,
+                &draft,
+                DismissDraftRequest {
+                    reason: "Not a decision.".to_owned(),
+                },
+                now,
+            )
+            .map(drop),
+        "reportPullRequests" => register
+            .report_pull_requests(
+                caller,
+                ReportPullRequestsRequest {
+                    pull_requests: Vec::new(),
+                },
+                now,
+            )
+            .map(drop),
+        "listEvents" => register
+            .list_events(caller, ListEventsQuery::default())
+            .map(drop),
+        "whoAmI" => register.who_am_i(caller).map(drop),
+        "listPeople" => register.list_people(caller).map(drop),
+        "addPerson" => register
+            .add_person(
+                caller,
+                AddPersonRequest {
+                    login: login("eve"),
+                },
+                now,
+            )
+            .map(drop),
+        "removePerson" => register.remove_person(caller, &login("bob"), now).map(drop),
+        "listDevices" => register
+            .list_devices(caller, ListDevicesQuery::default())
+            .map(drop),
+        "createDevice" => register
+            .create_device(
+                caller,
+                CreateDeviceRequest {
+                    name: "Another".to_owned(),
+                    kind: DeviceKind::Person,
+                },
+                now,
+            )
+            .map(drop),
+        "revokeDevice" => register
+            .revoke_device(caller, &"dev_1".parse().unwrap(), now)
+            .map(drop),
+        "export" => register.export(caller, now).map(drop),
+        // The two calls a transport answers without an engine call of
+        // their own: neither takes a caller's request to the register.
+        "health" | "changeStream" => Ok(()),
+        other => panic!("{other} is not tried here: add it, as an agent's device would call it"),
+    }
+}
+
+#[test]
+fn should_refuse_an_agents_device_exactly_the_calls_the_table_denies() {
+    for endpoint in ENDPOINTS {
+        // A fresh register each time, with a decision that waits for sam.
+        // The agent's token is sam's own, and sam is an admin: nothing but
+        // the kind of the device stands in its way.
+        let register = team();
+        let waiting = filed_and_graded(&register, "host", filing());
+        assert_eq!(waiting.decision.status, Status::NeedsYou);
+        let agent = tool("sam").with_admin();
+        let result = attempt(&register, &agent, endpoint.name, &waiting);
+        let access = agent_access(endpoint.name)
+            .unwrap_or_else(|| panic!("{} has no class in core's table", endpoint.name));
+        match access {
+            AgentAccess::Denied => {
+                let error = result.expect_err(endpoint.name);
+                assert!(refused_as_an_agent(&error), "{}: {error:?}", endpoint.name);
+                assert!(error.message.contains(endpoint.name), "{}", error.message);
+            }
+            AgentAccess::Allowed | AgentAccess::Limited => {
+                if let Err(error) = result {
+                    assert!(
+                        !refused_as_an_agent(&error),
+                        "{} is open to an agent but was refused: {error:?}",
+                        endpoint.name
+                    );
+                }
+            }
+        }
+        // The same person on a device of their own is never refused for
+        // what the device is.
+        let register = team();
+        let waiting = filed_and_graded(&register, "host", filing());
+        let own = mac("sam").with_admin();
+        if let Err(error) = attempt(&register, &own, endpoint.name, &waiting) {
+            assert!(!refused_as_an_agent(&error), "{}: {error:?}", endpoint.name);
+        }
+    }
+}
+
+#[test]
+fn should_never_let_an_agents_token_answer_even_for_its_own_decider() {
+    let register = team();
+    let waiting = filed_and_graded(&register, "host", filing());
+    let id = waiting.decision.id.clone();
+    let outcome = || RecordOutcomeRequest {
+        expected_version: waiting.decision.version,
+        answer: Answer::option(option_id("A")),
+        note: Some("Go ahead.".to_owned()),
+    };
+    // sam is the decider, and this is sam's token: still refused.
+    let error = refused(
+        register.record_outcome(&tool("sam"), &id, outcome(), at(20)),
+        ErrorCode::NotAllowed,
+    );
+    assert_eq!(
+        error.message,
+        "An agent's token cannot do this (recordOutcome). Only a person can, signed in on a device of their own."
+    );
+    let held = register
+        .read_decision(&tool("sam"), &id, at(20))
+        .unwrap()
+        .decision
+        .decision;
+    assert_eq!(held.status, Status::NeedsYou);
+    assert_eq!(held.outcome, None);
+    assert_eq!(held.version, waiting.decision.version);
+
+    // The same answer from sam's own computer is recorded.
+    let recorded = register
+        .record_outcome(&mac("sam"), &id, outcome(), at(21))
+        .unwrap();
+    assert_eq!(recorded.decision.decision.status, Status::Decided);
+    // And confirming what it runs is a person's too.
+    refused(
+        register.confirm_plan(
+            &tool("sam"),
+            &id,
+            ConfirmPlanRequest {
+                expected_version: recorded.decision.decision.version,
+            },
+            at(22),
+        ),
+        ErrorCode::NotAllowed,
+    );
+}
+
+#[test]
+fn should_let_an_agents_token_file_and_describe_a_decision() {
+    let register = team();
+    let agent = tool("ana");
+    let filed = register
+        .file_decision(
+            &agent,
+            FileDecisionRequest {
+                key: key("key-agent-0000"),
+                filing: filing(),
+                thread: Some(thread("t-agent")),
+            },
+            at(0),
+        )
+        .unwrap()
+        .decision;
+    let id = filed.decision.id.clone();
+    assert_eq!(filed.decision.filed_by.thread, Some(thread("t-agent")));
+
+    let with_option = register
+        .add_option(
+            &agent,
+            &id,
+            AddOptionRequest {
+                expected_version: filed.decision.version,
+                option: option("C"),
+            },
+            at(1),
+        )
+        .unwrap()
+        .decision;
+    assert_eq!(with_option.decision.options.len(), 3);
+    let linked = register
+        .add_link(
+            &agent,
+            &id,
+            AddLinkRequest {
+                expected_version: with_option.decision.version,
+                link: NewLink::blocks(LinkTarget::pull_request(repo("dashpay/platform"), 7)),
+            },
+            at(2),
+        )
+        .unwrap();
+    register
+        .add_comment(
+            &agent,
+            &id,
+            AddCommentRequest {
+                text: "Measured: 40 ms.".to_owned(),
+            },
+            at(3),
+        )
+        .unwrap();
+    register
+        .request_regrade(&agent, &id, RegradeRequest::default(), at(4))
+        .unwrap();
+    let found = register
+        .find_decisions(
+            &agent,
+            FindDecisionsQuery {
+                text: "host".to_owned(),
+                ..FindDecisionsQuery::default()
+            },
+            at(5),
+        )
+        .unwrap();
+    assert_eq!(found.decisions.len(), 1);
+    // It may take the grading job its filing queued, as a headless runner
+    // would, and hand the grading in.
+    let graded = grade(&register, &agent, &id, 6);
+    assert_eq!(graded.decision.status, Status::NeedsYou);
+    assert!(graded.decision.version > linked.decision.decision.version);
+}
+
+#[test]
+fn should_keep_the_decider_and_the_importance_from_an_agents_token() {
+    let register = team();
+    let waiting = filed_and_graded(&register, "host", filing());
+    let id = waiting.decision.id.clone();
+    let update = |changes: Vec<FieldChange>| UpdateDecisionRequest {
+        expected_version: waiting.decision.version,
+        changes,
+    };
+    // sam is the decider, who alone may hand a decision on or set its
+    // level by hand. From sam's agent token both are refused, and nothing
+    // else in the same request is applied.
+    for change in [
+        FieldChange::Decider(login("ana")),
+        FieldChange::Level(Some(Level::Critical)),
+        FieldChange::Level(None),
+    ] {
+        let error = refused(
+            register.update_decision(
+                &tool("sam"),
+                &id,
+                update(vec![FieldChange::Area(Some("deploy".to_owned())), change]),
+                at(20),
+            ),
+            ErrorCode::NotAllowed,
+        );
+        assert!(refused_as_an_agent(&error), "{error:?}");
+    }
+    let held = register
+        .read_decision(&tool("sam"), &id, at(20))
+        .unwrap()
+        .decision
+        .decision;
+    assert_eq!(held.area, None);
+    assert_eq!(held.decider, login("sam"));
+    assert_eq!(held.importance.overridden, None);
+
+    // The other fields are open to it.
+    let changed = register
+        .update_decision(
+            &tool("sam"),
+            &id,
+            update(vec![FieldChange::Area(Some("deploy".to_owned()))]),
+            at(21),
+        )
+        .unwrap();
+    assert_eq!(changed.decision.decision.area.as_deref(), Some("deploy"));
+    // From sam's own computer the decider changes hands.
+    let handed = register
+        .update_decision(
+            &mac("sam"),
+            &id,
+            UpdateDecisionRequest {
+                expected_version: changed.decision.decision.version,
+                changes: vec![FieldChange::Decider(login("ana"))],
+            },
+            at(22),
+        )
+        .unwrap();
+    assert_eq!(handed.decision.decision.decider, login("ana"));
+}
+
+#[test]
+fn should_know_an_agents_device_by_its_token_and_show_its_kind() {
+    let register = team();
+    // An operator makes one, and so can a person signed in through a
+    // browser, by asking for the kind.
+    let made = register
+        .operator_create_device(
+            &login("ana"),
+            "decide on Ana's Mac",
+            DeviceKind::Agent,
+            at(0),
+        )
+        .unwrap();
+    assert_eq!(made.device.kind, DeviceKind::Agent);
+    let asked = register
+        .create_device(
+            &person("ana"),
+            CreateDeviceRequest {
+                name: "decide on Ana's laptop".to_owned(),
+                kind: DeviceKind::Agent,
+            },
+            at(0),
+        )
+        .unwrap();
+    assert_eq!(asked.device.kind, DeviceKind::Agent);
+    let own = register
+        .operator_create_device(&login("ana"), "Ana's Mac", DeviceKind::Person, at(0))
+        .unwrap();
+    assert_eq!(own.device.kind, DeviceKind::Person);
+
+    let agent = register
+        .authenticate_token(made.token.expose(), at(1))
+        .unwrap();
+    assert!(agent.is_agent());
+    assert_eq!(agent.kind, DeviceKind::Agent);
+    let me = register.who_am_i(&agent).unwrap();
+    assert_eq!(me.device.unwrap().kind, DeviceKind::Agent);
+    let person_caller = register
+        .authenticate_token(own.token.expose(), at(1))
+        .unwrap();
+    assert!(!person_caller.is_agent());
+    assert_eq!(
+        register
+            .who_am_i(&person_caller)
+            .unwrap()
+            .device
+            .unwrap()
+            .kind,
+        DeviceKind::Person
+    );
+
+    // The list a person reads says which is which. The agent's token
+    // cannot read it, make a device, or revoke one.
+    let kinds: Vec<DeviceKind> = register
+        .list_devices(&person("ana"), ListDevicesQuery::default())
+        .unwrap()
+        .devices
+        .iter()
+        .map(|device| device.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![DeviceKind::Agent, DeviceKind::Agent, DeviceKind::Person]
+    );
+    refused(
+        register.list_devices(&agent, ListDevicesQuery::default()),
+        ErrorCode::NotAllowed,
+    );
+    refused(
+        register.revoke_device(&agent, &own.device.id, at(2)),
+        ErrorCode::NotAllowed,
+    );
+    assert!(
+        register
+            .authenticate_token(own.token.expose(), at(3))
+            .is_some()
+    );
+}
+
+#[test]
+fn should_refuse_an_agent_on_a_restricted_local_register_too() {
+    // The tool calls the engine directly for restricted decisions, as an
+    // agent's device: the same table holds there.
+    let register = local();
+    let agent = tool("sam");
+    let filed = register
+        .file_decision(
+            &agent,
+            FileDecisionRequest {
+                key: key("key-local-0000"),
+                filing: restricted_filing(),
+                thread: Some(thread("t-agent")),
+            },
+            at(0),
+        )
+        .unwrap()
+        .decision;
+    assert_eq!(filed.decision.id, did("L-1"));
+    let graded = grade(&register, &agent, &filed.decision.id, 5);
+    assert_eq!(graded.decision.status, Status::NeedsYou);
+    let outcome = RecordOutcomeRequest {
+        expected_version: graded.decision.version,
+        answer: Answer::option(option_id("A")),
+        note: None,
+    };
+    let error = refused(
+        register.record_outcome(&agent, &filed.decision.id, outcome.clone(), at(6)),
+        ErrorCode::NotAllowed,
+    );
+    assert!(refused_as_an_agent(&error));
+    refused(
+        register.withdraw(
+            &agent,
+            &filed.decision.id,
+            WithdrawRequest {
+                expected_version: graded.decision.version,
+                reason: None,
+            },
+            at(6),
+        ),
+        ErrorCode::NotAllowed,
+    );
+    // The person, in the app on the same computer, answers it.
+    let decided = register
+        .record_outcome(&mac("sam"), &filed.decision.id, outcome, at(7))
+        .unwrap();
+    assert_eq!(decided.decision.decision.status, Status::Decided);
+}

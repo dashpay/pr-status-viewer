@@ -1,0 +1,36 @@
+[package]
+name = "decide"
+version = "0.1.0"
+description = "The command line tool agents use to put a decision in the register instead of leaving it as prose. It files and describes decisions, and can never answer one"
+authors = ["QuantumExplorer"]
+license = "MIT"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "decide"
+path = "src/main.rs"
+
+[dependencies]
+decisions-core = { path = "../decisions-core" }
+# Everything about reaching decisions is the client's: this crate adds a
+# command line and an MCP front, and no rule.
+decisions-client = { path = "../decisions-client" }
+clap = { version = "4.5", features = ["derive", "env"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "io-std", "io-util"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+# The key a filing is made with, so a retry files nothing new.
+sha2 = "0.10"
+base64 = "0.22"
+
+[dev-dependencies]
+decisions-client = { path = "../decisions-client", features = ["testing"] }
+# The real service on a loopback port, for the test that runs the binary.
+decisions-service = { path = "../decisions-service" }
+decisions-register = { path = "../decisions-register" }
+axum = "0.8"
+tempfile = "3"
+pretty_assertions = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "test-util", "net"] }

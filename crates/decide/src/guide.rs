@@ -1,0 +1,229 @@
+//! What an agent is told: when to file a decision and how, and a filing
+//! to copy.
+
+use decisions_core::filing::NewDecision;
+use serde_json::{Value, json};
+
+/// The guide, as `decide guide` prints it.
+pub const GUIDE: &str = "\
+Filing a decision
+
+A decision goes in the register when the choice is the person's to make, not
+yours. File it, link it in your last message, and end your turn. Do not leave
+it as a paragraph at the end of a reply: nobody finds it there.
+
+When to file
+- The choice changes what the person asked for, what gets shipped, a public
+  interface, a consensus rule, a fee, or what a teammate has to do.
+- You would otherwise stop and ask, or pick one and hope.
+When not to file
+- The choice is inside your own remit (a name, a helper, the order of steps).
+  Take it, and report it in one line with how to overrule it.
+
+How to file
+1. Look first: decide find \"<a few words of the question>\" --include-closed
+   If the question is already there, add to it (decide comment, decide option
+   add, decide link add) instead of filing it again.
+2. Write the filing as JSON. See: decide example filing, decide schema filing.
+   - question: one plain sentence that ends in a question mark.
+   - whyItMatters: one or two sentences for someone who has not read the code.
+   - decider: the GitHub login of the one person whose call it is.
+   - options: every real option, at least two. Always consider \"do nothing\"
+     and \"decide later\". Give each its pros and its cons, what happens next
+     if it is chosen, the effort, and whether it can be undone.
+   - links: what waits on the answer (pull requests, issues, epics, your own
+     thread), and what the decision itself waits on.
+   - authorPick: the option you would choose, and why. Say it even when you
+     are unsure; the grader does not see it.
+   - readAt: the commits and pull request heads you read the facts at.
+   - cannotBeUndone: true for consensus rules, anything a shipped protocol
+     version selects, public interfaces, cryptography and fees.
+3. File it: decide file --file filing.json
+   Filing the same question again from the same thread gives the same
+   decision, so a retry is safe.
+
+Team or restricted
+- Restricted (--restricted) keeps the decision on this computer only. Use it
+  for anything that touches a finding that is not public.
+- Team (--team) sends it to the team's register, where teammates can read it.
+- When you cannot tell, leave it restricted. That is also what happens when
+  the filing does not say. Only the person can move it to the team later.
+
+After filing
+- Put the line the tool prints (\"Decision D-12: ...\") in your last message.
+- End your turn. Do not wait in a loop for the answer: the answer starts or
+  messages the work that waits on it.
+- You cannot answer a decision with this tool, and you must not act as if one
+  was answered. Only its decider answers it.
+";
+
+/// A complete, valid filing to copy and edit, as `decide example filing`
+/// prints it.
+pub fn example_filing() -> Value {
+    json!({
+        "question": "Should the SDK retry a broadcast that timed out, or report the timeout to the caller?",
+        "whyItMatters": "A wallet that retries by itself can send a payment twice. One that reports every timeout pushes the choice to each app, and most apps will get it wrong.",
+        "decider": "your-github-login",
+        "project": "dashpay/platform",
+        "area": "sdk",
+        "cannotBeUndone": false,
+        "options": [
+            {
+                "id": "A",
+                "title": "Retry inside the SDK, with the same nonce",
+                "whatItMeans": "The SDK sends the same state transition again, up to three times. The nonce is the same, so the network accepts it once at most.",
+                "pros": [
+                    "Apps need no code for the common case.",
+                    "The same nonce makes a double spend impossible."
+                ],
+                "cons": [
+                    "A call can take up to three timeouts before it fails.",
+                    "It hides a slow network from the app."
+                ],
+                "whatHappensNext": "The open pull request is finished as it is and merged.",
+                "effort": "small",
+                "canBeUndone": true
+            },
+            {
+                "id": "B",
+                "title": "Report the timeout and let the app decide",
+                "whatItMeans": "The SDK returns a typed timeout error that carries the transition, and the app chooses whether to send it again.",
+                "pros": ["Nothing is sent twice unless the app asks for it."],
+                "cons": [
+                    "Every app has to handle it.",
+                    "The two example apps need the same change."
+                ],
+                "whatHappensNext": "The pull request is reworked, and both example apps get a follow-up.",
+                "effort": "medium",
+                "canBeUndone": true
+            },
+            {
+                "id": "C",
+                "title": "Decide later",
+                "whatItMeans": "The pull request stays open and the SDK keeps failing on the first timeout.",
+                "pros": ["No new behaviour to support before the release."],
+                "cons": ["The pull request holds one of the five slots until then."],
+                "whatHappensNext": "Nothing changes. The question comes back after the release.",
+                "effort": "none",
+                "canBeUndone": true
+            }
+        ],
+        "authorPick": {
+            "option": "A",
+            "reason": "The nonce already makes a retry safe, and it is what callers expect from a client library."
+        },
+        "links": [
+            {
+                "target": {"kind": "pullRequest", "repo": "dashpay/platform", "number": 7044},
+                "direction": "blocks"
+            },
+            {
+                "target": {"kind": "thread", "thread": "the-id-of-your-own-thread"},
+                "direction": "blocks",
+                "onChoice": [
+                    {"option": "A", "effect": {"do": "run", "text": "Finish the pull request as it is."}},
+                    {"option": "B", "effect": {"do": "run", "text": "Rework it to return the typed timeout."}},
+                    {"option": "C", "effect": {"do": "skip"}}
+                ]
+            }
+        ],
+        "linkedDecisions": [],
+        "readAt": [
+            {
+                "kind": "pullRequest",
+                "repo": "dashpay/platform",
+                "number": 7044,
+                "head": "4f2c9a17d0b3e86a5c1f7e90b2d4a6c8e0f1a3b5"
+            }
+        ],
+        "dueAt": null,
+        "visibility": "restricted"
+    })
+}
+
+/// The example as the type it is an example of. `None` only if the
+/// example were broken, which a test rules out.
+pub fn example_as_filing() -> Option<NewDecision> {
+    serde_json::from_value(example_filing()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use decisions_core::decision::Visibility;
+    use decisions_core::validate::validate_filing;
+
+    use super::*;
+
+    #[test]
+    fn should_give_an_example_that_is_a_valid_filing() {
+        let filing = example_as_filing().expect("the example reads as a filing");
+        assert_eq!(validate_filing(&filing), Vec::new());
+        // It shows everything an agent is asked for.
+        assert!(filing.options.len() >= 3);
+        assert!(
+            filing
+                .options
+                .iter()
+                .all(|option| !option.pros.is_empty() && !option.cons.is_empty())
+        );
+        assert!(filing.author_pick.is_some());
+        assert!(filing.links.len() >= 2);
+        assert!(filing.links.iter().any(|link| !link.on_choice.is_empty()));
+        assert!(!filing.read_at.is_empty());
+        // When unsure, restricted: the example says so itself.
+        assert_eq!(filing.visibility, Visibility::Restricted);
+        // Written back, it is the same document: no field is misspelled
+        // and silently dropped.
+        let written = serde_json::to_value(&filing).unwrap();
+        let example = example_filing();
+        for (key, value) in example.as_object().unwrap() {
+            if key == "options" || key == "links" {
+                continue;
+            }
+            assert_eq!(&written[key], value, "{key}");
+        }
+        for (index, option) in example["options"].as_array().unwrap().iter().enumerate() {
+            for (key, value) in option.as_object().unwrap() {
+                assert_eq!(
+                    &written["options"][index][key], value,
+                    "options[{index}].{key}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn should_say_the_four_things_an_agent_must_know() {
+        // When to file, and when not to.
+        assert!(GUIDE.contains("the person's to make"));
+        assert!(GUIDE.contains("inside your own remit"));
+        // How: find first, then everything the filing must hold.
+        assert!(GUIDE.contains("decide find"));
+        for word in [
+            "options",
+            "pros",
+            "cons",
+            "links",
+            "authorPick",
+            "readAt",
+            "cannotBeUndone",
+        ] {
+            assert!(GUIDE.contains(word), "{word}");
+        }
+        // Unsure means restricted.
+        assert!(GUIDE.contains("When you cannot tell, leave it restricted."));
+        // End the turn and link it; never wait, never answer.
+        assert!(GUIDE.contains("End your turn."));
+        assert!(GUIDE.contains("Do not wait in a loop"));
+        assert!(GUIDE.contains("You cannot answer a decision with this tool"));
+    }
+
+    #[test]
+    fn should_keep_the_guide_short_and_plain() {
+        let lines = GUIDE.lines().count();
+        assert!((35..=50).contains(&lines), "{lines} lines");
+        assert!(GUIDE.lines().all(|line| line.chars().count() <= 80));
+        assert!(!GUIDE.contains('\u{2014}'));
+        assert!(GUIDE.is_ascii());
+    }
+}

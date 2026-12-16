@@ -1,0 +1,841 @@
+//! The command line: what `decide` can be asked.
+//!
+//! There is no command here that answers a decision, confirms what an
+//! answer runs, puts a decision aside, closes one or settles an inbox
+//! draft, and none may be added: those are a person's. A test walks this
+//! list and fails on a name that sounds like one.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use decisions_core::api::StatusFilter;
+use decisions_core::decision::OptionEffort;
+use decisions_core::ids::{DecisionId, IdempotencyKey, LinkId, Login, OptionId, Repo, ThreadId};
+
+const AFTER_HELP: &str = "\
+Exit codes:
+  0  Done.
+  1  A register refused it. The refusal is printed as the register gave it.
+  2  The service could not be reached, and nothing was queued.
+  3  What was given to the tool is not usable: an argument, a file, JSON.
+  4  The tool is not set up, or not signed in. Run `decide setup`.
+
+Start with `decide guide`. This tool files decisions and describes them. It
+cannot answer one: only the decider can, in PR Status or on the web page.";
+
+/// The whole command line.
+#[derive(Debug, Parser)]
+#[command(
+    name = "decide",
+    version,
+    about = "File a decision that is a person's to take, instead of leaving it as prose",
+    after_help = AFTER_HELP
+)]
+pub struct Cli {
+    /// Print exactly one JSON document, also for an error
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    /// The folder the tool keeps its files in, when it is not the usual one
+    #[arg(long, global = true, env = "DECISIONS_HOME", value_name = "DIR")]
+    pub home: Option<PathBuf>,
+
+    /// What to do.
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+/// Where a filing comes from.
+#[derive(Debug, Clone, Args, Default)]
+pub struct Input {
+    /// The JSON file to read. Standard input when not given, or when it is `-`
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<PathBuf>,
+}
+
+/// Who may see what is filed.
+#[derive(Debug, Clone, Copy, Args, Default)]
+pub struct Where {
+    /// File it in the team's register, where teammates can read it
+    #[arg(long, conflicts_with = "restricted")]
+    pub team: bool,
+    /// Keep it on this computer only. This is also what happens when
+    /// neither flag is given and the JSON does not say
+    #[arg(long)]
+    pub restricted: bool,
+}
+
+/// One command.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Set the tool up: the service's address, your login, and an agent
+    /// token read from standard input
+    Setup {
+        /// The address of the team's decisions service. Leave it out to
+        /// use only the register on this computer
+        #[arg(long, value_name = "ADDRESS")]
+        url: Option<String>,
+        /// Your GitHub login: who the tool files for
+        #[arg(long)]
+        login: Login,
+    },
+    /// Show how the tool is set up and whether the service answers
+    Status,
+    /// Look for decisions like the one you are about to file
+    Find {
+        /// Words of the question
+        #[arg(required = true, value_name = "TEXT")]
+        text: Vec<String>,
+        /// Only decisions about this repository
+        #[arg(long, value_name = "OWNER/NAME")]
+        project: Option<Repo>,
+        /// Also look among decisions that are answered or closed
+        #[arg(long)]
+        include_closed: bool,
+    },
+    /// File a decision, read as JSON
+    File {
+        /// Who may see it.
+        #[command(flatten)]
+        place: Where,
+        /// Where the JSON is read from.
+        #[command(flatten)]
+        input: Input,
+        /// The key to file under, when the one worked out from the thread
+        /// and the question will not do
+        #[arg(long)]
+        key: Option<IdempotencyKey>,
+    },
+    /// Show one decision
+    Read {
+        /// The decision's id, such as D-12 or L-3
+        id: DecisionId,
+    },
+    /// List decisions
+    List {
+        /// The decisions that wait for your answer, most important first
+        #[arg(long, conflicts_with_all = ["status", "decider", "mine"])]
+        needs_me: bool,
+        /// Only these statuses, with commas: needsYou,grading. The open
+        /// ones when not given
+        #[arg(long, value_name = "KEYS", value_parser = parse_statuses)]
+        status: Option<StatusFilter>,
+        /// Only decisions about this repository
+        #[arg(long, value_name = "OWNER/NAME")]
+        project: Option<Repo>,
+        /// Only decisions for this decider
+        #[arg(long, value_name = "LOGIN", conflicts_with = "mine")]
+        decider: Option<Login>,
+        /// Only decisions that are yours to answer
+        #[arg(long)]
+        mine: bool,
+        /// How many to show
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Where the page starts: the cursor the page before gave
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// Change fields of a decision, read as a JSON list of changes
+    Update {
+        /// The decision's id
+        id: DecisionId,
+        /// Where the JSON is read from.
+        #[command(flatten)]
+        input: Input,
+    },
+    /// Add, edit or remove an option of a decision
+    Option {
+        /// What to do with the option.
+        #[command(subcommand)]
+        action: OptionCommand,
+    },
+    /// Add or remove a link of a decision
+    Link {
+        /// What to do with the link.
+        #[command(subcommand)]
+        action: LinkCommand,
+    },
+    /// Comment on a decision
+    Comment {
+        /// The decision's id
+        id: DecisionId,
+        /// The comment
+        #[arg(required = true, value_name = "TEXT")]
+        text: Vec<String>,
+    },
+    /// Put a draft in the inbox: a decision found written in prose
+    Draft {
+        /// The thread whose message it was found in
+        #[arg(long)]
+        thread: ThreadId,
+        /// The text it was found in, as written
+        #[arg(long)]
+        quote: String,
+        /// Who may see it.
+        #[command(flatten)]
+        place: Where,
+        /// Where the JSON is read from.
+        #[command(flatten)]
+        input: Input,
+        /// The key to file under, when the one worked out will not do
+        #[arg(long)]
+        key: Option<IdempotencyKey>,
+    },
+    /// Ask for a decision to be graded again
+    Regrade {
+        /// The decision's id
+        id: DecisionId,
+        /// Why, for the history
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Send the filings that wait because the service could not be reached
+    Flush,
+    /// Print a JSON Schema
+    Schema {
+        /// Which one
+        what: SchemaKind,
+    },
+    /// Print a complete filing to copy and edit
+    Example {
+        /// What to show an example of
+        what: ExampleKind,
+    },
+    /// Print when and how to file a decision
+    Guide,
+    /// Run as an MCP server on standard input and output
+    Mcp,
+}
+
+/// The fields of an option, as flags.
+#[derive(Debug, Clone, Args, Default)]
+pub struct OptionFields {
+    /// A few words naming the option
+    #[arg(long)]
+    pub title: Option<String>,
+    /// What choosing it means, in plain words
+    #[arg(long, value_name = "TEXT")]
+    pub means: Option<String>,
+    /// What happens next if it is chosen
+    #[arg(long, value_name = "TEXT")]
+    pub next: Option<String>,
+    /// How much work it is
+    #[arg(long, value_enum)]
+    pub effort: Option<Effort>,
+    /// A reason for it. Repeat for more
+    #[arg(long = "pro", value_name = "TEXT")]
+    pub pros: Vec<String>,
+    /// A reason against it. Repeat for more
+    #[arg(long = "con", value_name = "TEXT")]
+    pub cons: Vec<String>,
+    /// Choosing it can be undone later
+    #[arg(long, conflicts_with = "cannot_be_undone")]
+    pub can_be_undone: bool,
+    /// Choosing it cannot be undone later
+    #[arg(long)]
+    pub cannot_be_undone: bool,
+}
+
+/// How much work an option is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Effort {
+    /// Nothing to do.
+    None,
+    /// Hours.
+    Small,
+    /// Days.
+    Medium,
+    /// Weeks or more.
+    Large,
+}
+
+impl From<Effort> for OptionEffort {
+    fn from(effort: Effort) -> Self {
+        match effort {
+            Effort::None => OptionEffort::None,
+            Effort::Small => OptionEffort::Small,
+            Effort::Medium => OptionEffort::Medium,
+            Effort::Large => OptionEffort::Large,
+        }
+    }
+}
+
+/// `decide option ...`
+#[derive(Debug, Subcommand)]
+pub enum OptionCommand {
+    /// Add an option: from a JSON file, or from the flags
+    Add {
+        /// The decision's id
+        id: DecisionId,
+        /// The new option's id, short, such as C. Not needed with --file
+        option: Option<OptionId>,
+        /// A JSON file that holds the whole option (`-` for standard input)
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The option's fields, as flags.
+        #[command(flatten)]
+        fields: OptionFields,
+    },
+    /// Edit an option: replace it from a JSON file, or change what the
+    /// flags name
+    Edit {
+        /// The decision's id
+        id: DecisionId,
+        /// The option's id
+        option: OptionId,
+        /// A JSON file that holds the whole option (`-` for standard input)
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The option's fields, as flags.
+        #[command(flatten)]
+        fields: OptionFields,
+    },
+    /// Remove an option
+    Remove {
+        /// The decision's id
+        id: DecisionId,
+        /// The option's id
+        option: OptionId,
+    },
+}
+
+/// `decide link ...`
+#[derive(Debug, Subcommand)]
+pub enum LinkCommand {
+    /// Add a link: what waits on the decision, or what it waits on
+    Add {
+        /// The decision's id
+        id: DecisionId,
+        /// What to link: owner/name#123 (a pull request),
+        /// issue:owner/name#123, a GitHub address, epic:owner/name#123,
+        /// thread:<id>, card:<thread>/<card>, or decision:<id>
+        #[arg(required_unless_present = "work", conflicts_with = "work")]
+        target: Option<String>,
+        /// Link work that has not started, from a JSON file with its brief
+        #[arg(long, value_name = "BRIEF.JSON")]
+        work: Option<PathBuf>,
+        /// The decision waits on the target, not the other way round
+        #[arg(long)]
+        blocked_by: bool,
+        /// What happens to the target for one option: <option>=run,
+        /// <option>=run:<text> or <option>=skip. Repeat for more
+        #[arg(long = "on", value_name = "OPTION=EFFECT")]
+        on: Vec<String>,
+        /// For an epic: it is a release epic
+        #[arg(long)]
+        release: bool,
+        /// For an epic: the decision holds up its next step
+        #[arg(long)]
+        next_step: bool,
+    },
+    /// Remove a link
+    Remove {
+        /// The decision's id
+        id: DecisionId,
+        /// The link's id, as `decide read` shows it
+        link: LinkId,
+    },
+}
+
+/// The schemas `decide schema` prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SchemaKind {
+    /// What `decide file` reads.
+    Filing,
+    /// A stored decision, as `decide read --json` prints it.
+    Decision,
+    /// The report a grading agent returns.
+    Grading,
+}
+
+/// What `decide example` shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ExampleKind {
+    /// A complete filing.
+    Filing,
+}
+
+fn parse_statuses(text: &str) -> Result<StatusFilter, String> {
+    let filter = StatusFilter::parse(text)?;
+    if filter.0.is_empty() {
+        return Err("name at least one status".to_owned());
+    }
+    Ok(filter)
+}
+
+/// The name of every command and subcommand, with its parents: `file`,
+/// `option add`, `link remove`.
+pub fn command_names() -> Vec<String> {
+    fn walk(command: &clap::Command, prefix: &str, names: &mut Vec<String>) {
+        for sub in command.get_subcommands() {
+            let name = if prefix.is_empty() {
+                sub.get_name().to_owned()
+            } else {
+                format!("{prefix} {}", sub.get_name())
+            };
+            if sub.get_subcommands().next().is_none() {
+                names.push(name.clone());
+            }
+            walk(sub, &name, names);
+        }
+    }
+    let mut names = Vec::new();
+    walk(&<Cli as clap::CommandFactory>::command(), "", &mut names);
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+    use decisions_core::status::StatusKind;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(std::iter::once("decide").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn should_have_a_command_line_clap_accepts() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn should_read_setup_find_and_file() {
+        let cli = parse(&[
+            "setup",
+            "--url",
+            "https://decisions.example.org",
+            "--login",
+            "sam",
+        ])
+        .unwrap();
+        assert!(!cli.json);
+        assert!(matches!(
+            cli.command,
+            Command::Setup { url: Some(ref url), ref login }
+                if url == "https://decisions.example.org" && login.as_str() == "sam"
+        ));
+        assert!(matches!(
+            parse(&["setup", "--login", "sam"]).unwrap().command,
+            Command::Setup { url: None, .. }
+        ));
+        // There is no way to give the token as an argument.
+        assert!(parse(&["setup", "--login", "sam", "--token", "dcs_x"]).is_err());
+        assert!(parse(&["setup", "--login", "sam", "dcs_x"]).is_err());
+        assert!(parse(&["setup", "--login", "not a login"]).is_err());
+
+        let cli = parse(&[
+            "find",
+            "which",
+            "host",
+            "--project",
+            "dashpay/platform",
+            "--include-closed",
+            "--json",
+        ])
+        .unwrap();
+        assert!(cli.json);
+        let Command::Find {
+            text,
+            project,
+            include_closed,
+        } = cli.command
+        else {
+            panic!("find");
+        };
+        assert_eq!(text, vec!["which", "host"]);
+        assert_eq!(project.unwrap().as_str(), "dashpay/platform");
+        assert!(include_closed);
+        assert!(parse(&["find"]).is_err());
+
+        let cli = parse(&["--json", "file", "--team", "--file", "filing.json"]).unwrap();
+        assert!(cli.json);
+        let Command::File { place, input, key } = cli.command else {
+            panic!("file");
+        };
+        assert!(place.team && !place.restricted);
+        assert_eq!(input.file, Some(PathBuf::from("filing.json")));
+        assert_eq!(key, None);
+        let Command::File { place, input, key } = parse(&[
+            "file",
+            "--restricted",
+            "--file",
+            "-",
+            "--key",
+            "my-own-key-1",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("file");
+        };
+        assert!(place.restricted && !place.team);
+        assert_eq!(input.file, Some(PathBuf::from("-")));
+        assert_eq!(key.unwrap().as_str(), "my-own-key-1");
+        // Neither flag: the filing's own word, or restricted.
+        let Command::File { place, input, .. } = parse(&["file"]).unwrap().command else {
+            panic!("file");
+        };
+        assert!(!place.team && !place.restricted);
+        assert_eq!(input.file, None);
+        // Never both.
+        assert!(parse(&["file", "--team", "--restricted"]).is_err());
+        assert!(parse(&["file", "--key", "short"]).is_err());
+    }
+
+    #[test]
+    fn should_read_read_list_update_and_comment() {
+        assert!(matches!(
+            parse(&["read", "D-12"]).unwrap().command,
+            Command::Read { ref id } if id.as_str() == "D-12"
+        ));
+        assert!(parse(&["read", "12"]).is_err());
+        assert!(parse(&["read", "D-012"]).is_err());
+
+        let Command::List {
+            needs_me,
+            status,
+            project,
+            decider,
+            mine,
+            limit,
+            cursor,
+        } = parse(&[
+            "list",
+            "--status",
+            "needsYou,grading",
+            "--project",
+            "dashpay/platform",
+            "--mine",
+            "--limit",
+            "5",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("list");
+        };
+        assert!(!needs_me && mine);
+        assert_eq!(
+            status,
+            Some(StatusFilter(vec![
+                StatusKind::NeedsYou,
+                StatusKind::Grading
+            ]))
+        );
+        assert_eq!(project.unwrap().as_str(), "dashpay/platform");
+        assert_eq!(decider, None);
+        assert_eq!(limit, Some(5));
+        assert_eq!(cursor, None);
+        assert!(matches!(
+            parse(&["list", "--needs-me"]).unwrap().command,
+            Command::List { needs_me: true, .. }
+        ));
+        assert!(matches!(
+            parse(&["list", "--decider", "ana"]).unwrap().command,
+            Command::List { decider: Some(ref who), .. } if who.as_str() == "ana"
+        ));
+        assert!(parse(&["list", "--status", "finished"]).is_err());
+        assert!(parse(&["list", "--status", ""]).is_err());
+        assert!(parse(&["list", "--needs-me", "--mine"]).is_err());
+        assert!(parse(&["list", "--mine", "--decider", "ana"]).is_err());
+
+        assert!(matches!(
+            parse(&["update", "L-3", "--file", "changes.json"]).unwrap().command,
+            Command::Update { ref id, ref input }
+                if id.as_str() == "L-3" && input.file == Some(PathBuf::from("changes.json"))
+        ));
+        let Command::Comment { id, text } = parse(&["comment", "D-12", "Measured:", "40", "ms."])
+            .unwrap()
+            .command
+        else {
+            panic!("comment");
+        };
+        assert_eq!(id.as_str(), "D-12");
+        assert_eq!(text.join(" "), "Measured: 40 ms.");
+        assert!(parse(&["comment", "D-12"]).is_err());
+        assert!(matches!(
+            parse(&["regrade", "D-12", "--reason", "The head moved."]).unwrap().command,
+            Command::Regrade { reason: Some(ref reason), .. } if reason == "The head moved."
+        ));
+    }
+
+    #[test]
+    fn should_read_option_and_link_commands() {
+        let Command::Option {
+            action:
+                OptionCommand::Add {
+                    id,
+                    option,
+                    file,
+                    fields,
+                },
+        } = parse(&[
+            "option",
+            "add",
+            "D-12",
+            "C",
+            "--title",
+            "Decide later",
+            "--means",
+            "Nothing changes for now.",
+            "--next",
+            "It comes back after the release.",
+            "--effort",
+            "none",
+            "--pro",
+            "No risk now.",
+            "--con",
+            "The pull request waits.",
+            "--con",
+            "It holds a slot.",
+            "--can-be-undone",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("option add");
+        };
+        assert_eq!(id.as_str(), "D-12");
+        assert_eq!(option.unwrap().as_str(), "C");
+        assert_eq!(file, None);
+        assert_eq!(fields.title.as_deref(), Some("Decide later"));
+        assert_eq!(fields.effort, Some(Effort::None));
+        assert_eq!(fields.pros.len(), 1);
+        assert_eq!(fields.cons.len(), 2);
+        assert!(fields.can_be_undone && !fields.cannot_be_undone);
+        assert!(matches!(
+            parse(&["option", "add", "D-12", "--file", "option.json"])
+                .unwrap()
+                .command,
+            Command::Option {
+                action: OptionCommand::Add {
+                    option: None,
+                    file: Some(_),
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            parse(&["option", "edit", "D-12", "B", "--pro", "It is faster."]).unwrap().command,
+            Command::Option {
+                action: OptionCommand::Edit { ref option, .. }
+            } if option.as_str() == "B"
+        ));
+        assert!(matches!(
+            parse(&["option", "remove", "D-12", "B"]).unwrap().command,
+            Command::Option {
+                action: OptionCommand::Remove { .. }
+            }
+        ));
+        assert!(parse(&["option", "edit", "D-12"]).is_err());
+        assert!(
+            parse(&[
+                "option",
+                "add",
+                "D-12",
+                "C",
+                "--can-be-undone",
+                "--cannot-be-undone"
+            ])
+            .is_err()
+        );
+
+        let Command::Link {
+            action:
+                LinkCommand::Add {
+                    id,
+                    target,
+                    work,
+                    blocked_by,
+                    on,
+                    release,
+                    next_step,
+                },
+        } = parse(&[
+            "link",
+            "add",
+            "D-12",
+            "thread:thr_1",
+            "--on",
+            "A=run:Go ahead.",
+            "--on",
+            "B=skip",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("link add");
+        };
+        assert_eq!(id.as_str(), "D-12");
+        assert_eq!(target.as_deref(), Some("thread:thr_1"));
+        assert_eq!(work, None);
+        assert!(!blocked_by && !release && !next_step);
+        assert_eq!(on, vec!["A=run:Go ahead.", "B=skip"]);
+        assert!(matches!(
+            parse(&["link", "add", "D-12", "D-7", "--blocked-by"])
+                .unwrap()
+                .command,
+            Command::Link {
+                action: LinkCommand::Add {
+                    blocked_by: true,
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            parse(&[
+                "link",
+                "add",
+                "D-12",
+                "--work",
+                "brief.json",
+                "--on",
+                "A=run"
+            ])
+            .unwrap()
+            .command,
+            Command::Link {
+                action: LinkCommand::Add {
+                    target: None,
+                    work: Some(_),
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            parse(&[
+                "link",
+                "add",
+                "D-12",
+                "epic:dashpay/platform#7016",
+                "--release",
+                "--next-step"
+            ])
+            .unwrap()
+            .command,
+            Command::Link {
+                action: LinkCommand::Add {
+                    release: true,
+                    next_step: true,
+                    ..
+                }
+            }
+        ));
+        // A target or a brief, never neither and never both.
+        assert!(parse(&["link", "add", "D-12"]).is_err());
+        assert!(parse(&["link", "add", "D-12", "D-7", "--work", "brief.json"]).is_err());
+        assert!(matches!(
+            parse(&["link", "remove", "D-12", "3"]).unwrap().command,
+            Command::Link {
+                action: LinkCommand::Remove { ref link, .. }
+            } if link.as_str() == "3"
+        ));
+    }
+
+    #[test]
+    fn should_read_draft_and_the_commands_that_take_nothing() {
+        let Command::Draft {
+            thread,
+            quote,
+            place,
+            input,
+            key,
+        } = parse(&[
+            "draft",
+            "--thread",
+            "thr_9",
+            "--quote",
+            "Should we ship it as it is?",
+            "--file",
+            "draft.json",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("draft");
+        };
+        assert_eq!(thread.as_str(), "thr_9");
+        assert_eq!(quote, "Should we ship it as it is?");
+        assert!(!place.team && !place.restricted);
+        assert_eq!(input.file, Some(PathBuf::from("draft.json")));
+        assert_eq!(key, None);
+        assert!(parse(&["draft", "--quote", "x"]).is_err());
+        assert!(parse(&["draft", "--thread", "thr_9"]).is_err());
+
+        assert!(matches!(
+            parse(&["status"]).unwrap().command,
+            Command::Status
+        ));
+        assert!(matches!(parse(&["flush"]).unwrap().command, Command::Flush));
+        assert!(matches!(parse(&["guide"]).unwrap().command, Command::Guide));
+        assert!(matches!(parse(&["mcp"]).unwrap().command, Command::Mcp));
+        for (word, kind) in [
+            ("filing", SchemaKind::Filing),
+            ("decision", SchemaKind::Decision),
+            ("grading", SchemaKind::Grading),
+        ] {
+            assert!(matches!(
+                parse(&["schema", word]).unwrap().command,
+                Command::Schema { what } if what == kind
+            ));
+        }
+        assert!(parse(&["schema", "outcome"]).is_err());
+        assert!(matches!(
+            parse(&["example", "filing"]).unwrap().command,
+            Command::Example {
+                what: ExampleKind::Filing
+            }
+        ));
+        assert!(parse(&[]).is_err());
+        let home = parse(&["--home", "/tmp/decide-home", "status"]).unwrap();
+        assert_eq!(home.home, Some(PathBuf::from("/tmp/decide-home")));
+    }
+
+    #[test]
+    fn should_have_no_command_that_answers_a_decision() {
+        let names = command_names();
+        assert_eq!(
+            names,
+            vec![
+                "setup",
+                "status",
+                "find",
+                "file",
+                "read",
+                "list",
+                "update",
+                "option add",
+                "option edit",
+                "option remove",
+                "link add",
+                "link remove",
+                "comment",
+                "draft",
+                "regrade",
+                "flush",
+                "schema",
+                "example",
+                "guide",
+                "mcp",
+            ]
+        );
+        // Nothing that sounds like an answer, however it is spelled.
+        for name in &names {
+            for word in crate::reach::ANSWERING_WORDS {
+                assert!(!name.contains(word), "`decide {name}` sounds like {word}");
+            }
+        }
+        // And asking for one is refused as an unknown command.
+        for attempt in [
+            "outcome", "answer", "choose", "confirm", "defer", "resume", "withdraw", "replace",
+            "dismiss", "close",
+        ] {
+            assert!(parse(&[attempt, "D-12"]).is_err(), "{attempt}");
+            assert!(parse(&[attempt]).is_err(), "{attempt}");
+        }
+    }
+}

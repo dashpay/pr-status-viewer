@@ -1,6 +1,7 @@
 //! Tests of the engine, against a store in memory and a fixed clock.
 
 mod access;
+mod agent;
 mod grading;
 mod inbox;
 mod life;

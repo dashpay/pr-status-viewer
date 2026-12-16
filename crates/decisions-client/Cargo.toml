@@ -1,0 +1,49 @@
+[package]
+name = "decisions-client"
+version = "0.1.0"
+description = "The client side of the decisions register: the service over HTTP, the restricted register on this computer, an outbox, and the one hub the app and the decide tool both use"
+authors = ["QuantumExplorer"]
+license = "MIT"
+edition = "2024"
+publish = false
+
+[features]
+# A stand-in for the network and the real service in process, for the tests
+# of this crate and of the crates that build on it. Never on in a release.
+testing = ["dep:decisions-service", "dep:axum", "dep:tower", "dep:http-body-util"]
+
+[dependencies]
+decisions-core = { path = "../decisions-core" }
+# The restricted register on this computer is the same engine the service
+# runs, called directly.
+decisions-register = { path = "../decisions-register" }
+# The same versions and feature choices as the app's crate and the service,
+# so the workspace builds each once.
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The contract's request types as query strings.
+serde_urlencoded = "0.7"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+thiserror = "2"
+# The key a move to the team register files under, and the merged cursors.
+sha2 = "0.10"
+base64 = "0.22"
+url = "2"
+
+# Only for the `testing` feature: the real service, run in process.
+decisions-service = { path = "../decisions-service", optional = true }
+axum = { version = "0.8", optional = true }
+tower = { version = "0.5", features = ["util"], optional = true }
+http-body-util = { version = "0.1", optional = true }
+
+[dev-dependencies]
+decisions-service = { path = "../decisions-service" }
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+tempfile = "3"
+pretty_assertions = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "test-util", "net"] }

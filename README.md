@@ -514,8 +514,8 @@ runs:
 | `person add <login> [--admin]` | Puts a GitHub login on the list of people who may sign in |
 | `person remove <login>` | Takes a login off the list, ends their sessions and revokes their devices. The last admin cannot be removed |
 | `person list` | Lists everyone on the list |
-| `device create --login <login> --name <computer>` | Makes a token for a computer or phone and prints it once |
-| `device list` | Lists every device, with when it was last seen |
+| `device create --login <login> --name <computer> [--agent]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one |
+| `device list` | Lists every device, with its kind (`person` or `agent`) and when it was last seen |
 | `device revoke <id>` | Revokes a device's token |
 | `export` | Prints everything in the register as one JSON document |
 | `backup <path>` | Writes a consistent copy of the database file |
@@ -531,7 +531,7 @@ Each is an environment variable, or the flag of the same name
 | `DECISIONS_DB` | See below | The database file |
 | `DECISIONS_SITE_DIR` | Not set | A folder of the web page's files, served at `/` |
 | `DECISIONS_BODY_LIMIT` | `2097152` | The largest request body accepted, in bytes |
-| `DECISIONS_TRUSTED_PROXY` | Not set | Set to `1` when a web server of yours sits in front and sets `X-Forwarded-For`. Only then is that header believed, for rate limits |
+| `DECISIONS_TRUSTED_PROXY` | Not set | Set to `true` when a web server of yours sits in front and sets `X-Forwarded-For`. Only then is that header believed, for rate limits |
 | `DECISIONS_PUBLIC_ORIGIN` | Not set | The address people open the page at, such as `https://decisions.example.org` |
 | `DECISIONS_SIGNIN_CLIENT_ID` | Not set | The client id of the GitHub App used for sign-in |
 | `DECISIONS_SIGNIN_CLIENT_SECRET_FILE` | Not set | A file that holds that App's client secret |
@@ -600,6 +600,130 @@ The operator's commands run the same way, for example
 `docker run -v decisions-data:/data decisions-service person add <login>`.
 Put a web server that holds the certificate in front of it, and publish
 the port on the loopback address only.
+
+## The `decide` tool
+
+`decide` is the command line tool that agents (Claude and Codex threads in
+T3 Code) use to put a decision in the register instead of leaving it as
+prose at the end of a reply. It files decisions and describes them. It can
+never answer one: it has no command for that, and it works with an agent
+token, which the service refuses for an answer anyway.
+
+### Install and set up
+
+```sh
+cargo install --path crates/decide
+
+# On the computer that runs the service: a token for the tool. `--agent`
+# makes a token that can file and never answer.
+decisions-service device create --login your-github-login --name "decide on my Mac" --agent
+
+# On your computer: the token goes in on standard input, never as an
+# argument, so it is not in the shell history or the process list.
+pbpaste | decide setup --url https://decisions.example.org --login your-github-login
+decide status
+```
+
+`decide setup` asks the service who the token belongs to before it keeps
+it. A token of a person's own device is refused and not stored. Without
+`--url`, `decide setup --login <login>` sets the tool up for this computer
+only.
+
+The address must start with `https://`. `http://` is accepted only for
+this computer (`localhost`, `127.0.0.1`, `[::1]`), a `.local` name, or a
+Tailscale address, because it would send the token in the clear.
+
+### Team or restricted
+
+A decision is filed either in the team's register, where teammates can
+read it (`--team`, ids like `D-12`), or on this computer only
+(`--restricted`, ids like `L-3`). Without either flag the filing's own
+`visibility` decides, and a filing that does not say is restricted: when
+unsure, a decision stays on this computer. Only you can move one to the
+team later, in PR Status.
+
+When the service cannot be reached, a team filing is kept in an outbox on
+this computer and sent later. Nothing is lost, and sending it twice files
+it once.
+
+### Commands
+
+Every command prints plain text. With `--json` it prints exactly one JSON
+document, also for an error (`{"error": {...}}`).
+
+| Command | What it does | Example |
+| --- | --- | --- |
+| `guide` | Says when and how to file a decision | `decide guide` |
+| `find` | Looks in both registers for a question like yours, before you file | `decide find "retry a broadcast" --include-closed` |
+| `file` | Files a decision, read as JSON from a file or standard input | `decide file --team --file filing.json` |
+| `read` | Shows one decision | `decide read D-12` |
+| `list` | Lists decisions, the open ones unless told otherwise | `decide list --needs-me` |
+| `update` | Changes fields, read as a JSON list of changes | `echo '[{"field":"area","value":"sdk"}]' \| decide update D-12` |
+| `option add` | Adds an option | `decide option add D-12 C --title "Decide later" --means "Nothing changes." --next "It comes back after the release." --effort none --con "The pull request waits." --can-be-undone` |
+| `option edit` | Changes an option | `decide option edit D-12 B --pro "It is the faster one."` |
+| `option remove` | Removes an option | `decide option remove D-12 C` |
+| `link add` | Links what waits on the decision, or what it waits on | `decide link add D-12 dashpay/platform#7044 --on A=run --on B=skip` |
+| `link remove` | Removes a link | `decide link remove D-12 2` |
+| `comment` | Adds a comment to the history | `decide comment D-12 "Measured: 40 ms on the plain server."` |
+| `draft` | Puts a decision found in prose into the inbox, to confirm or dismiss | `decide draft --thread thr_9 --quote "Should we ship it as it is?" --file draft.json` |
+| `regrade` | Asks for the decision to be graded again | `decide regrade D-12 --reason "The pull request has new commits."` |
+| `flush` | Sends what waits in the outbox, and shows what the service refused | `decide flush` |
+| `schema` | Prints a JSON Schema: `filing`, `decision` or `grading` | `decide schema filing` |
+| `example` | Prints a complete filing to copy and edit | `decide example filing > filing.json` |
+| `status` | Shows the address, the login, the device and what waits | `decide status` |
+| `mcp` | Runs as an MCP server on standard input and output | `decide mcp` |
+
+A link is written as `owner/name#123` (a pull request),
+`issue:owner/name#123`, a pull request or issue address on github.com,
+`epic:owner/name#123`, `thread:<id>`, `card:<thread>/<card>` or
+`decision:<id>`. `--blocked-by` says the decision waits on the target.
+`--on <option>=run[:text]` and `--on <option>=skip` say what happens to
+the target for one option. `--work brief.json` links work that has not
+started.
+
+After `decide file`, the tool prints the line to put in the agent's last
+message, such as `Decision D-12: Which host should the service run on?`.
+The agent then ends its turn. It does not wait for the answer.
+
+The MCP server offers the same as tools: `decisions_find`,
+`decisions_file`, `decisions_read`, `decisions_list`, `decisions_update`,
+`decisions_add_option`, `decisions_add_link`, `decisions_comment`,
+`decisions_draft` and `decisions_guide`.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | A register refused it. The refusal is printed as the register gave it |
+| 2 | The service could not be reached, and nothing was queued |
+| 3 | What was given to the tool is not usable: an argument, a file, JSON |
+| 4 | The tool is not set up, or not signed in |
+
+### Where its files are
+
+One folder, which only you can open: `decisions/` in the app's config
+folder.
+
+- macOS: `~/Library/Application Support/org.dash.prstatus/decisions/`
+- Linux: `~/.config/org.dash.prstatus/decisions/`, or under
+  `$XDG_CONFIG_HOME` when that is set
+
+| File | What it holds |
+| --- | --- |
+| `settings.json` | The service's address and your GitHub login |
+| `agent-token` | The agent token. Read only when no other user of the computer can read it |
+| `local.sqlite3` | The restricted decisions, which never leave this computer |
+| `outbox.sqlite3` | Filings that wait for the service |
+
+The folder is inside PR Status's own config folder, so that the app and
+the tool work on the same restricted decisions. The app's own token is
+not in this folder: it belongs in the system keychain.
+
+Three environment variables come before the files: `DECISIONS_URL` (the
+address), `DECISIONS_TOKEN` (the agent token) and `DECISIONS_HOME`
+(another folder, also `--home`). When `T3CODE_THREAD_ID` is set, the tool
+records that thread as the one that filed.
 
 ## Development
 

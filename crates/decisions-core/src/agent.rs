@@ -1,0 +1,313 @@
+//! Agent devices: what a token that a tool keeps in a file may do.
+//!
+//! The command line tool that agents file decisions with keeps its token in
+//! a file, where any program the person runs could read it. Such a token
+//! belongs to a device of kind [`DeviceKind::Agent`]. A caller on one can
+//! put decisions in the register and describe them, and can take the work a
+//! headless runner would take, but it can never answer a decision, close
+//! one, or change who may sign in.
+//!
+//! [`AGENT_ACCESS`] is the one table of which call is open to it. Both
+//! stores refuse by it, through [`check_call`] and [`check_changes`], and a
+//! tool for agents is tested against it.
+
+use crate::api::{ApiError, DeviceKind, ErrorCode};
+use crate::edit::FieldChange;
+use crate::port::{self, Endpoint};
+
+/// What a caller on an agent device may do with one call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AgentAccess {
+    /// The call is open to it, as to anyone signed in.
+    Allowed,
+    /// The call is open to it, but not everything the call can do: see
+    /// [`agent_may_set`].
+    Limited,
+    /// The call is refused, whatever it asks.
+    Denied,
+}
+
+use AgentAccess::{Allowed, Denied, Limited};
+
+/// Every call of the contract with what an agent device may do with it.
+///
+/// Denied: answering (an outcome, the "confirm once"), putting a decision
+/// aside or bringing it back, closing one (withdraw, replace, "not a
+/// decision"), settling an inbox draft, everything about people and
+/// devices, and the export. Limited: changing fields, where the decider and
+/// the importance set by hand stay a person's. Everything else is open:
+/// filing, finding, reading, describing, commenting, asking for a grading,
+/// and taking and reporting on work.
+///
+/// A call that is not in this table is refused to an agent device. A test
+/// fails when the table and [`port::ENDPOINTS`] differ.
+pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
+    (port::FileDecision::NAME, Allowed),
+    (port::FindDecisions::NAME, Allowed),
+    (port::ListDecisions::NAME, Allowed),
+    (port::ReadDecision::NAME, Allowed),
+    (port::UpdateDecision::NAME, Limited),
+    (port::AddOption::NAME, Allowed),
+    (port::EditOption::NAME, Allowed),
+    (port::RemoveOption::NAME, Allowed),
+    (port::AddLink::NAME, Allowed),
+    (port::RemoveLink::NAME, Allowed),
+    (port::SubmitGrading::NAME, Allowed),
+    (port::RequestRegrade::NAME, Allowed),
+    (port::PreviewPlan::NAME, Allowed),
+    (port::RecordOutcome::NAME, Denied),
+    (port::ListDecisionActions::NAME, Allowed),
+    (port::ConfirmPlan::NAME, Denied),
+    (port::Defer::NAME, Denied),
+    (port::Resume::NAME, Denied),
+    (port::Withdraw::NAME, Denied),
+    (port::Replace::NAME, Denied),
+    (port::MarkNotADecision::NAME, Denied),
+    (port::AddComment::NAME, Allowed),
+    (port::ListActions::NAME, Allowed),
+    (port::ClaimAction::NAME, Allowed),
+    (port::CompleteAction::NAME, Allowed),
+    (port::FailAction::NAME, Allowed),
+    (port::ListJobs::NAME, Allowed),
+    (port::ClaimJob::NAME, Allowed),
+    (port::CompleteJob::NAME, Allowed),
+    (port::FailJob::NAME, Allowed),
+    (port::FileDraft::NAME, Allowed),
+    (port::ListDrafts::NAME, Allowed),
+    (port::ConfirmDraft::NAME, Denied),
+    (port::DismissDraft::NAME, Denied),
+    (port::ReportPullRequests::NAME, Allowed),
+    (port::ListEvents::NAME, Allowed),
+    (port::ChangeStream::NAME, Allowed),
+    (port::WhoAmI::NAME, Allowed),
+    (port::ListPeople::NAME, Denied),
+    (port::AddPerson::NAME, Denied),
+    (port::RemovePerson::NAME, Denied),
+    (port::ListDevices::NAME, Denied),
+    (port::CreateDevice::NAME, Denied),
+    (port::RevokeDevice::NAME, Denied),
+    (port::Health::NAME, Allowed),
+    (port::Export::NAME, Denied),
+];
+
+/// What an agent device may do with the call named `call` (an
+/// [`Endpoint::NAME`]). `None` for a name the table does not hold.
+pub fn agent_access(call: &str) -> Option<AgentAccess> {
+    AGENT_ACCESS
+        .iter()
+        .find(|(name, _)| *name == call)
+        .map(|(_, access)| *access)
+}
+
+/// True when an agent device may make this change to a field. The decider
+/// and the importance set by hand are a person's to change.
+pub fn agent_may_set(change: &FieldChange) -> bool {
+    !matches!(change, FieldChange::Decider(_) | FieldChange::Level(_))
+}
+
+/// The refusal an agent device gets for a call that is not open to it.
+pub fn refusal(call: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::NotAllowed,
+        format!(
+            "An agent's token cannot do this ({call}). Only a person can, signed in on a device of their own."
+        ),
+    )
+}
+
+/// Decides whether a caller on a device of this kind may make the call
+/// named `call`. A person's device may make any call; who the person is
+/// and what they may do is checked elsewhere. An agent's device is refused
+/// every call that [`AGENT_ACCESS`] denies, and every call it does not
+/// name.
+pub fn check_call(kind: DeviceKind, call: &str) -> Result<(), ApiError> {
+    match (kind, agent_access(call)) {
+        (DeviceKind::Person, _) | (DeviceKind::Agent, Some(Allowed | Limited)) => Ok(()),
+        (DeviceKind::Agent, Some(Denied) | None) => Err(refusal(call)),
+    }
+}
+
+/// Decides whether a caller on a device of this kind may make these
+/// changes to a decision's fields: the limit on the one [`Limited`] call.
+pub fn check_changes(kind: DeviceKind, changes: &[FieldChange]) -> Result<(), ApiError> {
+    if kind == DeviceKind::Person {
+        return Ok(());
+    }
+    match changes.iter().find(|change| !agent_may_set(change)) {
+        None => Ok(()),
+        Some(change) => Err(ApiError::new(
+            ErrorCode::NotAllowed,
+            format!(
+                "An agent's token cannot change {} of a decision. Only a person can.",
+                change.label()
+            ),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::decision::Level;
+    use crate::port::ENDPOINTS;
+    use crate::testing::login;
+
+    /// The class of every call, written out a second time on purpose: a
+    /// change to the table has to be made here too, by someone who means
+    /// it.
+    fn expected(call: &str) -> AgentAccess {
+        match call {
+            "fileDecision"
+            | "findDecisions"
+            | "listDecisions"
+            | "readDecision"
+            | "addOption"
+            | "editOption"
+            | "removeOption"
+            | "addLink"
+            | "removeLink"
+            | "submitGrading"
+            | "requestRegrade"
+            | "previewPlan"
+            | "listDecisionActions"
+            | "addComment"
+            | "listActions"
+            | "claimAction"
+            | "completeAction"
+            | "failAction"
+            | "listJobs"
+            | "claimJob"
+            | "completeJob"
+            | "failJob"
+            | "fileDraft"
+            | "listDrafts"
+            | "reportPullRequests"
+            | "listEvents"
+            | "changeStream"
+            | "whoAmI"
+            | "health" => Allowed,
+            "updateDecision" => Limited,
+            "recordOutcome" | "confirmPlan" | "defer" | "resume" | "withdraw" | "replace"
+            | "markNotADecision" | "confirmDraft" | "dismissDraft" | "listPeople" | "addPerson"
+            | "removePerson" | "listDevices" | "createDevice" | "revokeDevice" | "export" => Denied,
+            other => {
+                panic!("{other} has no class here: decide what an agent device may do with it")
+            }
+        }
+    }
+
+    #[test]
+    fn should_give_every_call_of_the_contract_its_class() {
+        for endpoint in ENDPOINTS {
+            assert_eq!(
+                agent_access(endpoint.name),
+                Some(expected(endpoint.name)),
+                "{}",
+                endpoint.name
+            );
+        }
+    }
+
+    #[test]
+    fn should_hold_each_call_once_and_nothing_that_is_not_a_call() {
+        let calls: HashSet<&str> = ENDPOINTS.iter().map(|endpoint| endpoint.name).collect();
+        let mut seen = HashSet::new();
+        for (name, _) in AGENT_ACCESS {
+            assert!(calls.contains(name), "{name} is not a call of the contract");
+            assert!(seen.insert(*name), "{name} is in the table twice");
+        }
+        assert_eq!(AGENT_ACCESS.len(), ENDPOINTS.len());
+    }
+
+    #[test]
+    fn should_deny_an_agent_every_way_to_answer_or_close_a_decision() {
+        for call in [
+            "recordOutcome",
+            "confirmPlan",
+            "defer",
+            "resume",
+            "withdraw",
+            "replace",
+            "markNotADecision",
+            "confirmDraft",
+            "dismissDraft",
+        ] {
+            let error = check_call(DeviceKind::Agent, call).unwrap_err();
+            assert_eq!(error.code, ErrorCode::NotAllowed, "{call}");
+            assert!(error.message.contains(call), "{}", error.message);
+            assert!(error.message.contains("agent"), "{}", error.message);
+            assert_eq!(check_call(DeviceKind::Person, call), Ok(()));
+        }
+    }
+
+    #[test]
+    fn should_refuse_an_agent_a_call_the_table_does_not_know() {
+        assert_eq!(agent_access("somethingNew"), None);
+        assert_eq!(
+            check_call(DeviceKind::Agent, "somethingNew")
+                .unwrap_err()
+                .code,
+            ErrorCode::NotAllowed
+        );
+        assert_eq!(check_call(DeviceKind::Person, "somethingNew"), Ok(()));
+    }
+
+    #[test]
+    fn should_let_an_agent_file_and_describe() {
+        for call in [
+            "fileDecision",
+            "findDecisions",
+            "readDecision",
+            "updateDecision",
+            "addOption",
+            "addLink",
+            "addComment",
+            "requestRegrade",
+            "fileDraft",
+            "claimJob",
+            "completeAction",
+            "whoAmI",
+        ] {
+            assert_eq!(check_call(DeviceKind::Agent, call), Ok(()), "{call}");
+        }
+    }
+
+    #[test]
+    fn should_keep_the_decider_and_the_importance_a_persons_to_change() {
+        let decider = FieldChange::Decider(login("ana"));
+        let level = FieldChange::Level(Some(Level::Critical));
+        let back = FieldChange::Level(None);
+        let question = FieldChange::Question("Which host?".to_owned());
+        assert!(!agent_may_set(&decider));
+        assert!(!agent_may_set(&level));
+        assert!(!agent_may_set(&back));
+        assert!(agent_may_set(&question));
+        assert!(agent_may_set(&FieldChange::DueAt(None)));
+
+        assert_eq!(
+            check_changes(DeviceKind::Agent, std::slice::from_ref(&question)),
+            Ok(())
+        );
+        let error =
+            check_changes(DeviceKind::Agent, &[question.clone(), decider.clone()]).unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotAllowed);
+        assert_eq!(
+            error.message,
+            "An agent's token cannot change the decider of a decision. Only a person can."
+        );
+        let error = check_changes(DeviceKind::Agent, std::slice::from_ref(&level)).unwrap_err();
+        assert!(
+            error.message.contains("the importance"),
+            "{}",
+            error.message
+        );
+        assert_eq!(
+            check_changes(DeviceKind::Person, &[question, decider, level, back]),
+            Ok(())
+        );
+    }
+}
