@@ -162,6 +162,20 @@ pub async fn origin_url<H: Host>(host: &H, dir: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// The remote's default branch as the clone at `dir` knows it, as
+/// `origin/<branch>`. `None` when the clone does not say (its
+/// `refs/remotes/origin/HEAD` is not set).
+pub async fn default_remote_branch<H: Host>(host: &H, dir: &Path) -> Option<String> {
+    query(
+        host,
+        dir,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    )
+    .await
+    .map(|s| s.trim().to_owned())
+    .filter(|s| s.starts_with("origin/") && s.len() > "origin/".len())
+}
+
 pub async fn toplevel<H: Host>(host: &H, dir: &Path) -> Option<PathBuf> {
     query(host, dir, &["rev-parse", "--show-toplevel"])
         .await

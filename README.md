@@ -289,7 +289,10 @@ unless they are working or waiting.
 
 The app asks T3 Code's own command, `t3 thread list --json`, about every 30
 seconds, only for the T3 projects whose clone points at a project you track
-or a pull request you follow. It never runs any other `t3` command. The
+or a pull request you follow. That is all it runs, unless you turn on
+"This computer carries out decisions" (see Decisions below): only then can
+it also start a thread, send a message to one, and look at a thread it
+started. The
 list of T3 projects comes from T3 Code's local database,
 `~/.t3/userdata/statev2.sqlite`, read-only, at most every five minutes.
 When T3 Code is not running, or its answer cannot be read, the T3 Code
@@ -468,6 +471,39 @@ PR Status keeps a register of decisions only a person can take, with what each o
 - **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default), people and devices.
 
 The decisions service also serves these screens as a web page for teammates who do not run PR Status (`npm run build:decisions-web`, see Development).
+
+### This computer carries out decisions
+
+A decision needs a computer with T3 Code to grade it, and to run what its answer starts. That is this switch, in the Decisions settings on a desktop. It is off by default, and nothing below happens while it is off. A phone never does any of it.
+
+With it on, PR Status looks for work every 20 seconds and:
+
+- **Grades new decisions** (unless you turn off "Grade new decisions on this computer"). It starts a T3 Code thread in the project that is a clone of the decision's repository, in a new worktree at the commit the decision was read at, or at the default branch. The thread gets the question, the options and the links, but not the author's pick. It is told to change nothing: no pushes, pull requests, comments or messages. Its report becomes the decision's grading. At most two gradings run at a time.
+- **Carries out the answers you confirmed.** It messages the threads that were waiting, starts the prepared threads, and posts the comment on the issue or pull request as you. An answer to a T3 Code question card is sent to its thread as a message, because T3 Code's command cannot answer a card: the card stays open until the thread moves on.
+- **Sends a follow-up** you ask from a decision's page to the thread that graded it, and asks it to answer with a comment on the decision.
+- **Attaches the pull request** of a thread it started to the decision.
+
+What it does not do: it never answers a decision, never runs what an answer starts before you confirmed it, never acts in T3 Code on another computer, and never changes T3 Code's settings or files. It uses only `t3 thread start`, `t3 thread send` and `t3 thread show`.
+
+Two limits hold back the threads an answer starts. The decision's page says which one a waiting start is held by.
+
+- **Five open pull requests.** A start waits while you have five or more open pull requests (drafts count) in that repository, among the pull requests PR Status lists.
+- **A daily cap.** At most "threads a day" new threads (5 unless you change it, 1 to 50) are started for answers on one day. Grading threads are not counted.
+
+If something fails, the decision's page shows the reason. A failed action is tried three times in all, a few minutes apart, then left until you press Retry. When T3 Code or GitHub gave no clear answer, so that the action may have happened anyway, it is not tried again by itself: look first, then press Retry. A failed grading is tried three times too; after that, ask for the decision to be graded again.
+
+It remembers the grading threads in flight, today's count and what it must not repeat in `decisions-runner.json`, in the app's data folder: `~/Library/Application Support/org.dash.prstatus/` on macOS, `~/.local/share/org.dash.prstatus/` on Linux. If the file is lost, a grading that was running is taken again once this computer's hold on it has run out, and today's count starts at zero. Every step is one line in the app's log, with ids only.
+
+Grading threads run on the T3 Code provider `claudeAgent` with the model `claude-fable-5-2`, at effort `high`, or `xhigh` for a decision that cannot be undone or is critical. To use another provider instance or model, close PR Status and set `graderProvider` and `graderModel` under `decisions.runner` in `config.json`:
+
+```json
+"decisions": {
+  "address": "https://decisions.example.org",
+  "runner": { "graderProvider": "claudeAgent", "graderModel": "claude-fable-5-2" }
+}
+```
+
+The address and the switch's settings are kept there too. The device token is not: it is in the system keychain.
 
 ## Decisions service
 

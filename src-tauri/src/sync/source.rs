@@ -12,6 +12,7 @@ use tokio::sync::oneshot;
 use crate::config::{self, ConfigStore};
 use crate::error::AppResult;
 use crate::feed::{FeedClient, FeedSnapshot};
+use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
 use crate::github::types::{GhAccount, GhMergeCheck, GhPrAuthor, GhProject, GhSelfReviewCheck};
 use crate::github::{self, GitHubClient};
 use crate::github_auth::AppToken;
@@ -77,6 +78,36 @@ pub trait GitHubApi: Send + Sync + 'static {
         subject_id: &str,
         body: &str,
     ) -> impl Future<Output = AppResult<()>> + Send;
+    /// The state and head commit of each pull request in `prs`, in one
+    /// small query (at most `github::decisions::BATCH` of them). One GitHub
+    /// does not find is left out. Read-only.
+    fn pull_request_states(
+        &self,
+        prs: &[GhRef],
+    ) -> impl Future<Output = AppResult<Vec<GhPrObserved>>> + Send;
+    /// The title and address of each issue in `issues`, in one small query.
+    /// One the viewer cannot see is left out. Read-only.
+    fn issue_titles(
+        &self,
+        issues: &[GhRef],
+    ) -> impl Future<Output = AppResult<Vec<GhIssueTitle>>> + Send;
+    /// The node id of the issue or pull request `number` in `repo`, to
+    /// comment on; `None` when there is none the viewer can see. Read-only.
+    fn comment_subject(
+        &self,
+        repo: &str,
+        number: u64,
+    ) -> impl Future<Output = AppResult<Option<String>>> + Send;
+    /// Posts `body` as a comment on the issue or pull request with node id
+    /// `subject_id`, as the user, and answers with the comment's address
+    /// when GitHub gave one. Their own statement on GitHub: only ever called
+    /// by the decisions runner, for a comment in a plan the person
+    /// confirmed, while "This computer carries out decisions" is on.
+    fn post_comment(
+        &self,
+        subject_id: &str,
+        body: &str,
+    ) -> impl Future<Output = AppResult<Option<String>>> + Send;
 }
 
 /// Finds credentials and builds a `GitHubApi` client.
@@ -213,6 +244,22 @@ impl GitHubApi for GitHubClient {
 
     async fn add_comment(&self, subject_id: &str, body: &str) -> AppResult<()> {
         GitHubClient::add_comment(self, subject_id, body).await
+    }
+
+    async fn pull_request_states(&self, prs: &[GhRef]) -> AppResult<Vec<GhPrObserved>> {
+        GitHubClient::pull_request_states(self, prs).await
+    }
+
+    async fn issue_titles(&self, issues: &[GhRef]) -> AppResult<Vec<GhIssueTitle>> {
+        GitHubClient::issue_titles(self, issues).await
+    }
+
+    async fn comment_subject(&self, repo: &str, number: u64) -> AppResult<Option<String>> {
+        GitHubClient::comment_subject(self, repo, number).await
+    }
+
+    async fn post_comment(&self, subject_id: &str, body: &str) -> AppResult<Option<String>> {
+        GitHubClient::post_comment(self, subject_id, body).await
     }
 }
 
@@ -363,6 +410,27 @@ impl ConfigBackend for ConfigStore {
 
     fn save(&self, config: &Config) -> AppResult<()> {
         ConfigStore::save(self, config)
+    }
+}
+
+/// A sink that also says, to whoever waits on `snapshots`, that a new
+/// snapshot was published. The Decisions area reports pull request states
+/// after each one.
+pub struct NotifyingSink<E> {
+    pub inner: E,
+    pub snapshots: Arc<tokio::sync::Notify>,
+}
+
+impl<E: EventSink> EventSink for NotifyingSink<E> {
+    fn snapshot(&self, snapshot: &Snapshot) {
+        self.inner.snapshot(snapshot);
+        // One stored permit: a waiter that is busy when this fires still
+        // sees it, and many snapshots while it is busy count as one.
+        self.snapshots.notify_one();
+    }
+
+    fn sync_state(&self, state: SyncState) {
+        self.inner.sync_state(state);
     }
 }
 

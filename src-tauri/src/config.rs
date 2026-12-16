@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult};
-use crate::model::{Config, pr_id};
+use crate::model::{Config, RunnerConfig, pr_id};
 
 /// Reads and writes the config file. Takes its path so tests can use a
 /// temp dir; the app passes `<app config dir>/config.json`.
@@ -157,6 +157,42 @@ pub fn unfollow(config: &mut Config, repo: &str, number: u64) -> bool {
     let before = config.followed.len();
     config.followed.retain(|f| !f.eq_ignore_ascii_case(&id));
     config.followed.len() != before
+}
+
+/// How many threads a day the runner starts for answers, unless the person
+/// chooses otherwise.
+pub const DEFAULT_STARTS_PER_DAY: u32 = 5;
+/// The fewest and the most the person may choose.
+pub const STARTS_PER_DAY_RANGE: std::ops::RangeInclusive<u32> = 1..=50;
+/// The T3 Code provider instance a grading thread runs on, unless the config
+/// file names another.
+pub const DEFAULT_GRADER_PROVIDER: &str = "claudeAgent";
+/// The model a grading thread runs, unless the config file names another.
+pub const DEFAULT_GRADER_MODEL: &str = "claude-fable-5-2";
+
+/// The daily cap as the runner uses it: a value edited in the file to
+/// something outside the range is held within it.
+pub fn starts_per_day(runner: &RunnerConfig) -> u32 {
+    runner
+        .max_starts_per_day
+        .clamp(*STARTS_PER_DAY_RANGE.start(), *STARTS_PER_DAY_RANGE.end())
+}
+
+/// The grader's provider instance and model, falling back to the defaults
+/// when the file holds an empty one.
+pub fn grader(runner: &RunnerConfig) -> (String, String) {
+    let or = |value: &str, default: &str| {
+        let value = value.trim();
+        if value.is_empty() {
+            default.to_owned()
+        } else {
+            value.to_owned()
+        }
+    };
+    (
+        or(&runner.grader_provider, DEFAULT_GRADER_PROVIDER),
+        or(&runner.grader_model, DEFAULT_GRADER_MODEL),
+    )
 }
 
 /// Most contributors one config may track. Each tracked login widens the
@@ -315,6 +351,7 @@ mod tests {
             followed: followed.iter().map(|s| s.to_string()).collect(),
             contributors: vec![],
             t3_remote_url: None,
+            decisions: Default::default(),
         }
     }
 
@@ -621,6 +658,65 @@ mod tests {
         );
         fs::write(&path, r#"{"projects":["a/b"],"followed":[]}"#).unwrap();
         assert_eq!(store.load().unwrap().t3_remote_url, None);
+    }
+
+    #[test]
+    fn the_decisions_settings_survive_a_round_trip_and_old_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let store = ConfigStore::new(path.clone());
+
+        // A file written before the Decisions area existed: no address, the
+        // runner off, and the defaults for everything else.
+        fs::write(&path, r#"{"projects":["a/b"],"followed":[]}"#).unwrap();
+        let old = store.load().unwrap();
+        assert_eq!(old.decisions.address, None);
+        assert!(!old.decisions.runner.enabled);
+        assert_eq!(old.decisions.runner.max_starts_per_day, 5);
+        assert!(old.decisions.runner.grade_new_decisions);
+        assert_eq!(old.decisions.runner.grader_provider, "claudeAgent");
+        assert_eq!(old.decisions.runner.grader_model, "claude-fable-5-2");
+
+        let mut config = cfg(&["dashpay/platform"], &[]);
+        config.decisions.address = Some("https://decisions.example.org".into());
+        config.decisions.runner.enabled = true;
+        config.decisions.runner.max_starts_per_day = 9;
+        store.save(&config).unwrap();
+        assert_eq!(store.load().unwrap(), config);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"address\": \"https://decisions.example.org\""));
+        assert!(text.contains("\"maxStartsPerDay\": 9"));
+        // Never a token: the file has no place for one.
+        assert!(!text.to_ascii_lowercase().contains("token"));
+
+        // The owner points the grader at another provider instance by hand;
+        // what the file leaves out keeps its default.
+        fs::write(
+            &path,
+            r#"{"projects":[],"decisions":{"runner":{"graderProvider":"claudeAgent_cliproxy"}}}"#,
+        )
+        .unwrap();
+        let edited = store.load().unwrap().decisions.runner;
+        assert_eq!(edited.grader_provider, "claudeAgent_cliproxy");
+        assert_eq!(edited.grader_model, "claude-fable-5-2");
+        assert!(!edited.enabled);
+        assert_eq!(edited.max_starts_per_day, 5);
+    }
+
+    #[test]
+    fn a_daily_cap_edited_out_of_range_is_held_within_it() {
+        let mut runner = RunnerConfig::default();
+        assert_eq!(starts_per_day(&runner), 5);
+        runner.max_starts_per_day = 0;
+        assert_eq!(starts_per_day(&runner), 1);
+        runner.max_starts_per_day = 5_000;
+        assert_eq!(starts_per_day(&runner), 50);
+        runner.grader_provider = "  ".into();
+        runner.grader_model = " my-model ".into();
+        assert_eq!(
+            grader(&runner),
+            ("claudeAgent".to_owned(), "my-model".to_owned())
+        );
     }
 
     #[test]

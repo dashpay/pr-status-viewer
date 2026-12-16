@@ -1,0 +1,372 @@
+//! What the runner must not forget when the app restarts, in one small
+//! JSON file in the app's data folder: the grading threads in flight (and
+//! which of them was already asked to hand its report in again), how many
+//! threads were started today, the actions it must not run again by itself,
+//! and the threads it started for decisions.
+//!
+//! The file holds ids, times and counts. It never holds a token, a message
+//! or anything a decision says.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
+use decisions_core::action::ActionResult;
+use decisions_core::decision::ReadAt;
+use decisions_core::ids::{DecisionId, JobId, ThreadId};
+use serde::{Deserialize, Serialize};
+
+/// The file's name in the app's data folder.
+pub const STATE_FILE: &str = "decisions-runner.json";
+
+/// How long a note about an action, and a thread started for a decision,
+/// is kept.
+const KEEP_FOR: TimeDelta = TimeDelta::days(60);
+/// The most grading jobs remembered as not to be tried again.
+const MOST_STOPPED_JOBS: usize = 200;
+
+/// A grading thread that runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GradingRun {
+    pub job: JobId,
+    pub decision: DecisionId,
+    pub thread: ThreadId,
+    /// The model the thread was started with.
+    pub model: String,
+    /// The "read at" list the job's input named, handed back with the
+    /// report.
+    #[serde(default)]
+    pub read_at: Vec<ReadAt>,
+    pub started_at: DateTime<Utc>,
+    /// When this computer's hold on the job runs out unless renewed.
+    pub lease_until: DateTime<Utc>,
+    /// When the thread was asked to hand its report in again, because it
+    /// finished and its last message held no usable report. Written before
+    /// the request is made, and never cleared: a thread is asked once, and
+    /// neither a restart of the app nor a later pass asks again.
+    #[serde(default)]
+    pub resubmission_asked_at: Option<DateTime<Utc>>,
+}
+
+/// The threads started for answers on one day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DailyStarts {
+    /// The day, in this computer's time zone.
+    pub date: Option<NaiveDate>,
+    pub count: u32,
+}
+
+/// What the runner remembers about an action beyond what the register
+/// holds.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ActionNote {
+    /// The attempts the person has forgiven by asking for a retry: the
+    /// three tries are counted from here.
+    pub forgiven: u32,
+    /// The action may have been carried out although it was reported as
+    /// failed (T3 Code or GitHub gave no clear answer). It is not tried
+    /// again until the person asks.
+    pub stopped: bool,
+    /// The action ran, and the register has not been told yet. It is
+    /// reported, never run again.
+    pub ran: Option<ActionResult>,
+    /// When this computer last saw it fail, by this computer's clock.
+    pub failed_at: Option<DateTime<Utc>>,
+    pub at: Option<DateTime<Utc>>,
+}
+
+/// A thread the runner started because of an answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartedWork {
+    pub decision: DecisionId,
+    pub thread: ThreadId,
+    pub started_at: DateTime<Utc>,
+    /// The pull requests (`owner/name#N`) already attached to the decision
+    /// for this thread, or found not to be attachable.
+    #[serde(default)]
+    pub linked: Vec<String>,
+}
+
+/// Everything in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunnerState {
+    pub gradings: Vec<GradingRun>,
+    pub starts: DailyStarts,
+    /// By action id.
+    pub actions: BTreeMap<String, ActionNote>,
+    /// Grading jobs whose start gave no clear answer: a thread may run for
+    /// them, so they are not started again.
+    pub stopped_jobs: Vec<String>,
+    /// When this computer last reported each grading job as failed, by job
+    /// id and by this computer's clock.
+    pub failed_jobs: BTreeMap<String, DateTime<Utc>>,
+    pub started: Vec<StartedWork>,
+}
+
+impl RunnerState {
+    /// How many threads were started for answers on `today`.
+    pub fn starts_on(&self, today: NaiveDate) -> u32 {
+        if self.starts.date == Some(today) {
+            self.starts.count
+        } else {
+            0
+        }
+    }
+
+    /// Counts one more thread started on `today`.
+    pub fn count_start(&mut self, today: NaiveDate) {
+        self.starts = DailyStarts {
+            date: Some(today),
+            count: self.starts_on(today).saturating_add(1),
+        };
+    }
+
+    /// Drops what is too old to matter.
+    pub fn prune(&mut self, now: DateTime<Utc>) {
+        let fresh = |at: Option<DateTime<Utc>>| at.is_none_or(|at| now - at < KEEP_FOR);
+        self.actions
+            .retain(|_, note| note.ran.is_some() || fresh(note.at));
+        self.started.retain(|work| fresh(Some(work.started_at)));
+        self.failed_jobs.retain(|_, at| fresh(Some(*at)));
+        let extra = self.stopped_jobs.len().saturating_sub(MOST_STOPPED_JOBS);
+        self.stopped_jobs.drain(..extra);
+    }
+}
+
+/// The file. Read once when the runner starts, written whole whenever what
+/// it holds changes.
+#[derive(Debug, Clone)]
+pub struct StateFile {
+    path: PathBuf,
+}
+
+impl StateFile {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// What the file holds. A file that is not there is an empty state. One
+    /// that cannot be read is an empty state too, and is said in the log:
+    /// the runner then starts afresh, and a grading that was in flight is
+    /// taken again once this computer's hold on its job has run out.
+    pub fn load(&self) -> RunnerState {
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return RunnerState::default(),
+            Err(e) => {
+                log::warn!(
+                    "decisions runner: {} could not be read ({e}); starting afresh",
+                    self.path.display()
+                );
+                return RunnerState::default();
+            }
+        };
+        serde_json::from_str(&text).unwrap_or_else(|e| {
+            log::warn!(
+                "decisions runner: {} is not a state file this build can read ({e}); starting afresh",
+                self.path.display()
+            );
+            RunnerState::default()
+        })
+    }
+
+    /// Writes the state in one step (a temporary file, then a rename), so a
+    /// crash never leaves half a file.
+    pub fn save(&self, state: &RunnerState) -> std::io::Result<()> {
+        let dir = match self.path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        std::fs::create_dir_all(&dir)?;
+        let mut json = serde_json::to_string_pretty(state).map_err(std::io::Error::other)?;
+        json.push('\n');
+        let tmp = dir.join(format!(".{STATE_FILE}.{}.tmp", std::process::id()));
+        let write = || -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, &self.path)
+        };
+        write().inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    fn at(day: u32, hour: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, day, hour, 0, 0).unwrap()
+    }
+
+    fn run() -> GradingRun {
+        GradingRun {
+            job: JobId::parse("j_1").unwrap(),
+            decision: DecisionId::service(12),
+            thread: ThreadId::parse("thr_1").unwrap(),
+            model: "claude-fable-5-2".into(),
+            read_at: Vec::new(),
+            started_at: at(16, 12),
+            lease_until: at(16, 13),
+            resubmission_asked_at: Some(at(16, 14)),
+        }
+    }
+
+    #[test]
+    fn should_keep_everything_across_a_save_and_a_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = StateFile::new(dir.path().join("deeper").join(STATE_FILE));
+        assert_eq!(file.load(), RunnerState::default());
+
+        let mut state = RunnerState {
+            gradings: vec![run()],
+            ..RunnerState::default()
+        };
+        state.count_start(at(16, 12).date_naive());
+        state.actions.insert(
+            "a_5".into(),
+            ActionNote {
+                forgiven: 3,
+                stopped: true,
+                ran: Some(ActionResult::ThreadStarted {
+                    thread: ThreadId::parse("thr_9").unwrap(),
+                }),
+                failed_at: Some(at(16, 11)),
+                at: Some(at(16, 12)),
+            },
+        );
+        state.stopped_jobs.push("j_7".into());
+        state.failed_jobs.insert("j_8".into(), at(16, 12));
+        state.started.push(StartedWork {
+            decision: DecisionId::local(3),
+            thread: ThreadId::parse("thr_9").unwrap(),
+            started_at: at(16, 12),
+            linked: vec!["dashpay/platform#7".into()],
+        });
+        file.save(&state).unwrap();
+        assert_eq!(file.load(), state);
+
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        assert!(text.contains("\"leaseUntil\""), "{text}");
+        assert!(text.contains("\"resubmissionAskedAt\""), "{text}");
+        assert!(text.ends_with('\n'));
+        // No temporary file is left behind.
+        let names: Vec<String> = std::fs::read_dir(file.path().parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec![STATE_FILE.to_owned()]);
+    }
+
+    #[test]
+    fn should_start_afresh_from_a_file_it_cannot_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = StateFile::new(dir.path().join(STATE_FILE));
+        std::fs::write(file.path(), "{ not json").unwrap();
+        assert_eq!(file.load(), RunnerState::default());
+        // A file from a later version with more in it still loads.
+        std::fs::write(file.path(), r#"{"gradings":[],"somethingNew":1}"#).unwrap();
+        assert_eq!(file.load(), RunnerState::default());
+        // An older file with less in it too.
+        std::fs::write(file.path(), "{}").unwrap();
+        assert_eq!(file.load(), RunnerState::default());
+        // A grading written before a thread could be asked to hand its
+        // report in again was never asked.
+        let mut before = serde_json::to_value(RunnerState {
+            gradings: vec![run()],
+            ..RunnerState::default()
+        })
+        .unwrap();
+        before["gradings"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("resubmissionAskedAt");
+        std::fs::write(file.path(), before.to_string()).unwrap();
+        let held = file.load();
+        assert_eq!(held.gradings.len(), 1);
+        assert_eq!(held.gradings[0].resubmission_asked_at, None);
+    }
+
+    #[test]
+    fn should_count_starts_by_day() {
+        let mut state = RunnerState::default();
+        let today = at(16, 12).date_naive();
+        let tomorrow = at(17, 1).date_naive();
+        assert_eq!(state.starts_on(today), 0);
+        state.count_start(today);
+        state.count_start(today);
+        assert_eq!(state.starts_on(today), 2);
+        assert_eq!(state.starts_on(tomorrow), 0);
+        state.count_start(tomorrow);
+        assert_eq!(state.starts_on(tomorrow), 1);
+        assert_eq!(state.starts_on(today), 0);
+    }
+
+    #[test]
+    fn should_drop_old_notes_but_never_a_result_not_yet_reported() {
+        let mut state = RunnerState::default();
+        let old = Some(at(1, 0) - TimeDelta::days(90));
+        state.actions.insert(
+            "old".into(),
+            ActionNote {
+                stopped: true,
+                at: old,
+                ..ActionNote::default()
+            },
+        );
+        state.actions.insert(
+            "old-but-owed".into(),
+            ActionNote {
+                ran: Some(ActionResult::Sent),
+                at: old,
+                ..ActionNote::default()
+            },
+        );
+        state.actions.insert(
+            "new".into(),
+            ActionNote {
+                forgiven: 3,
+                at: Some(at(16, 0)),
+                ..ActionNote::default()
+            },
+        );
+        state.started.push(StartedWork {
+            decision: DecisionId::service(1),
+            thread: ThreadId::parse("thr_old").unwrap(),
+            started_at: at(1, 0) - TimeDelta::days(90),
+            linked: Vec::new(),
+        });
+        state.stopped_jobs = (0..250).map(|n| format!("j_{n}")).collect();
+        state
+            .failed_jobs
+            .insert("j_old".into(), at(1, 0) - TimeDelta::days(90));
+        state.failed_jobs.insert("j_new".into(), at(16, 0));
+        state.prune(at(16, 12));
+        assert_eq!(
+            state.failed_jobs.keys().cloned().collect::<Vec<_>>(),
+            vec!["j_new".to_owned()]
+        );
+        assert_eq!(
+            state.actions.keys().cloned().collect::<Vec<_>>(),
+            vec!["new".to_owned(), "old-but-owed".to_owned()]
+        );
+        assert!(state.started.is_empty());
+        assert_eq!(state.stopped_jobs.len(), 200);
+        assert_eq!(state.stopped_jobs[0], "j_50");
+    }
+}

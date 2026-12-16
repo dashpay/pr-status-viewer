@@ -709,6 +709,8 @@ pub(crate) struct CommentEdge {
 pub(crate) struct NewComment {
     #[serde(default)]
     id: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -964,19 +966,28 @@ pub(crate) fn parse_self_review_check(
     })
 }
 
-/// What came back from the `addComment` mutation. Any GraphQL error counts
-/// as a failure, even beside data. Never retried: the comment may have been
-/// posted before GitHub gave up.
-pub(crate) fn interpret_add_comment(result: Result<Gql<AddCommentData>, Failure>) -> AppResult<()> {
+/// What came back from the `addComment` mutation: where the new comment
+/// is, when GitHub said. Any GraphQL error counts as a failure, even beside
+/// data. Never retried: the comment may have been posted before GitHub gave
+/// up.
+pub(crate) fn interpret_posted_comment(
+    result: Result<Gql<AddCommentData>, Failure>,
+) -> AppResult<Option<String>> {
     const CHECK: &str = "Check the pull request on GitHub before trying again.";
     match result {
         Ok(Gql { data, errors }) => {
-            let posted = data
+            let node = data
                 .add_comment
                 .and_then(|p| p.comment_edge)
-                .and_then(|e| e.node)
-                .and_then(|n| n.id)
+                .and_then(|e| e.node);
+            let posted = node
+                .as_ref()
+                .and_then(|n| n.id.as_deref())
                 .is_some_and(|id| !id.is_empty());
+            let url = node
+                .and_then(|n| n.url)
+                .map(|url| url.trim().to_owned())
+                .filter(|url| url.starts_with("https://"));
             match errors.first() {
                 Some(e) if posted => Err(AppError::Other(format!(
                     "GitHub posted the comment but also reported an error: {}. {CHECK}",
@@ -986,7 +997,7 @@ pub(crate) fn interpret_add_comment(result: Result<Gql<AddCommentData>, Failure>
                     "GitHub did not post the comment: {}",
                     e.message.trim()
                 ))),
-                None if posted => Ok(()),
+                None if posted => Ok(url),
                 None => Err(AppError::Other(format!(
                     "GitHub did not confirm the comment. {CHECK}"
                 ))),
@@ -2805,6 +2816,11 @@ mod tests {
         }
     }
 
+    /// The outcome alone, as the self-review reads it.
+    fn interpret_add_comment(result: Result<Gql<AddCommentData>, Failure>) -> AppResult<()> {
+        interpret_posted_comment(result).map(|_| ())
+    }
+
     fn add_comment(name: &str) -> AppResult<()> {
         interpret_add_comment(interpret(
             200,
@@ -2817,6 +2833,26 @@ mod tests {
     #[test]
     fn add_comment_success() {
         assert!(add_comment("add_comment_ok.json").is_ok());
+    }
+
+    #[test]
+    fn a_posted_comment_says_where_it_is_when_github_did() {
+        let posted = |body: &[u8]| {
+            interpret_posted_comment(interpret(200, RateHeaders::default(), body, now()))
+        };
+        assert_eq!(
+            posted(&fixture("add_comment_ok.json")).unwrap().as_deref(),
+            Some("https://github.com/o/r/pull/7#issuecomment-1")
+        );
+        // Posted, with no link or one that is not a web address: still posted.
+        for body in [
+            br#"{"data":{"addComment":{"commentEdge":{"node":{"id":"IC_1"}}}}}"#.as_slice(),
+            br#"{"data":{"addComment":{"commentEdge":{"node":{"id":"IC_1","url":"javascript:1"}}}}}"#
+                .as_slice(),
+        ] {
+            assert_eq!(posted(body).unwrap(), None);
+        }
+        assert!(posted(br#"{"data":{"addComment":null}}"#).is_err());
     }
 
     #[test]

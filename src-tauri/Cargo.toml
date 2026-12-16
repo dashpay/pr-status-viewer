@@ -19,7 +19,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs", "io-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 thiserror = "2"
@@ -37,6 +37,11 @@ sha2 = "0.10"
 base64 = "0.22"
 getrandom = "0.3"
 url = "2"
+# The Decisions area: the register's record and rules, and the client both
+# the app and the `decide` tool reach it through. The app holds no rule of
+# its own about a decision.
+decisions-core = { path = "../crates/decisions-core" }
+decisions-client = { path = "../crates/decisions-client" }
 
 # The system folder picker, for choosing a project's local clone to run
 # from. Desktop only: a phone build runs nothing.
@@ -48,6 +53,9 @@ tauri-plugin-dialog = "2"
 libc = "0.2"
 
 [dev-dependencies]
+# The real decisions service run in process, behind the client's transport:
+# what the Decisions area is tested against. Never on in a build of the app.
+decisions-client = { path = "../crates/decisions-client", features = ["testing"] }
 tempfile = "3"
 pretty_assertions = "1"
 tokio = { version = "1", features = ["test-util"] }

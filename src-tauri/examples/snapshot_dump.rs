@@ -52,6 +52,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         followed,
         contributors: vec![],
         t3_remote_url: None,
+        decisions: Default::default(),
     })?;
 
     let capture = Arc::new(Capture::default());

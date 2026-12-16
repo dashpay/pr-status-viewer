@@ -32,11 +32,13 @@ use tokio::time::Instant;
 
 use crate::error::{AppError, AppResult};
 use crate::feed::FeedSnapshot;
+use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
 use crate::github::types::{GhAccountKind, GhPrAuthor, GhProject};
 use crate::merge::{self, MergeInput, PostedSelfReview, ProjectInput};
 use crate::model::{
-    BOT_LOGIN, Config, GithubAuth, KnownContributor, MergeCheck, PrSummary, SelfReviewCheck,
-    SelfReviewState, Snapshot, SourceHealth, SyncState, T3Remote, T3RemoteState, Viewer, pr_id,
+    BOT_LOGIN, Config, DecisionsSettings, GithubAuth, KnownContributor, MergeCheck, PrSummary,
+    SelfReviewCheck, SelfReviewState, Snapshot, SourceHealth, SyncState, T3Remote, T3RemoteState,
+    Viewer, pr_id,
 };
 use crate::t3::remote::read::{MSG_FAILED, MSG_NOT_READ_YET};
 use crate::t3::remote::{OpenBrowser, RemoteRead, RemoteUrl};
@@ -1159,6 +1161,97 @@ where
             self.rebuild_and_emit();
         }
         self.request_sync();
+    }
+
+    // ---- For the Decisions area ----
+
+    /// What the Decisions area keeps in the config.
+    pub fn decisions_settings(&self) -> DecisionsSettings {
+        self.lock().config.decisions.clone()
+    }
+
+    /// Changes what the Decisions area keeps in the config and saves it.
+    /// Refused, like every other save, while the config file could not be
+    /// read.
+    pub fn update_decisions_settings(
+        &self,
+        change: impl FnOnce(&mut DecisionsSettings),
+    ) -> AppResult<DecisionsSettings> {
+        let (config, ()) = self.update_config(|cfg| {
+            change(&mut cfg.decisions);
+            Ok(())
+        })?;
+        Ok(config.decisions)
+    }
+
+    /// Refuses a read the Decisions area makes by itself while GitHub's
+    /// rate limit is in force, so it cannot push the reset further out.
+    fn decisions_read_allowed(&self) -> AppResult<()> {
+        match self.lock().rate_limited_until {
+            Some(until) if Instant::now() < until => Err(AppError::RateLimited {
+                reset_at: "a little later".to_owned(),
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    /// The state and head commit of pull requests a decision links to that
+    /// the snapshot does not hold, in one small query. Read-only.
+    pub async fn pull_request_states(&self, prs: &[GhRef]) -> AppResult<Vec<GhPrObserved>> {
+        if prs.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.decisions_read_allowed()?;
+        let client = self.client().await.map_err(|e| self.absorb(e))?;
+        client
+            .pull_request_states(prs)
+            .await
+            .map_err(|e| self.absorb(e))
+    }
+
+    /// The title and address of issues decisions link to as epics, in one
+    /// small query. Read-only.
+    pub async fn issue_titles(&self, issues: &[GhRef]) -> AppResult<Vec<GhIssueTitle>> {
+        if issues.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.decisions_read_allowed()?;
+        let client = self.client().await.map_err(|e| self.absorb(e))?;
+        client
+            .issue_titles(issues)
+            .await
+            .map_err(|e| self.absorb(e))
+    }
+
+    /// Posts `body` on the issue or pull request `number` of `repo` as the
+    /// user, and answers with the comment's address when GitHub gave one.
+    /// The node to comment on is looked up fresh, never taken from the
+    /// snapshot. Only the decisions runner calls this, for a comment in a
+    /// plan the person confirmed. Never retried here.
+    pub async fn comment_as_user(
+        &self,
+        repo: &str,
+        number: u64,
+        body: &str,
+    ) -> AppResult<Option<String>> {
+        if body.trim().is_empty() {
+            return Err(AppError::InvalidInput("The comment is empty.".into()));
+        }
+        let client = self.client().await.map_err(|e| self.absorb(e))?;
+        let subject = client
+            .comment_subject(repo, number)
+            .await
+            .map_err(|e| self.absorb(e))?
+            .ok_or_else(|| {
+                AppError::NotFound(format!(
+                    "{} does not exist, or your GitHub account cannot see it",
+                    pr_id(repo, number)
+                ))
+            })?;
+        client
+            .post_comment(&subject, body)
+            .await
+            .map_err(|e| self.absorb(e))
     }
 
     pub async fn list_open_prs(&self, repo: &str) -> AppResult<Vec<PrSummary>> {

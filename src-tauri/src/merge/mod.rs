@@ -543,6 +543,7 @@ pub(crate) mod tests {
             followed: vec!["O/R#2".into()],
             contributors: vec![],
             t3_remote_url: None,
+            decisions: Default::default(),
         };
         let snap = merge(
             &config,
@@ -576,6 +577,7 @@ pub(crate) mod tests {
             followed: vec!["o/r#3".into()],
             contributors: vec!["Bob".into()],
             t3_remote_url: None,
+            decisions: Default::default(),
         };
         let by_bob = |number: u64| {
             let mut pr = gh_pr("o/r", number);
@@ -1017,6 +1019,7 @@ pub(crate) mod tests {
             followed: vec!["old/name#12".into()],
             contributors: vec![],
             t3_remote_url: None,
+            decisions: Default::default(),
         };
         let feed = FeedSnapshot {
             data_as_of: Some(at(NOW)),

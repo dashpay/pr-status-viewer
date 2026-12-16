@@ -1,0 +1,591 @@
+//! Every command of the Decisions area, as a method: one per entry of
+//! `TAURI_CONTRACT` in `src/decisions/api.ts`. `commands.rs` wraps each for
+//! Tauri and adds nothing.
+//!
+//! Almost all of them are one call on the hub, which routes it to the
+//! register the decision lives in and merges the two where a screen shows
+//! both. Every failure is core's `ApiError`. The app holds no rule about a
+//! decision: whatever a register refuses is answered as the register said
+//! it.
+//!
+//! The connection commands (`connection`, `set_address`, `sign_in`,
+//! `sign_out`) are in `service.rs`.
+
+use decisions_client::{Filed, Hub};
+use decisions_core::Action;
+use decisions_core::action::ActionState;
+use decisions_core::api::{
+    AddCommentRequest, AddLinkRequest, AddLinkResponse, AddOptionRequest, AddPersonRequest,
+    ApiError, CommentResponse, ConfirmDraftRequest, ConfirmDraftResponse, ConfirmPlanRequest,
+    CreateDeviceRequest, CreateDeviceResponse, DecisionResponse, DecisionView, DeferRequest,
+    DevicesResponse, DismissDraftRequest, DraftResponse, EditOptionRequest, Empty, ErrorCode,
+    FileDecisionRequest, FileDecisionResponse, FindDecisionsQuery, FindDecisionsResponse,
+    ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListOrder, LogEntry, MeResponse,
+    NotADecisionRequest, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
+    RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest,
+    ResumeRequest, StatusFilter, UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+};
+use decisions_core::ids::{DecisionId, DeviceId, DraftId, LinkId, Login, OptionId};
+use decisions_core::inbox::InboxDraft;
+use decisions_core::limits::MAX_PAGE_SIZE;
+use tokio::time::Instant;
+
+use super::goals::{GoalsInput, build_goals, epics_in};
+use super::service::{Decisions, api, app_error, invalid, refusal};
+use super::source::{AppSide, HubBuilder};
+use super::types::{
+    ActionView, DecisionActionsResponse, EventsQuery, FollowUpRequest, GoalsView,
+    MoveToTeamRequest, RunnerSettings, RunnerSettingsInput,
+};
+use crate::config::STARTS_PER_DAY_RANGE;
+use crate::github::decisions::BATCH;
+
+/// The most pages of open decisions read for Goals.
+const MAX_GOAL_PAGES: usize = 10;
+
+const MSG_DESKTOP_ONLY_RUNNER: &str =
+    "Carrying out decisions is only in PR Status on a desktop computer.";
+const MSG_DESKTOP_ONLY_MOVE: &str =
+    "Moving a decision to the team register is only in PR Status on the computer that keeps it.";
+const MSG_DESKTOP_ONLY_FOLLOW_UP: &str =
+    "Asking the grader a follow-up is only in PR Status on a desktop computer.";
+
+fn same_text(a: Option<&str>, b: &str) -> bool {
+    a.is_some_and(|a| a.trim().eq_ignore_ascii_case(b.trim()))
+}
+
+impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
+    // ---- Reads ----
+
+    /// Who the caller is, as the service knows this device. With no
+    /// service to ask: the viewer's login, not an admin, no device.
+    pub async fn who_am_i(&self) -> Result<MeResponse, ApiError> {
+        self.hub().await?.who_am_i().await.map_err(api)
+    }
+
+    /// The viewer's decisions waiting for their answer, from both
+    /// registers, in core's order.
+    pub async fn needs_me(&self) -> Result<Vec<DecisionView>, ApiError> {
+        let merged = self.hub().await?.needs_me().await.map_err(api)?;
+        Ok(self.part(merged))
+    }
+
+    pub async fn list(&self, query: ListDecisionsQuery) -> Result<Page<DecisionView>, ApiError> {
+        let merged = self.hub().await?.list(query).await.map_err(api)?;
+        Ok(self.part(merged))
+    }
+
+    pub async fn read(&self, id: DecisionId) -> Result<DecisionResponse, ApiError> {
+        self.hub().await?.read(&id).await.map_err(api)
+    }
+
+    pub async fn find(&self, query: FindDecisionsQuery) -> Result<FindDecisionsResponse, ApiError> {
+        let merged = self.hub().await?.find(query).await.map_err(api)?;
+        Ok(self.part(merged))
+    }
+
+    /// The team log, or one decision's history. The UI's `area` filter is
+    /// applied here, to the page the registers answered with.
+    pub async fn events(&self, query: EventsQuery) -> Result<Page<LogEntry>, ApiError> {
+        let EventsQuery { query, area } = query;
+        let merged = self.hub().await?.events(query).await.map_err(api)?;
+        let mut page = self.part(merged);
+        if let Some(area) = area.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+            page.items
+                .retain(|entry| same_text(entry.area.as_deref(), area));
+        }
+        Ok(page)
+    }
+
+    pub async fn inbox(&self, query: ListDraftsQuery) -> Result<Page<InboxDraft>, ApiError> {
+        let merged = self.hub().await?.inbox(query).await.map_err(api)?;
+        Ok(self.part(merged))
+    }
+
+    pub async fn preview_plan(
+        &self,
+        id: DecisionId,
+        request: PreviewPlanRequest,
+    ) -> Result<PlanResponse, ApiError> {
+        self.hub()
+            .await?
+            .preview_plan(&id, request)
+            .await
+            .map_err(api)
+    }
+
+    // ---- Filing and describing ----
+
+    /// Files a decision where its visibility says: a restricted one in the
+    /// register on this computer, a team one in the service. A team filing
+    /// the service cannot be reached for is kept and sent later; the caller
+    /// is told so, because there is no decision to show yet.
+    pub async fn file(
+        &self,
+        request: FileDecisionRequest,
+    ) -> Result<FileDecisionResponse, ApiError> {
+        match self.hub().await?.file(request).await.map_err(api)? {
+            Filed::Done(filed) => Ok(filed),
+            Filed::Queued { .. } => Err(refusal(
+                ErrorCode::Unavailable,
+                if self.desktop {
+                    "The decisions service could not be reached. Your decision is kept on this computer and is filed as soon as the service answers."
+                } else {
+                    "The decisions service could not be reached. Your decision is kept while PR Status stays open, and is filed as soon as the service answers."
+                },
+            )),
+        }
+    }
+
+    pub async fn update(
+        &self,
+        id: DecisionId,
+        request: UpdateDecisionRequest,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub().await?.update(&id, request).await.map_err(api)
+    }
+
+    pub async fn add_option(
+        &self,
+        id: DecisionId,
+        request: AddOptionRequest,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub()
+            .await?
+            .add_option(&id, request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn edit_option(
+        &self,
+        id: DecisionId,
+        option: OptionId,
+        request: EditOptionRequest,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub()
+            .await?
+            .edit_option(&id, &option, request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn remove_option(
+        &self,
+        id: DecisionId,
+        option: OptionId,
+        query: VersionQuery,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub()
+            .await?
+            .remove_option(&id, &option, query)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn add_link(
+        &self,
+        id: DecisionId,
+        request: AddLinkRequest,
+    ) -> Result<AddLinkResponse, ApiError> {
+        self.hub().await?.add_link(&id, request).await.map_err(api)
+    }
+
+    pub async fn remove_link(
+        &self,
+        id: DecisionId,
+        link: LinkId,
+        query: VersionQuery,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub()
+            .await?
+            .remove_link(&id, &link, query)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn comment(
+        &self,
+        id: DecisionId,
+        request: AddCommentRequest,
+    ) -> Result<CommentResponse, ApiError> {
+        self.hub().await?.comment(&id, request).await.map_err(api)
+    }
+
+    pub async fn request_regrade(
+        &self,
+        id: DecisionId,
+        request: RegradeRequest,
+    ) -> Result<RegradeResponse, ApiError> {
+        let regraded = self
+            .hub()
+            .await?
+            .request_regrade(&id, request)
+            .await
+            .map_err(api)?;
+        self.wake_runner();
+        Ok(regraded)
+    }
+
+    // ---- Answering and closing ----
+
+    pub async fn record_outcome(
+        &self,
+        id: DecisionId,
+        request: RecordOutcomeRequest,
+    ) -> Result<RecordOutcomeResponse, ApiError> {
+        self.hub()
+            .await?
+            .record_outcome(&id, request)
+            .await
+            .map_err(api)
+    }
+
+    /// The actions of a decision with why the runner on this computer holds
+    /// one back, when it does. Only an action that could run now has a
+    /// reason: one that is running, done or not confirmed is not waiting.
+    fn action_views(&self, actions: Vec<Action>) -> DecisionActionsResponse {
+        let runner = self.runner();
+        DecisionActionsResponse {
+            actions: actions
+                .into_iter()
+                .map(|action| {
+                    let waits = matches!(
+                        action.state,
+                        ActionState::Planned | ActionState::Failed { .. }
+                    );
+                    let queued_reason = runner
+                        .filter(|_| waits)
+                        .and_then(|runner| runner.queued_reason(&action.id));
+                    ActionView {
+                        action,
+                        queued_reason,
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    pub async fn actions(&self, id: DecisionId) -> Result<DecisionActionsResponse, ApiError> {
+        let listed = self.hub().await?.actions(&id).await.map_err(api)?;
+        Ok(self.action_views(listed.actions))
+    }
+
+    /// The decider's "confirm once", and Retry. The first call lets the
+    /// planned actions run, as core's `confirmPlan`. A later call, for a
+    /// plan that is confirmed already and has failed actions, is the retry:
+    /// the register already lets a failed action be taken again, so what is
+    /// left to do is on this computer, where the runner forgets that it
+    /// gave up on them. Only the decider may, at the version they saw.
+    pub async fn confirm_plan(
+        &self,
+        id: DecisionId,
+        request: ConfirmPlanRequest,
+    ) -> Result<DecisionActionsResponse, ApiError> {
+        let hub = self.hub().await?;
+        let actions = match hub.confirm_plan(&id, request).await {
+            Ok(confirmed) => confirmed.actions,
+            Err(error) => {
+                let refused = api(error);
+                if refused.code != ErrorCode::InvalidTransition {
+                    return Err(refused);
+                }
+                self.retry(&hub, &id, request, refused).await?
+            }
+        };
+        if let Some(runner) = self.runner() {
+            let failed: Vec<Action> = actions
+                .iter()
+                .filter(|action| matches!(action.state, ActionState::Failed { .. }))
+                .cloned()
+                .collect();
+            runner.retry(&failed);
+            runner.wake();
+        }
+        Ok(self.action_views(actions))
+    }
+
+    /// The actions of an already confirmed plan, when the caller may ask
+    /// for its failed ones to run again. `refused` is the register's own
+    /// answer, which stands when this is not a retry.
+    async fn retry(
+        &self,
+        hub: &Hub,
+        id: &DecisionId,
+        request: ConfirmPlanRequest,
+        refused: ApiError,
+    ) -> Result<Vec<Action>, ApiError> {
+        let actions = hub.actions(id).await.map_err(api)?.actions;
+        let confirmed = !actions.is_empty()
+            && actions
+                .iter()
+                .all(|action| action.state != ActionState::AwaitingConfirmation);
+        let any_failed = actions
+            .iter()
+            .any(|action| matches!(action.state, ActionState::Failed { .. }));
+        if !confirmed || !any_failed {
+            return Err(refused);
+        }
+        let decision = hub.read(id).await.map_err(api)?.decision.decision;
+        decision
+            .check_version(request.expected_version)
+            .map_err(ApiError::from)?;
+        if !decision.is_decider(hub.login()) {
+            return Err(refusal(
+                ErrorCode::NotTheDecider,
+                format!("Only the decider, {}, may do this.", decision.decider),
+            ));
+        }
+        Ok(actions)
+    }
+
+    pub async fn defer(
+        &self,
+        id: DecisionId,
+        request: DeferRequest,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub().await?.defer(&id, request).await.map_err(api)
+    }
+
+    pub async fn resume(
+        &self,
+        id: DecisionId,
+        request: ResumeRequest,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub().await?.resume(&id, request).await.map_err(api)
+    }
+
+    pub async fn withdraw(
+        &self,
+        id: DecisionId,
+        request: WithdrawRequest,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub().await?.withdraw(&id, request).await.map_err(api)
+    }
+
+    pub async fn replace(
+        &self,
+        id: DecisionId,
+        request: ReplaceRequest,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub().await?.replace(&id, request).await.map_err(api)
+    }
+
+    pub async fn not_a_decision(
+        &self,
+        id: DecisionId,
+        request: NotADecisionRequest,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub()
+            .await?
+            .not_a_decision(&id, request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn confirm_draft(
+        &self,
+        draft: DraftId,
+        request: ConfirmDraftRequest,
+    ) -> Result<ConfirmDraftResponse, ApiError> {
+        self.hub()
+            .await?
+            .confirm_draft(&draft, request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn dismiss_draft(
+        &self,
+        draft: DraftId,
+        request: DismissDraftRequest,
+    ) -> Result<DraftResponse, ApiError> {
+        self.hub()
+            .await?
+            .dismiss_draft(&draft, request)
+            .await
+            .map_err(api)
+    }
+
+    // ---- Desktop only ----
+
+    /// Moves a restricted decision to the team register. Desktop only: it
+    /// is a step taken on the computer that keeps the decision.
+    pub async fn move_to_team(
+        &self,
+        id: DecisionId,
+        request: MoveToTeamRequest,
+    ) -> Result<DecisionResponse, ApiError> {
+        if !self.desktop {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_MOVE));
+        }
+        self.hub()
+            .await?
+            .move_to_team(&id, request.expected_version)
+            .await
+            .map_err(api)
+    }
+
+    /// Sends the person's question to the thread that graded the decision.
+    /// Desktop only, and only while "This computer carries out decisions"
+    /// is on: the runner sends it, and refuses otherwise.
+    pub async fn ask_follow_up(
+        &self,
+        id: DecisionId,
+        request: FollowUpRequest,
+    ) -> Result<(), ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_FOLLOW_UP));
+        };
+        let text = request.text.trim();
+        if text.is_empty() {
+            return Err(invalid("text", "The question is empty."));
+        }
+        let hub = self.hub().await?;
+        runner.ask_follow_up(&hub, &id, text).await
+    }
+
+    pub fn runner_settings(&self) -> Result<RunnerSettings, ApiError> {
+        if !self.desktop {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_RUNNER));
+        }
+        let runner = self.app.settings().runner;
+        Ok(RunnerSettings {
+            enabled: runner.enabled,
+            max_starts_per_day: crate::config::starts_per_day(&runner),
+            grade_new_decisions: runner.grade_new_decisions,
+        })
+    }
+
+    /// Saves the switch and its two settings. The grader's provider and
+    /// model in the config file are left as they are.
+    pub fn set_runner_settings(
+        &self,
+        settings: RunnerSettingsInput,
+    ) -> Result<RunnerSettings, ApiError> {
+        if !self.desktop {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_RUNNER));
+        }
+        let cap = settings.max_starts_per_day;
+        let whole = cap.is_finite() && cap.fract() == 0.0;
+        let in_range = whole
+            && cap >= f64::from(*STARTS_PER_DAY_RANGE.start())
+            && cap <= f64::from(*STARTS_PER_DAY_RANGE.end());
+        if !in_range {
+            return Err(invalid(
+                "maxStartsPerDay",
+                format!(
+                    "Choose between {} and {} threads a day.",
+                    STARTS_PER_DAY_RANGE.start(),
+                    STARTS_PER_DAY_RANGE.end()
+                ),
+            ));
+        }
+        // Whole and within 1 to 50, so it fits.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let cap = cap as u32;
+        let was_on = self.app.settings().runner.enabled;
+        self.app
+            .change_settings(&mut |held| {
+                held.runner.enabled = settings.enabled;
+                held.runner.max_starts_per_day = cap;
+                held.runner.grade_new_decisions = settings.grade_new_decisions;
+            })
+            .map_err(app_error)?;
+        if was_on != settings.enabled {
+            log::info!(
+                "decisions: \"This computer carries out decisions\" was turned {}",
+                if settings.enabled { "on" } else { "off" }
+            );
+        }
+        self.wake_runner();
+        self.runner_settings()
+    }
+
+    fn wake_runner(&self) {
+        if let Some(runner) = self.runner() {
+            runner.wake();
+        }
+    }
+
+    // ---- Goals ----
+
+    /// Every open decision of both registers, in the order of Needs me.
+    async fn open_decisions(&self, hub: &Hub) -> Result<Vec<DecisionView>, ApiError> {
+        let mut open = Vec::new();
+        let mut cursor = None;
+        for _ in 0..MAX_GOAL_PAGES {
+            let query = ListDecisionsQuery {
+                status: Some(StatusFilter::open()),
+                order: Some(ListOrder::Importance),
+                cursor,
+                limit: Some(MAX_PAGE_SIZE),
+                ..ListDecisionsQuery::default()
+            };
+            let page = self.part(hub.list(query).await.map_err(api)?);
+            open.extend(page.items);
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(open)
+    }
+
+    /// The Goals view. The epics' titles come from GitHub through one small
+    /// query, kept for half an hour; when GitHub cannot be read an epic is
+    /// shown as `owner/name#N`.
+    pub async fn goals(&self) -> Result<GoalsView, ApiError> {
+        let hub = self.hub().await?;
+        let open = self.open_decisions(&hub).await?;
+        let wanted = epics_in(&open);
+        let mut ask = self.epics.to_ask(&wanted, Instant::now());
+        ask.truncate(BATCH);
+        if !ask.is_empty() {
+            let found = match self.app.issue_titles(&ask).await {
+                Ok(found) => found,
+                Err(error) => {
+                    log::debug!("decisions: the epics' titles were not read: {error}");
+                    Vec::new()
+                }
+            };
+            self.epics.note(&ask, found, Instant::now());
+        }
+        let snapshot = self.app.snapshot();
+        Ok(build_goals(&GoalsInput {
+            viewer: hub.login(),
+            open: &open,
+            snapshot: snapshot.as_ref(),
+            epics: &self.epics.known(),
+        }))
+    }
+
+    // ---- People and devices: the team's service only ----
+
+    pub async fn people(&self) -> Result<PeopleResponse, ApiError> {
+        self.hub().await?.people().await.map_err(api)
+    }
+
+    pub async fn add_person(&self, request: AddPersonRequest) -> Result<PersonResponse, ApiError> {
+        self.hub().await?.add_person(request).await.map_err(api)
+    }
+
+    pub async fn remove_person(&self, login: Login) -> Result<Empty, ApiError> {
+        self.hub().await?.remove_person(&login).await.map_err(api)
+    }
+
+    pub async fn devices(&self, query: ListDevicesQuery) -> Result<DevicesResponse, ApiError> {
+        self.hub().await?.devices(query).await.map_err(api)
+    }
+
+    pub async fn create_device(
+        &self,
+        request: CreateDeviceRequest,
+    ) -> Result<CreateDeviceResponse, ApiError> {
+        self.hub().await?.create_device(request).await.map_err(api)
+    }
+
+    pub async fn revoke_device(&self, device: DeviceId) -> Result<Empty, ApiError> {
+        self.hub().await?.revoke_device(&device).await.map_err(api)
+    }
+}

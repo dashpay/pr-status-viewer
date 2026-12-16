@@ -28,9 +28,19 @@
 //!   followed GitHub repo (a scratch folder, an unrelated repo), even when
 //!   they link a tracked pull request.
 //!
-//! Nothing here writes to T3 Code: the only command run is `thread list`,
-//! and the database is opened read-only.
+//! Reading never changes anything in T3 Code: it runs `thread list` (and
+//! `thread show` for a thread the decisions runner follows), and the
+//! database is opened read-only.
+//!
+//! Acting is separate and narrow ([`actions`]): the decisions runner may
+//! start a thread, send a message to one and ask one to hand in data,
+//! through `thread start` and `thread send`, only while the person has
+//! turned on "This computer carries out decisions". [`cli::run`] is the one function that starts the
+//! `t3` command, [`cli::ALLOWED_SUBCOMMANDS`] is everything it can be asked
+//! for, and an acting subcommand needs a permit only the runner can make.
+//! Nothing ever writes to T3 Code's files, and a phone never acts.
 
+pub mod actions;
 pub mod cli;
 pub mod parse;
 pub mod projects;

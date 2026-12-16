@@ -523,6 +523,28 @@ export interface Config {
    * missing from an older backend; read it as null.
    */
   t3RemoteUrl?: string | null;
+  /**
+   * What the Decisions area keeps in the config file. The area reads and
+   * changes it through its own commands (`src/decisions/api.ts`), never
+   * through here. May be missing from an older backend.
+   */
+  decisions?: DecisionsSettings;
+}
+
+/** The Decisions area's part of the config file, as the backend writes it. */
+export interface DecisionsSettings {
+  /** The decisions service's address, or null when not set up. Its token is in the keychain. */
+  address: string | null;
+  runner: {
+    /** "This computer carries out decisions". Off unless the person turns it on. */
+    enabled: boolean;
+    maxStartsPerDay: number;
+    gradeNewDecisions: boolean;
+    /** The T3 Code provider instance a grading thread runs on. Changed in the file. */
+    graderProvider: string;
+    /** The model a grading thread runs. Changed in the file. */
+    graderModel: string;
+  };
 }
 
 /** Someone the app can offer to track: an author of open PRs in the tracked projects. */
