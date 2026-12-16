@@ -545,6 +545,27 @@ the service reads who signed in and revokes the token at once. Register
 `<origin>/auth/callback` as the App's callback address. Without sign-in,
 the service is used with device tokens only.
 
+To create that App, go to the organisation's settings, then Developer
+settings, GitHub Apps, New, and set:
+
+- **Homepage URL**: the service's origin, for example
+  `https://decisions.example.org`.
+- **Callback URL**: `<origin>/auth/callback`, exactly, and no other.
+- **Expire user authorization tokens**: on. **Request user authorization
+  (OAuth) during installation**: off. **Enable Device Flow**: off.
+- **Webhook**: inactive.
+- **Permissions**: none at all, for repositories, the organisation and
+  the account.
+- **Where can this GitHub App be installed?**: Any account. It never
+  needs installing: signing in is a user authorisation, not an
+  installation. Who gets in is decided by the service's own list of
+  people, not by the App.
+
+Then generate a client secret and give the service the client id, the
+secret (best as a file) and the origin. These settings follow the PR
+Hygiene service's sign-in App; they have not been tried against GitHub
+with this service yet.
+
 A browser session that changes anything must come from the page at
 `DECISIONS_PUBLIC_ORIGIN`. A device token is sent as
 `Authorization: Bearer <token>` and has no such rule.
@@ -586,10 +607,12 @@ restoring.
 
 ### In a container
 
-`crates/decisions-service/Dockerfile` builds an image with only this
-program. Build it from the top of the repository:
+`crates/decisions-service/Dockerfile` builds an image with this program
+and the Decisions web page. The page is built first, outside the image.
+From the top of the repository:
 
 ```sh
+npm ci && npm run build:decisions-web
 docker build -f crates/decisions-service/Dockerfile -t decisions-service .
 docker run -p 127.0.0.1:8787:8080 -v decisions-data:/data decisions-service
 ```
@@ -600,6 +623,20 @@ The operator's commands run the same way, for example
 `docker run -v decisions-data:/data decisions-service person add <login>`.
 Put a web server that holds the certificate in front of it, and publish
 the port on the loopback address only.
+
+### Deploying
+
+`deploy/local/` runs the service on one Mac without Docker:
+`deploy/local/install.sh --login <your GitHub login>` builds it, installs
+it under `~/Library/Application Support/org.dash.decisions/`, and has
+launchd keep it running on `127.0.0.1:8787`, with a copy of the database
+every night. `deploy/ec2/` sets up a small EC2 instance from a fresh
+Ubuntu system: Caddy for HTTPS, the image from
+`ghcr.io/dashpay/decisions-service` pulled when a new one is published,
+and an encrypted nightly copy to S3. Each folder's README is its runbook.
+The EC2 one has not been run yet: rehearse it once, restore included,
+before the team uses it. Pushing a tag `decisions-service-v<version>`
+publishes the image (`.github/workflows/decisions-service-image.yml`).
 
 ## The `decide` tool
 

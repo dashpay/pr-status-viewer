@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template for the LaunchAgent that copies the decisions database every
+  night. install.sh copies it to ~/Library/LaunchAgents/ and fills in the
+  paths under your home folder. Do not load this file itself.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>org.dash.decisions.backup</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__BACKUP_SCRIPT__</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>DECISIONS_BIN</key>
+    <string>__BIN__</string>
+    <key>DECISIONS_DB</key>
+    <string>__DB__</string>
+    <key>DECISIONS_BACKUP_DIR</key>
+    <string>__BACKUP_DIR__</string>
+    <key>DECISIONS_BACKUP_KEEP</key>
+    <string>14</string>
+    <key>DECISIONS_SERVICE_LOG</key>
+    <string>__SERVICE_LOG__</string>
+  </dict>
+
+  <!--
+    Every night at 03:15. When the Mac is asleep then, launchd runs it once
+    when the Mac wakes. When the Mac is off, that night is skipped.
+  -->
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>15</integer>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <false/>
+  <key>ProcessType</key>
+  <string>Background</string>
+
+  <!-- umask 077 (63 in decimal): copies and logs are for their owner only. -->
+  <key>Umask</key>
+  <integer>63</integer>
+
+  <key>StandardOutPath</key>
+  <string>__BACKUP_LOG__</string>
+  <key>StandardErrorPath</key>
+  <string>__BACKUP_LOG__</string>
+</dict>
+</plist>

@@ -1,0 +1,15 @@
+# Pulls the service's image and restarts the service only when the tag
+# names a new image. Started by decisions-pull.timer. Deploys are pulled
+# from here: CI publishes the image and holds no credential for this
+# machine. Installed by user-data.sh. Not run yet: see deploy/ec2/README.md.
+
+[Unit]
+Description=Pull the decisions service's image, and restart it when it changed
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/decisions/deploy.env
+ExecStart=/usr/local/lib/decisions/decisions-pull

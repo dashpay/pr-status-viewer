@@ -360,7 +360,12 @@ Rules that must not be broken:
 - The service listens on the loopback address unless told otherwise.
 
 Docker is not needed to work on it. `crates/decisions-service/Dockerfile`
-builds only this binary; build it from the top of the repository.
+builds this binary and copies in the prebuilt Decisions web page: run
+`npm run build:decisions-web` before `docker build`, from the top of the
+repository.
+
+- `deploy/` is how the decisions service runs: `deploy/local/` (launchd on one Mac) and `deploy/ec2/` (one EC2 instance). No real names, account ids, bucket names or secrets in it; use the placeholders already there (`decisions.example.org`, `EXAMPLE_BUCKET`, `CHANGE_ME`). Scripts use `set -euo pipefail` and must pass `shellcheck`; the local ones must run on macOS's bash 3.2.
+- A change to the service's settings, port, paths or commands updates `deploy/` in the same pull request. Servers pull `ghcr.io/dashpay/decisions-service:stable`; CI never holds a credential for a server, and `decisions-service-image.yml` runs only on a `decisions-service-v*` tag or by hand.
 
 ## `decisions-client`
 

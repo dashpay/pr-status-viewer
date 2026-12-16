@@ -1,0 +1,15 @@
+# Every night at 03:15 UTC, before the 04:30 UTC window in which automatic
+# updates may restart the machine. A night missed while the machine was
+# off runs at the next boot. Installed by user-data.sh. Not run yet: see
+# deploy/ec2/README.md.
+
+[Unit]
+Description=Nightly encrypted copy of the decisions database
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 UTC
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

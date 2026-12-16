@@ -1,0 +1,13 @@
+# Looks for a new image of the decisions service every five minutes.
+# Installed by user-data.sh. Not run yet: see deploy/ec2/README.md.
+
+[Unit]
+Description=Look for a new decisions service image every five minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target
