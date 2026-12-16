@@ -1,0 +1,594 @@
+//! Calls about decisions themselves: filing, finding, reading, editing,
+//! grading, answering and closing.
+
+use std::fmt;
+
+use chrono::{DateTime, Utc};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::action::{Action, ActionPlan};
+use crate::decision::{Decision, DecisionOption, Level, ReadAt};
+use crate::edit::FieldChange;
+use crate::filing::NewDecision;
+use crate::grading::{GradingEffort, GradingReport, Letter, PickAgreement, StaleReason};
+use crate::ids::{DecisionId, IdempotencyKey, LinkId, Login, OptionId, Repo, ThreadId};
+use crate::importance::{Frees, Register};
+use crate::job::GradingJob;
+use crate::link::NewLink;
+use crate::outcome::Answer;
+use crate::status::{DeferUntil, StatusKind, next_statuses};
+
+/// A decision with everything that is worked out from it and from the
+/// other decisions, so that a screen needs no rules of its own. Every call
+/// that answers with a decision answers with this.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionView {
+    /// The stored record.
+    pub decision: Decision,
+    /// The level to show now: the override when set, otherwise the rules'.
+    pub level: Level,
+    /// The level the rules give now, to show beside an override.
+    pub computed_level: Level,
+    /// What answering it frees, as numbers.
+    pub frees: Frees,
+    /// The same as one line: "Frees: 3 pull requests, 1 epic".
+    pub frees_text: String,
+    /// The letter of each graded option, worked out from its scores.
+    /// Empty when there is no grading.
+    pub letters: Vec<OptionLetter>,
+    /// How the author's pick and the grader's pick compare.
+    pub picks: PickAgreement,
+    /// Why the grading may be out of date. Empty when it holds, and when
+    /// there is none.
+    pub stale: Vec<StaleReason>,
+    /// The statuses it can move to from here, whoever asks.
+    pub next_statuses: Vec<StatusKind>,
+}
+
+/// The letter of one option.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptionLetter {
+    /// The option.
+    pub option: OptionId,
+    /// Its grade, A to F.
+    pub letter: Letter,
+}
+
+impl DecisionView {
+    /// Builds the view of `decision` among the decisions in `register`, as
+    /// of `now`. Both stores build every view this way.
+    pub fn of(decision: &Decision, register: &Register<'_>, now: DateTime<Utc>) -> Self {
+        let frees = register.frees(&decision.id);
+        let computed_level = register.computed_level(&decision.id, now);
+        let level = decision
+            .importance
+            .overridden
+            .as_ref()
+            .map_or(computed_level, |overridden| overridden.level);
+        let letters = decision.grading.as_ref().map_or_else(Vec::new, |grading| {
+            grading
+                .report
+                .grades
+                .iter()
+                .map(|grade| OptionLetter {
+                    option: grade.option.clone(),
+                    letter: grade.letter(),
+                })
+                .collect()
+        });
+        Self {
+            level,
+            computed_level,
+            frees_text: frees.sentence(),
+            frees,
+            letters,
+            picks: decision.pick_agreement(),
+            stale: decision.grading_stale_reasons(),
+            next_statuses: next_statuses(&decision.status),
+            decision: decision.clone(),
+        }
+    }
+}
+
+/// The answer of every call that changes or reads one decision.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionResponse {
+    /// The decision as it is now.
+    pub decision: DecisionView,
+}
+
+/// Files a decision.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDecisionRequest {
+    /// Made up once per filing and sent again with every retry of it, so a
+    /// retry never files a second decision.
+    pub key: IdempotencyKey,
+    /// The decision to file.
+    pub filing: NewDecision,
+    /// The T3 Code thread that files it for the caller, when an agent does.
+    pub thread: Option<ThreadId>,
+}
+
+/// The answer to a filing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDecisionResponse {
+    /// The decision that was filed, or the one this key filed before.
+    pub decision: DecisionView,
+    /// True when this key had already filed it: nothing new was made.
+    pub already_existed: bool,
+}
+
+/// Looks for decisions like the one about to be filed, so the same
+/// question is not filed twice. Sent as a query string.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindDecisionsQuery {
+    /// Words to look for in questions, options and reasons.
+    pub text: String,
+    /// Only decisions about this repository.
+    pub project: Option<Repo>,
+    /// Only decisions for this decider.
+    pub decider: Option<Login>,
+    /// Also look among decisions that are answered or closed. Defaults to
+    /// true: a question answered last month should not be asked again.
+    pub include_closed: Option<bool>,
+    /// The most matches to return.
+    pub limit: Option<u32>,
+}
+
+/// The decisions that match, best match first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindDecisionsResponse {
+    /// The matches.
+    pub decisions: Vec<DecisionView>,
+}
+
+/// Lists decisions. Sent as a query string. Answers with a
+/// [`crate::api::Page`] of [`DecisionView`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListDecisionsQuery {
+    /// Only decisions for this decider.
+    pub decider: Option<Login>,
+    /// Only decisions in one of these statuses, written with commas:
+    /// `needsYou,grading`.
+    pub status: Option<StatusFilter>,
+    /// Only decisions about this repository.
+    pub project: Option<Repo>,
+    /// Only decisions whose text has these words.
+    pub text: Option<String>,
+    /// The order of the rows. Importance order when not given.
+    pub order: Option<ListOrder>,
+    /// Where the page starts: the `nextCursor` of the page before.
+    pub cursor: Option<String>,
+    /// How many rows to return.
+    pub limit: Option<u32>,
+}
+
+/// The order of a list of decisions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ListOrder {
+    /// As "Needs me" orders them: level, then most freed, then nearest
+    /// date, then oldest.
+    #[default]
+    Importance,
+    /// Most recently changed first.
+    Recent,
+}
+
+/// A set of statuses, written as one string with commas so that it fits in
+/// a query string: `needsYou,grading`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StatusFilter(pub Vec<StatusKind>);
+
+impl StatusFilter {
+    /// The statuses in which a decision still waits for its answer.
+    pub fn open() -> Self {
+        Self(
+            StatusKind::ALL
+                .into_iter()
+                .filter(|kind| kind.is_open())
+                .collect(),
+        )
+    }
+
+    /// True when a decision in a status of this kind passes the filter.
+    pub fn allows(&self, kind: StatusKind) -> bool {
+        self.0.contains(&kind)
+    }
+
+    /// Reads the comma form. Spaces around names are ignored, and so are
+    /// empty names. An unknown name is an error that says which.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        text.split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(|name| {
+                StatusKind::from_key(name).ok_or_else(|| format!("\"{name}\" is not a status"))
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Self)
+    }
+}
+
+impl fmt::Display for StatusFilter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, kind) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str(",")?;
+            }
+            f.write_str(kind.key())?;
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for StatusFilter {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for StatusFilter {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).map_err(D::Error::custom)
+    }
+}
+
+/// Changes fields of a decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateDecisionRequest {
+    /// The version the changes were made against.
+    pub expected_version: u64,
+    /// The fields to set. All are applied, or none.
+    pub changes: Vec<FieldChange>,
+}
+
+/// Adds an option.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddOptionRequest {
+    /// The version the change was made against.
+    pub expected_version: u64,
+    /// The option to add. Who added it is set by the store.
+    pub option: DecisionOption,
+}
+
+/// Replaces an option. Its id must be the one in the path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditOptionRequest {
+    /// The version the change was made against.
+    pub expected_version: u64,
+    /// The option as it should be.
+    pub option: DecisionOption,
+}
+
+/// The version an edit was made against, for calls that send nothing
+/// else. Sent as a query string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionQuery {
+    /// The version the change was made against.
+    pub expected_version: u64,
+}
+
+/// Adds a link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddLinkRequest {
+    /// The version the change was made against.
+    pub expected_version: u64,
+    /// The link to add.
+    pub link: NewLink,
+}
+
+/// The answer to adding a link.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddLinkResponse {
+    /// The decision as it is now.
+    pub decision: DecisionView,
+    /// The id the new link got.
+    pub link: LinkId,
+}
+
+/// Hands in a grading that did not come from a job (a job hands its
+/// grading in by completing: see [`crate::api::CompleteJobRequest`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubmitGradingRequest {
+    /// What the grader returned.
+    pub report: GradingReport,
+    /// The model that graded.
+    pub model: String,
+    /// How hard it worked.
+    pub effort: GradingEffort,
+    /// The "read at" list the grader was given.
+    pub read_at: Vec<ReadAt>,
+    /// The T3 Code thread that produced it.
+    pub thread: ThreadId,
+}
+
+/// Asks for a decision to be graded again.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegradeRequest {
+    /// Why, for the history.
+    pub reason: Option<String>,
+}
+
+/// The answer to asking for a regrade.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegradeResponse {
+    /// The decision, now back in grading.
+    pub decision: DecisionView,
+    /// The job that was queued for it.
+    pub job: GradingJob,
+}
+
+/// Asks what an answer would run, without recording anything.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewPlanRequest {
+    /// The answer being considered.
+    pub answer: Answer,
+    /// The note that would go with it.
+    pub note: Option<String>,
+}
+
+/// What an answer would run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanResponse {
+    /// The actions.
+    pub plan: ActionPlan,
+    /// The one line to show: "Choosing B messages 1 thread and starts 2
+    /// new threads."
+    pub summary: String,
+}
+
+/// Records the decider's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordOutcomeRequest {
+    /// The version the decider was looking at.
+    pub expected_version: u64,
+    /// The answer.
+    pub answer: Answer,
+    /// The decider's note.
+    pub note: Option<String>,
+}
+
+/// The answer to recording an outcome.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordOutcomeResponse {
+    /// The decision, now decided.
+    pub decision: DecisionView,
+    /// The actions the answer planned. Each awaits confirmation; nothing
+    /// runs until the decider confirms.
+    pub actions: Vec<Action>,
+    /// The one line that describes them.
+    pub summary: String,
+}
+
+/// Puts a decision aside.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeferRequest {
+    /// The version the change was made against.
+    pub expected_version: u64,
+    /// What it waits for.
+    pub until: DeferUntil,
+}
+
+/// Brings a deferred decision back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeRequest {
+    /// The version the change was made against.
+    pub expected_version: u64,
+}
+
+/// Withdraws a decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WithdrawRequest {
+    /// The version the change was made against.
+    pub expected_version: u64,
+    /// Why, for the history.
+    pub reason: Option<String>,
+}
+
+/// Says another decision took this one's place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceRequest {
+    /// The version the change was made against.
+    pub expected_version: u64,
+    /// The decision that replaces it.
+    pub by: DecisionId,
+}
+
+/// Marks a decision as one an agent should have taken itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotADecisionRequest {
+    /// The version the change was made against.
+    pub expected_version: u64,
+    /// Why. Kept as guidance for agents and the sweeper.
+    pub reason: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::decision::LevelOverride;
+    use crate::link::LinkTarget;
+    use crate::status::Status;
+    use crate::testing::{at, decision, graded, link_id, login, option, repo};
+
+    #[test]
+    fn should_build_a_view_with_everything_worked_out() {
+        let mut record = graded(decision(1));
+        record.status = Status::NeedsYou;
+        for number in [5, 6] {
+            let id = record.next_link_id();
+            record.links.push(
+                NewLink::blocks(LinkTarget::pull_request(repo("dashpay/platform"), number))
+                    .into_link(id, login("ana")),
+            );
+        }
+        let all = [record.clone()];
+        let view = DecisionView::of(&record, &Register::new(&all), at(0));
+        assert_eq!(view.decision, record);
+        assert_eq!(view.level, Level::High);
+        assert_eq!(view.computed_level, Level::High);
+        assert_eq!(view.frees.pull_requests, 2);
+        assert_eq!(view.frees_text, "Frees: 2 pull requests");
+        assert_eq!(view.picks, PickAgreement::Disagree);
+        assert_eq!(view.stale, Vec::new());
+        assert_eq!(view.letters.len(), 2);
+        assert_eq!(
+            view.letters[0].letter,
+            record.grading.as_ref().unwrap().report.grades[0].letter()
+        );
+        assert!(view.next_statuses.contains(&StatusKind::Decided));
+    }
+
+    #[test]
+    fn should_show_the_override_and_keep_the_rules_level_beside_it() {
+        let mut record = decision(1);
+        record.importance.overridden = Some(LevelOverride {
+            level: Level::Critical,
+            by: login("sam"),
+            at: at(0),
+        });
+        let all = [record.clone()];
+        let view = DecisionView::of(&record, &Register::new(&all), at(0));
+        assert_eq!(view.level, Level::Critical);
+        assert_eq!(view.computed_level, Level::Low);
+        assert_eq!(view.picks, PickAgreement::NotGraded);
+        assert!(view.letters.is_empty());
+    }
+
+    #[test]
+    fn should_say_when_the_grading_is_out_of_date() {
+        let mut record = graded(decision(1));
+        record.options.push(option("C"));
+        let all = [record.clone()];
+        let view = DecisionView::of(&record, &Register::new(&all), at(0));
+        assert_eq!(
+            view.stale,
+            vec![StaleReason::OptionNotGraded {
+                option: crate::testing::option_id("C")
+            }]
+        );
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["stale"][0]["reason"], "optionNotGraded");
+        assert_eq!(json["letters"][0]["option"], "A");
+        assert!(json["freesText"].is_string());
+        assert!(json["nextStatuses"].is_array());
+    }
+
+    #[test]
+    fn should_write_a_status_filter_with_commas() {
+        let filter = StatusFilter(vec![StatusKind::NeedsYou, StatusKind::Grading]);
+        assert_eq!(
+            serde_json::to_string(&filter).unwrap(),
+            "\"needsYou,grading\""
+        );
+        assert_eq!(
+            serde_json::from_str::<StatusFilter>("\"needsYou, grading,\"").unwrap(),
+            filter
+        );
+        assert_eq!(
+            serde_json::from_str::<StatusFilter>("\"\"").unwrap(),
+            StatusFilter(Vec::new())
+        );
+        let error = serde_json::from_str::<StatusFilter>("\"needsYou,soon\"").unwrap_err();
+        assert!(error.to_string().contains("\"soon\" is not a status"));
+        assert!(filter.allows(StatusKind::Grading));
+        assert!(!filter.allows(StatusKind::Done));
+    }
+
+    #[test]
+    fn should_know_the_open_statuses() {
+        assert_eq!(
+            StatusFilter::open().to_string(),
+            "draft,grading,needsYou,deferred"
+        );
+    }
+
+    #[test]
+    fn should_read_a_filing_request() {
+        let request: FileDecisionRequest = serde_json::from_value(serde_json::json!({
+            "key": "filing-2026-12-16-001",
+            "thread": "thr_1",
+            "filing": serde_json::to_value(crate::testing::filing()).unwrap(),
+        }))
+        .unwrap();
+        assert_eq!(request.filing, crate::testing::filing());
+        assert_eq!(request.thread.unwrap().as_str(), "thr_1");
+        // A key that is too short is refused when the request is read.
+        assert!(
+            serde_json::from_value::<FileDecisionRequest>(serde_json::json!({
+                "key": "short",
+                "filing": serde_json::to_value(crate::testing::filing()).unwrap(),
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn should_write_an_update_as_a_version_and_a_list_of_changes() {
+        let request = UpdateDecisionRequest {
+            expected_version: 4,
+            changes: vec![
+                FieldChange::Question("Which host?".to_owned()),
+                FieldChange::DueAt(None),
+            ],
+        };
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            serde_json::json!({
+                "expectedVersion": 4,
+                "changes": [
+                    {"field": "question", "value": "Which host?"},
+                    {"field": "dueAt", "value": null}
+                ]
+            })
+        );
+    }
+
+    #[test]
+    fn should_keep_the_answer_to_adding_a_link_complete() {
+        let record = decision(1);
+        let all = [record.clone()];
+        let response = AddLinkResponse {
+            decision: DecisionView::of(&record, &Register::new(&all), at(0)),
+            link: link_id("3"),
+        };
+        let json = serde_json::to_value(&response).unwrap();
+        assert_eq!(json["link"], "3");
+        assert_eq!(json["decision"]["decision"]["id"], "D-1");
+        assert_eq!(
+            serde_json::from_value::<AddLinkResponse>(json).unwrap(),
+            response
+        );
+    }
+}

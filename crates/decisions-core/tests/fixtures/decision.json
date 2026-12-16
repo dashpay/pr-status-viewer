@@ -1,0 +1,282 @@
+{
+  "id": "D-12",
+  "question": "Should the SDK's fetch call be renamed before 5.2?",
+  "whyItMatters": "Two pull requests build on the name. After 5.2 ships it can only change in 6.0.",
+  "decider": "QuantumExplorer",
+  "filedBy": {
+    "login": "QuantumExplorer",
+    "thread": "thr_8f2c"
+  },
+  "project": "dashpay/platform",
+  "area": "sdk",
+  "importance": {
+    "level": "high",
+    "overridden": null
+  },
+  "cannotBeUndone": false,
+  "options": [
+    {
+      "id": "A",
+      "title": "Keep the old name",
+      "whatItMeans": "Keep the old name.",
+      "pros": [
+        "No caller has to change."
+      ],
+      "cons": [
+        "The name stays misleading."
+      ],
+      "whatHappensNext": "Both pull requests are closed.",
+      "effort": "none",
+      "canBeUndone": true,
+      "source": "filer"
+    },
+    {
+      "id": "B",
+      "title": "Rename it now",
+      "whatItMeans": "Rename it now.",
+      "pros": [
+        "The name says what the call does."
+      ],
+      "cons": [
+        "Callers need a one-line change."
+      ],
+      "whatHappensNext": "The rename lands and both pull requests rebase.",
+      "effort": "small",
+      "canBeUndone": true,
+      "source": "filer"
+    },
+    {
+      "id": "C",
+      "title": "Decide after the release is cut",
+      "whatItMeans": "Leave the name as it is until 5.2 ships, then choose.",
+      "pros": [],
+      "cons": [],
+      "whatHappensNext": "The decision is deferred until the 5.2 release.",
+      "effort": "none",
+      "canBeUndone": true,
+      "source": "grader"
+    }
+  ],
+  "authorPick": {
+    "option": "A",
+    "reason": "Renaming this close to the release is a risk."
+  },
+  "links": [
+    {
+      "id": "1",
+      "target": {
+        "kind": "pullRequest",
+        "repo": "dashpay/platform",
+        "number": 6790,
+        "observed": {
+          "state": "open",
+          "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "observedAt": "2026-12-16T11:30:00Z"
+        }
+      },
+      "direction": "blocks",
+      "onChoice": [],
+      "addedBy": "QuantumExplorer"
+    },
+    {
+      "id": "2",
+      "target": {
+        "kind": "thread",
+        "thread": "thr_8f2c"
+      },
+      "direction": "blocks",
+      "onChoice": [
+        {
+          "option": "B",
+          "effect": {
+            "do": "run",
+            "text": "Rebase onto the rename first."
+          }
+        }
+      ],
+      "addedBy": "QuantumExplorer"
+    },
+    {
+      "id": "3",
+      "target": {
+        "kind": "work",
+        "brief": {
+          "title": "Rename the SDK fetch call",
+          "t3Project": "/Users/sam/src/platform",
+          "baseBranch": "v5.2-dev",
+          "provider": "claudeAgent_cliproxy",
+          "model": "claude-fable-5-2",
+          "effort": "high",
+          "prompt": "Rename the call and its 14 uses, then open a pull request."
+        },
+        "started": null
+      },
+      "direction": "blocks",
+      "onChoice": [
+        {
+          "option": "B",
+          "effect": {
+            "do": "run",
+            "text": null
+          }
+        },
+        {
+          "option": "A",
+          "effect": {
+            "do": "skip"
+          }
+        }
+      ],
+      "addedBy": "QuantumExplorer"
+    },
+    {
+      "id": "4",
+      "target": {
+        "kind": "epic",
+        "repo": "dashpay/platform",
+        "number": 7005,
+        "release": false,
+        "nextStep": true
+      },
+      "direction": "blocks",
+      "onChoice": [],
+      "addedBy": "QuantumExplorer"
+    }
+  ],
+  "linkedDecisions": [
+    "D-9"
+  ],
+  "readAt": [
+    {
+      "kind": "commit",
+      "repo": "dashpay/platform",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "kind": "pullRequest",
+      "repo": "dashpay/platform",
+      "number": 6790,
+      "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "dueAt": "2026-12-30T12:00:00Z",
+  "visibility": "team",
+  "status": {
+    "state": "needsYou"
+  },
+  "outcome": null,
+  "grading": {
+    "report": {
+      "grades": [
+        {
+          "option": "A",
+          "scores": {
+            "fit": 6,
+            "safety": 9,
+            "undo": 9,
+            "effort": 10,
+            "speed": 3,
+            "rules": 8
+          },
+          "pros": [
+            "Nothing changes, so nothing can break."
+          ],
+          "cons": [
+            "The two pull requests stay blocked."
+          ]
+        },
+        {
+          "option": "B",
+          "scores": {
+            "fit": 9,
+            "safety": 8,
+            "undo": 7,
+            "effort": 7,
+            "speed": 9,
+            "rules": 9
+          },
+          "pros": [
+            "It frees both pull requests this week."
+          ],
+          "cons": [
+            "Callers of the old name need a one-line change."
+          ]
+        },
+        {
+          "option": "C",
+          "scores": {
+            "fit": 7,
+            "safety": 8,
+            "undo": 9,
+            "effort": 8,
+            "speed": 5,
+            "rules": 8
+          },
+          "pros": [
+            "It keeps the choice open until the release is cut."
+          ],
+          "cons": [
+            "The blocked work waits two more weeks."
+          ]
+        }
+      ],
+      "addedOptions": [
+        {
+          "id": "C",
+          "title": "Decide after the release is cut",
+          "whatItMeans": "Leave the name as it is until 5.2 ships, then choose.",
+          "whatHappensNext": "The decision is deferred until the 5.2 release.",
+          "effort": "none",
+          "canBeUndone": true
+        }
+      ],
+      "pick": {
+        "option": "B",
+        "reason": "The rename is small, it can be undone, and it frees two pull requests now."
+      },
+      "confidence": "high",
+      "verified": [
+        {
+          "fact": "The old name is used in 14 places, all inside packages/rs-sdk.",
+          "links": [
+            "https://github.com/dashpay/platform/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/packages/rs-sdk/src/lib.rs#L40"
+          ]
+        }
+      ],
+      "unverified": [
+        "Could not check: that no application outside the repository uses the old name."
+      ],
+      "wouldChangeMind": [
+        "A published application that calls the old name and cannot be updated."
+      ],
+      "conflicts": [
+        {
+          "decision": "D-9",
+          "explanation": "D-9 chose to keep every public name until 6.0, so one of the two has to give."
+        }
+      ],
+      "proposedLevel": "high",
+      "proposedCannotBeUndone": false
+    },
+    "model": "claude-fable-5-2",
+    "effort": "high",
+    "readAt": [
+      {
+        "kind": "commit",
+        "repo": "dashpay/platform",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "kind": "pullRequest",
+        "repo": "dashpay/platform",
+        "number": 6790,
+        "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "thread": "thr_grade_41",
+    "gradedAt": "2026-12-16T11:40:00Z"
+  },
+  "version": 4,
+  "createdAt": "2026-12-16T10:30:00Z",
+  "updatedAt": "2026-12-16T11:40:00Z"
+}

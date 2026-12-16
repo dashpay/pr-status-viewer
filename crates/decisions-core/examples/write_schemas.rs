@@ -1,0 +1,27 @@
+//! Writes `schemas/decision.schema.json` and `schemas/grading.schema.json`
+//! at the top of the repository from the types in this crate. Run it after
+//! changing a type or a doc comment that the schemas show:
+//!
+//! ```text
+//! cargo run -p decisions-core --example write_schemas
+//! ```
+
+use std::error::Error;
+use std::fs;
+use std::path::Path;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+    fs::create_dir_all(&folder)?;
+    for (name, contents) in decisions_core::schema::files() {
+        let path = folder.join(name);
+        let unchanged = fs::read_to_string(&path).is_ok_and(|current| current == contents);
+        if unchanged {
+            println!("schemas/{name} is up to date");
+        } else {
+            fs::write(&path, contents)?;
+            println!("schemas/{name} written");
+        }
+    }
+    Ok(())
+}

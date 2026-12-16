@@ -15,7 +15,9 @@ export default defineConfig({
     strictPort: true,
     host: host || false,
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
-    watch: { ignored: ["**/src-tauri/**"] },
+    // The Rust side is not the UI's to watch: the app's crate, the other
+    // crates, and Cargo's build folder at the repository root.
+    watch: { ignored: ["**/src-tauri/**", "**/crates/**", "**/target/**"] },
   },
 
   test: {

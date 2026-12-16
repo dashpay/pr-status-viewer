@@ -1,0 +1,618 @@
+//! Identifiers. Each is a string newtype that can only be built through its
+//! parser, so a value of the type is always well formed. They are written to
+//! JSON as plain strings and checked again when JSON is read.
+
+use std::borrow::Cow;
+use std::cmp::Ordering;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::str::FromStr;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::{Deserialize, Serialize};
+
+/// A string that is not a valid identifier of the named kind.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("\"{value}\" is not a valid {what}")]
+pub struct IdError {
+    /// What was expected, for example "decision id".
+    pub what: &'static str,
+    /// The start of the text that was refused (at most 60 characters).
+    pub value: String,
+}
+
+impl IdError {
+    fn new(what: &'static str, value: &str) -> Self {
+        Self {
+            what,
+            value: value.chars().take(60).collect(),
+        }
+    }
+}
+
+/// Which store a decision lives in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum StoreKind {
+    /// The team's service. Its ids look like `D-12`.
+    Service,
+    /// The restricted store on one person's computer. Its ids look like `L-3`.
+    Local,
+}
+
+/// Defines a checked string newtype: the type, its parser and its string
+/// conversions, serde and JSON Schema. Equality is added separately.
+macro_rules! text_id {
+    (
+        $(#[doc = $doc:literal])*
+        $name:ident, $what:literal, $pattern:literal, $check:path
+    ) => {
+        $(#[doc = $doc])*
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        #[serde(try_from = "String", into = "String")]
+        pub struct $name(String);
+
+        impl $name {
+            /// Parses the text, refusing anything that is not well formed.
+            pub fn parse(text: &str) -> Result<Self, IdError> {
+                if $check(text) {
+                    Ok(Self(text.to_owned()))
+                } else {
+                    Err(IdError::new($what, text))
+                }
+            }
+
+            /// The text as it was given.
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = IdError;
+
+            fn from_str(text: &str) -> Result<Self, IdError> {
+                Self::parse(text)
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = IdError;
+
+            fn try_from(text: String) -> Result<Self, IdError> {
+                Self::parse(&text)
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(id: $name) -> String {
+                id.0
+            }
+        }
+
+        impl AsRef<str> for $name {
+            fn as_ref(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl JsonSchema for $name {
+            fn schema_name() -> Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn schema_id() -> Cow<'static, str> {
+                concat!("decisions_core::ids::", stringify!($name)).into()
+            }
+
+            fn json_schema(_: &mut SchemaGenerator) -> Schema {
+                // The type's own doc comment, as one line.
+                let description = [$($doc),*]
+                    .iter()
+                    .map(|line| line.trim())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                json_schema!({
+                    "type": "string",
+                    "description": description,
+                    "pattern": $pattern,
+                })
+            }
+        }
+    };
+}
+
+/// Compares the newtype exactly, character by character.
+macro_rules! exact_eq {
+    ($name:ident) => {
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                self.0 == other.0
+            }
+        }
+
+        impl Eq for $name {}
+
+        impl Hash for $name {
+            fn hash<H: Hasher>(&self, state: &mut H) {
+                self.0.hash(state);
+            }
+        }
+
+        impl PartialOrd for $name {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+
+        impl Ord for $name {
+            fn cmp(&self, other: &Self) -> Ordering {
+                self.0.cmp(&other.0)
+            }
+        }
+    };
+}
+
+/// Compares the newtype without regard to ASCII letter case, as GitHub does
+/// for logins and repository names. The original casing is kept for display.
+macro_rules! caseless_eq {
+    ($name:ident) => {
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                self.0.eq_ignore_ascii_case(&other.0)
+            }
+        }
+
+        impl Eq for $name {}
+
+        impl Hash for $name {
+            fn hash<H: Hasher>(&self, state: &mut H) {
+                for byte in self.0.bytes() {
+                    state.write_u8(byte.to_ascii_lowercase());
+                }
+                state.write_u8(0xff);
+            }
+        }
+
+        impl PartialOrd for $name {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+
+        impl Ord for $name {
+            fn cmp(&self, other: &Self) -> Ordering {
+                let left = self.0.bytes().map(|b| b.to_ascii_lowercase());
+                let right = other.0.bytes().map(|b| b.to_ascii_lowercase());
+                left.cmp(right)
+            }
+        }
+    };
+}
+
+fn is_token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+fn is_token(text: &str, max: usize) -> bool {
+    !text.is_empty() && text.len() <= max && text.chars().all(is_token_char)
+}
+
+fn is_plain_token(text: &str) -> bool {
+    is_token(text, 64)
+}
+
+fn is_option_id(text: &str) -> bool {
+    is_token(text, 12)
+}
+
+fn is_idempotency_key(text: &str) -> bool {
+    (8..=128).contains(&text.len())
+        && text
+            .chars()
+            .all(|c| is_token_char(c) || c == '.' || c == ':')
+}
+
+fn is_opaque(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 200
+        && text
+            .chars()
+            .all(|c| !c.is_whitespace() && !c.is_control() && c != '/')
+}
+
+fn is_login(text: &str) -> bool {
+    (1..=39).contains(&text.len())
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && !text.starts_with('-')
+        && !text.ends_with('-')
+}
+
+fn is_repo(text: &str) -> bool {
+    let Some((owner, name)) = text.split_once('/') else {
+        return false;
+    };
+    is_login(owner)
+        && (1..=100).contains(&name.len())
+        && name.chars().all(|c| is_token_char(c) || c == '.')
+        && name != "."
+        && name != ".."
+}
+
+fn is_commit(text: &str) -> bool {
+    (7..=64).contains(&text.len()) && text.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn decision_number(text: &str) -> Option<(StoreKind, u64)> {
+    let (store, digits) = match text.strip_prefix("D-") {
+        Some(rest) => (StoreKind::Service, rest),
+        None => (StoreKind::Local, text.strip_prefix("L-")?),
+    };
+    // Canonical decimal only, so one decision has exactly one spelling.
+    if digits.is_empty() || digits.starts_with('0') || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok().map(|number| (store, number))
+}
+
+fn is_decision_id(text: &str) -> bool {
+    decision_number(text).is_some()
+}
+
+text_id!(
+    /// The id of a decision: `D-<number>` when the team's service gave it,
+    /// `L-<number>` when a restricted store on a person's computer did. The
+    /// number starts at 1 and has no leading zeros. The two kinds can never
+    /// be equal, so an id says by itself where its decision lives.
+    DecisionId,
+    "decision id",
+    "^[DL]-[1-9][0-9]*$",
+    is_decision_id
+);
+exact_eq!(DecisionId);
+
+impl DecisionId {
+    /// The id the team's service gives its `number`th decision. Zero is
+    /// treated as one.
+    pub fn service(number: u64) -> Self {
+        Self(format!("D-{}", number.max(1)))
+    }
+
+    /// The id a restricted local store gives its `number`th decision. Zero
+    /// is treated as one.
+    pub fn local(number: u64) -> Self {
+        Self(format!("L-{}", number.max(1)))
+    }
+
+    /// Which store the decision belongs to.
+    pub fn store(&self) -> StoreKind {
+        if self.0.starts_with("L-") {
+            StoreKind::Local
+        } else {
+            StoreKind::Service
+        }
+    }
+
+    /// The number after the prefix.
+    pub fn number(&self) -> u64 {
+        decision_number(&self.0).map_or(1, |(_, number)| number)
+    }
+}
+
+text_id!(
+    /// A key the filer makes up once per filing and sends with every retry
+    /// of it, so a filing sent twice (for example from an offline outbox)
+    /// creates one decision. 8 to 128 characters: letters, digits, `.`,
+    /// `_`, `:` and `-`. A UUID fits.
+    IdempotencyKey,
+    "idempotency key",
+    "^[A-Za-z0-9._:-]{8,128}$",
+    is_idempotency_key
+);
+exact_eq!(IdempotencyKey);
+
+text_id!(
+    /// The id of an option within its decision: short, such as `A`. 1 to 12
+    /// letters, digits, `_` or `-`.
+    OptionId,
+    "option id",
+    "^[A-Za-z0-9_-]{1,12}$",
+    is_option_id
+);
+exact_eq!(OptionId);
+
+text_id!(
+    /// The id of a link within its decision. 1 to 64 letters, digits, `_`
+    /// or `-`.
+    LinkId,
+    "link id",
+    "^[A-Za-z0-9_-]{1,64}$",
+    is_plain_token
+);
+exact_eq!(LinkId);
+
+impl LinkId {
+    /// The link id that is just this number, as decisions number their
+    /// links: `1`, `2` and so on.
+    pub fn numbered(number: u64) -> Self {
+        Self(number.to_string())
+    }
+}
+
+text_id!(
+    /// The id of an action. 1 to 64 letters, digits, `_` or `-`.
+    ActionId,
+    "action id",
+    "^[A-Za-z0-9_-]{1,64}$",
+    is_plain_token
+);
+exact_eq!(ActionId);
+
+text_id!(
+    /// The id of a grading job. 1 to 64 letters, digits, `_` or `-`.
+    JobId,
+    "job id",
+    "^[A-Za-z0-9_-]{1,64}$",
+    is_plain_token
+);
+exact_eq!(JobId);
+
+text_id!(
+    /// The id of a history event. 1 to 64 letters, digits, `_` or `-`.
+    EventId,
+    "event id",
+    "^[A-Za-z0-9_-]{1,64}$",
+    is_plain_token
+);
+exact_eq!(EventId);
+
+text_id!(
+    /// The id of a device: one computer or phone that holds a token. 1 to
+    /// 64 letters, digits, `_` or `-`.
+    DeviceId,
+    "device id",
+    "^[A-Za-z0-9_-]{1,64}$",
+    is_plain_token
+);
+exact_eq!(DeviceId);
+
+text_id!(
+    /// The id of an inbox draft. 1 to 64 letters, digits, `_` or `-`.
+    DraftId,
+    "draft id",
+    "^[A-Za-z0-9_-]{1,64}$",
+    is_plain_token
+);
+exact_eq!(DraftId);
+
+text_id!(
+    /// The id of a T3 Code thread, as T3 Code gives it. Not ours to shape:
+    /// any text of 1 to 200 characters without spaces, control characters
+    /// or `/`.
+    ThreadId,
+    "thread id",
+    "^[^\\s/]{1,200}$",
+    is_opaque
+);
+exact_eq!(ThreadId);
+
+text_id!(
+    /// The id of a T3 Code question card (a pending request), as T3 Code
+    /// gives it. Any text of 1 to 200 characters without spaces, control
+    /// characters or `/`.
+    CardId,
+    "question card id",
+    "^[^\\s/]{1,200}$",
+    is_opaque
+);
+exact_eq!(CardId);
+
+text_id!(
+    /// A GitHub login: 1 to 39 letters, digits or hyphens, not starting or
+    /// ending with a hyphen. Two logins are equal when they differ only in
+    /// letter case, as on GitHub.
+    Login,
+    "GitHub login",
+    "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$",
+    is_login
+);
+caseless_eq!(Login);
+
+text_id!(
+    /// A GitHub repository as `owner/name`, such as `dashpay/platform`.
+    /// Equal without regard to letter case, as on GitHub.
+    Repo,
+    "repository (owner/name)",
+    "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$",
+    is_repo
+);
+caseless_eq!(Repo);
+
+text_id!(
+    /// A git commit id: 7 to 64 hexadecimal digits. Equal without regard to
+    /// letter case. Use the full id whenever it is known: a short id is not
+    /// equal to the full one.
+    CommitSha,
+    "commit id",
+    "^[0-9A-Fa-f]{7,64}$",
+    is_commit
+);
+caseless_eq!(CommitSha);
+
+impl CommitSha {
+    /// True when the two name the same commit as far as can be told: they
+    /// are equal, or one is a shortened form of the other.
+    pub fn same_commit(&self, other: &CommitSha) -> bool {
+        let (short, long) = if self.0.len() <= other.0.len() {
+            (&self.0, &other.0)
+        } else {
+            (&other.0, &self.0)
+        };
+        long.as_bytes()[..short.len()].eq_ignore_ascii_case(short.as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn should_parse_service_and_local_decision_ids() {
+        let service = DecisionId::parse("D-12").unwrap();
+        let local = DecisionId::parse("L-12").unwrap();
+        assert_eq!(service.store(), StoreKind::Service);
+        assert_eq!(local.store(), StoreKind::Local);
+        assert_eq!(service.number(), 12);
+        assert_eq!(local.number(), 12);
+        assert_ne!(service, local);
+        assert_eq!(service, DecisionId::service(12));
+        assert_eq!(local, DecisionId::local(12));
+    }
+
+    #[test]
+    fn should_refuse_decision_ids_with_another_spelling() {
+        for bad in [
+            "",
+            "D-",
+            "D-0",
+            "D-012",
+            "d-1",
+            "D1",
+            "X-1",
+            "D--1",
+            "D-1 ",
+            " D-1",
+            "D-1a",
+            "D-99999999999999999999999",
+        ] {
+            assert!(DecisionId::parse(bad).is_err(), "{bad:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn should_never_build_a_decision_id_numbered_zero() {
+        assert_eq!(DecisionId::service(0).as_str(), "D-1");
+        assert_eq!(DecisionId::local(0).as_str(), "L-1");
+    }
+
+    #[test]
+    fn should_write_ids_as_plain_json_strings_and_check_them_on_read() {
+        let id = DecisionId::service(7);
+        assert_eq!(serde_json::to_string(&id).unwrap(), "\"D-7\"");
+        assert_eq!(serde_json::from_str::<DecisionId>("\"D-7\"").unwrap(), id);
+        assert!(serde_json::from_str::<DecisionId>("\"7\"").is_err());
+        assert!(serde_json::from_str::<OptionId>("\"\"").is_err());
+        assert!(serde_json::from_str::<Login>("\"two words\"").is_err());
+    }
+
+    #[test]
+    fn should_compare_logins_without_regard_to_case() {
+        let a = Login::parse("QuantumExplorer").unwrap();
+        let b = Login::parse("quantumexplorer").unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.as_str(), "QuantumExplorer");
+        let set: HashSet<Login> = [a, b].into_iter().collect();
+        assert_eq!(set.len(), 1);
+        assert_ne!(Login::parse("sam").unwrap(), Login::parse("sam-w").unwrap());
+    }
+
+    #[test]
+    fn should_refuse_logins_github_would_refuse() {
+        for bad in [
+            "",
+            "-sam",
+            "sam-",
+            "sam w",
+            "sam_w",
+            "sam/w",
+            &"a".repeat(40),
+        ] {
+            assert!(Login::parse(bad).is_err(), "{bad:?} was accepted");
+        }
+        assert!(Login::parse(&"a".repeat(39)).is_ok());
+    }
+
+    #[test]
+    fn should_parse_repositories_and_compare_them_without_regard_to_case() {
+        let repo = Repo::parse("dashpay/platform").unwrap();
+        assert_eq!(repo, Repo::parse("DashPay/Platform").unwrap());
+        assert!(Repo::parse("dashpay/pr-status-viewer").is_ok());
+        assert!(Repo::parse("dashpay/stale_prs.are.bad").is_ok());
+        for bad in [
+            "dashpay",
+            "dashpay/",
+            "/platform",
+            "a/b/c",
+            "dashpay/..",
+            "dash pay/x",
+        ] {
+            assert!(Repo::parse(bad).is_err(), "{bad:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn should_parse_commit_ids() {
+        let full = CommitSha::parse("5bb9691aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5").unwrap();
+        assert_eq!(
+            full,
+            CommitSha::parse("5BB9691AA0B1C2D3E4F5A6B7C8D9E0F1A2B3C4D5").unwrap()
+        );
+        assert!(CommitSha::parse("5bb9691").is_ok());
+        assert!(CommitSha::parse("5bb969").is_err());
+        assert!(CommitSha::parse("not-a-commit").is_err());
+    }
+
+    #[test]
+    fn should_match_a_short_commit_id_with_its_full_form() {
+        let full = CommitSha::parse("5bb9691aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5").unwrap();
+        let short = CommitSha::parse("5BB9691").unwrap();
+        let other = CommitSha::parse("5bb9692").unwrap();
+        assert!(full.same_commit(&short));
+        assert!(short.same_commit(&full));
+        assert!(full.same_commit(&full));
+        assert!(!full.same_commit(&other));
+        assert_ne!(full, short);
+    }
+
+    #[test]
+    fn should_bound_idempotency_keys() {
+        assert!(IdempotencyKey::parse("filing-2026-12-16-001").is_ok());
+        assert!(IdempotencyKey::parse("thread:abc.1").is_ok());
+        assert!(IdempotencyKey::parse("short").is_err());
+        assert!(IdempotencyKey::parse("has a space in it").is_err());
+        assert!(IdempotencyKey::parse(&"k".repeat(129)).is_err());
+    }
+
+    #[test]
+    fn should_keep_option_ids_short() {
+        assert!(OptionId::parse("A").is_ok());
+        assert!(OptionId::parse("do-nothing").is_ok());
+        assert!(OptionId::parse("").is_err());
+        assert!(OptionId::parse("thirteen-char").is_err());
+        assert!(OptionId::parse("A B").is_err());
+    }
+
+    #[test]
+    fn should_accept_thread_ids_as_t3_gives_them() {
+        assert!(ThreadId::parse("thr_01HZX4").is_ok());
+        assert!(ThreadId::parse("afbe120f-5759-4af4-9140-ebeb1d632280").is_ok());
+        assert!(ThreadId::parse("").is_err());
+        assert!(ThreadId::parse("two words").is_err());
+        assert!(ThreadId::parse("a/b").is_err());
+    }
+
+    #[test]
+    fn should_cut_a_long_refused_value_in_the_error() {
+        let error = ActionId::parse(&"!".repeat(500)).unwrap_err();
+        assert_eq!(error.value.chars().count(), 60);
+        assert_eq!(error.what, "action id");
+    }
+}
