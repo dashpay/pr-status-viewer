@@ -4,6 +4,7 @@
 //! rate-limit headers and body to the pure functions in `parse`.
 
 mod coderabbit;
+pub mod decisions;
 mod finding;
 mod finding_cache;
 mod findings_query;
@@ -279,6 +280,14 @@ impl GitHubClient {
     /// engine's `post_self_review`, after a fresh check, when the user has
     /// confirmed. Never retried.
     pub async fn add_comment(&self, subject_id: &str, body: &str) -> AppResult<()> {
+        self.post_comment(subject_id, body).await.map(|_| ())
+    }
+
+    /// The same mutation, answering with the new comment's address when
+    /// GitHub gave one. Also the user's own statement: besides the
+    /// self-review, only the decisions runner calls it, for a comment the
+    /// person confirmed in a decision's plan. Never retried.
+    pub async fn post_comment(&self, subject_id: &str, body: &str) -> AppResult<Option<String>> {
         if subject_id.is_empty() || body.trim().is_empty() {
             return Err(AppError::InvalidInput(
                 "The pull request or the comment is missing.".into(),
@@ -288,7 +297,7 @@ impl GitHubClient {
         let result = self
             .query::<AddCommentData>(POST_COMMENT_MUTATION, vars)
             .await;
-        parse::interpret_add_comment(result)
+        parse::interpret_posted_comment(result)
     }
 
     /// Reads the review threads past the first page of each PR, and returns

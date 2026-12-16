@@ -1,0 +1,361 @@
+//! The runner: the part of the app that carries decisions out through T3
+//! Code. Desktop only, and off by default.
+//!
+//! Nothing here runs unless the person has turned on "This computer
+//! carries out decisions". With the switch on, one pass every twenty
+//! seconds (never two at once):
+//!
+//! - follows the grading threads in flight and hands in what they return
+//!   (`grading.rs`): the report in a finished thread's last message when
+//!   it is one, else the report the thread hands in when asked, once, to
+//!   hand it in again; and, when "Grade new decisions on this computer" is
+//!   on, takes new grading jobs, at most two at a time;
+//! - carries out the actions of answers the person confirmed (`actions.rs`):
+//!   a message to a waiting thread, the answer to a question card (sent as
+//!   a message), a prepared thread, a comment on GitHub;
+//! - attaches the pull request of work it started to the decision.
+//!
+//! This is the ONLY code in the app that acts in T3 Code. It does so
+//! through the app's one gate, `t3::cli::run`, with an [`ActPermit`] it
+//! makes right before each acting call from the settings as they are then.
+//! Everything that acts is behind traits ([`T3Actions`], [`ProjectSource`],
+//! the hub, `AppSide`) and is tested on fakes: a real thread is never
+//! started, and a real message or comment never sent, from tests, examples
+//! or scripts.
+//!
+//! Every step it takes is one plain line in the app log: which job, action,
+//! decision and thread. Never a message, a prompt, a report or a token.
+
+mod actions;
+pub mod brief;
+mod grading;
+mod permit;
+pub mod projects;
+pub mod state;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
+use decisions_client::Hub;
+use decisions_core::Action;
+use decisions_core::api::{ApiError, ErrorCode};
+use decisions_core::ids::{ActionId, DecisionId};
+use serde_json::Value;
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+
+pub use permit::ActPermit;
+pub use projects::{ProjectSource, T3Projects};
+pub use state::{RunnerState, STATE_FILE, StateFile};
+
+use super::service::{Decisions, api, refusal};
+use super::source::{AppSide, Boxed, HubBuilder, RunnerSide};
+use crate::model::RunnerConfig;
+use crate::t3::actions::{ActFailure, T3Actions};
+
+/// How often the runner looks for work.
+pub const PASS_EVERY: Duration = Duration::from_secs(20);
+/// How long it waits after being woken, so that a burst of changes is one
+/// pass.
+const WAKE_GAP: Duration = Duration::from_secs(2);
+/// How many times in all an action, or a grading job, is tried before the
+/// runner leaves it failed. An action is tried again after that only when
+/// the person asks (Retry); a grading when a regrade is asked for.
+pub const MAX_ATTEMPTS: u32 = 3;
+/// The viewer's own open pull requests in one repository at which prepared
+/// work waits: the review policy's five slots.
+pub const PULL_REQUEST_SLOTS: usize = 5;
+/// A grading is given up when its thread has not finished in this long.
+pub const GRADING_GIVE_UP: TimeDelta = TimeDelta::hours(2);
+/// A grading job's hold is renewed when less than this is left of it.
+const RENEW_WHEN_LEFT: TimeDelta = TimeDelta::minutes(15);
+/// An action that failed is not tried again sooner than this, so that
+/// whatever was wrong (T3 Code not running, the network away) has a chance
+/// to pass. A retry the person asks for runs at once.
+pub const ACTION_RETRY_AFTER: TimeDelta = TimeDelta::minutes(5);
+/// The same for a grading that failed: a new thread costs money.
+pub const GRADING_RETRY_AFTER: TimeDelta = TimeDelta::minutes(10);
+
+/// The time, for what the runner counts by day and by the hour.
+pub trait RunnerClock: Send + Sync + 'static {
+    fn now(&self) -> DateTime<Utc>;
+    /// Today's date in this computer's time zone: the daily cap's day.
+    fn today(&self) -> NaiveDate;
+}
+
+/// The computer's own clock.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemClock;
+
+impl RunnerClock for SystemClock {
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
+    }
+
+    fn today(&self) -> NaiveDate {
+        chrono::Local::now().date_naive()
+    }
+}
+
+/// Where the runner keeps its files.
+#[derive(Debug, Clone)]
+pub struct RunnerPaths {
+    /// The state file, in the app's data folder.
+    pub state_file: PathBuf,
+    /// The app's cache folder, for the grading schema.
+    pub cache_dir: PathBuf,
+}
+
+/// A grading thread that was asked to hand its report in again, and what
+/// came of it. See `grading.rs`.
+enum Resubmission {
+    /// Asked. The task that waits for the answer.
+    Waiting(JoinHandle<Result<Value, ActFailure>>),
+    /// The answer, kept until the job has ended: a report that could not
+    /// be handed in (the register was away) is handed in on a later pass.
+    Answered(Result<Value, ActFailure>),
+}
+
+/// The runner. Always held in an `Arc`.
+pub struct Runner<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> {
+    area: Arc<Decisions<A, B>>,
+    t3: T,
+    projects: P,
+    clock: Arc<dyn RunnerClock>,
+    file: StateFile,
+    cache_dir: PathBuf,
+    state: Mutex<RunnerState>,
+    /// Why each action that waits is waiting, by action id. Rebuilt on
+    /// every pass.
+    queued: Mutex<HashMap<String, String>>,
+    /// The grading threads asked to hand their report in again, by job id,
+    /// for as long as the job is in flight. In memory only: a report is
+    /// never written to the state file, which notes just that the thread
+    /// was asked.
+    resubmissions: Mutex<HashMap<String, Resubmission>>,
+    wake: Notify,
+}
+
+impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, P> {
+    /// The runner, with what the state file holds from the last run.
+    pub fn new(
+        area: Arc<Decisions<A, B>>,
+        t3: T,
+        projects: P,
+        clock: Arc<dyn RunnerClock>,
+        paths: RunnerPaths,
+    ) -> Arc<Self> {
+        let file = StateFile::new(paths.state_file);
+        let mut state = file.load();
+        state.prune(clock.now());
+        Arc::new(Self {
+            area,
+            t3,
+            projects,
+            clock,
+            file,
+            cache_dir: paths.cache_dir,
+            state: Mutex::new(state),
+            queued: Mutex::new(HashMap::new()),
+            resubmissions: Mutex::new(HashMap::new()),
+            wake: Notify::new(),
+        })
+    }
+
+    fn state(&self) -> MutexGuard<'_, RunnerState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn queued(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.queued
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn resubmissions(&self) -> MutexGuard<'_, HashMap<String, Resubmission>> {
+        self.resubmissions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Waits until every request to hand a report in again has its answer,
+    /// as time would bring about. The next pass then picks the answers up.
+    /// A request that never answers fails the test instead of hanging it.
+    #[cfg(test)]
+    async fn resubmissions_settled(&self) {
+        for _ in 0..100_000 {
+            let waiting = self
+                .resubmissions()
+                .values()
+                .any(|held| matches!(held, Resubmission::Waiting(task) if !task.is_finished()));
+            if !waiting {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("a request to hand a report in again never came back");
+    }
+
+    /// Changes the state and writes the file. A file that cannot be
+    /// written is said in the log; the runner goes on with what it holds
+    /// in memory.
+    fn change<R>(&self, change: impl FnOnce(&mut RunnerState) -> R) -> R {
+        let (result, snapshot) = {
+            let mut state = self.state();
+            let result = change(&mut state);
+            (result, state.clone())
+        };
+        if let Err(error) = self.file.save(&snapshot) {
+            log::warn!(
+                "decisions runner: {} could not be written: {error}",
+                self.file.path().display()
+            );
+        }
+        result
+    }
+
+    fn settings(&self) -> RunnerConfig {
+        self.area.app.settings().runner
+    }
+
+    /// The proof that the switch is on, from the settings as they are now.
+    /// Asked for right before every acting call.
+    fn permit(&self) -> Option<ActPermit> {
+        ActPermit::when_enabled(&self.settings())
+    }
+
+    /// Runs for as long as the app does: a pass every [`PASS_EVERY`], and
+    /// one soon after being woken. One pass at a time.
+    pub async fn run(self: Arc<Self>) {
+        loop {
+            self.pass().await;
+            tokio::select! {
+                () = tokio::time::sleep(PASS_EVERY) => {}
+                () = self.wake.notified() => tokio::time::sleep(WAKE_GAP).await,
+            }
+        }
+    }
+
+    /// One pass. Does nothing at all while the switch is off.
+    ///
+    /// A pass does its T3 Code calls one after the other, and each of them
+    /// is short (a read gives up after 20 s, a start after three minutes).
+    /// The one call that is not, asking a grading thread to hand its report
+    /// in again, runs as a task of its own, which is why a pass needs the
+    /// `Arc` (see `ask_again` in `grading.rs`).
+    pub async fn pass(self: &Arc<Self>) {
+        let settings = self.settings();
+        if !settings.enabled {
+            self.queued().clear();
+            return;
+        }
+        // No hub before GitHub has said who the viewer is.
+        let Ok(hub) = self.area.hub().await else {
+            return;
+        };
+        self.follow_gradings(&hub).await;
+        if settings.grade_new_decisions {
+            self.start_gradings(&hub).await;
+        }
+        self.run_actions(&hub).await;
+        self.attach_pull_requests(&hub).await;
+    }
+
+    /// Sends the person's question to the thread that graded `decision`,
+    /// with how to answer so that the answer lands on the decision's
+    /// history.
+    async fn follow_up(
+        &self,
+        hub: &Hub,
+        decision: &DecisionId,
+        text: &str,
+    ) -> Result<(), ApiError> {
+        if !self.settings().enabled {
+            return Err(refusal(
+                ErrorCode::NotAllowed,
+                "Turn on \"This computer carries out decisions\" in the Decisions settings to ask the grader a follow-up.",
+            ));
+        }
+        let held = hub.read(decision).await.map_err(api)?.decision.decision;
+        let Some(grading) = held.grading else {
+            return Err(refusal(
+                ErrorCode::InvalidTransition,
+                "There is no grading to ask about yet.",
+            ));
+        };
+        let Some(permit) = self.permit() else {
+            return Err(refusal(
+                ErrorCode::NotAllowed,
+                "\"This computer carries out decisions\" was turned off.",
+            ));
+        };
+        let message = follow_up_message(decision, text);
+        self.t3
+            .send_message(&permit, grading.thread.as_str(), &message)
+            .await
+            .map_err(|failure| refusal(ErrorCode::Unavailable, failure.message))?;
+        log::info!(
+            "decisions runner: sent a follow-up question about {decision} to thread {}",
+            grading.thread
+        );
+        Ok(())
+    }
+}
+
+/// The person's question, and how the grader is to answer it.
+pub(crate) fn follow_up_message(decision: &DecisionId, question: &str) -> String {
+    format!(
+        "{}\n\nThis is a follow-up question from the person who has to take decision {decision}, which you graded. Stay read-only, as before. When you have the answer, put it on the decision's history by running `decide comment {decision} \"<your answer>\"`, with your answer in plain words in place of `<your answer>`. That comment is the one thing you may write. Do not change the decision or your grading.",
+        question.trim()
+    )
+}
+
+impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> RunnerSide for Runner<A, B, T, P> {
+    fn queued_reason(&self, action: &ActionId) -> Option<String> {
+        self.queued().get(action.as_str()).cloned()
+    }
+
+    fn retry(&self, failed: &[Action]) {
+        if failed.is_empty() {
+            return;
+        }
+        let now = self.clock.now();
+        self.change(|state| {
+            for action in failed {
+                let note = state
+                    .actions
+                    .entry(action.id.as_str().to_owned())
+                    .or_default();
+                note.forgiven = action.attempts;
+                note.stopped = false;
+                note.at = Some(now);
+            }
+        });
+        log::info!(
+            "decisions runner: the person asked for {} failed action(s) of {} to be tried again",
+            failed.len(),
+            failed[0].decision
+        );
+    }
+
+    fn wake(&self) {
+        self.wake.notify_one();
+    }
+
+    fn ask_follow_up<'a>(
+        &'a self,
+        hub: &'a Hub,
+        decision: &'a DecisionId,
+        text: &'a str,
+    ) -> Boxed<'a, Result<(), ApiError>> {
+        Box::pin(self.follow_up(hub, decision, text))
+    }
+}

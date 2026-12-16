@@ -16,7 +16,7 @@ use crate::model::{
 };
 use crate::secrets::SystemKeychain;
 use crate::sync::Engine;
-use crate::sync::source::{TauriSink, TokenConnector};
+use crate::sync::source::{NotifyingSink, TauriSink, TokenConnector};
 use crate::t3::remote::{OpenBrowser, RemoteClient, ReqwestHttp};
 
 /// The client for T3 Code on another computer as the app builds it.
@@ -43,7 +43,7 @@ pub fn local_t3() -> AppT3Local {
 pub type AppEngine = Engine<
     TokenConnector<SystemKeychain>,
     FeedClient,
-    TauriSink,
+    NotifyingSink<TauriSink>,
     ConfigStore,
     AppT3Local,
     AppT3Remote,

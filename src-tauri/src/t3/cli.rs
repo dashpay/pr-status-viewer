@@ -1,6 +1,19 @@
-//! Lists T3 Code's threads through its own `t3` command:
-//! `t3 thread list --json --project <dir>`, once per T3 project worth
-//! reading, side by side.
+//! T3 Code's own `t3` command, and the ONE place the app runs it.
+//!
+//! Reading: `t3 thread list --json --project <dir>`, once per T3 project
+//! worth reading, side by side, and `t3 thread show <thread> --json` for a
+//! thread the decisions runner follows.
+//!
+//! Acting: `t3 thread start` and `t3 thread send` (with `--wait` and
+//! `--output-schema` when a thread is asked to hand data in). Only the
+//! decisions runner may, and only while "This computer carries out
+//! decisions" is on:
+//! [`run`] refuses an acting subcommand without an [`ActPermit`], a value
+//! that only the runner can make and only from settings that have the
+//! switch on. On a phone the permit cannot exist at all.
+//!
+//! [`ALLOWED_SUBCOMMANDS`] is every subcommand the app can ever pass to the
+//! command, and [`run`] is the only function that starts it.
 //!
 //! The command is a launcher T3 Code writes to `~/.t3/bin/t3`; it runs the
 //! desktop app's bundled server code as node, which asks the running T3
@@ -9,11 +22,13 @@
 //! repos the app cares about are read, and the project list (one database
 //! read and a `git remote get-url` per project) is kept for a few minutes.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use tokio::io::AsyncWriteExt;
 use tokio::task::JoinSet;
 
 use crate::error::{AppError, AppResult};
@@ -244,10 +259,142 @@ impl T3Cli {
 /// failed. Read-only. Stopped, with anything it started, after
 /// [`CALL_TIMEOUT`].
 async fn list_threads(cli: &Path, root: &Path) -> Result<String, String> {
+    let call = Call {
+        subcommand: Subcommand::ThreadList,
+        args: vec!["--json".into(), "--project".into(), root.into()],
+        stdin: None,
+        timeout: CALL_TIMEOUT,
+    };
+    run(cli, call, None).await.map_err(|e| e.to_string())
+}
+
+/// A subcommand of `t3` the app may run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subcommand {
+    /// `thread list`: a project's threads. Reads.
+    ThreadList,
+    /// `thread show`: one thread's state and latest messages. Reads.
+    ThreadShow,
+    /// `thread start`: starts a new thread, which costs money. Acts.
+    ThreadStart,
+    /// `thread send`: sends a message to a thread, and with `--wait` stays
+    /// until the run that message starts has ended. Acts.
+    ThreadSend,
+}
+
+/// Every subcommand the app can pass to the `t3` command. Nothing else is
+/// ever run: not `project`, `auth`, `service`, `update`, or anything that
+/// changes T3 Code's own settings or files.
+pub const ALLOWED_SUBCOMMANDS: [Subcommand; 4] = [
+    Subcommand::ThreadList,
+    Subcommand::ThreadShow,
+    Subcommand::ThreadStart,
+    Subcommand::ThreadSend,
+];
+
+impl Subcommand {
+    /// The two words it is on the command line.
+    pub fn words(self) -> [&'static str; 2] {
+        match self {
+            Subcommand::ThreadList => ["thread", "list"],
+            Subcommand::ThreadShow => ["thread", "show"],
+            Subcommand::ThreadStart => ["thread", "start"],
+            Subcommand::ThreadSend => ["thread", "send"],
+        }
+    }
+
+    /// True when it changes something in T3 Code: it starts a thread or
+    /// sends a message. Such a call needs an [`ActPermit`].
+    pub fn acts(self) -> bool {
+        match self {
+            Subcommand::ThreadList | Subcommand::ThreadShow => false,
+            Subcommand::ThreadStart | Subcommand::ThreadSend => true,
+        }
+    }
+}
+
+/// Proof that "This computer carries out decisions" is on. Only the
+/// decisions runner can make one, from settings that have the switch on.
+#[cfg(not(mobile))]
+pub use crate::decisions::runner::ActPermit;
+
+/// On a phone nothing ever acts in T3 Code: the proof has no value, so an
+/// acting call cannot be written at all.
+#[cfg(mobile)]
+#[derive(Debug)]
+pub enum ActPermit {}
+
+/// One run of the `t3` command.
+#[derive(Debug)]
+pub struct Call<'a> {
+    pub subcommand: Subcommand,
+    /// What follows the subcommand's two words.
+    pub args: Vec<OsString>,
+    /// Written to the command's standard input, which is then closed. A
+    /// message always travels this way, never on the command line, where
+    /// other programs on this computer could read it.
+    pub stdin: Option<&'a str>,
+    /// The command is stopped, with anything it started, after this long.
+    pub timeout: Duration,
+}
+
+/// Why a run of the `t3` command gave no output.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CallError {
+    /// An acting subcommand was asked for without an [`ActPermit`]. Nothing
+    /// was started.
+    #[error(
+        "t3 {0} acts in T3 Code, which the app does only while \"This computer carries out decisions\" is on"
+    )]
+    NotPermitted(String),
+    /// The command could not be started at all.
+    #[error("could not start: {0}")]
+    NotStarted(String),
+    /// It ran, and gave no output that can be used as it is: it ended with
+    /// an exit status other than 0, or printed something that is not UTF-8,
+    /// or the app lost track of it.
+    #[error("{said}")]
+    Failed {
+        /// The exit status. `None` when a signal ended it, or when the app
+        /// lost track of it.
+        exit: Option<i32>,
+        /// The exit status and the start of what it said, on one line.
+        said: String,
+        /// Everything it printed on standard output. A call that waits for
+        /// a run (`thread send --wait --json`) answers there even when it
+        /// exits 1 or 2. Never logged whole: it may hold a thread's reply.
+        printed: String,
+    },
+    /// It gave no answer in time and was stopped. For an acting subcommand
+    /// T3 Code may have carried it out all the same.
+    #[error("no answer within {0} s; stopped")]
+    TimedOut(u64),
+}
+
+/// Runs the `t3` command at `cli` once and answers with what it printed.
+///
+/// This is the only function in the app that starts the command, and it
+/// starts only a subcommand of [`ALLOWED_SUBCOMMANDS`]. One that acts
+/// ([`Subcommand::acts`]) is refused unless `permit` is given, and a permit
+/// exists only while the person's switch is on. The command gets no GitHub
+/// token from the environment, and it is stopped after `call.timeout`.
+pub async fn run(
+    cli: &Path,
+    call: Call<'_>,
+    permit: Option<&ActPermit>,
+) -> Result<String, CallError> {
+    let words = call.subcommand.words();
+    if call.subcommand.acts() && permit.is_none() {
+        return Err(CallError::NotPermitted(words.join(" ")));
+    }
     let mut cmd = tokio::process::Command::new(cli);
-    cmd.args(["thread", "list", "--json", "--project"])
-        .arg(root)
-        .stdin(Stdio::null())
+    cmd.args(words)
+        .args(&call.args)
+        .stdin(if call.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -256,35 +403,62 @@ async fn list_threads(cli: &Path, root: &Path) -> Result<String, String> {
     }
     #[cfg(unix)]
     cmd.process_group(0);
-    let child = cmd.spawn().map_err(|e| format!("could not start: {e}"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| CallError::NotStarted(e.to_string()))?;
     let pgid = child.id();
-    let output = child.wait_with_output();
+    let pipe = child.stdin.take();
+    let text = call.stdin;
+    // Written while the command runs: one that reads late, or not at all,
+    // must not hold the write up.
+    let feed = async move {
+        if let (Some(mut pipe), Some(text)) = (pipe, text) {
+            let _ = pipe.write_all(text.as_bytes()).await;
+            let _ = pipe.shutdown().await;
+        }
+    };
+    let output = async {
+        let ((), done) = tokio::join!(feed, child.wait_with_output());
+        done
+    };
     tokio::pin!(output);
     tokio::select! {
         done = &mut output => match done {
             Ok(out) if out.status.success() => {
-                String::from_utf8(out.stdout).map_err(|_| "its output is not UTF-8".to_owned())
+                String::from_utf8(out.stdout).map_err(|_| CallError::Failed {
+                    exit: Some(0),
+                    said: "its output is not UTF-8".to_owned(),
+                    printed: String::new(),
+                })
             }
             Ok(out) => {
                 let said = if out.stderr.iter().any(|b| !b.is_ascii_whitespace()) {
-                    out.stderr
+                    &out.stderr
                 } else {
-                    out.stdout
+                    &out.stdout
                 };
-                Err(format!(
-                    "{}: {}",
-                    out.status,
-                    excerpt(&String::from_utf8_lossy(&said))
-                ))
+                Err(CallError::Failed {
+                    exit: out.status.code(),
+                    said: format!(
+                        "{}: {}",
+                        out.status,
+                        excerpt(&String::from_utf8_lossy(said))
+                    ),
+                    printed: String::from_utf8_lossy(&out.stdout).into_owned(),
+                })
             }
-            Err(e) => Err(format!("lost track of it: {e}")),
+            Err(e) => Err(CallError::Failed {
+                exit: None,
+                said: format!("lost track of it: {e}"),
+                printed: String::new(),
+            }),
         },
-        () = tokio::time::sleep(CALL_TIMEOUT) => {
+        () = tokio::time::sleep(call.timeout) => {
             // The leader is not reaped yet, so its group id still names
             // only what it started. Dropping `output` then kills and reaps
             // the leader itself.
             kill_group(pgid);
-            Err(format!("no answer within {} s; stopped", CALL_TIMEOUT.as_secs()))
+            Err(CallError::TimedOut(call.timeout.as_secs()))
         }
     }
 }

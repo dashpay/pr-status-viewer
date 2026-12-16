@@ -58,7 +58,9 @@ Phone build: the same crate and UI are built for iOS (Tauri sets
 `cfg(mobile)`). `platform.rs` and the `app_info` command tell the UI what
 the build is (`AppInfo`). On a phone no process is ever started: there is
 no `run/` (its commands, state and the dialog plugin are desktop only), no
-local T3 Code (`NoLocalT3`) and no `gh`. The UI's phone layout is keyed on
+local T3 Code (`NoLocalT3`), no decisions runner (`decisions/runner/` is not
+compiled, and the permit an acting `t3` call needs has no value there) and
+no `gh`. The UI's phone layout is keyed on
 `appInfo.platform`, which sets `data-layout="phone"` on `<html>`
 (`lib/layout.ts`), never on window width: a top bar, bottom tabs for the
 three main views, the sidebar as a drawer, PR cards instead of table rows
@@ -147,7 +149,10 @@ and counts each hidden PR once. Sidebar counts are totals and ignore the filters
 `t3 thread list --json --project <dir>` (`t3/cli.rs`, located through
 `PR_STATUS_T3_CLI`, `$T3CODE_HOME/bin/t3` or `~/.t3/bin/t3`, never PATH),
 run for each T3 project whose git origin is a tracked or followed repo, in
-parallel, with a timeout. The CLI has no project list, so the project
+parallel, with a timeout. `cli::run` is the ONE function that starts the
+`t3` command, and `cli::ALLOWED_SUBCOMMANDS` is everything it can be asked
+for: `thread list` and `thread show` to read, `thread start` and
+`thread send` to act. The CLI has no project list, so the project
 directories still come from one read-only query of T3 Code's SQLite database
 (`t3/projects.rs`, cached for five minutes; `run/` uses it too). A thread is
 working, waiting (its turn ended while it waits on something it started,
@@ -175,9 +180,27 @@ fakes only (`t3/remote/fake.rs`).
 
 Neither format is ours: any surprise means "unavailable" (for the other
 computer, a state and one plain sentence in its sidebar line), never an
-error dialog. The only `t3` command the app may run is
-`thread list`, and nothing may ever write to T3 Code's files or act in a
-T3 Code server.
+error dialog.
+
+Reading T3 Code is as it always was: the sync engine runs `thread list`
+and nothing else, and T3 Code on another computer is only ever read.
+Acting in T3 Code happens in exactly one place, the decisions runner
+(`decisions/runner/`), and only like this:
+
+- Only while the person has turned on "This computer carries out
+  decisions" (`RunnerConfig::enabled`, off by default). With it off the
+  runner does nothing at all.
+- Only through `t3 thread start` and `t3 thread send`, on this computer's
+  own T3 Code. `cli::run` refuses an acting subcommand without an
+  `ActPermit`, and only the runner can make one, from settings that have
+  the switch on (`runner/permit.rs`). Do not add another way to make one,
+  and do not keep one: it is made right before each acting call.
+- Never from tests, examples, scripts or by hand. A real `t3 thread start`
+  or `t3 thread send` starts an agent thread and costs money. Everything
+  that acts is behind `t3::actions::T3Actions` and runs on fakes; the gate
+  itself is tested against a shell script that stands in for the command.
+- Never on a phone, never on T3 Code on another computer, and nothing ever
+  writes to T3 Code's files.
 
 `run/` builds a pull request's code and opens the project's iOS or Android
 example app on a simulator or emulator. It is separate from the sync engine:
@@ -201,8 +224,9 @@ The repository is one Cargo workspace (the root `Cargo.toml`): the app's
 crate in `src-tauri/`, and every crate under `crates/`, which the `crates/*`
 glob picks up. There is one `Cargo.lock` and one build folder, `target/`,
 both at the top. Release profiles are in the root manifest, because Cargo
-ignores them in a member's. The app does not depend on any crate under
-`crates/` yet.
+ignores them in a member's. The app depends on `decisions-core` and
+`decisions-client` (and on `decisions-client`'s `testing` feature in its
+tests only).
 
 `crates/decisions-core` is the shared contract of the decisions register: a
 record of the decisions that only a person can take, which a web service, a
@@ -479,6 +503,87 @@ Rules that must not be broken:
 - `tests/binary.rs` runs the built program against the real service on a
   loopback port. Never point a test at a real decisions service.
 
+## The Decisions backend (`src-tauri/src/decisions/`)
+
+What the UI in `src/decisions/` reaches through its `decisions_*` commands.
+The app holds no rule about a decision: every rule is core's, applied by
+the register a decision lives in, and `decisions_client::Hub` routes each
+call and merges the two registers.
+
+- `commands.rs` and `api.rs`: one Tauri command per entry of
+  `TAURI_CONTRACT` in `src/decisions/api.ts`, each a thin wrapper of the
+  method of the same name. Arguments and results are core's types
+  unchanged; a failure rejects with core's `ApiError` body, never an
+  `AppError` string. A test compares the command list with the TypeScript
+  table and with the handler list in `lib.rs`: add a command in all three.
+  The four desktop-only commands answer `not_allowed` on a phone.
+- `types.rs`: the types the UI defines itself (`ActionView`, `GoalsView`,
+  `DecisionsConnection`, `RunnerSettings`, the `decisions-changed`
+  payload). They mirror "Defined by the UI" in `src/decisions/types.ts`.
+- `service.rs`: the connection. The address is in the config
+  (`Config::decisions`, checked by `decisions-client`'s address rule). The
+  device token is in the system keychain (`secrets.rs`; service
+  `org.dash.prstatus`, account `decisions:<address>`), read once per run
+  and after a sign-in, never in the config, an event or the log. A token is
+  kept only after the service said, through `whoAmI`, that it is a
+  person's device of the viewer's: a refused token, an agent's token and
+  another person's token are kept nowhere. The hub is built from the
+  address, the token, the viewer's GitHub login (the snapshot's viewer;
+  without one every command answers `unavailable`) and, on a desktop only,
+  the register in the decisions folder the `decide` tool shares. It is
+  rebuilt when any of them changes. One task per hub turns its change feed
+  into `decisions-changed`; it ends when the hub is replaced. A read of
+  both registers answers this computer's part when the service is away,
+  and the connection event says why.
+- `goals.rs`: `build_goals`, a pure function from the open decisions, the
+  snapshot and the epics' titles.
+- `observe.rs`: after each snapshot, reports the state and head commit of
+  the pull requests decisions link to. A linked pull request the snapshot
+  does not hold is read from GitHub in ONE small query
+  (`github/decisions.rs`), each at most every five minutes and never again
+  once seen merged or closed. Watch the rate limit when touching it.
+- `source.rs`: the seams (`AppSide`, `HubBuilder`, `DecisionsEvents`,
+  `RunnerSide`), as `sync/source.rs` is for the engine.
+- `runner/` (desktop only, off by default): takes grading jobs and the
+  actions of confirmed answers and carries them out. `grading.rs` starts a
+  grading thread with the brief in `grader_brief.md` and the grading schema,
+  follows it and hands in its report; `actions.rs` sends messages, starts
+  prepared threads (after the five-slot rule and the daily cap) and posts
+  comments; `state.rs` is its state file (`decisions-runner.json` in the
+  app's data folder). `grader_brief.md` is the instruction a model follows:
+  write it to the grader, keep it read-only, and keep its score scales
+  word for word as the schema has them (a test compares them).
+  How a report is obtained: `t3 thread show` never prints what a thread
+  handed in, so the runner first reads the finished thread's last message
+  and uses the JSON object in it when that reads as a grading report and
+  passes core's check against the decision. Otherwise it asks the thread
+  ONCE to hand the report in again, through
+  `t3 thread send --output-schema --wait` (`T3Actions::request_output`,
+  run as a task of its own so that a pass never waits for it, and noted in
+  the state file before it is sent so that a restart never asks twice).
+  When that gives no report either, the job fails with a sentence saying
+  so.
+
+Rules that must not be broken:
+
+- **Never log a token**, and never put one in the config or an event.
+- **The runner is the only code that acts in T3 Code**, under the rules in
+  the T3 Code section above. It also posts the comments of a confirmed
+  plan, through `Engine::comment_as_user`: never send that mutation from
+  tests, examples, scripts or by hand.
+- **Nothing runs twice because of this computer.** An action that ran is
+  noted in the state file before the register is told, and is reported,
+  not run again. One that may have run although it looks failed (no clear
+  answer from T3 Code or GitHub) is left alone until the person asks for
+  a retry. A failed action or grading is tried three times in all.
+- **Every step of the runner is one plain line in the log**: ids only,
+  never a message, a prompt, a report or a token.
+- **A phone keeps no register and writes no file for decisions.**
+- Tests build the hub over the real service run in process
+  (`decisions::testing::FakeHubs`, on `decisions-client`'s `testing`
+  feature) and fake the rest. They never reach a real decisions service,
+  GitHub or T3 Code.
+
 ## The Decisions area (`src/decisions/`)
 
 - `types.ts` mirrors `crates/decisions-core` field for field. Types marked "Defined by the UI" have no core counterpart yet. Change core first.
@@ -522,7 +627,8 @@ data (see the README).
 
 ## Conventions
 
-- Rust: no `unwrap`/`expect` outside tests; return `AppResult<T>`. Network
+- Rust: no `unwrap`/`expect` outside tests; return `AppResult<T>` (the
+  `decisions_*` commands return core's `ApiError` instead). Network
   code never runs in tests; parse functions are pure and tested on fixtures in
   `src-tauri/tests/fixtures/`. Never log a token.
 - UI: plain CSS using the tokens, one `.css` file beside the component that

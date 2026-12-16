@@ -15,6 +15,7 @@ use super::source::{
 use super::{Deps, Engine, HEAD_MOVED, SELF_REVIEW_HEAD_MOVED, TRACK_SELF, rate_limit_wait};
 use crate::error::{AppError, AppResult};
 use crate::feed::FeedSnapshot;
+use crate::github::decisions::{GhIssueTitle, GhPrLife, GhPrObserved, GhRef};
 use crate::github::types::{
     GhAccount, GhAccountKind, GhComment, GhHygiene, GhMergeCheck, GhMergeFacts, GhMergeable,
     GhPrAuthor, GhProject, GhPullRequest, GhSelfReviewCheck,
@@ -57,6 +58,9 @@ impl Fail {
 /// A PR's head commit and its PR Hygiene description.
 type Gate = (String, Option<String>);
 
+/// The state and head commit of pull requests, by (lower-cased repo, number).
+type PrStates = HashMap<(String, u64), (GhPrLife, Option<String>)>;
+
 #[derive(Default)]
 struct GitHubWorld {
     /// When set, `connect` fails with it.
@@ -88,6 +92,17 @@ struct GitHubWorld {
     comments: Mutex<Vec<(String, String)>>,
     /// When set, `add_comment` fails with it.
     comment_fail: Mutex<Option<String>>,
+    /// What GitHub knows of pull requests asked about by themselves, by
+    /// (lower-cased repo, number).
+    pr_states: Mutex<PrStates>,
+    /// Every `pull_request_states` call: what it asked about.
+    state_queries: Mutex<Vec<Vec<GhRef>>>,
+    /// Issues that exist, by (lower-cased repo, number): their titles.
+    issues: Mutex<HashMap<(String, u64), String>>,
+    /// Every `issue_titles` call: what it asked about.
+    title_queries: Mutex<Vec<Vec<GhRef>>>,
+    /// Every `post_comment` call: (subject id, body).
+    posted: Mutex<Vec<(String, String)>>,
     /// Accounts that exist, by lower-cased login.
     accounts: Mutex<HashMap<String, GhAccount>>,
     account_calls: AtomicUsize,
@@ -395,6 +410,79 @@ impl GitHubApi for FakeClient {
             Some(message) => Err(AppError::Other(format!(
                 "GitHub did not post the comment: {message}"
             ))),
+            None => Ok(()),
+        }
+    }
+
+    async fn pull_request_states(&self, prs: &[GhRef]) -> AppResult<Vec<GhPrObserved>> {
+        self.0.calls.fetch_add(1, Ordering::SeqCst);
+        self.0.state_queries.lock().unwrap().push(prs.to_vec());
+        self.fail_if_asked()?;
+        let known = self.0.pr_states.lock().unwrap();
+        Ok(prs
+            .iter()
+            .filter_map(|(repo, number)| {
+                let (state, head) = known.get(&(repo.to_ascii_lowercase(), *number))?;
+                Some(GhPrObserved {
+                    repo: repo.clone(),
+                    number: *number,
+                    state: *state,
+                    head_sha: head.clone(),
+                })
+            })
+            .collect())
+    }
+
+    async fn issue_titles(&self, issues: &[GhRef]) -> AppResult<Vec<GhIssueTitle>> {
+        self.0.calls.fetch_add(1, Ordering::SeqCst);
+        self.0.title_queries.lock().unwrap().push(issues.to_vec());
+        self.fail_if_asked()?;
+        let known = self.0.issues.lock().unwrap();
+        Ok(issues
+            .iter()
+            .filter_map(|(repo, number)| {
+                let title = known.get(&(repo.to_ascii_lowercase(), *number))?;
+                Some(GhIssueTitle {
+                    repo: repo.clone(),
+                    number: *number,
+                    title: title.clone(),
+                    url: format!("https://github.com/{repo}/issues/{number}"),
+                })
+            })
+            .collect())
+    }
+
+    async fn comment_subject(&self, repo: &str, number: u64) -> AppResult<Option<String>> {
+        self.0.calls.fetch_add(1, Ordering::SeqCst);
+        self.fail_if_asked()?;
+        let key = (repo.to_ascii_lowercase(), number);
+        let exists = self.0.issues.lock().unwrap().contains_key(&key)
+            || self.0.pr_states.lock().unwrap().contains_key(&key);
+        Ok(exists.then(|| format!("NODE_{}_{number}", key.0)))
+    }
+
+    async fn post_comment(&self, subject_id: &str, body: &str) -> AppResult<Option<String>> {
+        self.0.calls.fetch_add(1, Ordering::SeqCst);
+        self.0
+            .posted
+            .lock()
+            .unwrap()
+            .push((subject_id.to_string(), body.to_string()));
+        match self.0.comment_fail.lock().unwrap().clone() {
+            Some(message) => Err(AppError::Other(format!(
+                "GitHub did not post the comment: {message}"
+            ))),
+            None => Ok(Some(format!(
+                "https://github.com/x/y/issues/1#c-{subject_id}"
+            ))),
+        }
+    }
+}
+
+impl FakeClient {
+    fn fail_if_asked(&self) -> AppResult<()> {
+        match *self.0.connect_fail.lock().unwrap() {
+            Some(fail) => Err(fail.error()),
             None => Ok(()),
         }
     }
@@ -904,6 +992,7 @@ impl Harness {
             followed: followed.iter().map(|s| s.to_string()).collect(),
             contributors: contributors.iter().map(|s| s.to_string()).collect(),
             t3_remote_url: None,
+            decisions: Default::default(),
         };
         Self::with_disk(disk)
     }
@@ -2811,4 +2900,129 @@ async fn known_contributors_survive_one_project_failing_but_not_all() {
     let empty = Harness::new(&[], &[]);
     assert!(empty.engine.known_contributors().await.unwrap().is_empty());
     assert_eq!(empty.gh.calls(), 0, "no projects, no network");
+}
+
+// ---- For the Decisions area ----
+
+#[tokio::test(start_paused = true)]
+async fn decisions_settings_are_saved_with_the_rest_of_the_config() {
+    let h = Harness::new(&["acme/app"], &[]);
+    assert_eq!(h.engine.decisions_settings().address, None);
+    assert!(!h.engine.decisions_settings().runner.enabled);
+    let saved = h
+        .engine
+        .update_decisions_settings(|d| {
+            d.address = Some("https://decisions.example.org".into());
+            d.runner.enabled = true;
+        })
+        .unwrap();
+    assert_eq!(
+        saved.address.as_deref(),
+        Some("https://decisions.example.org")
+    );
+    assert_eq!(h.engine.decisions_settings(), saved);
+    let on_disk = h.disk.config.lock().unwrap().clone();
+    assert_eq!(on_disk.decisions, saved);
+    // The projects were not touched.
+    assert_eq!(on_disk.projects, vec!["acme/app".to_string()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn decisions_settings_are_not_saved_over_a_config_that_could_not_be_read() {
+    let disk = Arc::new(Disk::default());
+    *disk.load_error.lock().unwrap() = Some("config.json is not valid JSON".into());
+    let h = Harness::with_disk(disk);
+    let refused = h
+        .engine
+        .update_decisions_settings(|d| d.runner.enabled = true);
+    assert!(matches!(refused, Err(AppError::Config(_))), "{refused:?}");
+    assert!(!h.engine.decisions_settings().runner.enabled);
+}
+
+#[tokio::test(start_paused = true)]
+async fn pull_request_states_are_one_query_and_none_while_rate_limited() {
+    let h = Harness::new(&["acme/app"], &[]);
+    h.gh.pr_states.lock().unwrap().insert(
+        ("acme/app".into(), 4),
+        (GhPrLife::Merged, Some("f".repeat(40))),
+    );
+    let asked: Vec<GhRef> = vec![("acme/app".into(), 4), ("acme/app".into(), 5)];
+
+    // Nothing to ask is no query at all.
+    assert_eq!(h.engine.pull_request_states(&[]).await.unwrap(), vec![]);
+    assert!(h.gh.state_queries.lock().unwrap().is_empty());
+
+    let states = h.engine.pull_request_states(&asked).await.unwrap();
+    assert_eq!(states.len(), 1);
+    assert_eq!((states[0].number, states[0].state), (4, GhPrLife::Merged));
+    assert_eq!(*h.gh.state_queries.lock().unwrap(), vec![asked.clone()]);
+
+    // A rate limit met here pauses these reads too, until it resets.
+    *h.gh.connect_fail.lock().unwrap() = Some(Fail::RateLimited);
+    assert!(matches!(
+        h.engine.pull_request_states(&asked).await,
+        Err(AppError::RateLimited { .. })
+    ));
+    *h.gh.connect_fail.lock().unwrap() = None;
+    let before = h.gh.state_queries.lock().unwrap().len();
+    assert!(matches!(
+        h.engine.pull_request_states(&asked).await,
+        Err(AppError::RateLimited { .. })
+    ));
+    assert!(matches!(
+        h.engine.issue_titles(&asked).await,
+        Err(AppError::RateLimited { .. })
+    ));
+    assert_eq!(h.gh.state_queries.lock().unwrap().len(), before);
+    assert!(h.gh.title_queries.lock().unwrap().is_empty());
+    wait(11 * 60).await;
+    assert_eq!(h.engine.pull_request_states(&asked).await.unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn issue_titles_are_read_in_one_query() {
+    let h = Harness::new(&["acme/app"], &[]);
+    h.gh.issues
+        .lock()
+        .unwrap()
+        .insert(("acme/app".into(), 70), "Roadmap: SDK".into());
+    let asked: Vec<GhRef> = vec![("acme/app".into(), 70), ("acme/app".into(), 71)];
+    let titles = h.engine.issue_titles(&asked).await.unwrap();
+    assert_eq!(titles.len(), 1);
+    assert_eq!(titles[0].title, "Roadmap: SDK");
+    assert_eq!(titles[0].url, "https://github.com/acme/app/issues/70");
+    assert_eq!(h.gh.title_queries.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_comment_goes_on_the_node_github_names_and_nowhere_when_there_is_none() {
+    let h = Harness::new(&["acme/app"], &[]);
+    h.gh.issues
+        .lock()
+        .unwrap()
+        .insert(("acme/app".into(), 70), "Roadmap: SDK".into());
+
+    let url = h
+        .engine
+        .comment_as_user("acme/app", 70, "Decided: option B.")
+        .await
+        .unwrap();
+    assert!(url.is_some_and(|url| url.starts_with("https://github.com/")));
+    assert_eq!(
+        *h.gh.posted.lock().unwrap(),
+        vec![(
+            "NODE_acme/app_70".to_string(),
+            "Decided: option B.".to_string()
+        )]
+    );
+
+    // No such issue or pull request: nothing is posted.
+    let missing = h.engine.comment_as_user("acme/app", 71, "Decided.").await;
+    assert!(matches!(missing, Err(AppError::NotFound(_))), "{missing:?}");
+    // An empty comment is refused before anything is asked.
+    let empty = h.engine.comment_as_user("acme/app", 70, "  ").await;
+    assert!(matches!(empty, Err(AppError::InvalidInput(_))), "{empty:?}");
+    assert_eq!(h.gh.posted.lock().unwrap().len(), 1);
+    // The self-review's own record of comments is not touched.
+    assert!(h.gh.comments().is_empty());
 }

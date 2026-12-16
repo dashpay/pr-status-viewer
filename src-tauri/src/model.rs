@@ -642,6 +642,52 @@ pub struct Config {
     /// ([`T3Remote`]), normalised. Its sign-in is kept in the system
     /// keychain, never here.
     pub t3_remote_url: Option<String>,
+    /// The Decisions area: the service's address and what this computer may
+    /// carry out. The device token is kept in the system keychain, never
+    /// here. Missing from a file written before the area existed.
+    pub decisions: DecisionsSettings,
+}
+
+/// What the Decisions area keeps in the config file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DecisionsSettings {
+    /// The address of the team's decisions service, checked and in its one
+    /// form (`https://decisions.example.org`). `None` when not set up.
+    pub address: Option<String>,
+    /// "This computer carries out decisions" and its limits.
+    pub runner: RunnerConfig,
+}
+
+/// The runner's settings as the config file holds them. The first three have
+/// a place in Settings; the grader's provider and model are changed in the
+/// file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunnerConfig {
+    /// "This computer carries out decisions". Off unless the person turns
+    /// it on: only then may the app act in T3 Code.
+    pub enabled: bool,
+    /// At most this many threads started for answers in one day. 1 to 50.
+    pub max_starts_per_day: u32,
+    /// Grade new decisions on this computer.
+    pub grade_new_decisions: bool,
+    /// The T3 Code provider instance a grading thread runs on.
+    pub grader_provider: String,
+    /// The model a grading thread runs.
+    pub grader_model: String,
+}
+
+impl Default for RunnerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_starts_per_day: crate::config::DEFAULT_STARTS_PER_DAY,
+            grade_new_decisions: true,
+            grader_provider: crate::config::DEFAULT_GRADER_PROVIDER.to_owned(),
+            grader_model: crate::config::DEFAULT_GRADER_MODEL.to_owned(),
+        }
+    }
 }
 
 /// Someone the app can offer to track: an author of open PRs in the tracked

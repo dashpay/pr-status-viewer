@@ -9,6 +9,8 @@
 
 pub mod commands;
 pub mod config;
+/// The Decisions area: the register of decisions only a person can take.
+pub mod decisions;
 pub mod error;
 pub mod feed;
 pub mod github;
@@ -29,7 +31,7 @@ use std::sync::Arc;
 use tauri::{Manager, WindowEvent};
 
 use commands::{AppEngine, AppGithubSignIns, AppGithubToken, T3SignIns};
-use sync::source::{ConfigRules, TauriSink, TokenConnector};
+use sync::source::{ConfigRules, NotifyingSink, TauriSink, TokenConnector};
 use sync::{Deps, Engine};
 
 /// Label of the app's only window (Tauri's default).
@@ -47,12 +49,20 @@ pub fn run() {
             let keychain = Arc::new(secrets::SystemKeychain);
             let github_token: AppGithubToken =
                 Arc::new(github_auth::AppToken::new(Arc::clone(&keychain)));
+            // Fires after every snapshot, for the Decisions area.
+            let snapshots = Arc::new(tokio::sync::Notify::new());
             let engine: Arc<AppEngine> = Arc::new(Engine::new(Deps {
                 github: TokenConnector::new(Arc::clone(&github_token)),
                 feed: feed::FeedClient::new()?,
                 t3: commands::local_t3(),
-                t3_remote: t3::remote::RemoteClient::new(t3::remote::ReqwestHttp::new()?, keychain),
-                events: TauriSink(app.handle().clone()),
+                t3_remote: t3::remote::RemoteClient::new(
+                    t3::remote::ReqwestHttp::new()?,
+                    Arc::clone(&keychain),
+                ),
+                events: NotifyingSink {
+                    inner: TauriSink(app.handle().clone()),
+                    snapshots: Arc::clone(&snapshots),
+                },
                 store: config::ConfigStore::new(config_path),
                 rules: ConfigRules::REAL,
                 merge: merge::build_snapshot,
@@ -66,7 +76,40 @@ pub fn run() {
             );
             app.manage(sign_ins);
             app.manage(github_token);
-            tauri::async_runtime::spawn(engine.run());
+            tauri::async_runtime::spawn(Arc::clone(&engine).run());
+
+            // The Decisions area. Its hub is built once GitHub has said who
+            // the viewer is; nothing is read from the keychain before then.
+            let area: Arc<decisions::commands::AppDecisions> = decisions::Decisions::new(
+                Arc::clone(&engine),
+                keychain,
+                decisions::RealHubs,
+                Arc::new(decisions::TauriDecisionsEvents(app.handle().clone())),
+            );
+            app.manage(Arc::clone(&area));
+            tauri::async_runtime::spawn(Arc::clone(&area).watch_snapshots(snapshots));
+
+            // The part that carries decisions out through T3 Code. Desktop
+            // only, and it does nothing until the person turns on "This
+            // computer carries out decisions".
+            #[cfg(not(mobile))]
+            {
+                let runner = decisions::runner::Runner::new(
+                    Arc::clone(&area),
+                    t3::actions::T3CliActions::new(),
+                    decisions::runner::T3Projects::new(),
+                    Arc::new(decisions::runner::SystemClock),
+                    decisions::runner::RunnerPaths {
+                        state_file: app
+                            .path()
+                            .app_data_dir()?
+                            .join(decisions::runner::STATE_FILE),
+                        cache_dir: app.path().app_cache_dir()?,
+                    },
+                );
+                area.set_runner(runner.clone());
+                tauri::async_runtime::spawn(runner.run());
+            }
 
             #[cfg(not(mobile))]
             {
@@ -128,6 +171,48 @@ pub fn run() {
             commands::t3_remote_connect,
             commands::t3_remote_cancel,
             commands::t3_remote_disconnect,
+            decisions::commands::decisions_who_am_i,
+            decisions::commands::decisions_needs_me,
+            decisions::commands::decisions_list,
+            decisions::commands::decisions_read,
+            decisions::commands::decisions_find,
+            decisions::commands::decisions_file,
+            decisions::commands::decisions_update,
+            decisions::commands::decisions_add_option,
+            decisions::commands::decisions_edit_option,
+            decisions::commands::decisions_remove_option,
+            decisions::commands::decisions_add_link,
+            decisions::commands::decisions_remove_link,
+            decisions::commands::decisions_preview_plan,
+            decisions::commands::decisions_record_outcome,
+            decisions::commands::decisions_confirm_plan,
+            decisions::commands::decisions_actions,
+            decisions::commands::decisions_defer,
+            decisions::commands::decisions_resume,
+            decisions::commands::decisions_withdraw,
+            decisions::commands::decisions_replace,
+            decisions::commands::decisions_not_a_decision,
+            decisions::commands::decisions_request_regrade,
+            decisions::commands::decisions_ask_follow_up,
+            decisions::commands::decisions_comment,
+            decisions::commands::decisions_move_to_team,
+            decisions::commands::decisions_events,
+            decisions::commands::decisions_inbox,
+            decisions::commands::decisions_confirm_draft,
+            decisions::commands::decisions_dismiss_draft,
+            decisions::commands::decisions_goals,
+            decisions::commands::decisions_people,
+            decisions::commands::decisions_add_person,
+            decisions::commands::decisions_remove_person,
+            decisions::commands::decisions_devices,
+            decisions::commands::decisions_create_device,
+            decisions::commands::decisions_revoke_device,
+            decisions::commands::decisions_connection,
+            decisions::commands::decisions_set_address,
+            decisions::commands::decisions_sign_in,
+            decisions::commands::decisions_sign_out,
+            decisions::commands::decisions_runner_settings,
+            decisions::commands::decisions_set_runner_settings,
             #[cfg(not(mobile))]
             commands::runner::run_targets,
             #[cfg(not(mobile))]
