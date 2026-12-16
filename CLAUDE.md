@@ -232,13 +232,23 @@ owns:
 - **The API types** (`api/`, `port.rs`): the body of every request and
   answer, the paths under `/api/v1`, the one error body with its fixed
   codes, and each call described as a type (`port::Endpoint`).
-- **The schemas** (`schema.rs`): `schemas/decision.schema.json` and
-  `schemas/grading.schema.json` are generated from the types and committed.
-  A test fails when they differ; regenerate them with
+- **The schemas** (`schema.rs`): `schemas/decision.schema.json`,
+  `schemas/grading.schema.json` and `schemas/filing.schema.json` are
+  generated from the types and committed. A test fails when they differ;
+  regenerate them with
   `cargo run -p decisions-core --example write_schemas`. The grading schema
   is what a grading agent is held to, so the doc comments on `GradingReport`
   and the types inside it are that agent's instructions: write them to the
-  agent, and keep every field required.
+  agent, and keep every field required. The filing schema is what an agent
+  reads before it files (`decide schema filing`), so the doc comments on
+  `NewDecision` and the types inside it are instructions too: every field
+  has a description.
+- **Agent devices** (`agent.rs`): a device is a person's own or an agent's
+  (`DeviceKind`). `AGENT_ACCESS` is the one table of what a token of an
+  agent's device may do with each call: file and describe, take work, and
+  never answer, close, settle a draft, manage people or devices, or
+  export. A call that is added must get a row; tests in core and in the
+  register fail until it has one.
 
 Rules for that crate: no I/O, no network, no async and no clock (the current
 time is always a parameter), so it builds for every target the app builds
@@ -293,6 +303,12 @@ Rules that must not be broken:
 - **Secrets are never stored.** A device token, a session id and a sign-in
   id are kept only as their SHA-256 and compared in constant time. The
   token is returned once, by `create_device`. `export` holds no hash.
+- **Every call begins with `caller.gate(<the endpoint's name>)`.** That is
+  where a caller on an agent's device (`Caller::kind`) is refused what
+  core's `agent::AGENT_ACCESS` denies. `update_decision` also calls
+  `agent::check_changes`. The engine holds no list of its own: a new call
+  gets its row in core's table and its arm in `engine/tests/agent.rs`,
+  which walks every endpoint.
 - No `unwrap`, `expect` or `panic!` outside tests. Its errors are the
   contract's `ApiError` for calls and `StoreError` for opening the file.
 - Its tests run against the in-memory store with the fixed clock in
@@ -317,7 +333,8 @@ transport around the engine and holds no rule about decisions.
 - `auth.rs` and `github.rs` are "Sign in with GitHub" for browsers, off
   until configured. `limit.rs` is the rate limits, `site.rs` the optional
   static page, `operator.rs` the `person`, `device`, `export` and `backup`
-  commands, `config.rs` the `DECISIONS_*` settings.
+  commands, `config.rs` the `DECISIONS_*` settings. `device create --agent`
+  makes the token the `decide` tool holds.
 
 Rules that must not be broken:
 
@@ -344,6 +361,118 @@ Rules that must not be broken:
 
 Docker is not needed to work on it. `crates/decisions-service/Dockerfile`
 builds only this binary; build it from the top of the repository.
+
+## `decisions-client`
+
+`crates/decisions-client` is the client side of the register, shared by
+the app and by the `decide` tool so the two cannot drift apart. It owns:
+
+- `client.rs`, `transport.rs`, `stream.rs`, `sse.rs`: the team's service
+  over HTTP. `ServiceClient::call::<E>` is the one call, for every
+  endpoint of `decisions_core::port` (the query string of a GET or DELETE,
+  JSON otherwise), with the bearer token, a timeout, a bounded answer and
+  no redirect followed. Failures are `ClientError`: the service's own
+  `ApiError`, `Unauthorized`, `Unreachable` or `Failed`. `changes()` reads
+  the change stream, resumes with `Last-Event-ID`, reconnects with backoff
+  and ends when dropped.
+- `address.rs`: the address rule. `https://` to any host; `http://` only
+  to this computer, a `.local` name or a Tailscale address. It is a copy
+  of the rule in `src-tauri/src/t3/remote/address.rs`, without the private
+  LAN ranges.
+- `local.rs`: `LocalRegister`, the restricted register on this computer:
+  `decisions_register::Register` with `StoreKind::Local`, each call on a
+  blocking thread. It acts as one login, on a device of one kind.
+- `outbox.rs`: `Outbox`, a SQLite file of the filings the service could
+  not be reached for. `flush` sends them oldest first.
+- `hub/`: `Hub`, the one object the app and the tool use. It routes by id
+  and visibility (`L-` and `restricted` to this computer, `D-` and `team`
+  to the service; job, action and draft ids that start with `lj_`, `la_`,
+  `li_` to this computer), merges lists from both stores (`hub/merge.rs`
+  documents the cursor of a merged list), follows changes in both
+  (`hub/changes.rs`), and moves a restricted decision to the team
+  (`hub/team.rs`).
+- `paths.rs`: where the files are (`decisions/` in the app's config
+  folder: `local.sqlite3`, `outbox.sqlite3`, `settings.json`,
+  `agent-token`) and how the address and the token are found
+  (`DECISIONS_URL`, `DECISIONS_TOKEN`, then the files).
+- `fake.rs`, `fixtures.rs`, `testing.rs` (tests, and the `testing`
+  feature for the tests of crates that build on this one): a scripted
+  transport, and the real service run in process behind the transport.
+
+Rules that must not be broken:
+
+- **The text of a restricted decision never reaches the service.** A
+  filing goes where its visibility says, an `L-` id is only ever asked of
+  this computer's register, and the one way out is `Hub::move_to_team`,
+  which only a person's hub may run.
+- **Nothing is sent before the address is checked**, and no redirect is
+  followed: a token is never carried to an address the person did not
+  give, or in the clear across a network.
+- **This crate never reads the system keychain** and does not link
+  `keyring`. The app keeps its own token there and hands it in. The tool's
+  token comes from `DECISIONS_TOKEN` or the file `agent-token`, which is
+  refused when its group or others can read it.
+- **A token is never logged or printed.** `ServiceClient` and
+  `HttpRequest` write their `Debug` forms by hand.
+- **A filing is never dropped silently.** It leaves the outbox when the
+  service accepted it, or refused it for good, and then the refusal is
+  kept in the `refused` list. Every filing carries its idempotency key, so
+  two programs flushing at once file it once.
+- **Every rule about a decision is core's.** The merged "Needs me" is
+  ordered by `ListOrder::compare`, which is core's `compare_ranked`. Do
+  not write a second ordering here.
+- **Every call the hub makes on a store goes through `Hub::send` or
+  `Hub::here`** (the outbox sends its own filings). A hub opened as an
+  agent's device is refused by both registers what core's table denies.
+- The network is behind `transport::Transport`. Unit tests use the fake
+  or the service in process and never open a socket; `tests/loopback.rs`
+  runs the real transport against servers on this computer's loopback
+  address only. Never call a real decisions service from a test.
+- No `unwrap`, `expect` or `panic!` outside tests and the test support
+  modules. It builds for the phone
+  (`cargo check -p decisions-client --target aarch64-apple-ios-sim`),
+  where the hub has no local register.
+
+## `decide`
+
+`crates/decide` is the command line tool, and MCP server, that agents use
+to put a decision in the register instead of leaving it as prose. It is a
+front on `decisions_client::Hub` and holds no rule about decisions.
+
+- `cli.rs` is the command line, `app.rs` each command, `mcp.rs` the same
+  commands as MCP tools on standard input and output (JSON-RPC 2.0,
+  written by hand), `links.rs` how a link is written, `keys.rs` the key a
+  filing is made with, `guide.rs` what an agent is told and a filing to
+  copy, `output.rs` what is printed and the exit codes, `reach.rs` every
+  call of the contract the tool makes.
+
+Rules that must not be broken:
+
+- **The tool cannot decide.** There is no command, no MCP tool and no
+  code path for recording an outcome, confirming a plan, deferring,
+  resuming, withdrawing, replacing, "not a decision", or settling an inbox
+  draft, and none may be added. It opens the hub as an agent's device
+  (`DeviceKind::Agent`), and `decide setup` refuses to store a token of a
+  person's device. `reach::REACHES` lists every call it makes; a test runs
+  every command and every tool and fails when the tool reaches a call that
+  is not listed, or one core's table denies an agent.
+- **Unsure means restricted.** `--team` and `--restricted` win; without
+  them the filing's own `visibility` is used; a filing that does not say
+  is restricted, which is `NewDecision`'s own default. Do not add a
+  default that sends a filing to the team.
+- **A retry files nothing new.** The key is worked out from the thread
+  (`T3CODE_THREAD_ID`) and the question unless `--key` is given.
+- **The token is read from standard input, the environment or its file,
+  never from an argument**, and never printed.
+- With `--json` every command prints exactly one JSON document on
+  standard output, also for a failure (`{"error": {...}}`). The exit codes
+  are in `output.rs` and in `decide --help`: keep the three in step with
+  the README.
+- A command and the MCP tool of the same name run the same function in
+  `app.rs`. Add a command there first.
+- `decide mcp` writes only protocol messages to standard output.
+- `tests/binary.rs` runs the built program against the real service on a
+  loopback port. Never point a test at a real decisions service.
 
 ## The Decisions area (`src/decisions/`)
 
@@ -375,6 +504,9 @@ cargo run -p pr-status-viewer --example run_smoke -- 'owner/name#N' --list   # w
 cargo run -p decisions-core --example write_schemas     # regenerate schemas/*.schema.json
 cargo test -p decisions-register -p decisions-service   # the register's engine and its web service
 cargo run -p decisions-service -- serve                 # the decisions service on 127.0.0.1:8787 (see the README)
+cargo test -p decisions-client -p decide                # the client library and the decide tool
+cargo check -p decisions-client --target aarch64-apple-ios-sim   # the client, for the phone
+cargo run -p decide -- guide                            # the decide tool (see the README)
 ```
 
 Run `cargo` at the top of the repository: it is one Cargo workspace, and the

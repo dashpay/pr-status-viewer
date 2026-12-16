@@ -19,7 +19,7 @@ mod work;
 use serde::{Deserialize, Serialize};
 
 pub use access::{
-    AddPersonRequest, CreateDeviceRequest, CreateDeviceResponse, Device, DeviceToken,
+    AddPersonRequest, CreateDeviceRequest, CreateDeviceResponse, Device, DeviceKind, DeviceToken,
     DevicesResponse, ExportResponse, GradingRecord, HealthResponse, ListDevicesQuery, MeResponse,
     PeopleResponse, Person, PersonResponse,
 };

@@ -1,0 +1,100 @@
+//! What the tool can reach in a register, written down so that it can be
+//! checked: every call of the contract the tool ever makes. None of them
+//! answers a decision, and a test holds the tool to the list.
+
+use decisions_core::port::{self, Endpoint};
+
+/// Every call the tool makes, on the service or on this computer's
+/// register. A test runs every command and every MCP tool and fails when
+/// one reaches a call that is not here, and another fails when one of
+/// these is a call an agent's device is denied.
+pub const REACHES: &[&str] = &[
+    port::WhoAmI::NAME,
+    port::FindDecisions::NAME,
+    port::FileDecision::NAME,
+    port::ReadDecision::NAME,
+    port::ListDecisions::NAME,
+    port::UpdateDecision::NAME,
+    port::AddOption::NAME,
+    port::EditOption::NAME,
+    port::RemoveOption::NAME,
+    port::AddLink::NAME,
+    port::RemoveLink::NAME,
+    port::AddComment::NAME,
+    port::FileDraft::NAME,
+    port::RequestRegrade::NAME,
+];
+
+/// Words no command and no MCP tool may have in its name: each names
+/// something only a person does to a decision.
+pub const ANSWERING_WORDS: &[&str] = &[
+    "outcome",
+    "answer",
+    "choose",
+    "confirm",
+    "defer",
+    "resume",
+    "withdraw",
+    "replace",
+    "dismiss",
+    "close",
+    "not-a-decision",
+    "not_a_decision",
+    "notadecision",
+    "decided",
+];
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use decisions_core::agent::{AgentAccess, agent_access};
+    use decisions_core::port::ENDPOINTS;
+
+    use super::*;
+
+    #[test]
+    fn should_reach_no_call_an_agents_device_is_denied() {
+        let mut seen = HashSet::new();
+        for call in REACHES {
+            assert!(seen.insert(*call), "{call} is listed twice");
+            assert!(
+                ENDPOINTS.iter().any(|endpoint| endpoint.name == *call),
+                "{call} is not a call of the contract"
+            );
+            let access = agent_access(call).unwrap_or_else(|| panic!("{call} has no class"));
+            assert_ne!(
+                access,
+                AgentAccess::Denied,
+                "the tool reaches {call}, which an agent's device may not make"
+            );
+        }
+    }
+
+    #[test]
+    fn should_reach_nothing_that_answers_or_closes_a_decision() {
+        for denied in [
+            port::RecordOutcome::NAME,
+            port::ConfirmPlan::NAME,
+            port::Defer::NAME,
+            port::Resume::NAME,
+            port::Withdraw::NAME,
+            port::Replace::NAME,
+            port::MarkNotADecision::NAME,
+            port::ConfirmDraft::NAME,
+            port::DismissDraft::NAME,
+            port::PreviewPlan::NAME,
+            port::Export::NAME,
+            port::CreateDevice::NAME,
+            port::AddPerson::NAME,
+        ] {
+            assert!(!REACHES.contains(&denied), "{denied}");
+        }
+        // Every call the table denies is absent, whatever it is.
+        for endpoint in ENDPOINTS {
+            if agent_access(endpoint.name) == Some(AgentAccess::Denied) {
+                assert!(!REACHES.contains(&endpoint.name), "{}", endpoint.name);
+            }
+        }
+    }
+}

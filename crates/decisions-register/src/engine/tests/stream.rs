@@ -2,8 +2,8 @@
 
 use decisions_core::StoreKind;
 use decisions_core::api::{
-    AddCommentRequest, ChangeEvent, ChangeKind, ErrorCode, FileDecisionRequest, FileDraftRequest,
-    UpdateDecisionRequest,
+    AddCommentRequest, ChangeEvent, ChangeKind, DeviceKind, ErrorCode, FileDecisionRequest,
+    FileDraftRequest, UpdateDecisionRequest,
 };
 use decisions_core::edit::FieldChange;
 use decisions_core::status::Status;
@@ -172,7 +172,7 @@ fn should_keep_everything_across_a_reopen_of_the_file() {
         let graded = filed_and_graded(&register, "host", filing());
         assert_eq!(graded.decision.status, Status::NeedsYou);
         register
-            .operator_create_device(&login("ana"), "Mac", at(0))
+            .operator_create_device(&login("ana"), "Mac", DeviceKind::Person, at(0))
             .unwrap()
             .token
     };

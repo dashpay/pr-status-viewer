@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use clap::Subcommand;
-use decisions_core::api::Device;
+use decisions_core::api::{Device, DeviceKind};
 use decisions_core::ids::{DeviceId, Login};
 use decisions_register::Register;
 
@@ -40,8 +40,9 @@ pub enum PersonCommand {
 /// `device ...`
 #[derive(Debug, Clone, Subcommand)]
 pub enum DeviceCommand {
-    /// Make a token for a person's computer or phone. The token is
-    /// printed once, alone, on standard output. It is not stored.
+    /// Make a token for a person's computer or phone, or for the tool
+    /// their agents use. The token is printed once, alone, on standard
+    /// output. It is not stored.
     Create {
         /// Whose device it is. They must be on the list.
         #[arg(long)]
@@ -49,6 +50,11 @@ pub enum DeviceCommand {
         /// A name to know the device by, such as "Sam's Mac Studio".
         #[arg(long)]
         name: String,
+        /// Make the token for a tool that agents use and that keeps it in
+        /// a file, such as `decide`. Such a token can file decisions and
+        /// describe them, and can never answer one.
+        #[arg(long)]
+        agent: bool,
     },
     /// List every device, revoked ones included.
     List,
@@ -83,9 +89,10 @@ fn device_line(device: &Device) -> String {
         (None, None) => "never seen".to_owned(),
     };
     format!(
-        "{}\t{}\t{}\tmade {}\t{state}",
+        "{}\t{}\t{}\t{}\tmade {}\t{state}",
         device.id,
         device.owner,
+        device.kind,
         device.name,
         date(device.created_at)
     )
@@ -129,13 +136,25 @@ pub fn run(
                 )?;
             }
         }
-        Operator::Device(DeviceCommand::Create { login, name }) => {
-            let made = register.operator_create_device(&login, &name, now)?;
-            writeln!(
-                notes,
-                "Made device {} for {} ({}). This is its token, shown once: keep it in the system keychain.",
-                made.device.id, made.device.owner, made.device.name
-            )?;
+        Operator::Device(DeviceCommand::Create { login, name, agent }) => {
+            let kind = if agent {
+                DeviceKind::Agent
+            } else {
+                DeviceKind::Person
+            };
+            let made = register.operator_create_device(&login, &name, kind, now)?;
+            match made.device.kind {
+                DeviceKind::Person => writeln!(
+                    notes,
+                    "Made device {} for {} ({}). This is its token, shown once: keep it in the system keychain.",
+                    made.device.id, made.device.owner, made.device.name
+                )?,
+                DeviceKind::Agent => writeln!(
+                    notes,
+                    "Made agent device {} for {} ({}). This is its token, shown once: give it to `decide setup`. It can file decisions and never answer one.",
+                    made.device.id, made.device.owner, made.device.name
+                )?,
+            }
             // The token, and nothing else, on standard output.
             writeln!(out, "{}", made.token.expose())?;
         }

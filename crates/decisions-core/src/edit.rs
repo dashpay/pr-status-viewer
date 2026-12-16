@@ -8,6 +8,7 @@
 //! does not: it is not an edit, and must not make a person's edit conflict.
 
 use chrono::{DateTime, Utc};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{Decision, DecisionOption, Level, LevelOverride, OptionSource, Pick, ReadAt};
@@ -66,7 +67,7 @@ pub enum RuleError {
 
 /// One field of a decision set to a new value. In JSON:
 /// `{"field":"dueAt","value":null}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "field", content = "value", rename_all = "camelCase")]
 pub enum FieldChange {
     /// A new question.

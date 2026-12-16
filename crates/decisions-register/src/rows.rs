@@ -4,7 +4,7 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use decisions_core::action::{Action, ActionState};
 use decisions_core::api::{
-    ChangeEvent, ChangeKind, Device, GradingRecord, ListEventsQuery, LogEntry, Person,
+    ChangeEvent, ChangeKind, Device, DeviceKind, GradingRecord, ListEventsQuery, LogEntry, Person,
 };
 use decisions_core::decision::{Actor, Decision};
 use decisions_core::event::Event;
@@ -840,9 +840,10 @@ type RawDevice = (
     String,
     Option<String>,
     Option<String>,
+    String,
 );
 
-const DEVICE_COLUMNS: &str = "id, name, owner, created_at, last_seen_at, revoked_at";
+const DEVICE_COLUMNS: &str = "id, name, owner, created_at, last_seen_at, revoked_at, kind";
 
 fn raw_device(row: &Row<'_>) -> rusqlite::Result<RawDevice> {
     Ok((
@@ -852,14 +853,19 @@ fn raw_device(row: &Row<'_>) -> rusqlite::Result<RawDevice> {
         row.get(3)?,
         row.get(4)?,
         row.get(5)?,
+        row.get(6)?,
     ))
 }
 
 fn device_from(raw: RawDevice) -> Run<Device> {
-    let (id, name, owner, created_at, last_seen_at, revoked_at) = raw;
+    let (id, name, owner, created_at, last_seen_at, revoked_at, kind) = raw;
     Ok(Device {
         id: parsed(DeviceId::parse(&id))?,
         name,
+        // A kind this build does not know is never read as a person's: a
+        // token must not gain rights by being misread.
+        kind: DeviceKind::from_key(&kind)
+            .ok_or_else(|| Fail::Corrupt(format!("a device of kind \"{kind}\"")))?,
         owner: parsed(Login::parse(&owner))?,
         created_at: parse_ts(&created_at)?,
         last_seen_at: parse_opt_ts(last_seen_at)?,
@@ -874,8 +880,8 @@ pub(crate) fn insert_device(
     token_hash: &[u8],
 ) -> Run<()> {
     conn.execute(
-        "INSERT INTO devices (number, id, owner, name, token_hash, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO devices (number, id, owner, name, token_hash, created_at, kind)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             int(number),
             device.id.as_str(),
@@ -883,6 +889,7 @@ pub(crate) fn insert_device(
             device.name,
             token_hash,
             ts(device.created_at),
+            device.kind.as_str(),
         ],
     )?;
     Ok(())
@@ -925,7 +932,7 @@ pub(crate) fn device_by_hash(conn: &Connection, hash: &[u8]) -> Run<Option<(Devi
         .prepare_cached(&format!(
             "SELECT {DEVICE_COLUMNS}, token_hash FROM devices WHERE token_hash = ?1"
         ))?
-        .query_row([hash], |row| Ok((raw_device(row)?, row.get(6)?)))
+        .query_row([hash], |row| Ok((raw_device(row)?, row.get(7)?)))
         .optional()?;
     raw.map(|(raw, stored)| Ok((device_from(raw)?, stored)))
         .transpose()

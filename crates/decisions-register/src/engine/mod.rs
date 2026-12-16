@@ -22,7 +22,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chrono::{DateTime, Utc};
 use decisions_core::action::Action;
-use decisions_core::api::{ApiError, ChangeEvent, ChangeKind, DecisionView, ErrorCode};
+use decisions_core::agent::check_call;
+use decisions_core::api::{ApiError, ChangeEvent, ChangeKind, DecisionView, DeviceKind, ErrorCode};
 use decisions_core::decision::{Actor, Decision, Level, ReadAt};
 use decisions_core::edit::FieldChange;
 use decisions_core::event::{Event, EventKind};
@@ -58,6 +59,11 @@ pub struct Caller {
     pub device: Option<DeviceId>,
     /// That device's name, for people to read.
     pub computer: Option<String>,
+    /// What holds the device's token. A person signed in through a browser
+    /// has no device and counts as [`DeviceKind::Person`]. A caller on an
+    /// [`DeviceKind::Agent`] device can file decisions and describe them,
+    /// and is refused everything [`decisions_core::agent`] denies.
+    pub kind: DeviceKind,
     /// True when the caller may add and remove people.
     pub admin: bool,
 }
@@ -69,24 +75,44 @@ impl Caller {
             login,
             device: None,
             computer: None,
+            kind: DeviceKind::Person,
             admin: false,
         }
     }
 
-    /// A person on one of their computers.
+    /// A person on one of their own computers.
     pub fn on_device(login: Login, device: DeviceId, computer: impl Into<String>) -> Self {
         Self {
             login,
             device: Some(device),
             computer: Some(computer.into()),
+            kind: DeviceKind::Person,
             admin: false,
         }
+    }
+
+    /// The same caller on a device of this kind.
+    pub fn with_kind(mut self, kind: DeviceKind) -> Self {
+        self.kind = kind;
+        self
     }
 
     /// The same caller with admin rights.
     pub fn with_admin(mut self) -> Self {
         self.admin = true;
         self
+    }
+
+    /// True when the caller is on a device a tool for agents holds.
+    pub fn is_agent(&self) -> bool {
+        self.kind == DeviceKind::Agent
+    }
+
+    /// Refuses the call named `call` (an endpoint's name) to a caller on
+    /// an agent's device when core's table denies it. Every call of the
+    /// engine begins here, so the table is the one place that decides.
+    pub(crate) fn gate(&self, call: &'static str) -> Result<(), ApiError> {
+        check_call(self.kind, call)
     }
 
     pub(crate) fn actor(&self) -> Actor {

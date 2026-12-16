@@ -10,6 +10,7 @@ use decisions_core::decision::Actor;
 use decisions_core::ids::{DecisionId, DraftId, StoreKind};
 use decisions_core::inbox::{DraftSettled, DraftState, InboxDraft, draft_problems};
 use decisions_core::limits::{MAX_SHORT_REASON_CHARS, chars, page_size};
+use decisions_core::port::{self, Endpoint};
 use decisions_core::validate::store_problem;
 use rusqlite::Connection;
 
@@ -37,6 +38,7 @@ impl Register {
         request: FileDraftRequest,
         now: DateTime<Utc>,
     ) -> Result<FileDraftResponse, ApiError> {
+        caller.gate(port::FileDraft::NAME)?;
         self.write(now, |ctx| {
             match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
                 Some(Filed::Draft(id)) => {
@@ -98,6 +100,7 @@ impl Register {
         caller: &Caller,
         query: ListDraftsQuery,
     ) -> Result<Page<InboxDraft>, ApiError> {
+        caller.gate(port::ListDrafts::NAME)?;
         self.plain_read(|conn| {
             let limit = page_size(query.limit) as usize;
             let before = match query.cursor.as_deref().map(Cursor::decode).transpose()? {
@@ -134,6 +137,7 @@ impl Register {
         request: ConfirmDraftRequest,
         now: DateTime<Utc>,
     ) -> Result<ConfirmDraftResponse, ApiError> {
+        caller.gate(port::ConfirmDraft::NAME)?;
         self.write(now, |ctx| {
             let mut draft = own_draft(ctx.conn, draft, caller)?;
             if !draft.is_new() {
@@ -161,6 +165,7 @@ impl Register {
         request: DismissDraftRequest,
         now: DateTime<Utc>,
     ) -> Result<DraftResponse, ApiError> {
+        caller.gate(port::DismissDraft::NAME)?;
         self.write(now, |ctx| {
             let mut draft = own_draft(ctx.conn, draft, caller)?;
             let reason = request.reason.trim();

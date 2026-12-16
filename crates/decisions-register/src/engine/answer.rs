@@ -15,6 +15,7 @@ use decisions_core::edit::RuleError;
 use decisions_core::event::{Event, EventKind};
 use decisions_core::ids::{ActionId, DecisionId};
 use decisions_core::limits::DEFAULT_ACTION_LEASE_SECONDS;
+use decisions_core::port::{self, Endpoint};
 use decisions_core::status::Status;
 use decisions_core::validate::answer_problems;
 
@@ -26,11 +27,12 @@ impl Register {
     /// Says what an answer would run, and changes nothing.
     pub fn preview_plan(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         decision: &DecisionId,
         request: PreviewPlanRequest,
         now: DateTime<Utc>,
     ) -> Result<PlanResponse, ApiError> {
+        caller.gate(port::PreviewPlan::NAME)?;
         self.read(now, |ctx| {
             let held = ctx.find(decision)?;
             let problems = answer_problems(held, &request.answer, request.note.as_deref());
@@ -55,6 +57,7 @@ impl Register {
         request: RecordOutcomeRequest,
         now: DateTime<Utc>,
     ) -> Result<RecordOutcomeResponse, ApiError> {
+        caller.gate(port::RecordOutcome::NAME)?;
         self.write(now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(request.expected_version)?;
@@ -120,11 +123,12 @@ impl Register {
     /// Lists the actions a decision's answer planned, oldest first.
     pub fn list_decision_actions(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         decision: &DecisionId,
         _request: Empty,
         now: DateTime<Utc>,
     ) -> Result<ActionsResponse, ApiError> {
+        caller.gate(port::ListDecisionActions::NAME)?;
         self.read(now, |ctx| {
             ctx.find(decision)?;
             Ok(ActionsResponse {
@@ -144,6 +148,7 @@ impl Register {
         request: ConfirmPlanRequest,
         now: DateTime<Utc>,
     ) -> Result<ActionsResponse, ApiError> {
+        caller.gate(port::ConfirmPlan::NAME)?;
         self.write(now, |ctx| {
             let held = ctx.find(decision)?;
             if !held.is_decider(&caller.login) {

@@ -1,6 +1,7 @@
 //! Calls about decisions themselves: filing, finding, reading, editing,
 //! grading, answering and closing.
 
+use std::cmp::Ordering;
 use std::fmt;
 
 use chrono::{DateTime, Utc};
@@ -13,7 +14,7 @@ use crate::edit::FieldChange;
 use crate::filing::NewDecision;
 use crate::grading::{GradingEffort, GradingReport, Letter, PickAgreement, StaleReason};
 use crate::ids::{DecisionId, IdempotencyKey, LinkId, Login, OptionId, Repo, ThreadId};
-use crate::importance::{Frees, Register};
+use crate::importance::{Frees, Ranked, Register, compare_ranked};
 use crate::job::GradingJob;
 use crate::link::NewLink;
 use crate::outcome::Answer;
@@ -89,6 +90,18 @@ impl DecisionView {
             stale: decision.grading_stale_reasons(),
             next_statuses: next_statuses(&decision.status),
             decision: decision.clone(),
+        }
+    }
+
+    /// The decision with its place in an ordering, as this view holds it:
+    /// the level and what it frees were worked out by the store that made
+    /// the view. A program that holds views from two stores orders them
+    /// together with [`compare_ranked`] through this.
+    pub fn ranked(&self) -> Ranked<'_> {
+        Ranked {
+            decision: &self.decision,
+            level: self.level,
+            frees: self.frees,
         }
     }
 }
@@ -182,6 +195,25 @@ pub enum ListOrder {
     Importance,
     /// Most recently changed first.
     Recent,
+}
+
+impl ListOrder {
+    /// Compares two views as a list in this order holds them: for
+    /// importance, exactly as "Needs me" does ([`compare_ranked`]); for
+    /// recent, the one changed last first. The id settles what is still
+    /// equal. A program that merges lists from two stores uses this, so
+    /// the merged list has the order each store's own list has.
+    pub fn compare(self, a: &DecisionView, b: &DecisionView) -> Ordering {
+        match self {
+            ListOrder::Importance => compare_ranked(&a.ranked(), &b.ranked()),
+            ListOrder::Recent => b
+                .decision
+                .updated_at
+                .cmp(&a.decision.updated_at)
+                .then_with(|| b.decision.id.number().cmp(&a.decision.id.number()))
+                .then_with(|| a.decision.id.cmp(&b.decision.id)),
+        }
+    }
 }
 
 /// A set of statuses, written as one string with commas so that it fits in
@@ -503,6 +535,63 @@ mod tests {
         assert_eq!(json["letters"][0]["option"], "A");
         assert!(json["freesText"].is_string());
         assert!(json["nextStatuses"].is_array());
+    }
+
+    #[test]
+    fn should_order_views_from_two_stores_as_each_store_orders_its_own() {
+        // A team decision that frees two pull requests, and a restricted
+        // one that frees nothing but was filed first.
+        let mut team = decision(2);
+        team.status = Status::NeedsYou;
+        for number in [5, 6] {
+            let id = team.next_link_id();
+            team.links.push(
+                NewLink::blocks(LinkTarget::pull_request(repo("dashpay/platform"), number))
+                    .into_link(id, login("ana")),
+            );
+        }
+        team.updated_at = at(10);
+        let mut restricted = decision(1);
+        restricted.id = DecisionId::local(1);
+        restricted.visibility = crate::decision::Visibility::Restricted;
+        restricted.status = Status::NeedsYou;
+        restricted.updated_at = at(20);
+        let team_store = [team.clone()];
+        let local_store = [restricted.clone()];
+        let team_view = DecisionView::of(&team, &Register::new(&team_store), at(30));
+        let local_view = DecisionView::of(&restricted, &Register::new(&local_store), at(30));
+
+        assert_eq!(team_view.ranked().level, Level::High);
+        assert_eq!(team_view.ranked().frees.pull_requests, 2);
+        // Importance: the higher level first, whichever store it is in.
+        assert_eq!(
+            ListOrder::Importance.compare(&team_view, &local_view),
+            Ordering::Less
+        );
+        assert_eq!(
+            ListOrder::Importance.compare(&local_view, &team_view),
+            Ordering::Greater
+        );
+        // Recent: the one changed last first.
+        assert_eq!(
+            ListOrder::Recent.compare(&local_view, &team_view),
+            Ordering::Less
+        );
+        // Never equal for two different decisions, so a merge is stable.
+        let mut twin = local_view.clone();
+        twin.decision.id = DecisionId::service(1);
+        assert_ne!(
+            ListOrder::Recent.compare(&local_view, &twin),
+            Ordering::Equal
+        );
+        assert_ne!(
+            ListOrder::Importance.compare(&local_view, &twin),
+            Ordering::Equal
+        );
+        assert_eq!(
+            ListOrder::Importance.compare(&local_view, &local_view),
+            Ordering::Equal
+        );
     }
 
     #[test]

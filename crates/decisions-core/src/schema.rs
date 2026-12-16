@@ -1,5 +1,6 @@
-//! The two JSON Schemas, generated from the types: `decision.schema.json`
-//! from [`Decision`] and `grading.schema.json` from [`GradingReport`].
+//! The JSON Schemas, generated from the types: `decision.schema.json` from
+//! [`Decision`], `grading.schema.json` from [`GradingReport`], and
+//! `filing.schema.json` from [`NewDecision`].
 //!
 //! The committed copies are in `schemas/` at the top of the repository. A
 //! test fails when they differ from what this module generates. After
@@ -16,18 +17,29 @@
 //! or formats. Those limits are stated in the descriptions, which the
 //! agent reads, and checked when a report comes back
 //! ([`GradingReport::problems`] and the types themselves).
+//!
+//! The filing schema is what an agent reads before it files a decision
+//! with the command line tool, so the doc comments on [`NewDecision`] and
+//! the types inside it are that agent's instructions too. It keeps its
+//! bounds and patterns: nothing holds a model to it, a filing is checked
+//! when it arrives ([`crate::validate::validate_filing`]).
 
 use schemars::schema_for;
 use serde_json::{Map, Value};
 
 use crate::SCHEMA_VERSION;
-use crate::decision::Decision;
+use crate::decision::{Decision, DecisionOption};
+use crate::edit::FieldChange;
+use crate::filing::NewDecision;
 use crate::grading::GradingReport;
+use crate::link::NewLink;
 
 /// The file name of the decision schema.
 pub const DECISION_SCHEMA_FILE: &str = "decision.schema.json";
 /// The file name of the grading schema.
 pub const GRADING_SCHEMA_FILE: &str = "grading.schema.json";
+/// The file name of the filing schema.
+pub const FILING_SCHEMA_FILE: &str = "filing.schema.json";
 
 /// Keywords the grading schema does without, because not every tool that
 /// holds a model to a schema accepts them.
@@ -59,16 +71,99 @@ pub fn grading_schema() -> Value {
     sorted(schema)
 }
 
-/// Both schema files as `(file name, contents)`, exactly as committed:
+/// The JSON Schema of a filing: a [`NewDecision`], what a thread or a
+/// person sends to put a decision in the register.
+pub fn filing_schema() -> Value {
+    let mut schema = schema_for!(NewDecision).to_value();
+    describe_tags(&mut schema);
+    set_title(&mut schema, "Filing");
+    sorted(schema)
+}
+
+/// Gives a description to every property that only says which form of a
+/// value this is (`kind`, `do`), so that no field of the schema is left
+/// for its reader to guess at. Such a property holds one fixed word.
+fn describe_tags(schema: &mut Value) {
+    let Some(object) = schema.as_object_mut() else {
+        return;
+    };
+    for (key, value) in object.iter_mut() {
+        match key.as_str() {
+            "properties" => {
+                for property in value.as_object_mut().into_iter().flatten() {
+                    let (_, property) = property;
+                    let word = property
+                        .get("const")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    match (word, property.as_object_mut()) {
+                        (Some(word), Some(tag)) if !tag.contains_key("description") => {
+                            tag.insert(
+                                "description".to_owned(),
+                                Value::String(format!(
+                                    "Always `{word}`: it says which form this is."
+                                )),
+                            );
+                        }
+                        _ => describe_tags(property),
+                    }
+                }
+            }
+            "$defs" | "definitions" => {
+                if let Some(schemas) = value.as_object_mut() {
+                    schemas.values_mut().for_each(describe_tags);
+                }
+            }
+            "anyOf" | "oneOf" | "allOf" | "prefixItems" => {
+                if let Some(schemas) = value.as_array_mut() {
+                    schemas.iter_mut().for_each(describe_tags);
+                }
+            }
+            "items" | "additionalProperties" | "not" => describe_tags(value),
+            _ => {}
+        }
+    }
+}
+
+/// The JSON Schema of a list of field changes, as `updateDecision` takes
+/// them: `[{"field":"dueAt","value":null}]`. Not a committed file: a tool
+/// that offers the call builds its own description from it.
+pub fn field_changes_schema() -> Value {
+    let mut schema = schema_for!(Vec<FieldChange>).to_value();
+    describe_tags(&mut schema);
+    set_title(&mut schema, "Field changes");
+    sorted(schema)
+}
+
+/// The JSON Schema of one option, as `addOption` and `editOption` take
+/// it. Not a committed file.
+pub fn option_schema() -> Value {
+    let mut schema = schema_for!(DecisionOption).to_value();
+    set_title(&mut schema, "Option");
+    sorted(schema)
+}
+
+/// The JSON Schema of one link, as `addLink` takes it. Not a committed
+/// file.
+pub fn link_schema() -> Value {
+    let mut schema = schema_for!(NewLink).to_value();
+    describe_tags(&mut schema);
+    set_title(&mut schema, "Link");
+    sorted(schema)
+}
+
+/// The schema files as `(file name, contents)`, exactly as committed:
 /// indented JSON with sorted keys and a final newline.
-pub fn files() -> [(&'static str, String); 2] {
+pub fn files() -> [(&'static str, String); 3] {
     [
         (DECISION_SCHEMA_FILE, print(&decision_schema())),
         (GRADING_SCHEMA_FILE, print(&grading_schema())),
+        (FILING_SCHEMA_FILE, print(&filing_schema())),
     ]
 }
 
-fn print(schema: &Value) -> String {
+/// A schema as the text of its file: indented JSON with a final newline.
+pub fn print(schema: &Value) -> String {
     // Writing a `Value` cannot fail: its keys are strings and it holds no
     // number that JSON cannot express. The fallback keeps this free of
     // panics all the same.
@@ -455,6 +550,127 @@ mod tests {
         }
         assert!(!text.contains("return_to"));
         assert!(!text.contains("next_step"));
+    }
+
+    #[test]
+    fn should_describe_every_field_of_the_filing_schema() {
+        let schema = filing_schema();
+        assert_eq!(
+            schema["title"],
+            format!("Filing (version {SCHEMA_VERSION})")
+        );
+        assert!(
+            schema["description"]
+                .as_str()
+                .is_some_and(|text| text.contains("filed")),
+            "the filing's own description says what it is"
+        );
+        let mut fields = 0;
+        walk(&schema, "#", &mut |path, object| {
+            let Some(properties) = object.get("properties").and_then(Value::as_object) else {
+                return;
+            };
+            for (name, property) in properties {
+                fields += 1;
+                let description = property["description"].as_str().unwrap_or_default();
+                assert!(
+                    description.len() >= 8,
+                    "{path}/properties/{name} has no description"
+                );
+                assert!(
+                    !description.contains('\u{2014}'),
+                    "{path}/properties/{name} has an em dash"
+                );
+            }
+        });
+        assert!(fields >= 40, "only {fields} fields were found");
+        assert_eq!(
+            schema["$defs"]["Effect"]["oneOf"][0]["properties"]["do"]["description"],
+            "Always `skip`: it says which form this is."
+        );
+    }
+
+    #[test]
+    fn should_agree_with_serde_on_the_fields_of_a_filing() {
+        let schema = filing_schema();
+        let filing = serde_json::to_value(crate::testing::filing()).unwrap();
+        assert_eq!(
+            keys_of(&filing),
+            property_names(schema.as_object().unwrap())
+        );
+        assert_eq!(
+            keys_of(&filing["options"][0]),
+            property_names(schema["$defs"]["DecisionOption"].as_object().unwrap())
+        );
+        // What a filing must hold, and what it may leave out.
+        let required: Vec<&str> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(required, vec!["options", "question", "whyItMatters"]);
+        // A filing has nothing a store gives.
+        for given_by_the_store in ["id", "status", "version", "filedBy", "createdAt"] {
+            assert!(
+                schema["properties"].get(given_by_the_store).is_none(),
+                "{given_by_the_store}"
+            );
+        }
+        assert_eq!(
+            schema["$defs"]["Visibility"]["oneOf"]
+                .as_array()
+                .map(Vec::len),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn should_describe_what_a_tool_sends_to_change_a_decision() {
+        let changes = field_changes_schema();
+        assert_eq!(changes["type"], "array");
+        let text = print(&changes);
+        for field in [
+            "question",
+            "whyItMatters",
+            "decider",
+            "project",
+            "area",
+            "cannotBeUndone",
+            "authorPick",
+            "linkedDecisions",
+            "readAt",
+            "dueAt",
+            "level",
+        ] {
+            assert!(
+                text.contains(&format!("\"const\": \"{field}\"")),
+                "{field} is missing"
+            );
+        }
+        // What the schema says is what serde reads.
+        let example = serde_json::json!([
+            {"field": "question", "value": "Which host?"},
+            {"field": "dueAt", "value": null}
+        ]);
+        assert!(serde_json::from_value::<Vec<FieldChange>>(example).is_ok());
+
+        let option = option_schema();
+        assert_eq!(
+            keys_of(&serde_json::to_value(crate::testing::option("A")).unwrap()),
+            property_names(option.as_object().unwrap())
+        );
+        let link = link_schema();
+        assert_eq!(
+            property_names(link.as_object().unwrap()),
+            vec!["direction", "onChoice", "target"]
+        );
+        for schema in [&changes, &option, &link] {
+            assert_eq!(
+                schema["$schema"],
+                "https://json-schema.org/draft/2020-12/schema"
+            );
+        }
     }
 
     #[test]

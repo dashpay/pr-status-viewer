@@ -8,6 +8,7 @@ use decisions_core::edit::RuleError;
 use decisions_core::grading::Grading;
 use decisions_core::ids::DecisionId;
 use decisions_core::limits::{MAX_BRIEF_FIELD_CHARS, MAX_READ_AT, MAX_SHORT_REASON_CHARS, chars};
+use decisions_core::port::{self, Endpoint};
 use decisions_core::validate::Problem;
 
 use super::{Caller, Register};
@@ -53,6 +54,7 @@ impl Register {
         request: SubmitGradingRequest,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::SubmitGrading::NAME)?;
         self.write(now, |ctx| {
             let held = ctx.find(decision)?;
             if !held.is_owner(&caller.login) {
@@ -88,6 +90,7 @@ impl Register {
         request: RegradeRequest,
         now: DateTime<Utc>,
     ) -> Result<RegradeResponse, ApiError> {
+        caller.gate(port::RequestRegrade::NAME)?;
         self.write(now, |ctx| {
             ctx.find(decision)?;
             let reason = request.reason.as_deref().map(str::trim);

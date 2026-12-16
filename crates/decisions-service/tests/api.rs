@@ -11,7 +11,7 @@ use decisions_core::action::ActionResult;
 use decisions_core::api::{
     ActionResponse, ActionsResponse, AddCommentRequest, ClaimJobResponse, CommentResponse,
     CompleteActionRequest, CompleteJobRequest, CompleteJobResponse, ConfirmPlanRequest,
-    DecisionResponse, DecisionView, DevicesResponse, ErrorCode, FileDecisionResponse,
+    DecisionResponse, DecisionView, DeviceKind, DevicesResponse, ErrorCode, FileDecisionResponse,
     HealthResponse, JobsResponse, LogEntry, MeResponse, Page, PlanResponse, PreviewPlanRequest,
     RecordOutcomeRequest, RecordOutcomeResponse, UpdateDecisionRequest,
 };
@@ -217,6 +217,127 @@ async fn should_reach_a_handler_for_every_call_of_the_contract() {
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
         assert_eq!(reply.error().message, "There is no such call.");
     }
+}
+
+#[tokio::test]
+async fn should_let_an_agents_token_file_and_never_answer_over_http() {
+    let service = service(Options::default());
+    let app = &service.app;
+    // Both tokens are sam's, the decider's: only the kind differs.
+    let agent = service.agent_token("sam", "decide on Sam's Mac");
+    let own = service.token("sam", "Sam's Mac");
+
+    let me: MeResponse = get("/api/v1/me").bearer(&agent).send(app).await.json();
+    assert_eq!(me.login, login("sam"));
+    assert_eq!(me.device.unwrap().kind, DeviceKind::Agent);
+
+    // It files, and takes the grading job its filing queued.
+    let filed: FileDecisionResponse = post("/api/v1/decisions")
+        .bearer(&agent)
+        .json(&file_request("host", filing()))
+        .send(app)
+        .await
+        .json();
+    assert_eq!(filed.decision.decision.id.as_str(), "D-1");
+    let jobs: JobsResponse = get("/api/v1/jobs").bearer(&agent).send(app).await.json();
+    let job = &jobs.jobs[0].id;
+    let claimed: ClaimJobResponse = post(&format!("/api/v1/jobs/{job}/claim"))
+        .bearer(&agent)
+        .send(app)
+        .await
+        .json();
+    let graded: CompleteJobResponse = post(&format!("/api/v1/jobs/{job}/complete"))
+        .bearer(&agent)
+        .json(&CompleteJobRequest {
+            report: report_for(&filed.decision.decision),
+            model: "claude-fable-5-2".to_owned(),
+            read_at: claimed.input.read_at,
+            thread: ThreadId::parse("t-grader").unwrap(),
+        })
+        .send(app)
+        .await
+        .json();
+    assert_eq!(graded.decision.decision.status, Status::NeedsYou);
+    let version = graded.decision.decision.version;
+
+    // It can never answer, hand the decision on, or close it.
+    let outcome = RecordOutcomeRequest {
+        expected_version: version,
+        answer: Answer::option(OptionId::parse("A").unwrap()),
+        note: None,
+    };
+    let refused = post("/api/v1/decisions/D-1/outcome")
+        .bearer(&agent)
+        .json(&outcome)
+        .send(app)
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.error().code, ErrorCode::NotAllowed);
+    assert_eq!(
+        refused.error().message,
+        "An agent's token cannot do this (recordOutcome). Only a person can, signed in on a device of their own."
+    );
+    let handed = call(Method::PATCH, "/api/v1/decisions/D-1")
+        .bearer(&agent)
+        .json(&UpdateDecisionRequest {
+            expected_version: version,
+            changes: vec![FieldChange::Decider(login("ana"))],
+        })
+        .send(app)
+        .await;
+    assert_eq!(handed.status, StatusCode::FORBIDDEN);
+    for (verb, path, body) in [
+        (
+            Method::POST,
+            "/api/v1/decisions/D-1/withdraw",
+            serde_json::json!({"expectedVersion": version, "reason": null}),
+        ),
+        (
+            Method::POST,
+            "/api/v1/decisions/D-1/not-a-decision",
+            serde_json::json!({"expectedVersion": version, "reason": null}),
+        ),
+        (
+            Method::POST,
+            "/api/v1/decisions/D-1/actions/confirm",
+            serde_json::json!({"expectedVersion": version}),
+        ),
+        (Method::GET, "/api/v1/export", serde_json::Value::Null),
+        (Method::GET, "/api/v1/devices", serde_json::Value::Null),
+        (Method::GET, "/api/v1/people", serde_json::Value::Null),
+    ] {
+        let mut request = call(verb, path).bearer(&agent);
+        if !body.is_null() {
+            request = request.json(&body);
+        }
+        let reply = request.send(app).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{path}");
+        assert!(
+            reply.error().message.starts_with("An agent's token cannot"),
+            "{path}: {}",
+            reply.error().message
+        );
+    }
+    let still: DecisionResponse = get("/api/v1/decisions/D-1")
+        .bearer(&agent)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(still.decision.decision.status, Status::NeedsYou);
+    assert_eq!(still.decision.decision.version, version);
+
+    // The same person on a device of their own answers it.
+    let decided = post("/api/v1/decisions/D-1/outcome")
+        .bearer(&own)
+        .json(&outcome)
+        .send(app)
+        .await;
+    assert_eq!(decided.status, StatusCode::OK, "{}", decided.text());
+    // A person signed in on their own device lists their devices, and
+    // the list says which holds what.
+    let devices: DevicesResponse = get("/api/v1/devices").bearer(&own).send(app).await.json();
+    let kinds: Vec<DeviceKind> = devices.devices.iter().map(|device| device.kind).collect();
+    assert_eq!(kinds, vec![DeviceKind::Agent, DeviceKind::Person]);
 }
 
 #[tokio::test]

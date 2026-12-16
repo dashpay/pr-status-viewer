@@ -8,12 +8,13 @@ use std::fmt;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use decisions_core::api::{
-    AddPersonRequest, ApiError, CreateDeviceRequest, CreateDeviceResponse, Device, DevicesResponse,
-    Empty, ErrorCode, ExportResponse, HealthResponse, ListDevicesQuery, MeResponse, PeopleResponse,
-    Person, PersonResponse,
+    AddPersonRequest, ApiError, CreateDeviceRequest, CreateDeviceResponse, Device, DeviceKind,
+    DevicesResponse, Empty, ErrorCode, ExportResponse, HealthResponse, ListDevicesQuery,
+    MeResponse, PeopleResponse, Person, PersonResponse,
 };
 use decisions_core::ids::{DeviceId, Login, StoreKind};
 use decisions_core::limits::{MAX_DEVICES_PER_PERSON, MAX_NAME_CHARS, chars};
+use decisions_core::port::{self, Endpoint};
 use rusqlite::Connection;
 
 use super::{Caller, Register};
@@ -104,6 +105,7 @@ fn create_device(
     kind: StoreKind,
     owner: &Login,
     name: &str,
+    holder: DeviceKind,
     now: DateTime<Utc>,
 ) -> Run<CreateDeviceResponse> {
     let name = name.trim();
@@ -148,6 +150,7 @@ fn create_device(
     let device = Device {
         id: DeviceId::parse(&format!("dev_{number}"))?,
         name: name.to_owned(),
+        kind: holder,
         owner,
         created_at: now,
         last_seen_at: None,
@@ -173,6 +176,7 @@ impl Register {
 
     /// Says who the caller is.
     pub fn who_am_i(&self, caller: &Caller) -> Result<MeResponse, ApiError> {
+        caller.gate(port::WhoAmI::NAME)?;
         self.plain_read(|conn| {
             let device = match &caller.device {
                 Some(id) => rows::device(conn, id)?,
@@ -186,9 +190,10 @@ impl Register {
         })
     }
 
-    /// Lists the people who may sign in. Anyone signed in may read the
+    /// Lists the people who may sign in. Any person signed in may read the
     /// list: it is who a decision can be handed to.
-    pub fn list_people(&self, _caller: &Caller) -> Result<PeopleResponse, ApiError> {
+    pub fn list_people(&self, caller: &Caller) -> Result<PeopleResponse, ApiError> {
+        caller.gate(port::ListPeople::NAME)?;
         self.plain_read(|conn| {
             Ok(PeopleResponse {
                 people: rows::people(conn)?,
@@ -204,6 +209,7 @@ impl Register {
         request: AddPersonRequest,
         now: DateTime<Utc>,
     ) -> Result<PersonResponse, ApiError> {
+        caller.gate(port::AddPerson::NAME)?;
         self.plain_write(|conn| {
             caller.require_admin()?;
             Ok(PersonResponse {
@@ -220,6 +226,7 @@ impl Register {
         login: &Login,
         now: DateTime<Utc>,
     ) -> Result<Empty, ApiError> {
+        caller.gate(port::RemovePerson::NAME)?;
         self.plain_write(|conn| {
             caller.require_admin()?;
             remove(conn, login, now)?;
@@ -233,6 +240,7 @@ impl Register {
         caller: &Caller,
         query: ListDevicesQuery,
     ) -> Result<DevicesResponse, ApiError> {
+        caller.gate(port::ListDevices::NAME)?;
         self.plain_read(|conn| {
             let devices = if query.all.unwrap_or(false) {
                 caller.require_admin()?;
@@ -244,16 +252,18 @@ impl Register {
         })
     }
 
-    /// Makes a token for a new device of the caller's. The token is in
-    /// this answer and nowhere else, ever: only its SHA-256 is stored. A
-    /// caller that is itself a device may not: a token is given after a
-    /// sign-in, so one that leaks cannot be used to make more.
+    /// Makes a token for a new device of the caller's, of the kind asked
+    /// for. The token is in this answer and nowhere else, ever: only its
+    /// SHA-256 is stored. A caller that is itself a device may not: a
+    /// token is given after a sign-in, so one that leaks cannot be used to
+    /// make more.
     pub fn create_device(
         &self,
         caller: &Caller,
         request: CreateDeviceRequest,
         now: DateTime<Utc>,
     ) -> Result<CreateDeviceResponse, ApiError> {
+        caller.gate(port::CreateDevice::NAME)?;
         let kind = self.kind;
         self.plain_write(|conn| {
             if caller.device.is_some() {
@@ -262,7 +272,7 @@ impl Register {
                     "A device cannot make tokens. Sign in in a browser to add a device.",
                 ));
             }
-            create_device(conn, kind, &caller.login, &request.name, now)
+            create_device(conn, kind, &caller.login, &request.name, request.kind, now)
         })
     }
 
@@ -274,6 +284,7 @@ impl Register {
         device: &DeviceId,
         now: DateTime<Utc>,
     ) -> Result<Empty, ApiError> {
+        caller.gate(port::RevokeDevice::NAME)?;
         self.plain_write(|conn| {
             let found = rows::device(conn, device)?
                 .filter(|found| caller.admin || found.owner == caller.login)
@@ -312,6 +323,7 @@ impl Register {
             login: person.login,
             device: Some(device.id),
             computer: Some(device.name),
+            kind: device.kind,
             admin: person.admin,
         })
     }
@@ -409,6 +421,7 @@ impl Register {
                 login: person.login,
                 device: None,
                 computer: None,
+                kind: DeviceKind::Person,
                 admin: person.admin,
             }))
         })
@@ -433,6 +446,7 @@ impl Register {
     /// Everything in the register as one document, for an admin. Tokens,
     /// their hashes, sessions and sign-ins under way are not part of it.
     pub fn export(&self, caller: &Caller, now: DateTime<Utc>) -> Result<ExportResponse, ApiError> {
+        caller.gate(port::Export::NAME)?;
         caller.require_admin().map_err(ApiError::from)?;
         self.operator_export(now)
     }
@@ -472,14 +486,17 @@ impl Register {
     }
 
     /// Makes a token for a new device of `owner`'s, as the operator.
+    /// `holder` says what will keep the token: a person's own device, or a
+    /// tool for agents, whose token can never answer a decision.
     pub fn operator_create_device(
         &self,
         owner: &Login,
         name: &str,
+        holder: DeviceKind,
         now: DateTime<Utc>,
     ) -> Result<CreateDeviceResponse, ApiError> {
         let kind = self.kind;
-        self.plain_write(|conn| create_device(conn, kind, owner, name, now))
+        self.plain_write(|conn| create_device(conn, kind, owner, name, holder, now))
     }
 
     /// Every device, revoked ones included.

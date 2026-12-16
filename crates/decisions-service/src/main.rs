@@ -289,8 +289,16 @@ mod tests {
                 .unwrap()
                 .command,
             Command::Device {
-                action: DeviceCommand::Create { ref name, .. }
+                action: DeviceCommand::Create { ref name, agent: false, .. }
             } if name == "Sam's Mac Studio"
+        ));
+        assert!(matches!(
+            parse(&["device", "create", "--login", "sam", "--name", "decide", "--agent"])
+                .unwrap()
+                .command,
+            Command::Device {
+                action: DeviceCommand::Create { ref name, agent: true, .. }
+            } if name == "decide"
         ));
         assert!(matches!(
             parse(&["device", "list"]).unwrap().command,

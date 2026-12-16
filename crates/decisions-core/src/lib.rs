@@ -19,6 +19,7 @@
 //! - [`event`], [`inbox`]: the history, and drafts found by a sweeper.
 //! - [`api`], [`port`]: the body of every call, the paths, the error body,
 //!   and each call described as a type.
+//! - [`agent`]: what a token that a tool for agents keeps in a file may do.
 //! - [`schema`]: the JSON Schemas generated from the types.
 //!
 //! The crate is pure: no I/O, no network, no async, and no clock. Every
@@ -28,6 +29,7 @@
 #![warn(missing_docs)]
 
 pub mod action;
+pub mod agent;
 pub mod api;
 pub mod claim;
 pub mod decision;

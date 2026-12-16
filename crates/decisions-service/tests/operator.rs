@@ -95,6 +95,7 @@ fn should_print_a_device_token_once_and_alone() {
         Operator::Device(DeviceCommand::Create {
             login: login("sam"),
             name: name.to_owned(),
+            agent: false,
         })
     };
     let (out, notes) = command(&db, create("Sam's Mac Studio")).unwrap();
@@ -121,6 +122,7 @@ fn should_print_a_device_token_once_and_alone() {
         Operator::Device(DeviceCommand::Create {
             login: login("stranger"),
             name: "Mac".to_owned(),
+            agent: false,
         }),
     )
     .unwrap_err();
@@ -132,7 +134,7 @@ fn should_print_a_device_token_once_and_alone() {
     let (out, _) = command(&db, Operator::Device(DeviceCommand::List)).unwrap();
     assert_eq!(out.lines().count(), 1);
     assert!(
-        out.starts_with("dev_1\tsam\tSam's Mac Studio\tmade "),
+        out.starts_with("dev_1\tsam\tperson\tSam's Mac Studio\tmade "),
         "{out}"
     );
     assert!(out.contains("last seen "), "{out}");
@@ -166,6 +168,47 @@ fn should_print_a_device_token_once_and_alone() {
 }
 
 #[test]
+fn should_make_a_token_for_the_tool_agents_use_and_list_its_kind() {
+    let folder = tempfile::tempdir().unwrap();
+    let db = folder.path().join("decisions.sqlite3");
+    command(&db, add("sam", false)).unwrap();
+    let create = |name: &str, agent: bool| {
+        Operator::Device(DeviceCommand::Create {
+            login: login("sam"),
+            name: name.to_owned(),
+            agent,
+        })
+    };
+    command(&db, create("Sam's Mac Studio", false)).unwrap();
+    let (out, notes) = command(&db, create("decide on the Mac Studio", true)).unwrap();
+    let token = out.strip_suffix('\n').unwrap();
+    assert!(token.starts_with(TOKEN_PREFIX));
+    assert_eq!(
+        notes,
+        "Made agent device dev_2 for sam (decide on the Mac Studio). This is its token, shown once: give it to `decide setup`. It can file decisions and never answer one.\n"
+    );
+    assert!(!notes.contains(token));
+
+    let register = open_register(&db).unwrap();
+    let caller = register.authenticate_token(token, Utc::now()).unwrap();
+    assert!(caller.is_agent());
+    assert_eq!(caller.login, login("sam"));
+    drop(register);
+
+    let (out, _) = command(&db, Operator::Device(DeviceCommand::List)).unwrap();
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(
+        lines[0].starts_with("dev_1\tsam\tperson\tSam's Mac Studio\tmade "),
+        "{out}"
+    );
+    assert!(
+        lines[1].starts_with("dev_2\tsam\tagent\tdecide on the Mac Studio\tmade "),
+        "{out}"
+    );
+}
+
+#[test]
 fn should_export_and_back_up_the_database() {
     let folder = tempfile::tempdir().unwrap();
     let db = folder.path().join("decisions.sqlite3");
@@ -175,6 +218,7 @@ fn should_export_and_back_up_the_database() {
         Operator::Device(DeviceCommand::Create {
             login: login("sam"),
             name: "Mac".to_owned(),
+            agent: false,
         }),
     )
     .unwrap();
