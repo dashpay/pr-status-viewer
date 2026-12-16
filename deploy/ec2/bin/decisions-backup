@@ -1,0 +1,105 @@
+#!/bin/bash
+#
+# The nightly copy of the decisions database, encrypted before it leaves
+# this machine:
+#
+#   1. `decisions-service backup` makes a consistent copy while the service
+#      keeps running, in a one-off container of the same image, with no
+#      network, into /run/decisions-backup (memory, never the disk).
+#   2. age encrypts it to the public key kept in the parameter store. This
+#      machine never holds the private key, so neither it nor anyone who can
+#      read the bucket can read a copy.
+#   3. The encrypted file goes to S3 through the instance's role, which may
+#      write under one prefix of the bucket and do nothing else there.
+#
+# The plain copy is deleted as soon as it is encrypted, and systemd removes
+# /run/decisions-backup when the run ends, whatever happened. Run by
+# decisions-backup.timer; installed by user-data.sh as
+# /usr/local/lib/decisions/decisions-backup.
+#
+# Needs, from /etc/decisions/deploy.env: IMAGE, AWS_REGION, BACKUP_BUCKET,
+# BACKUP_PREFIX, BACKUP_RECIPIENT_PARAMETER.
+
+set -euo pipefail
+umask 077
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+
+die() {
+  printf 'decisions-backup: error: %s\n' "$*" >&2
+  exit 1
+}
+
+: "${IMAGE:?is not set; it belongs in /etc/decisions/deploy.env}"
+: "${AWS_REGION:?is not set; it belongs in /etc/decisions/deploy.env}"
+: "${BACKUP_BUCKET:?is not set; it belongs in /etc/decisions/deploy.env}"
+: "${BACKUP_PREFIX:?is not set; it belongs in /etc/decisions/deploy.env}"
+: "${BACKUP_RECIPIENT_PARAMETER:?is not set; it belongs in /etc/decisions/deploy.env}"
+
+# The container's user (the image runs as uid 65532).
+readonly service_uid=65532
+work=/run/decisions-backup
+
+[ -d "$work" ] || die "$work is missing. Start this through decisions-backup.service, which makes it."
+if [ "$(findmnt --noheadings --output FSTYPE --target "$work")" != "tmpfs" ]; then
+  die "$work is not in memory (tmpfs), so no plain copy is written there."
+fi
+
+cleanup() {
+  find "$work" -mindepth 1 -delete 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# The public key to encrypt to. Not a secret.
+if ! recipient="$(aws ssm get-parameter \
+  --region "$AWS_REGION" \
+  --name "$BACKUP_RECIPIENT_PARAMETER" \
+  --query Parameter.Value \
+  --output text)"; then
+  die "could not read the parameter $BACKUP_RECIPIENT_PARAMETER in $AWS_REGION."
+fi
+case "$recipient" in
+  age1*) ;;
+  *) die "the parameter $BACKUP_RECIPIENT_PARAMETER does not hold an age public key (one that starts with age1)." ;;
+esac
+
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+name="decisions-$stamp.sqlite3"
+plain="$work/$name"
+encrypted="$plain.age"
+
+# The container's user writes the copy; nobody else can enter the folder.
+chown "$service_uid:$service_uid" "$work"
+chmod 0700 "$work"
+
+if ! docker run --rm \
+  --network=none \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  --user="$service_uid:$service_uid" \
+  --log-driver=none \
+  --mount=type=bind,source=/var/lib/decisions,target=/data \
+  --mount=type=bind,source="$work",target=/backup \
+  "$IMAGE" backup "/backup/$name"; then
+  die "the service's backup command failed; the lines above say why."
+fi
+[ -s "$plain" ] || die "the backup command wrote nothing to $plain."
+
+if ! age --encrypt --recipient "$recipient" --output "$encrypted" "$plain"; then
+  die "age could not encrypt the copy."
+fi
+rm -f "$plain"
+[ -s "$encrypted" ] || die "age wrote nothing to $encrypted."
+
+key="$BACKUP_PREFIX/$name.age"
+if ! aws s3 cp \
+  --region "$AWS_REGION" \
+  --only-show-errors \
+  --no-progress \
+  "$encrypted" "s3://$BACKUP_BUCKET/$key"; then
+  die "could not upload to s3://$BACKUP_BUCKET/$key."
+fi
+
+size="$(stat --format %s "$encrypted")"
+echo "decisions-backup: uploaded s3://$BACKUP_BUCKET/$key ($size bytes, encrypted)."

@@ -1,0 +1,22 @@
+# The nightly copy of the decisions database: made by the service's own
+# `backup` command, encrypted with age on this machine, then uploaded to S3
+# through the instance's role. Started by decisions-backup.timer.
+#
+# The plain copy lives only in /run/decisions-backup, which is in memory,
+# and systemd removes that folder when this unit ends, whatever happened.
+# Installed by user-data.sh. Not run yet: see deploy/ec2/README.md.
+
+[Unit]
+Description=Encrypted copy of the decisions database to S3
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/decisions/deploy.env
+UMask=0077
+RuntimeDirectory=decisions-backup
+RuntimeDirectoryMode=0700
+PrivateTmp=true
+ExecStart=/usr/local/lib/decisions/decisions-backup

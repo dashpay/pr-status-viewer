@@ -1,0 +1,102 @@
+# Caddy in front of the decisions service: HTTPS on the service's name,
+# with a certificate it gets and renews by itself, passed on to the
+# container on the loopback address.
+#
+# user-data.sh installs this file as /etc/caddy/Caddyfile. The name comes
+# from DECISIONS_DOMAIN, which a systemd drop-in for caddy.service reads
+# from /etc/decisions/caddy.env. To check this file by hand:
+#
+#   DECISIONS_DOMAIN=decisions.example.org caddy validate --config Caddyfile --adapter caddyfile
+#
+# Not run yet: see deploy/ec2/README.md.
+
+{
+	servers {
+		timeouts {
+			# A slow or idle client is dropped. There is deliberately no
+			# `write` timeout: the change stream stays open for up to an hour.
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+	}
+
+	# Caddy's own log (errors and the like) never keeps a credential: no
+	# Authorization or Cookie header, no cookie set, and no sign-in code or
+	# state from the query string of /auth/callback.
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Referer delete
+				resp_headers>Set-Cookie delete
+				request>uri query {
+					delete code
+					delete state
+				}
+			}
+		}
+	}
+}
+
+{$DECISIONS_DOMAIN} {
+	# One line per request, without anything that could hold a token or a
+	# cookie (the same filter as above).
+	log {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Referer delete
+				resp_headers>Set-Cookie delete
+				request>uri query {
+					delete code
+					delete state
+				}
+			}
+		}
+	}
+
+	header Strict-Transport-Security "max-age=31536000"
+
+	# The same limit as the service's DECISIONS_BODY_LIMIT (2097152 bytes).
+	request_body {
+		max_size 2MiB
+	}
+
+	# Caddy sets X-Forwarded-For itself and drops what a client sends in
+	# it, so the service can believe it (DECISIONS_TRUSTED_PROXY). Host and
+	# Origin are passed on unchanged, as sign-in needs.
+
+	# The change stream (server-sent events): passed on as it comes, never
+	# buffered or compressed. The service sends a keep-alive every 15
+	# seconds and ends a stream after an hour; read_timeout is the time
+	# allowed between two reads from it.
+	@stream path /api/v1/stream
+	handle @stream {
+		reverse_proxy 127.0.0.1:8080 {
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				read_timeout 5m
+			}
+		}
+	}
+
+	# Everything else: the API, sign-in and the web page. The service ends
+	# any request after 30 seconds itself.
+	handle {
+		encode zstd gzip
+		reverse_proxy 127.0.0.1:8080 {
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 35s
+			}
+		}
+	}
+}

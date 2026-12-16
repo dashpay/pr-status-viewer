@@ -1,0 +1,53 @@
+# The decisions service, as one container. Installed by user-data.sh as
+# /etc/systemd/system/decisions.service. Not run yet: see deploy/ec2/README.md.
+#
+# Settings come from /etc/decisions/deploy.env (IMAGE, AWS_REGION and the
+# parameter names) and, inside the container, /etc/decisions/decisions.env.
+# Both are root's alone. The sign-in App's client secret is read from the
+# parameter store at every start into /run/decisions, which is in memory,
+# and given to the container as a read-only file. It is never written to
+# disk, to this unit or to an environment file.
+
+[Unit]
+Description=Decisions service (container)
+Documentation=https://github.com/dashpay/pr-status-viewer/tree/master/deploy/ec2
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+# Keep trying for as long as it takes, for example while the network or the
+# parameter store is not reachable yet after a boot.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/decisions/deploy.env
+UMask=0077
+RuntimeDirectory=decisions
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/local/lib/decisions/decisions-fetch-secret
+ExecStartPre=-/usr/bin/docker rm --force decisions
+# --read-only: nothing in the image can be changed; /data is the database,
+# on this machine's own disk; /tmp is in memory, for SQLite's scratch files.
+# Published on the loopback address only: Caddy is the way in.
+ExecStart=/usr/bin/docker run --rm --name decisions \
+    --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+    --cap-drop=ALL \
+    --security-opt=no-new-privileges:true \
+    --user=65532:65532 \
+    --pids-limit=256 \
+    --memory=512m \
+    --publish=127.0.0.1:8080:8080 \
+    --mount=type=bind,source=/var/lib/decisions,target=/data \
+    --mount=type=bind,source=/run/decisions/signin-client-secret,target=/run/secrets/signin-client-secret,readonly \
+    --env-file=/etc/decisions/decisions.env \
+    --log-driver=none \
+    ${IMAGE}
+ExecStop=/usr/bin/docker stop --time=20 decisions
+Restart=always
+RestartSec=5
+TimeoutStartSec=180
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

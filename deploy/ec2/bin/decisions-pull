@@ -1,0 +1,47 @@
+#!/bin/bash
+#
+# Pulls IMAGE and restarts decisions.service only when the image that tag
+# names is not the one the running container was started from. Run every
+# few minutes by decisions-pull.timer; installed by user-data.sh as
+# /usr/local/lib/decisions/decisions-pull.
+#
+# It never starts a service that is stopped: a stop by hand, for example
+# during a restore, stays a stop.
+#
+# Needs, from /etc/decisions/deploy.env: IMAGE.
+
+set -euo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+die() {
+  printf 'decisions-pull: error: %s\n' "$*" >&2
+  exit 1
+}
+
+: "${IMAGE:?is not set; it belongs in /etc/decisions/deploy.env}"
+
+if ! docker pull --quiet "$IMAGE" >/dev/null; then
+  die "could not pull $IMAGE. The service keeps running the image it has."
+fi
+latest="$(docker image inspect --format '{{.Id}}' "$IMAGE")"
+
+if ! systemctl is-active --quiet decisions.service; then
+  echo "decisions-pull: decisions.service is not running; not starting it."
+  exit 0
+fi
+running="$(docker container inspect --format '{{.Image}}' decisions 2>/dev/null || true)"
+if [ -z "$running" ]; then
+  echo "decisions-pull: the container is not up yet; trying again next time."
+  exit 0
+fi
+if [ "$running" = "$latest" ]; then
+  exit 0
+fi
+
+digest="$(docker image inspect --format '{{join .RepoDigests " "}}' "$IMAGE" 2>/dev/null || true)"
+echo "decisions-pull: $IMAGE is now ${digest:-$latest}; restarting decisions.service."
+systemctl restart decisions.service
+
+# Images no container uses any more. Earlier versions stay in the registry
+# for a rollback.
+docker image prune --force >/dev/null || true

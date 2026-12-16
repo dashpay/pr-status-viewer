@@ -1,0 +1,236 @@
+# The decisions service on your own Mac
+
+This folder runs the decisions service on one Mac, for its owner. There is
+no Docker: the service is a native program that launchd keeps running. It
+listens on `http://127.0.0.1:8787`, which only this Mac can reach.
+
+The service, its settings and its commands are described in the
+repository's `README.md`, section "Decisions service". This page is the
+runbook for this one way of running it.
+
+## What is where
+
+| What | Where |
+| --- | --- |
+| The program | `~/Library/Application Support/org.dash.decisions/bin/decisions-service` |
+| The nightly backup script | `~/Library/Application Support/org.dash.decisions/bin/backup.sh` |
+| The web page | `~/Library/Application Support/org.dash.decisions/site/` |
+| The database | `~/Library/Application Support/org.dash.decisions/decisions.sqlite3`, with its `-wal` and `-shm` files |
+| Backups | `~/Library/Application Support/org.dash.decisions/backups/` |
+| Logs | `~/Library/Logs/org.dash.decisions/service.log` and `backup.log` |
+| The service's agent | `~/Library/LaunchAgents/org.dash.decisions.service.plist` |
+| The backup's agent | `~/Library/LaunchAgents/org.dash.decisions.backup.plist` |
+
+The data folder and the log folder are for you only (mode 0700), and so
+are the files in them.
+
+The agents run in your desktop session. After a restart they start when
+you log in, not before.
+
+## Install
+
+From the top of a checkout of this repository, with Rust and Node.js 22
+installed:
+
+```sh
+deploy/local/install.sh --login <your GitHub login>
+```
+
+It builds the service (`cargo build --release -p decisions-service`) and
+the web page (`npm ci && npm run build:decisions-web`), installs both,
+creates the database with you as its first admin, starts the service and
+waits until `/api/v1/health` answers. `--login` is needed on the first
+install only.
+
+Options:
+
+| Option | What it does |
+| --- | --- |
+| `--port <port>` | Listen on another port than 8787 |
+| `--address <ip>` | Listen on this Mac's Tailscale address instead of 127.0.0.1 (see below) |
+| `--skip-build` | Use what is already built in `target/release/` and `dist-decisions-web/` |
+| `--no-web` | Do not build or install the web page |
+| `--no-backup` | Do not install the nightly backup agent |
+
+It refuses to run as root, and on anything but macOS.
+
+## Upgrade
+
+Pull the new code and run the same script again, without `--login`:
+
+```sh
+git pull
+deploy/local/install.sh
+```
+
+It builds first and stops the service only to swap the files, for a few
+seconds. It keeps the port and address the service already uses unless
+you give new ones. The database is never touched.
+
+## Check on it
+
+```sh
+deploy/local/status.sh
+```
+
+It shows whether both agents are loaded, the service's process, its health
+answer, the database's size, the newest backup and the last 20 lines of
+the log. It exits with 1 when the service is not loaded or does not
+answer.
+
+## Tokens for the app and the `decide` tool
+
+The service lets a computer in with a device token. `install.sh` makes
+none, because a token is printed once and belongs to the person who will
+use it. Make one for each program, so each can be revoked alone:
+
+```sh
+DB="$HOME/Library/Application Support/org.dash.decisions/decisions.sqlite3"
+BIN="$HOME/Library/Application Support/org.dash.decisions/bin/decisions-service"
+
+# For the PR Status app on this Mac.
+DECISIONS_DB="$DB" "$BIN" device create --login <your login> --name "PR Status on this Mac"
+
+# For the decide tool: an agent token, which can file decisions and can
+# never answer one.
+DECISIONS_DB="$DB" "$BIN" device create --login <your login> --name "decide on this Mac" --agent
+```
+
+The token is the one line on standard output. Paste the first into PR
+Status (the Decisions settings, with the address `http://127.0.0.1:8787`);
+the app keeps it in the keychain. Give the second to `decide setup`, which
+keeps it in its own file, readable by you only. Do not save a token
+anywhere else, or leave it in a chat.
+
+The same commands manage people and devices while the service runs:
+
+```sh
+DECISIONS_DB="$DB" "$BIN" person add <login>          # let a teammate in
+DECISIONS_DB="$DB" "$BIN" device list                 # every device, with when it was last seen
+DECISIONS_DB="$DB" "$BIN" device revoke <device id>   # a token stops working at once
+```
+
+The web page needs a browser sign-in through the sign-in GitHub App, and
+this install does not set that up. Until it does, the page shows that you
+are signed out; use the app with a device token.
+
+## Logs
+
+```sh
+tail -f ~/Library/Logs/org.dash.decisions/service.log
+tail ~/Library/Logs/org.dash.decisions/backup.log
+```
+
+The service logs no token, cookie or secret. The nightly backup also trims
+`service.log` when it passes 20 MB, keeping one older part as
+`service.log.1`.
+
+## Backups
+
+Every night at 03:15 the backup agent runs `decisions-service backup`,
+which writes a consistent copy while the service keeps running. Copies are
+named by the time they were made, in UTC, such as
+`decisions-20261216T031500Z.sqlite3`. The newest 14 are kept and older
+ones are deleted. Each copy is checked with SQLite's `quick_check` before
+it is kept.
+
+When the Mac sleeps at 03:15, the copy is made when it wakes. When it is
+off, that night is skipped.
+
+To make a copy now:
+
+```sh
+launchctl kickstart "gui/$(id -u)/org.dash.decisions.backup"
+```
+
+The copies are on the same disk as the database. Copy some elsewhere now
+and then (Time Machine counts, if it covers that folder). A copy holds
+everything the database holds, so keep it as carefully. It holds no token,
+only their SHA-256.
+
+## Restore a backup
+
+1. Stop the service:
+
+   ```sh
+   launchctl bootout "gui/$(id -u)/org.dash.decisions.service"
+   ```
+
+2. Put the copy in the database's place, and remove the old `-wal` and
+   `-shm` files, which belong to the old file:
+
+   ```sh
+   cd "$HOME/Library/Application Support/org.dash.decisions"
+   mv decisions.sqlite3 decisions.sqlite3.before-restore
+   rm -f decisions.sqlite3-wal decisions.sqlite3-shm
+   cp backups/decisions-<time>.sqlite3 decisions.sqlite3
+   chmod 600 decisions.sqlite3
+   ```
+
+3. Start it again:
+
+   ```sh
+   launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/org.dash.decisions.service.plist
+   deploy/local/status.sh
+   ```
+
+Delete `decisions.sqlite3.before-restore` once you are sure. Everything
+written after the copy was made is gone, including devices made since:
+make those tokens again.
+
+## Reach it from another device over Tailscale
+
+The service listens on 127.0.0.1, so only this Mac can reach it. There are
+two ways to reach it from your phone or another computer on your tailnet.
+
+**With `tailscale serve` (preferred).** Tailscale gives this Mac an `https`
+address on your tailnet, such as `https://mac-studio.example.ts.net`, with
+a real certificate, and passes requests on to the service. The service
+keeps listening on 127.0.0.1 only.
+
+```sh
+tailscale serve --bg http://127.0.0.1:8787
+```
+
+This needs HTTPS certificates turned on for the tailnet in Tailscale's
+admin console. Tailscale's command line has changed between versions, so
+check `tailscale serve --help` for yours.
+
+**On the Mac's Tailscale address.** Reinstall with that address:
+
+```sh
+deploy/local/install.sh --address "$(tailscale ip -4)"
+```
+
+The service then listens there instead of on 127.0.0.1, and clients use
+`http://100.x.y.z:8787`. Tailscale must be running before the service can
+start; until it is, launchd retries every 10 seconds.
+
+Either way, mind the clients' rule: PR Status and the `decide` tool take a
+plain `http` address only for this computer itself (loopback), `.local`
+names and Tailscale addresses (100.64.0.0/10). Any other address must be
+`https`. A `.ts.net` name is not on that list, which is why
+`tailscale serve` gives it `https`.
+
+Never make the service listen on every address (`0.0.0.0`): it speaks
+plain HTTP, and anyone on the same network could read the tokens.
+`install.sh` refuses any address but 127.0.0.1 and a Tailscale one.
+
+## Uninstall
+
+```sh
+deploy/local/uninstall.sh
+```
+
+It stops both agents and removes them, the program, the backup script and
+the web page. It never deletes the database, the backups or the logs; it
+prints where they are. Running `install.sh` again later picks up the same
+database.
+
+## What has been checked
+
+The scripts pass `bash -n` (with macOS's own bash 3.2) and `shellcheck`,
+and the agent templates pass `plutil -lint`. Filling in the templates and
+the backup's naming, checking and pruning were tried in a scratch folder
+with a stand-in for the service. The full install has not been run on a
+Mac yet; the first real install is its test.

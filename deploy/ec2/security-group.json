@@ -1,0 +1,88 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Security group for the decisions service. In: HTTP and HTTPS only, no SSH (shells go through Session Manager). Out: HTTPS, and HTTP for the signed packages of Ubuntu's mirrors.",
+  "Parameters": {
+    "VpcId": {
+      "Type": "AWS::EC2::VPC::Id",
+      "Description": "The VPC the instance runs in."
+    }
+  },
+  "Resources": {
+    "DecisionsSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "decisions-service: HTTP and HTTPS in, no SSH",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "SecurityGroupIngress": [
+          {
+            "Description": "HTTPS for the service",
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "Description": "HTTPS for the service over IPv6",
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIpv6": "::/0"
+          },
+          {
+            "Description": "HTTP for certificate challenges and the redirect to HTTPS",
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "Description": "HTTP for certificate challenges and the redirect to HTTPS over IPv6",
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIpv6": "::/0"
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "Description": "HTTPS to the image registry, AWS, the certificate authority and package repositories",
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "Description": "HTTPS over IPv6",
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIpv6": "::/0"
+          },
+          {
+            "Description": "HTTP to the Ubuntu package mirrors, whose packages are signed",
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "0.0.0.0/0"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "decisions-service"
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "SecurityGroupId": {
+      "Description": "Give this to the instance.",
+      "Value": {
+        "Ref": "DecisionsSecurityGroup"
+      }
+    }
+  }
+}

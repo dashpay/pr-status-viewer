@@ -4,5 +4,11 @@
 !Cargo.toml
 !Cargo.lock
 !crates/
-crates/*/target
 !src-tauri/Cargo.toml
+# The web page, built beforehand with `npm run build:decisions-web`.
+!dist-decisions-web/
+
+# Never sent, even from inside a folder let through above.
+**/target
+**/node_modules
+**/.DS_Store
