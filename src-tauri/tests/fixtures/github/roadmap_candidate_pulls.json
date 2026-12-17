@@ -1,0 +1,28 @@
+{
+  "data": {
+    "rateLimit": { "cost": 1 },
+    "repository": {
+      "pullRequests": {
+        "totalCount": 2,
+        "nodes": [
+          {
+            "number": 6101,
+            "title": "feat(wallet): encrypted backups",
+            "authorAssociation": "COLLABORATOR",
+            "updatedAt": "2026-12-19T10:00:00Z",
+            "milestone": { "title": "v5.2" },
+            "labels": { "nodes": [{ "name": "wallet" }] }
+          },
+          {
+            "number": 6102,
+            "title": "docs: fix a typo",
+            "authorAssociation": "FIRST_TIME_CONTRIBUTOR",
+            "updatedAt": "2026-12-17T10:00:00Z",
+            "milestone": null,
+            "labels": { "nodes": [] }
+          }
+        ]
+      }
+    }
+  }
+}

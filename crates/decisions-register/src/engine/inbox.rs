@@ -53,6 +53,30 @@ impl Register {
                         "This key has already filed a decision. Use a new key for a draft.",
                     ));
                 }
+                Some(Filed::Expectation(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already filed an expectation. Use a new key for a draft.",
+                    ));
+                }
+                Some(Filed::Question(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already asked a question. Use a new key for a draft.",
+                    ));
+                }
+                Some(Filed::Epic(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already made an epic. Use a new key for a draft.",
+                    ));
+                }
+                Some(Filed::Grouping(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already claimed a grouping run. Use a new key for a draft.",
+                    ));
+                }
                 None => {}
             }
             let mut problems = draft_problems(&request.filing, &request.quote);

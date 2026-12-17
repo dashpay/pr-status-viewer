@@ -1,0 +1,7 @@
+/* The new-expectation form: the new-decision form's frame
+   (NewDecisionDialog.css), with its own few parts. */
+.ex-new__parent { margin: 0; overflow-wrap: anywhere; }
+.ex-new__away { margin: 0; color: var(--warning); font-weight: 600; }
+.ex-new__about-add { display: grid; grid-template-columns: 140px minmax(0, 1fr) auto; gap: 6px; }
+
+:root[data-layout="phone"] .ex-new__about-add { grid-template-columns: minmax(0, 1fr); }

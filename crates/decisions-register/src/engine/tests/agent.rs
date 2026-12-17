@@ -377,6 +377,201 @@ fn attempt(
             .revoke_device(caller, &"dev_1".parse().unwrap(), now)
             .map(drop),
         "export" => register.export(caller, now).map(drop),
+        "fileExpectation" => register
+            .file_expectation(
+                caller,
+                decisions_core::api::FileExpectationRequest {
+                    key: key("expect-agent-0000"),
+                    expectation: crate::engine::tests::expectations::new_expectation(
+                        "ana",
+                        chrono::NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
+                    ),
+                },
+                now,
+            )
+            .map(drop),
+        "listExpectations" => register
+            .list_expectations(caller, Default::default(), now)
+            .map(drop),
+        "readExpectation" => register
+            .read_expectation(caller, &"E-1".parse().unwrap(), now)
+            .map(drop),
+        "moveExpectation" => register
+            .move_expectation(
+                caller,
+                &"E-1".parse().unwrap(),
+                decisions_core::api::MoveExpectationRequest {
+                    version: 1,
+                    movement: decisions_core::expectation::Move::Agree,
+                },
+                now,
+            )
+            .map(drop),
+        "traceExpectation" => register
+            .trace_expectation(caller, &"E-1".parse().unwrap(), now)
+            .map(drop),
+        "listTeams" => register.list_teams(caller).map(drop),
+        "putTeam" => register
+            .put_team(
+                caller,
+                &"mobile".parse().unwrap(),
+                decisions_core::api::PutTeamRequest {
+                    title: "Mobile".to_owned(),
+                    lead: login("ana"),
+                    members: Vec::new(),
+                },
+            )
+            .map(drop),
+        "removeTeam" => register
+            .remove_team(caller, &"mobile".parse().unwrap())
+            .map(drop),
+        "fileQuestion" => register
+            .file_question(
+                caller,
+                decisions_core::api::FileQuestionRequest {
+                    key: key("ask-agent-0000"),
+                    question: crate::engine::tests::questions::new_question("ana"),
+                },
+                now,
+            )
+            .map(drop),
+        "listQuestions" => register
+            .list_questions(caller, Default::default(), now)
+            .map(drop),
+        "readQuestion" => register
+            .read_question(caller, &"Q-1".parse().unwrap(), now)
+            .map(drop),
+        "moveQuestion" => register
+            .move_question(
+                caller,
+                &"Q-1".parse().unwrap(),
+                decisions_core::api::MoveQuestionRequest {
+                    version: 1,
+                    movement: decisions_core::question::Move::Withdraw { reason: None },
+                },
+                now,
+            )
+            .map(drop),
+        "claimQuestionNotice" => register
+            .claim_question_notice(caller, &"Q-1".parse().unwrap(), now)
+            .map(drop),
+        "releaseQuestionNotice" => register
+            .release_question_notice(caller, &"Q-1".parse().unwrap(), now)
+            .map(drop),
+        "readRoadmap" => register
+            .read_roadmap(caller, Default::default(), now)
+            .map(drop),
+        "readEpic" => register
+            .read_epic(caller, &"R-1".parse().unwrap(), now)
+            .map(drop),
+        "createEpic" => register
+            .create_epic(
+                caller,
+                decisions_core::api::CreateEpicRequest {
+                    key: key("epic-agent-0000"),
+                    epic: crate::engine::tests::roadmap::new_epic("Segwit"),
+                },
+                now,
+            )
+            .map(drop),
+        "updateEpic" => register
+            .update_epic(
+                caller,
+                &"R-1".parse().unwrap(),
+                decisions_core::api::UpdateEpicRequest {
+                    version: 1,
+                    changes: vec![decisions_core::roadmap::EpicChange::Title(
+                        "Segwit".to_owned(),
+                    )],
+                },
+                now,
+            )
+            .map(drop),
+        "joinEpic" => register
+            .join_epic(
+                caller,
+                &"R-1".parse().unwrap(),
+                decisions_core::api::JoinEpicRequest {
+                    version: 1,
+                    item: decisions_core::roadmap::Item::Decision {
+                        decision: id.clone(),
+                    },
+                    move_here: false,
+                },
+                now,
+            )
+            .map(drop),
+        "leaveEpic" => register
+            .leave_epic(
+                caller,
+                &"R-1".parse().unwrap(),
+                decisions_core::api::LeaveEpicRequest {
+                    version: 1,
+                    item: decisions_core::roadmap::Item::Decision {
+                        decision: id.clone(),
+                    },
+                },
+                now,
+            )
+            .map(drop),
+        "putCategory" => register
+            .put_category(
+                caller,
+                &"pqai".parse().unwrap(),
+                decisions_core::api::PutCategoryRequest {
+                    title: "PQAI".to_owned(),
+                    summary: None,
+                },
+                now,
+            )
+            .map(drop),
+        "removeCategory" => register
+            .remove_category(caller, &"pqai".parse().unwrap(), now)
+            .map(drop),
+        "reportEpicIssues" => register
+            .report_epic_issues(
+                caller,
+                decisions_core::api::ReportEpicIssuesRequest { issues: Vec::new() },
+                now,
+            )
+            .map(drop),
+        "claimGrouping" => register
+            .claim_grouping(
+                caller,
+                decisions_core::api::ClaimGroupingRequest {
+                    key: key("grouping-claim"),
+                    candidates: Vec::new(),
+                    untrusted_count: 0,
+                    left_out_count: 0,
+                    requested_by_person: false,
+                },
+                now,
+            )
+            .map(drop),
+        "completeGrouping" => register
+            .complete_grouping(
+                caller,
+                &"g_1".parse().unwrap(),
+                decisions_core::api::CompleteGroupingRequest {
+                    report: crate::engine::tests::grouping::empty_report(),
+                    thread: thread("t-grouping"),
+                    model: "claude-fable-5-2".to_owned(),
+                },
+                now,
+            )
+            .map(drop),
+        "failGrouping" => register
+            .fail_grouping(
+                caller,
+                &"g_1".parse().unwrap(),
+                decisions_core::api::FailGroupingRequest {
+                    error: "The thread failed.".to_owned(),
+                    thread: None,
+                    no_thread: false,
+                },
+                now,
+            )
+            .map(drop),
         // The two calls a transport answers without an engine call of
         // their own: neither takes a caller's request to the register.
         "health" | "changeStream" => Ok(()),

@@ -1,16 +1,23 @@
-// The Decisions area in the main pane: Needs me, Goals, Team log, Inbox, or
-// one decision (on a phone, a full screen over the list it came from). Above
+// The Decisions area in the main pane: Needs me, Expectations, Questions,
+// Roadmap, Goals, Team log, Inbox, or one decision, one expectation, one
+// question or one epic (on a phone, a full screen over the list it came from). Above
 // it, what keeps the team's service from answering: signed out, not
 // reachable, not set up. On the web page a signed-out visitor sees only the
 // way to sign in.
 
 import { useCallback } from "react";
 import { useDecisions } from "../state/store";
-import { useGo, useOpenDecision, useScreen } from "../useNav";
-import { LIST_TITLE, type DecisionListScreen } from "../nav";
+import { useGo, useOpenDecision, useOpenExpectation, useOpenQuestion, useScreen } from "../useNav";
+import { isPage, LIST_TITLE, type DecisionListScreen } from "../nav";
 import { useIsPhone } from "../../lib/layout";
 import { CONNECTION_LABEL } from "../lib/text";
 import { NeedsMe } from "./NeedsMe";
+import { Expectations } from "./Expectations";
+import { ExpectationPage } from "./ExpectationPage";
+import { AskedQuestions } from "./AskedQuestions";
+import { QuestionPage } from "./QuestionPage";
+import { Roadmap } from "./Roadmap";
+import { EpicPage } from "./EpicPage";
 import { Goals } from "./Goals";
 import { TeamLog } from "./TeamLog";
 import { Inbox } from "./Inbox";
@@ -21,6 +28,8 @@ export function DecisionsArea() {
   const screen = useScreen();
   const go = useGo();
   const openDecision = useOpenDecision();
+  const openExpectation = useOpenExpectation();
+  const openQuestion = useOpenQuestion();
   const isPhone = useIsPhone();
   const status = useDecisions((s) => s.status);
   const loadError = useDecisions((s) => s.loadError);
@@ -31,9 +40,12 @@ export function DecisionsArea() {
   const reload = useDecisions((s) => s.reload);
   const setDialog = useDecisions((s) => s.setDialog);
 
-  const back = screen.kind === "decision" ? screen.back : null;
+  const back = isPage(screen) ? screen.back : null;
   const onBack = useCallback(() => back && go(back), [back, go]);
+  // What a page opens goes back to the list the page came from.
   const openFromPage = useCallback((id: string) => openDecision(id, back ?? undefined), [openDecision, back]);
+  const openExpectationFromPage = useCallback((id: string) => openExpectation(id, back ?? undefined), [openExpectation, back]);
+  const openQuestionFromPage = useCallback((id: string) => openQuestion(id, back ?? undefined), [openQuestion, back]);
 
   if (status === "loading") {
     return (
@@ -113,6 +125,12 @@ export function DecisionsArea() {
     switch (s.kind) {
       case "needsMe":
         return <NeedsMe />;
+      case "expectations":
+        return features.expectations ? <Expectations /> : <NeedsMe />;
+      case "questions":
+        return features.questions ? <AskedQuestions /> : <NeedsMe />;
+      case "roadmap":
+        return features.roadmap ? <Roadmap /> : <NeedsMe />;
       case "goals":
         return features.goals ? <Goals /> : <NeedsMe />;
       case "log":
@@ -122,8 +140,32 @@ export function DecisionsArea() {
     }
   };
 
-  if (screen.kind === "decision") {
-    const page = <DecisionPage key={screen.id} id={screen.id} backLabel={LIST_TITLE[screen.back.kind]} onBack={onBack} onOpenDecision={openFromPage} />;
+  if (isPage(screen)) {
+    const page =
+      screen.kind === "decision" ? (
+        <DecisionPage key={screen.id} id={screen.id} backLabel={LIST_TITLE[screen.back.kind]} onBack={onBack} onOpenDecision={openFromPage} />
+      ) : screen.kind === "question" ? (
+        <QuestionPage key={screen.id} id={screen.id} backLabel={LIST_TITLE[screen.back.kind]} onBack={onBack} onOpenDecision={openFromPage} />
+      ) : screen.kind === "epic" ? (
+        <EpicPage
+          key={screen.id}
+          id={screen.id}
+          backLabel={LIST_TITLE[screen.back.kind]}
+          onBack={onBack}
+          onOpenDecision={openFromPage}
+          onOpenQuestion={openQuestionFromPage}
+          onOpenExpectation={openExpectationFromPage}
+        />
+      ) : (
+        <ExpectationPage
+          key={screen.id}
+          id={screen.id}
+          backLabel={LIST_TITLE[screen.back.kind]}
+          onBack={onBack}
+          onOpenExpectation={openExpectationFromPage}
+          onOpenDecision={openFromPage}
+        />
+      );
     if (isPhone) {
       return (
         <div className="dl-area">

@@ -88,7 +88,10 @@ impl Reader {
 fn kind(change: &ChangeEvent) -> Option<ChangeKind> {
     match change {
         ChangeEvent::Decision { change, .. } => Some(*change),
-        ChangeEvent::Inbox { .. } => None,
+        ChangeEvent::Inbox { .. }
+        | ChangeEvent::Expectation { .. }
+        | ChangeEvent::Question { .. }
+        | ChangeEvent::Roadmap { .. } => None,
     }
 }
 

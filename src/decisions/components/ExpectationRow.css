@@ -1,0 +1,19 @@
+/* An expectation row: a decision row's frame (DecisionRow.css), with the
+   date on the right. */
+.ex-row { grid-template-columns: minmax(0, 1fr) 190px; }
+.ex-row__waits { color: var(--foreground); }
+.ex-row__date { font-size: 11px; }
+.ex-row__due { font-size: 11.5px; white-space: nowrap; }
+.ex-row__late { color: var(--destructive); font-weight: 600; white-space: nowrap; }
+
+/* A sub-expectation under the one it serves: one step in per level, and a
+   dim ↳ that hangs into the step. The arrow carries "Serves E-1" as its
+   name, so the indent is never the only signal. */
+.ex-row.nested .ex-row__main { padding-left: calc(var(--ex-depth, 1) * 18px); }
+.ex-row__nested { flex: none; margin-left: -16px; width: 10px; color: var(--dim); }
+
+:root[data-layout="phone"] .ex-row { grid-template-columns: minmax(0, 1fr); }
+:root[data-layout="phone"] .ex-row.nested .ex-row__main { padding-left: calc(var(--ex-depth, 1) * 14px); }
+:root[data-layout="phone"] .ex-row__nested { margin-left: -14px; }
+:root[data-layout="phone"] .ex-row__date,
+:root[data-layout="phone"] .ex-row__due { font-size: 13px; }

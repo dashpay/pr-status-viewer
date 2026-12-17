@@ -1,0 +1,13 @@
+/* The ask-a-question form: the new-decision form's frame
+   (NewDecisionDialog.css), with its own few parts. */
+.qn-ask__choices li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.qn-ask__choices li .dialog-error { grid-column: 1 / -1; }
+.qn-ask__choice-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.qn-ask__thread-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+/* The switch sits apart from the fields it replaces. */
+.qn-ask__prepare { padding-top: 10px; border-top: 1px solid var(--border); }
+.qn-ask__prepared { margin: 0; font-weight: 600; }
+
+:root[data-layout="phone"] .qn-ask__thread-add { grid-template-columns: minmax(0, 1fr); }
+:root[data-layout="phone"] .qn-ask__choice-buttons .btn { min-height: var(--touch); font-size: 15px; }
+:root[data-layout="phone"] .qn-ask__prepared { font-size: 15px; }

@@ -8,6 +8,23 @@
 // Every mutation passes the version the person was looking at, and rejects
 // with a `DecisionsError`. On `version_conflict` the store reads the decision
 // again and keeps one plain sentence for it in `notices`.
+//
+// Expectations live in the team's service only. Reading them never fails the
+// rest: without the service the lists are empty and `expectationList` says
+// that it is unavailable. An `expectation` change event reads again what the
+// screens hold: the list, what needs the viewer, and (through
+// `expectationChanges`, which the open page follows) the one that is open.
+//
+// Questions live in the team's service only too, and are held the same way:
+// `questionList`, `needsMeQuestions`, `questions`, and `questionChanges` for
+// the open page. A `question` change event reads them again.
+//
+// The roadmap lives in the team's service only as well: `roadmap` (every
+// category with its epics, as the backend lays it out) and `epics` (the ones
+// read one by one). `roadmapChanges` goes up with a `roadmap` change event
+// and with every decision, question and expectation change, because what is
+// in an epic's way comes from those; the Roadmap screen and an open epic's
+// page read themselves again when it does.
 
 import { createContext, createElement, useContext, type ReactNode } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
@@ -15,6 +32,7 @@ import { toDecisionsError, type DecisionsApi, type DecisionsFeatures, type Unsub
 import type {
   ActionView,
   Answer,
+  Category,
   DecisionId,
   DecisionOption,
   DecisionView,
@@ -23,24 +41,106 @@ import type {
   DeferUntil,
   Device,
   CreateDeviceResponse,
+  EpicChange,
+  EpicId,
+  EpicItem,
+  EpicView,
+  ExpectationId,
+  ExpectationView,
   GoalsView,
   IdempotencyKey,
   InboxDraft,
+  JoinEpicResponse,
   Level,
   LinkId,
   LogEntry,
   MeResponse,
+  Move,
   NewDecision,
+  NewEpic,
+  NewExpectation,
   NewLink,
+  NewQuestion,
   Person,
   PlanResponse,
+  PrepareQuestionRequest,
+  PrepareQuestionResponse,
+  PutCategoryRequest,
+  PutTeamRequest,
+  QuestionId,
+  QuestionMove,
+  QuestionView,
   RecordOutcomeResponse,
+  RoadmapView,
   RunnerSettings,
+  Standing,
+  Team,
+  Trace,
 } from "../types";
 import { OPEN_STATUS_FILTER } from "../lib/text";
 
 /** What the decision page says after an edit lost to someone else's. */
 export const CHANGED_NOTICE = "This decision changed while you had it open, so it now shows the latest version.";
+
+/** What the expectation page says after a move lost to someone else's. */
+export const EXPECTATION_CHANGED_NOTICE = "This expectation changed while you had it open, so it now shows the latest version.";
+
+/** The one line shown where expectations cannot be read because the team's service does not answer. */
+export const EXPECTATIONS_NEED_SERVICE = "Expectations need the team's decisions service, which is not connected.";
+
+/** What the question page says after a move lost to someone else's. */
+export const QUESTION_CHANGED_NOTICE = "This question changed while you had it open, so it now shows the latest version.";
+
+/** The one line shown where questions cannot be read because the team's service does not answer. */
+export const QUESTIONS_NEED_SERVICE = "Questions need the team's decisions service, which is not connected.";
+
+/** What an epic's page says after a change lost to someone else's. */
+export const EPIC_CHANGED_NOTICE = "This epic changed while you had it open, so it now shows the latest version.";
+
+/** The one line shown where the roadmap cannot be read because the team's service does not answer. */
+export const ROADMAP_NEEDS_SERVICE = "The roadmap needs the team's decisions service, which is not connected.";
+
+/** True for a failure that means the team's service is not connected: away, not set up, or signed out. */
+export function needsTheService(e: unknown): boolean {
+  const code = toDecisionsError(e).code;
+  return code === "unavailable" || code === "unauthorized";
+}
+
+/** The standings a trace explains, so the ones it is read for: something is wrong, or was. */
+export const TRACED_STANDINGS: readonly Standing[] = ["atRisk", "late", "metLate", "notMet"];
+
+/** The most pages of one list of expectations that are read. */
+const MAX_EXPECTATION_PAGES = 5;
+
+/** A list of something that lives only in the team's service: expectations, or questions. */
+export interface TeamListState<T> {
+  /** Which ones the list holds: those still open between the two, or those that are over. */
+  show: "open" | "closed";
+  /** Newest first, as the backend lists them. */
+  items: T[];
+  loading: boolean;
+  loaded: boolean;
+  /** True when the team's service did not answer: there is none of these without it. */
+  unavailable: boolean;
+  error: string | null;
+}
+
+export type ExpectationListState = TeamListState<ExpectationView>;
+
+export type QuestionListState = TeamListState<QuestionView>;
+
+/** The roadmap as the backend last laid it out. */
+export interface RoadmapState {
+  /** Which epics it holds: those still open, or those that are done or dropped. */
+  show: "open" | "closed";
+  /** Every category with its epics, then the epics in none. null until it is read. */
+  view: RoadmapView | null;
+  loading: boolean;
+  loaded: boolean;
+  /** True when the team's service did not answer: there is no roadmap without it. */
+  unavailable: boolean;
+  error: string | null;
+}
 
 export interface LogFilters {
   person: string;
@@ -64,7 +164,17 @@ export interface LogState {
   error: string | null;
 }
 
-export type DecisionsDialog = { kind: "new"; draft?: InboxDraft } | { kind: "settings" };
+export type DecisionsDialog =
+  | { kind: "new"; draft?: InboxDraft }
+  | { kind: "settings" }
+  /** New expectation. With `parent`, a sub-expectation of that one. */
+  | { kind: "newExpectation"; parent?: ExpectationView }
+  /** Ask a question of another person or of a team. */
+  | { kind: "askQuestion" }
+  /** Make an epic of the roadmap by hand. With `category`, it starts in that one. */
+  | { kind: "newEpic"; category?: string }
+  /** Make a category of the roadmap. With `category`, edit that one. */
+  | { kind: "category"; category?: Category };
 
 export interface DecisionsState {
   /** False in the inert store: the area is not wired in. */
@@ -96,6 +206,47 @@ export interface DecisionsState {
   runner: RunnerSettings | null;
   log: LogState;
   dialog: DecisionsDialog | null;
+  /** The Expectations list. */
+  expectationList: ExpectationListState;
+  /** The expectations that belong above every decision for the viewer (`criticalForMe`), as the backend orders them. */
+  needsMeExpectations: ExpectationView[];
+  /** Expectations read one by one, by id. */
+  expectations: Record<ExpectationId, ExpectationView>;
+  /** Why an expectation could not be read, by id. */
+  expectationMissing: Record<ExpectationId, string>;
+  /** The sub-expectations of an expectation that was read, soonest date first. */
+  subExpectations: Record<ExpectationId, ExpectationView[]>;
+  /** Why an expectation is late or was not met, for the ones that stand so. */
+  traces: Record<ExpectationId, Trace>;
+  /** Why a trace could not be read, by id. */
+  traceMissing: Record<ExpectationId, string>;
+  expectationNotices: Record<ExpectationId, string>;
+  /** Goes up with every `expectation` change event, and when the connection changes. The open page reads itself again when it does. */
+  expectationChanges: number;
+  /** The Questions list. */
+  questionList: QuestionListState;
+  /** The questions that wait on the viewer (`needsMe`), newest first. */
+  needsMeQuestions: QuestionView[];
+  /** Questions read one by one, by id. */
+  questions: Record<QuestionId, QuestionView>;
+  /** Why a question could not be read, by id. */
+  questionMissing: Record<QuestionId, string>;
+  questionNotices: Record<QuestionId, string>;
+  /** Goes up with every `question` change event, and when the connection changes. The open page reads itself again when it does. */
+  questionChanges: number;
+  /** The Roadmap screen. */
+  roadmap: RoadmapState;
+  /** Epics read one by one, by id. */
+  epics: Record<EpicId, EpicView>;
+  /** Why an epic could not be read, by id. */
+  epicMissing: Record<EpicId, string>;
+  epicNotices: Record<EpicId, string>;
+  /**
+   * Goes up with every `roadmap` change event, with every decision, question
+   * and expectation change, and when the connection changes. The Roadmap
+   * screen and an open epic's page read themselves again when it does.
+   */
+  roadmapChanges: number;
 
   init(): Promise<Unsubscribe>;
   /** Reads the connection, who the viewer is, Needs me, the open decisions and the inbox again. */
@@ -109,6 +260,21 @@ export interface DecisionsState {
   loadRunner(): Promise<void>;
   setDialog(dialog: DecisionsDialog | null): void;
   dismissNotice(id: DecisionId): void;
+  /** Reads the Expectations list, open or closed. Never rejects. */
+  loadExpectations(show?: "open" | "closed"): Promise<void>;
+  /** Reads one expectation, its sub-expectations and, when it is late or at risk, its trace. Never rejects. */
+  loadExpectation(id: ExpectationId): Promise<void>;
+  dismissExpectationNotice(id: ExpectationId): void;
+  /** Reads the Questions list, open or closed. Never rejects. */
+  loadQuestions(show?: "open" | "closed"): Promise<void>;
+  /** Reads one question. Never rejects. */
+  loadQuestion(id: QuestionId): Promise<void>;
+  dismissQuestionNotice(id: QuestionId): void;
+  /** Reads the roadmap, open or closed epics. Never rejects. */
+  loadRoadmap(show?: "open" | "closed"): Promise<void>;
+  /** Reads one epic, and the questions and expectations in its way, so its page can show them as rows. Never rejects. */
+  loadEpic(id: EpicId): Promise<void>;
+  dismissEpicNotice(id: EpicId): void;
 
   // These reject with a `DecisionsError`.
   previewPlan(id: DecisionId, answer: Answer, note: string | null): Promise<PlanResponse>;
@@ -144,11 +310,112 @@ export interface DecisionsState {
   signIn(token: string): Promise<void>;
   signOut(): Promise<void>;
   setRunner(settings: RunnerSettings): Promise<void>;
+  /** Makes one move at the version the person was looking at. On a version conflict it reads the expectation again. */
+  moveExpectation(id: ExpectationId, version: number, move: Move): Promise<ExpectationView>;
+  /** Files an expectation; the viewer is who expects it. */
+  fileExpectation(key: IdempotencyKey, expectation: NewExpectation): Promise<ExpectationView>;
+  teams(): Promise<Team[]>;
+  putTeam(name: string, request: PutTeamRequest): Promise<Team>;
+  removeTeam(name: string): Promise<void>;
+  /** Makes one move at the version the person was looking at. On a version conflict it reads the question again. */
+  moveQuestion(id: QuestionId, version: number, move: QuestionMove): Promise<QuestionView>;
+  /** Asks a question; the viewer is who asks. */
+  fileQuestion(key: IdempotencyKey, question: NewQuestion): Promise<QuestionView>;
+  /** Starts one thread that prepares the question as a decision for whoever is asked. No question is asked. */
+  prepareQuestion(request: PrepareQuestionRequest): Promise<PrepareQuestionResponse>;
+  /** Makes an epic by hand; the viewer is who made it. */
+  createEpic(key: IdempotencyKey, epic: NewEpic): Promise<EpicView>;
+  /** Sets fields at the version the person was looking at. On a version conflict it reads the epic again. */
+  updateEpic(id: EpicId, version: number, changes: EpicChange[]): Promise<EpicView>;
+  /** Joins an item. With `move`, an issue or a pull request leaves the epic it is in. */
+  joinEpic(id: EpicId, version: number, item: EpicItem, move?: boolean): Promise<JoinEpicResponse>;
+  leaveEpic(id: EpicId, version: number, item: EpicItem): Promise<EpicView>;
+  putCategory(name: string, request: PutCategoryRequest): Promise<Category>;
+  removeCategory(name: string): Promise<void>;
+  /** "Group now": this computer takes a grouping run of the roadmap. Rejects with the one sentence that says why not. */
+  groupRoadmapNow(): Promise<void>;
 }
 
 export type DecisionsStore = StoreApi<DecisionsState>;
 
-const NO_FEATURES: DecisionsFeatures = { restricted: false, followUp: false, goals: false, runner: false, connectionSettings: false };
+const NO_FEATURES: DecisionsFeatures = {
+  restricted: false,
+  followUp: false,
+  goals: false,
+  runner: false,
+  connectionSettings: false,
+  expectations: false,
+  questions: false,
+  prepareQuestion: false,
+  roadmap: false,
+  groupRoadmap: false,
+};
+
+/** A list of the team's service that no screen has asked for yet. */
+const NOT_READ = { show: "open", items: [], loading: false, loaded: false, unavailable: false, error: null } as const;
+const NO_EXPECTATIONS: ExpectationListState = { ...NOT_READ, items: [] };
+const NO_QUESTIONS: QuestionListState = { ...NOT_READ, items: [] };
+const NO_ROADMAP: RoadmapState = { show: "open", view: null, loading: false, loaded: false, unavailable: false, error: null };
+
+/** The roadmap with `view` in place of the epic of the same id, wherever it is listed. */
+function replaceEpic(roadmap: RoadmapView | null, view: EpicView): RoadmapView | null {
+  if (!roadmap) return roadmap;
+  const swap = (list: EpicView[]) => list.map((v) => (v.epic.id === view.epic.id ? view : v));
+  return {
+    ...roadmap,
+    categories: roadmap.categories.map((c) => ({ ...c, epics: swap(c.epics) })),
+    uncategorized: swap(roadmap.uncategorized),
+  };
+}
+
+function replaceQuestion(list: QuestionView[], view: QuestionView): QuestionView[] {
+  return list.map((v) => (v.question.id === view.question.id ? view : v));
+}
+
+/** Every page of one list of the team's service, up to `MAX_EXPECTATION_PAGES` pages. */
+async function everyPage<T>(read: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < MAX_EXPECTATION_PAGES; page++) {
+    const answer = await read(cursor);
+    items.push(...answer.items);
+    cursor = answer.nextCursor;
+    if (!cursor) break;
+  }
+  return items;
+}
+
+/**
+ * Reads one list of the team's service again, open or closed. Another list
+ * than the one shown starts empty; the same one keeps its rows meanwhile. An
+ * answer to an earlier read (`latest` says so) is dropped. Never rejects:
+ * without the service the list is empty and says that it is unavailable.
+ */
+async function readTeamList<T>(
+  before: TeamListState<T>,
+  show: "open" | "closed",
+  put: (list: TeamListState<T>) => void,
+  latest: () => boolean,
+  read: () => Promise<T[]>,
+): Promise<void> {
+  put({ ...before, show, items: show === before.show ? before.items : [], loading: true });
+  let items: T[] = [];
+  let away = false;
+  let error: string | null = null;
+  try {
+    items = await read();
+  } catch (e) {
+    away = needsTheService(e);
+    if (!away) error = toDecisionsError(e).message;
+  }
+  if (latest()) put({ show, items, loading: false, loaded: true, unavailable: away, error });
+}
+
+function replaceExpectation(list: ExpectationView[], view: ExpectationView): ExpectationView[] {
+  return list.some((v) => v.expectation.id === view.expectation.id)
+    ? list.map((v) => (v.expectation.id === view.expectation.id ? view : v))
+    : list;
+}
 
 function replaceIn(list: DecisionView[], view: DecisionView): DecisionView[] {
   return list.some((v) => v.decision.id === view.decision.id)
@@ -255,16 +522,167 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       }
     };
 
+    /** Every page of one list of expectations, up to a few pages. */
+    const allExpectations = (query: { show: "open" | "closed" | "all"; involves?: string; parent?: ExpectationId }) =>
+      everyPage((cursor) => api.expectations({ ...query, cursor, limit: 200 }));
+
+    /**
+     * Makes the reader of what needs the viewer in one list of the team's
+     * service. An answer to an earlier read is dropped. Away or signed out,
+     * nothing of the team's can need anyone; any other failure keeps what is
+     * shown.
+     */
+    const needsMeReader = <T>(read: (me: string) => Promise<T[]>, put: (items: T[]) => void) => {
+      let latest = 0;
+      return async (): Promise<void> => {
+        const me = get().me?.login;
+        if (!me) return;
+        const run = ++latest;
+        try {
+          const items = await read(me);
+          if (run === latest) put(items);
+        } catch (e) {
+          if (run === latest && needsTheService(e)) put([]);
+        }
+      };
+    };
+    /** Reads the expectations that need the viewer. */
+    const loadNeedsMeExpectations = needsMeReader(
+      // Everything that can need the viewer is open and is theirs on one side or the other.
+      async (me) => (await allExpectations({ show: "open", involves: me })).filter((v) => v.criticalForMe),
+      (needsMeExpectations) => set({ needsMeExpectations }),
+    );
+
+    let listRun = 0;
+    /** The latest read of each expectation: an answer to an earlier one is dropped. */
+    const pageRuns = new Map<ExpectationId, number>();
+
+    /** Reads again what the screens hold of expectations. */
+    const refreshExpectations = () => {
+      if (!get().features.expectations) return;
+      void loadNeedsMeExpectations();
+      if (get().expectationList.loaded) void get().loadExpectations();
+    };
+
+    /** Shows an expectation the backend just answered with, everywhere it is listed. */
+    const acceptExpectation = (view: ExpectationView) => {
+      const id = view.expectation.id;
+      const s = get();
+      set({
+        expectations: { ...s.expectations, [id]: view },
+        expectationMissing: without(s.expectationMissing, id),
+        expectationList: { ...s.expectationList, items: replaceExpectation(s.expectationList.items, view) },
+        needsMeExpectations: replaceExpectation(s.needsMeExpectations, view).filter((v) => v.criticalForMe),
+      });
+    };
+
+    /** Every page of one list of questions, up to a few pages. */
+    const allQuestions = (query: { show: "open" | "closed"; waitsOn?: string }) =>
+      everyPage((cursor) => api.questions({ ...query, cursor, limit: 200 }));
+
+    /** Reads the questions that wait on the viewer. Whatever waits on them is open. */
+    const loadNeedsMeQuestions = needsMeReader(
+      async (me) => (await allQuestions({ show: "open", waitsOn: me })).filter((v) => v.needsMe),
+      (needsMeQuestions) => set({ needsMeQuestions }),
+    );
+
+    let questionListRun = 0;
+    /** The latest read of each question: an answer to an earlier one is dropped. */
+    const questionRuns = new Map<QuestionId, number>();
+
+    /** Reads again what the screens hold of questions. */
+    const refreshQuestions = () => {
+      if (!get().features.questions) return;
+      void loadNeedsMeQuestions();
+      if (get().questionList.loaded) void get().loadQuestions();
+    };
+
+    /** Shows a question the backend just answered with, everywhere it is listed. */
+    const acceptQuestion = (view: QuestionView) => {
+      const id = view.question.id;
+      const s = get();
+      set({
+        questions: { ...s.questions, [id]: view },
+        questionMissing: without(s.questionMissing, id),
+        questionList: { ...s.questionList, items: replaceQuestion(s.questionList.items, view) },
+        needsMeQuestions: replaceQuestion(s.needsMeQuestions, view).filter((v) => v.needsMe),
+      });
+    };
+
+    let roadmapRun = 0;
+    /** The latest read of each epic: an answer to an earlier one is dropped. */
+    const epicRuns = new Map<EpicId, number>();
+
+    /** Shows an epic the backend just answered with, everywhere it is listed. */
+    const acceptEpic = (view: EpicView) => {
+      const id = view.epic.id;
+      const s = get();
+      set({
+        epics: { ...s.epics, [id]: view },
+        epicMissing: without(s.epicMissing, id),
+        roadmap: { ...s.roadmap, view: replaceEpic(s.roadmap.view, view) },
+      });
+    };
+
+    /** Runs a change of one epic: on a version conflict, says so and reads it again. */
+    const editEpic = async <T>(id: EpicId, run: () => Promise<T>): Promise<T> => {
+      try {
+        const result = await run();
+        set({ epicNotices: without(get().epicNotices, id) });
+        return result;
+      } catch (e) {
+        const error = toDecisionsError(e);
+        if (error.code === "version_conflict") {
+          set({ epicNotices: { ...get().epicNotices, [id]: EPIC_CHANGED_NOTICE } });
+          await get().loadEpic(id);
+        }
+        throw error;
+      }
+    };
+
+    /** Reads the roadmap again when a screen has read it: an epic may have moved between its sections. */
+    const refreshRoadmap = () => {
+      if (get().roadmap.loaded) void get().loadRoadmap();
+    };
+
+    /** The screens that show the roadmap read it again: what is in an epic's way may be different now. */
+    const roadmapChanged = () => {
+      if (get().features.roadmap) set({ roadmapChanges: get().roadmapChanges + 1 });
+    };
+
     const onChange = (change: DecisionsChange) => {
       if (change.subject === "connection") {
-        set({ connection: change.connection });
+        // An open expectation, question or epic reads itself again too: the service may be back, or gone.
+        set({
+          connection: change.connection,
+          expectationChanges: get().expectationChanges + 1,
+          questionChanges: get().questionChanges + 1,
+        });
+        roadmapChanged();
         void get().reload();
+        return;
+      }
+      if (change.subject === "roadmap") {
+        roadmapChanged();
+        return;
+      }
+      if (change.subject === "question") {
+        set({ questionChanges: get().questionChanges + 1 });
+        refreshQuestions();
+        roadmapChanged();
         return;
       }
       if (change.subject === "inbox") {
         void get().loadInbox();
         return;
       }
+      if (change.subject === "expectation") {
+        set({ expectationChanges: get().expectationChanges + 1 });
+        refreshExpectations();
+        roadmapChanged();
+        return;
+      }
+      roadmapChanged();
       const id = change.decision;
       if (get().views[id]) void get().load(id);
       void refreshLists();
@@ -309,6 +727,26 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       runner: null,
       log: { filters: NO_LOG_FILTERS, entries: [], cursor: null, loading: false, loaded: false, error: null },
       dialog: null,
+      expectationList: NO_EXPECTATIONS,
+      needsMeExpectations: [],
+      expectations: {},
+      expectationMissing: {},
+      subExpectations: {},
+      traces: {},
+      traceMissing: {},
+      expectationNotices: {},
+      expectationChanges: 0,
+      questionList: NO_QUESTIONS,
+      needsMeQuestions: [],
+      questions: {},
+      questionMissing: {},
+      questionNotices: {},
+      questionChanges: 0,
+      roadmap: NO_ROADMAP,
+      epics: {},
+      epicMissing: {},
+      epicNotices: {},
+      roadmapChanges: 0,
 
       async init() {
         const unsubscribe = await api.onChange(onChange);
@@ -336,6 +774,8 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         }
         void get().loadInbox();
         if (get().features.runner) void get().loadRunner();
+        refreshExpectations();
+        refreshQuestions();
       },
 
       async load(id) {
@@ -403,6 +843,132 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
 
       setDialog: (dialog) => set({ dialog }),
       dismissNotice: (id) => set({ notices: without(get().notices, id) }),
+
+      loadExpectations(show) {
+        const before = get().expectationList;
+        const wanted = show ?? before.show;
+        const run = ++listRun;
+        return readTeamList(
+          before,
+          wanted,
+          (expectationList) => set({ expectationList }),
+          () => run === listRun,
+          () => allExpectations({ show: wanted }),
+        );
+      },
+
+      async loadExpectation(id) {
+        const run = (pageRuns.get(id) ?? 0) + 1;
+        pageRuns.set(id, run);
+        const stale = () => pageRuns.get(id) !== run;
+        let view: ExpectationView;
+        try {
+          view = await api.expectation(id);
+        } catch (e) {
+          if (stale()) return;
+          const message = needsTheService(e) ? EXPECTATIONS_NEED_SERVICE : toDecisionsError(e).message;
+          set({ expectationMissing: { ...get().expectationMissing, [id]: message } });
+          return;
+        }
+        if (stale()) return;
+        acceptExpectation(view);
+        const traced = TRACED_STANDINGS.includes(view.standing);
+        const [subs, trace] = await Promise.all([
+          view.subExpectations.length > 0 ? allExpectations({ show: "all", parent: id }).catch(() => null) : Promise.resolve([]),
+          traced ? api.traceExpectation(id).catch((e: unknown) => toDecisionsError(e)) : Promise.resolve(null),
+        ]);
+        if (stale()) return;
+        // Sub-expectations that could not be read keep the rows that are shown.
+        if (subs) {
+          const order = view.subExpectations;
+          const sorted = [...subs].sort((a, b) => order.indexOf(a.expectation.id) - order.indexOf(b.expectation.id));
+          set({ subExpectations: { ...get().subExpectations, [id]: sorted } });
+        }
+        // A trace that is no longer due goes away; one that could not be read says why.
+        if (trace == null) set({ traces: without(get().traces, id), traceMissing: without(get().traceMissing, id) });
+        else if (trace instanceof Error) set({ traceMissing: { ...get().traceMissing, [id]: needsTheService(trace) ? EXPECTATIONS_NEED_SERVICE : trace.message } });
+        else set({ traces: { ...get().traces, [id]: trace }, traceMissing: without(get().traceMissing, id) });
+      },
+
+      dismissExpectationNotice: (id) => set({ expectationNotices: without(get().expectationNotices, id) }),
+
+      loadQuestions(show) {
+        const before = get().questionList;
+        const wanted = show ?? before.show;
+        const run = ++questionListRun;
+        return readTeamList(
+          before,
+          wanted,
+          (questionList) => set({ questionList }),
+          () => run === questionListRun,
+          () => allQuestions({ show: wanted }),
+        );
+      },
+
+      async loadQuestion(id) {
+        const run = (questionRuns.get(id) ?? 0) + 1;
+        questionRuns.set(id, run);
+        try {
+          const view = await api.question(id);
+          if (questionRuns.get(id) === run) acceptQuestion(view);
+        } catch (e) {
+          if (questionRuns.get(id) !== run) return;
+          const message = needsTheService(e) ? QUESTIONS_NEED_SERVICE : toDecisionsError(e).message;
+          set({ questionMissing: { ...get().questionMissing, [id]: message } });
+        }
+      },
+
+      dismissQuestionNotice: (id) => set({ questionNotices: without(get().questionNotices, id) }),
+
+      async loadRoadmap(show) {
+        const before = get().roadmap;
+        const wanted = show ?? before.show;
+        const run = ++roadmapRun;
+        // The other half starts empty; the same one keeps what it shows meanwhile.
+        set({ roadmap: { ...before, show: wanted, view: wanted === before.show ? before.view : null, loading: true } });
+        let view: RoadmapView | null = null;
+        let away = false;
+        let error: string | null = null;
+        try {
+          view = await api.roadmap({ show: wanted });
+        } catch (e) {
+          away = needsTheService(e);
+          if (!away) error = toDecisionsError(e).message;
+        }
+        if (run === roadmapRun) set({ roadmap: { show: wanted, view, loading: false, loaded: true, unavailable: away, error } });
+      },
+
+      async loadEpic(id) {
+        const run = (epicRuns.get(id) ?? 0) + 1;
+        epicRuns.set(id, run);
+        const stale = () => epicRuns.get(id) !== run;
+        let view: EpicView;
+        try {
+          view = await api.epic(id);
+        } catch (e) {
+          if (stale()) return;
+          const message = needsTheService(e) ? ROADMAP_NEEDS_SERVICE : toDecisionsError(e).message;
+          set({ epicMissing: { ...get().epicMissing, [id]: message } });
+          return;
+        }
+        if (stale()) return;
+        acceptEpic(view);
+        // What is in its way is shown as rows: read the ones the lists do not hold.
+        const open = get().open;
+        await Promise.all([
+          ...view.inTheWay.decisions.filter((d) => !open.some((v) => v.decision.id === d) && !get().views[d]).map((d) => get().load(d)),
+          ...view.inTheWay.questions.map((q) => get().loadQuestion(q)),
+          ...view.inTheWay.expectations.map(async (e) => {
+            try {
+              acceptExpectation(await api.expectation(e));
+            } catch {
+              // The page shows its id without the row.
+            }
+          }),
+        ]);
+      },
+
+      dismissEpicNotice: (id) => set({ epicNotices: without(get().epicNotices, id) }),
 
       previewPlan: (id, answer, note) => api.previewPlan(id, { answer, note }),
 
@@ -536,6 +1102,113 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         set({ connection: await api.signOut() });
         void get().reload();
       },
+      async moveExpectation(id, version, move) {
+        let view: ExpectationView;
+        try {
+          view = await api.moveExpectation(id, { version, ...move });
+        } catch (e) {
+          const error = toDecisionsError(e);
+          if (error.code === "version_conflict") {
+            set({ expectationNotices: { ...get().expectationNotices, [id]: EXPECTATION_CHANGED_NOTICE } });
+            await get().loadExpectation(id);
+          }
+          throw error;
+        }
+        set({ expectationNotices: without(get().expectationNotices, id) });
+        acceptExpectation(view);
+        // Its trace and what is above it may stand differently now.
+        void get().loadExpectation(id);
+        refreshExpectations();
+        return view;
+      },
+
+      async fileExpectation(key, expectation) {
+        const result = await api.fileExpectation({ key, expectation });
+        const view = result.expectation;
+        acceptExpectation(view);
+        // A sub-expectation is listed on its parent's page.
+        if (view.expectation.parent && get().expectations[view.expectation.parent]) void get().loadExpectation(view.expectation.parent);
+        refreshExpectations();
+        return view;
+      },
+
+      teams: () => api.teams(),
+      putTeam: (name, request) => api.putTeam(name.trim(), request),
+      removeTeam: (name) => api.removeTeam(name),
+
+      async moveQuestion(id, version, move) {
+        let view: QuestionView;
+        try {
+          view = await api.moveQuestion(id, { version, ...move });
+        } catch (e) {
+          const error = toDecisionsError(e);
+          if (error.code === "version_conflict") {
+            set({ questionNotices: { ...get().questionNotices, [id]: QUESTION_CHANGED_NOTICE } });
+            await get().loadQuestion(id);
+          }
+          throw error;
+        }
+        set({ questionNotices: without(get().questionNotices, id) });
+        acceptQuestion(view);
+        refreshQuestions();
+        return view;
+      },
+
+      async fileQuestion(key, question) {
+        const result = await api.fileQuestion({ key, question });
+        acceptQuestion(result.question);
+        refreshQuestions();
+        return result.question;
+      },
+
+      prepareQuestion: (request) => api.prepareQuestion(request),
+
+      async createEpic(key, epic) {
+        const result = await api.createEpic({ key, epic });
+        acceptEpic(result.epic);
+        refreshRoadmap();
+        return result.epic;
+      },
+
+      async updateEpic(id, version, changes) {
+        const result = await editEpic(id, () => api.updateEpic(id, { version, changes }));
+        acceptEpic(result.epic);
+        refreshRoadmap();
+        return result.epic;
+      },
+
+      async joinEpic(id, version, item, move = false) {
+        const result = await editEpic(id, () => api.joinEpic(id, { version, item, move }));
+        acceptEpic(result.epic);
+        return result;
+      },
+
+      async leaveEpic(id, version, item) {
+        const view = await editEpic(id, () => api.leaveEpic(id, { version, item }));
+        acceptEpic(view);
+        return view;
+      },
+
+      async putCategory(name, request) {
+        const category = await api.putCategory(name.trim(), request);
+        refreshRoadmap();
+        return category;
+      },
+      async removeCategory(name) {
+        await api.removeCategory(name);
+        refreshRoadmap();
+      },
+      async groupRoadmapNow() {
+        try {
+          await api.groupRoadmapNow();
+        } catch (e) {
+          throw toDecisionsError(e);
+        } finally {
+          // Started or refused, what the roadmap says of the last run may be different now.
+          refreshRoadmap();
+        }
+      },
+
       async setRunner(settings) {
         const before = get().runner;
         // Shown at once so the switch answers the click; put back on a failure.

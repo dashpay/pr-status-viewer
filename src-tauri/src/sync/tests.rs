@@ -16,6 +16,7 @@ use super::{Deps, Engine, HEAD_MOVED, SELF_REVIEW_HEAD_MOVED, TRACK_SELF, rate_l
 use crate::error::{AppError, AppResult};
 use crate::feed::FeedSnapshot;
 use crate::github::decisions::{GhIssueTitle, GhPrLife, GhPrObserved, GhRef};
+use crate::github::roadmap::{GhCandidate, GhCandidates, GhEpicIssue, GhEpicIssues};
 use crate::github::types::{
     GhAccount, GhAccountKind, GhComment, GhHygiene, GhMergeCheck, GhMergeFacts, GhMergeable,
     GhPrAuthor, GhProject, GhPullRequest, GhSelfReviewCheck,
@@ -101,6 +102,10 @@ struct GitHubWorld {
     issues: Mutex<HashMap<(String, u64), String>>,
     /// Every `issue_titles` call: what it asked about.
     title_queries: Mutex<Vec<Vec<GhRef>>>,
+    /// Every `epic_issues` call: the repository it asked about.
+    epic_queries: Mutex<Vec<String>>,
+    /// Every `roadmap_candidates` call: the repository it asked about.
+    candidate_queries: Mutex<Vec<String>>,
     /// Every `post_comment` call: (subject id, body).
     posted: Mutex<Vec<(String, String)>>,
     /// Accounts that exist, by lower-cased login.
@@ -450,6 +455,62 @@ impl GitHubApi for FakeClient {
                 })
             })
             .collect())
+    }
+
+    async fn epic_issues(&self, repo: &str) -> AppResult<GhEpicIssues> {
+        self.0.calls.fetch_add(1, Ordering::SeqCst);
+        self.0.epic_queries.lock().unwrap().push(repo.to_owned());
+        self.fail_if_asked()?;
+        // Every issue the fake knows in the repository counts as an epic.
+        let known = self.0.issues.lock().unwrap();
+        let mut issues: Vec<GhEpicIssue> = known
+            .iter()
+            .filter(|((owner, _), _)| owner.eq_ignore_ascii_case(repo))
+            .map(|((_, number), title)| GhEpicIssue {
+                number: *number,
+                title: title.clone(),
+                open: true,
+                url: format!("https://github.com/{repo}/issues/{number}"),
+                milestone: None,
+                sub_issues: None,
+            })
+            .collect();
+        issues.sort_by_key(|issue| issue.number);
+        Ok(GhEpicIssues {
+            total: issues.len() as u64,
+            issues,
+        })
+    }
+
+    async fn roadmap_candidates(&self, repo: &str) -> AppResult<GhCandidates> {
+        self.0.calls.fetch_add(1, Ordering::SeqCst);
+        self.0
+            .candidate_queries
+            .lock()
+            .unwrap()
+            .push(repo.to_owned());
+        self.fail_if_asked()?;
+        // Every issue the fake knows in the repository is an open issue
+        // a member wrote.
+        let known = self.0.issues.lock().unwrap();
+        let mut issues: Vec<GhCandidate> = known
+            .iter()
+            .filter(|((owner, _), _)| owner.eq_ignore_ascii_case(repo))
+            .map(|((_, number), title)| GhCandidate {
+                number: *number,
+                title: title.clone(),
+                labels: Vec::new(),
+                milestone: None,
+                author_association: "MEMBER".to_owned(),
+                updated_at: Utc::now(),
+            })
+            .collect();
+        issues.sort_by_key(|issue| issue.number);
+        Ok(GhCandidates {
+            issues,
+            pull_requests: Vec::new(),
+            not_read: 0,
+        })
     }
 
     async fn comment_subject(&self, repo: &str, number: u64) -> AppResult<Option<String>> {
@@ -2977,6 +3038,93 @@ async fn pull_request_states_are_one_query_and_none_while_rate_limited() {
     assert!(h.gh.title_queries.lock().unwrap().is_empty());
     wait(11 * 60).await;
     assert_eq!(h.engine.pull_request_states(&asked).await.unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn epic_issues_are_one_query_a_project_and_none_while_rate_limited() {
+    let h = Harness::new(&["acme/app"], &[]);
+    {
+        let mut issues = h.gh.issues.lock().unwrap();
+        issues.insert(("acme/app".into(), 70), "Epic: SDK".into());
+        issues.insert(("acme/app".into(), 71), "Epic: wallet".into());
+        issues.insert(("acme/other".into(), 5), "Epic: elsewhere".into());
+    }
+    let read = h.engine.epic_issues("acme/app").await.unwrap();
+    assert_eq!(read.total, 2);
+    assert_eq!(
+        read.issues
+            .iter()
+            .map(|issue| issue.number)
+            .collect::<Vec<_>>(),
+        vec![70, 71]
+    );
+    assert_eq!(*h.gh.epic_queries.lock().unwrap(), vec!["acme/app"]);
+
+    // A rate limit met here pauses this read too, until it resets.
+    *h.gh.connect_fail.lock().unwrap() = Some(Fail::RateLimited);
+    assert!(matches!(
+        h.engine.epic_issues("acme/app").await,
+        Err(AppError::RateLimited { .. })
+    ));
+    *h.gh.connect_fail.lock().unwrap() = None;
+    let before = h.gh.epic_queries.lock().unwrap().len();
+    assert!(matches!(
+        h.engine.epic_issues("acme/app").await,
+        Err(AppError::RateLimited { .. })
+    ));
+    assert_eq!(h.gh.epic_queries.lock().unwrap().len(), before);
+    wait(11 * 60).await;
+    assert_eq!(h.engine.epic_issues("acme/app").await.unwrap().total, 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn roadmap_candidates_are_read_only_when_asked_and_never_while_rate_limited() {
+    let h = Harness::new(&["acme/app"], &[]);
+    {
+        let mut issues = h.gh.issues.lock().unwrap();
+        issues.insert(("acme/app".into(), 70), "Wallet backups".into());
+        issues.insert(("acme/other".into(), 5), "Elsewhere".into());
+    }
+    // A sync reads none of them: they are read for a grouping run only.
+    let run = h.start();
+    wait(1).await;
+    assert!(h.engine.snapshot().is_some());
+    assert!(h.gh.candidate_queries.lock().unwrap().is_empty());
+    run.abort();
+
+    let read = h.engine.roadmap_candidates("acme/app").await.unwrap();
+    assert_eq!(
+        read.issues
+            .iter()
+            .map(|issue| issue.number)
+            .collect::<Vec<_>>(),
+        vec![70]
+    );
+    assert_eq!(*h.gh.candidate_queries.lock().unwrap(), vec!["acme/app"]);
+
+    // A rate limit met here pauses this read too, until it resets.
+    *h.gh.connect_fail.lock().unwrap() = Some(Fail::RateLimited);
+    assert!(matches!(
+        h.engine.roadmap_candidates("acme/app").await,
+        Err(AppError::RateLimited { .. })
+    ));
+    *h.gh.connect_fail.lock().unwrap() = None;
+    let before = h.gh.candidate_queries.lock().unwrap().len();
+    assert!(matches!(
+        h.engine.roadmap_candidates("acme/app").await,
+        Err(AppError::RateLimited { .. })
+    ));
+    assert_eq!(h.gh.candidate_queries.lock().unwrap().len(), before);
+    wait(11 * 60).await;
+    assert_eq!(
+        h.engine
+            .roadmap_candidates("acme/app")
+            .await
+            .unwrap()
+            .issues
+            .len(),
+        1
+    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -4,7 +4,8 @@
 // (`decision.rs`, `link.rs`, `outcome.rs`, `grading.rs`, `filing.rs`), the
 // status rules' types (`status.rs`), what runs after an answer
 // (`action.rs`, `job.rs`, `claim.rs`), history and inbox (`event.rs`,
-// `inbox.rs`) and every request and answer body (`api/`). JSON is
+// `inbox.rs`), expectations (`expectation/`), questions (`question/`), the
+// roadmap (`roadmap/`) and every request and answer body (`api/`). JSON is
 // camelCase exactly as serde writes it; a Rust `Option` is `T | null`; times
 // are RFC 3339 strings in UTC. Change core first, then this file.
 //
@@ -34,6 +35,16 @@ export type DeviceId = string;
 export type JobId = string;
 /** 8 to 128 characters: letters, digits, `.`, `_`, `:` and `-`. */
 export type IdempotencyKey = string;
+/** `E-<number>`, given by the team's service. An expectation has no local form. */
+export type ExpectationId = string;
+/** A team's short name, such as `mobile`: lower-case letters, digits and hyphens. */
+export type TeamName = string;
+/** `Q-<number>`, given by the team's service. A question has no local form. */
+export type QuestionId = string;
+/** `R-<number>`, given by the team's service: a roadmap epic. `E-` is an expectation. */
+export type EpicId = string;
+/** A roadmap category's short name, such as `pqai`: lower-case letters, digits and hyphens. */
+export type CategoryName = string;
 
 // ---------------------------------------------------------------------------
 // The record (decision.rs).
@@ -435,6 +446,429 @@ export type DraftState =
   | { state: "dismissed"; reason: string; at: string };
 
 // ---------------------------------------------------------------------------
+// Expectations (expectation/mod.rs, moves.rs, trace.rs). A due date is a
+// day, written `2027-01-20`; it is over when that day ends in UTC.
+// ---------------------------------------------------------------------------
+
+/** One thing a person expects of another person or of a team, by a date. */
+export interface Expectation {
+  id: ExpectationId;
+  /** What is expected, as one plain sentence. */
+  what: string;
+  /** Why, or what "complete" means here. May be empty. */
+  why: string;
+  expectedBy: Login;
+  expectedOf: Party;
+  /** The date in force: the one asked for until the two agree, then the one agreed. */
+  due: string;
+  /** The date first asked for. */
+  firstDue: string;
+  /** The expectation this one serves, when it is a sub-expectation. */
+  parent: ExpectationId | null;
+  project: Repo | null;
+  about: About[];
+  state: State;
+  /** Everything the two said to each other, oldest first. The first step is the proposal. */
+  exchange: Step[];
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Who an expectation is of. For a team, `answers` is its lead when it was filed. */
+export type Party = { kind: "person"; login: Login } | { kind: "team"; team: TeamName; answers: Login };
+
+export interface Team {
+  name: TeamName;
+  /** Its name as people write it, such as "Mobile". */
+  title: string;
+  lead: Login;
+  /** The other people on it. The lead need not be listed. */
+  members: Login[];
+}
+
+export type About =
+  | { kind: "epic"; repo: Repo; number: number }
+  | { kind: "issue"; repo: Repo; number: number }
+  | { kind: "pullRequest"; repo: Repo; number: number }
+  | { kind: "decision"; decision: DecisionId };
+
+/** Where an expectation stands between the two parties. */
+export type State =
+  | { state: "proposed" }
+  | { state: "asked" }
+  /** `agreed`: the two had already agreed, and this asks to move the agreed date. */
+  | { state: "countered"; due: string; agreed: boolean }
+  | { state: "agreed" }
+  | { state: "delivered" }
+  | { state: "met"; on: string }
+  | { state: "notMet" }
+  | { state: "declined" }
+  | { state: "withdrawn" };
+
+/** How an expectation is doing. Worked out by the backend, never stored. */
+export type Standing =
+  | "unanswered"
+  | "onTrack"
+  | "atRisk"
+  | "late"
+  | "met"
+  | "metLate"
+  | "notMet"
+  | "declined"
+  | "withdrawn";
+
+/** One thing either party said or did. */
+export interface Step {
+  kind: StepKind;
+  by: Login;
+  at: string;
+  /** The date the step names: the one proposed, agreed, offered or kept. */
+  due: string | null;
+  /** What they wrote: a reason, a follow-up, a reply or a note. */
+  note: string | null;
+  /** What an explanation points at as the cause, when it names one. */
+  because: Cause | null;
+}
+
+export type StepKind =
+  | "proposed"
+  | "agreed"
+  | "declined"
+  | "countered"
+  | "asked"
+  | "answered"
+  | "accepted"
+  | "held"
+  | "delivered"
+  | "confirmed"
+  | "notYet"
+  | "missed"
+  | "explained"
+  | "withdrawn";
+
+export type Cause = { kind: "expectation"; expectation: ExpectationId } | { kind: "decision"; decision: DecisionId };
+
+export interface NewExpectation {
+  what: string;
+  why: string;
+  expectedOf: NewParty;
+  due: string;
+  parent: ExpectationId | null;
+  project: Repo | null;
+  about: About[];
+}
+
+/** For a team the store fills in who answers: the team's lead. */
+export type NewParty = { kind: "person"; login: Login } | { kind: "team"; team: TeamName };
+
+/** One move on an expectation. Each is one side's alone (moves.rs has the table). */
+export type Move =
+  | { move: "agree" }
+  | { move: "decline"; reason: string }
+  | { move: "ask"; question: string }
+  | { move: "counter"; due: string; reason: string | null }
+  | { move: "answer"; text: string }
+  | { move: "accept" }
+  | { move: "hold"; reason: string | null }
+  | { move: "propose"; due: string; note: string | null }
+  | { move: "deliver"; note: string | null }
+  | { move: "notYet"; reason: string }
+  | { move: "confirm" }
+  | { move: "miss"; note: string | null }
+  | { move: "explain"; note: string; because: Cause | null }
+  | { move: "withdraw"; reason: string | null };
+
+export type MoveKind = Move["move"];
+
+/** One of the two sides of an expectation. */
+export type Role = "expectedBy" | "expectedOf";
+
+/** What is wrong with one expectation, seen from the one it serves. */
+export type Trouble = "late" | "notMet" | "metLate" | "declined" | "neverAgreed" | "dateMoved" | "dueAfterParent";
+
+/** Why an expectation is late or was not met, down to where it slipped first. */
+export interface Trace {
+  of: ExpectationId;
+  /** The expectation, then the sub-expectations in trouble beneath it, each right after the one it serves. */
+  steps: TraceStep[];
+  /** Where the trace ends: the expectations in trouble with nothing in trouble beneath them. */
+  causes: ExpectationId[];
+  /** The decisions named as a cause anywhere in the trace. */
+  decisions: DecisionId[];
+  /** True when the chain goes deeper than the trace follows. */
+  truncated: boolean;
+}
+
+export interface TraceStep {
+  expectation: ExpectationId;
+  /** 0 for the expectation asked about, 1 for its sub-expectations. */
+  depth: number;
+  what: string;
+  expectedBy: Login;
+  expectedOf: Party;
+  due: string;
+  firstDue: string;
+  standing: Standing;
+  daysLate: number | null;
+  troubles: Trouble[];
+  /** True when the expectation it serves named it as the cause. */
+  named: boolean;
+  explanations: Explanation[];
+}
+
+export interface Explanation {
+  by: Login;
+  at: string;
+  note: string;
+  because: Cause | null;
+}
+
+// ---------------------------------------------------------------------------
+// Questions (question/mod.rs, moves.rs, notice.rs). Core's names with
+// `Question` in front where an expectation has a type of the same name
+// (`State`, `Step`, `Move`, `Role`), and `QuestionAnswer` for core's
+// `question::Answer`, because a decision's `Answer` has the plain name.
+// ---------------------------------------------------------------------------
+
+/** One plain question a person asks another person or a team. */
+export interface Question {
+  id: QuestionId;
+  /** The question, as one line that ends in a question mark. */
+  question: string;
+  /** What whoever is asked needs to know to answer. May be empty. */
+  context: string;
+  askedBy: Login;
+  /** For a team, `answers` is its lead when the question was asked. */
+  askedOf: Party;
+  /** Short answers to pick from, such as "Yes" and "No". May be empty. */
+  choices: string[];
+  project: Repo | null;
+  /** What waits on the answer. */
+  blocks: About[];
+  /** The T3 Code threads to tell when it is answered. */
+  threads: ThreadId[];
+  state: QuestionState;
+  /** Everything the two said about it, oldest first. The first step is the asking. */
+  exchange: QuestionStep[];
+  /** How many times it has been answered: one more each time the answer is changed. */
+  answers: number;
+  /** Which answer the threads were told of, and by which computer. null until one takes that on. */
+  told: Told | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Where a question stands between the two. */
+export type QuestionState =
+  | { state: "asked" }
+  /** Whoever is asked asked something back. It waits on the asker. */
+  | { state: "clarifying" }
+  | { state: "answered"; answer: QuestionAnswer }
+  | { state: "withdrawn" };
+
+/** The answer: one of the choices, the answerer's own words, or a choice with a note. */
+export interface QuestionAnswer {
+  /** The choice picked, as its place in `choices`: 0 for the first. null for their own words. */
+  choice: number | null;
+  /** Their own words, or a note beside the choice. null for a choice alone. */
+  text: string | null;
+  by: Login;
+  at: string;
+}
+
+/** Which answer the threads of a question were told of. */
+export interface Told {
+  /** The question's `answers` count when a computer took it. */
+  answer: number;
+  /** The computer that took it. */
+  by: DeviceId;
+  at: string;
+  /** What was told before this, kept so that a failed sending can be given back. */
+  before: ToldBefore | null;
+}
+
+export interface ToldBefore {
+  answer: number;
+  by: DeviceId;
+  at: string;
+}
+
+/** One thing either of the two said or did. */
+export interface QuestionStep {
+  kind: QuestionStepKind;
+  by: Login;
+  at: string;
+  /** The choice an answer picked. null for every other step. */
+  choice: number | null;
+  /** What they wrote: an answer, a note, what was asked back, a reply, added context or a reason. */
+  text: string | null;
+}
+
+export type QuestionStepKind = "asked" | "answered" | "askedBack" | "clarified" | "context" | "withdrawn";
+
+export interface NewQuestion {
+  question: string;
+  context: string;
+  askedOf: NewParty;
+  choices: string[];
+  project: Repo | null;
+  blocks: About[];
+  threads: ThreadId[];
+}
+
+/** One move on a question. Each is one side's alone (moves.rs has the table). */
+export type QuestionMove =
+  | { move: "answer"; choice: number | null; text: string | null }
+  | { move: "askBack"; question: string }
+  | { move: "clarify"; text: string }
+  | { move: "addContext"; text: string }
+  | { move: "withdraw"; reason: string | null };
+
+export type QuestionMoveKind = QuestionMove["move"];
+
+/** One of the two sides of a question. */
+export type QuestionRole = "asker" | "asked";
+
+// ---------------------------------------------------------------------------
+// The roadmap (roadmap/mod.rs, change.rs, way.rs). Core's names, with `Epic`
+// or `Roadmap` in front where another record has a type of the same name
+// (`Source`, `Item`, `Join`, `Held`, `Observed`, `Skipped`, `StateKind`).
+// ---------------------------------------------------------------------------
+
+/** Who made an epic, a category or a join: a person, the import of a GitHub epic issue, or the automatic grouping. */
+export type RoadmapSource = { kind: "person"; login: Login } | { kind: "import" } | { kind: "machine" };
+
+/** One GitHub issue. */
+export interface IssueRef {
+  repo: Repo;
+  number: number;
+}
+
+/** Something that belongs to an epic. An issue or a pull request is on GitHub; the rest are in this register. */
+export type EpicItem =
+  | { kind: "issue"; repo: Repo; number: number }
+  | { kind: "pullRequest"; repo: Repo; number: number }
+  | { kind: "decision"; decision: DecisionId }
+  | { kind: "question"; question: QuestionId }
+  | { kind: "expectation"; expectation: ExpectationId };
+
+/** One item that belongs to an epic, with who joined it and when. */
+export interface EpicJoin {
+  item: EpicItem;
+  by: RoadmapSource;
+  at: string;
+}
+
+/** Tagged by `state`. */
+export type EpicState = { state: "open" } | { state: "done"; at: string } | { state: "dropped"; at: string };
+
+/** The three states an epic can be put in, without the time. */
+export type EpicStateKind = EpicState["state"];
+
+/** Which fields a person has set by hand. The import and the automatic grouping never change a held field. */
+export interface EpicHeld {
+  title: boolean;
+  summary: boolean;
+  category: boolean;
+  state: boolean;
+  project: boolean;
+  /** The GitHub issue that is the epic. */
+  anchor: boolean;
+}
+
+/** Which fields of a category a person has set by hand. The automatic grouping never changes a held field. */
+export interface CategoryHeld {
+  title: boolean;
+  summary: boolean;
+}
+
+export interface SubIssues {
+  total: number;
+  done: number;
+}
+
+/** What an app last saw of an epic's GitHub issue. Not the truth, only the last thing seen. */
+export interface EpicObserved {
+  title: string;
+  open: boolean;
+  milestone: string | null;
+  subIssues: SubIssues | null;
+  url: string;
+  /** When this was first seen. */
+  observedAt: string;
+}
+
+/** A category of the roadmap. */
+export interface Category {
+  name: CategoryName;
+  /** Its name as people write it, such as "PQAI". */
+  title: string;
+  summary: string | null;
+  madeBy: RoadmapSource;
+  held: CategoryHeld;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One epic of the roadmap. */
+export interface Epic {
+  id: EpicId;
+  title: string;
+  summary: string | null;
+  category: CategoryName | null;
+  project: Repo | null;
+  /** The GitHub issue that IS this epic, when it has one. */
+  anchor: IssueRef | null;
+  /** What belongs to it, in the order it was joined. */
+  items: EpicJoin[];
+  /** Items a person took out, kept so that they are not joined again automatically. */
+  leftOut: EpicItem[];
+  state: EpicState;
+  madeBy: RoadmapSource;
+  held: EpicHeld;
+  observed: EpicObserved | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** An epic as it is made by hand. */
+export interface NewEpic {
+  title: string;
+  summary?: string | null;
+  category?: CategoryName | null;
+  project?: Repo | null;
+  anchor?: IssueRef | null;
+}
+
+/** One field of an epic set to a new value: `{"field":"category","value":"pqai"}`. */
+export type EpicChange =
+  | { field: "title"; value: string }
+  | { field: "summary"; value: string | null }
+  | { field: "category"; value: CategoryName | null }
+  | { field: "project"; value: Repo | null }
+  | { field: "anchor"; value: IssueRef | null }
+  | { field: "state"; value: EpicStateKind };
+
+/** A part of an epic that a change is about. */
+export type EpicField = EpicChange["field"] | "items";
+
+/** A change that was not made, because a person had set that part of the epic by hand. */
+export interface EpicSkipped {
+  field: EpicField;
+  reason: string;
+}
+
+/** The open decisions, questions and expectations in an epic's way. Worked out by the backend, never stored. */
+export interface InTheWay {
+  decisions: DecisionId[];
+  questions: QuestionId[];
+  expectations: ExpectationId[];
+}
+
+// ---------------------------------------------------------------------------
 // Request and answer bodies (api/).
 // ---------------------------------------------------------------------------
 
@@ -643,7 +1077,13 @@ export interface LogEntry {
 
 export type ChangeEvent =
   | { subject: "decision"; seq: number; at: string; decision: DecisionId; version: number; change: ChangeKind }
-  | { subject: "inbox"; seq: number; at: string; draft: DraftId };
+  | { subject: "inbox"; seq: number; at: string; draft: DraftId }
+  /** An expectation was filed, or one of its two parties made a move. */
+  | { subject: "expectation"; seq: number; at: string; expectation: ExpectationId; version: number }
+  /** A question was asked, one of the two made a move on it, or a computer took its answer to tell its threads. */
+  | { subject: "question"; seq: number; at: string; question: QuestionId; version: number }
+  /** The roadmap changed: an epic, a category, what belongs to an epic, or a run of the automatic grouping. `epic` is set when the change was to that one epic only. Read the roadmap again. */
+  | { subject: "roadmap"; seq: number; at: string; epic?: EpicId };
 
 export type ChangeKind =
   | "filed"
@@ -758,6 +1198,342 @@ export interface CreateDeviceResponse {
   token: string;
 }
 
+/** An expectation with what is worked out about it for the caller. */
+export interface ExpectationView {
+  expectation: Expectation;
+  /** How it is doing today, its sub-expectations taken into account. */
+  standing: Standing;
+  daysLate: number | null;
+  /** Whose answer it waits on, when it waits on one. */
+  waitsOn: Login | null;
+  /** True when it has waited on that answer for too long. */
+  responseOverdue: boolean;
+  /** True when it belongs at the very top of what needs the caller, above every decision. */
+  criticalForMe: boolean;
+  /** Its sub-expectations, soonest date first. */
+  subExpectations: ExpectationId[];
+  /** The moves the caller can make now, in the order to offer them. */
+  moves: MoveKind[];
+}
+
+export interface FileExpectationRequest {
+  key: IdempotencyKey;
+  expectation: NewExpectation;
+}
+
+export interface FileExpectationResponse {
+  expectation: ExpectationView;
+  alreadyExisted: boolean;
+}
+
+/** Sent as a query string. Answers with a `Page<ExpectationView>`, newest first. Open ones when `show` is not given. */
+export interface ListExpectationsQuery {
+  involves?: Login | null;
+  waitsOn?: Login | null;
+  team?: TeamName | null;
+  parent?: ExpectationId | null;
+  show?: ExpectationFilter | null;
+  cursor?: string | null;
+  limit?: number | null;
+}
+
+export type ExpectationFilter = "open" | "closed" | "all";
+
+/** The move's own fields sit beside `version`: `{"version":3,"move":"counter","due":"2027-01-20"}`. */
+export type MoveExpectationRequest = { version: number } & Move;
+
+export interface ExpectationResponse {
+  expectation: ExpectationView;
+}
+
+export interface TeamsResponse {
+  teams: Team[];
+}
+
+/** Creates a team, or replaces what it holds. The name is in the path. */
+export interface PutTeamRequest {
+  title: string;
+  lead: Login;
+  members: Login[];
+}
+
+export interface TeamResponse {
+  team: Team;
+}
+
+/** A question with what is worked out about it for the caller. */
+export interface QuestionView {
+  question: Question;
+  /** Whose answer it waits on, when it waits on one. */
+  waitsOn: Login | null;
+  /** True when it has waited on that answer for too long. */
+  responseOverdue: boolean;
+  /** True when it waits on the caller. */
+  needsMe: boolean;
+  /** The moves the caller can make now, in the order to offer them. */
+  moves: QuestionMoveKind[];
+}
+
+export interface FileQuestionRequest {
+  key: IdempotencyKey;
+  question: NewQuestion;
+}
+
+export interface FileQuestionResponse {
+  question: QuestionView;
+  alreadyExisted: boolean;
+}
+
+/** Sent as a query string. Answers with a `Page<QuestionView>`, newest first. Open ones when `show` is not given. */
+export interface ListQuestionsQuery {
+  involves?: Login | null;
+  waitsOn?: Login | null;
+  /** With `true`, only those whose threads are still to be told the answer in force: answered, naming a thread, and taken by no computer for this answer. With `false`, only the others. */
+  needsTelling?: boolean | null;
+  show?: QuestionFilter | null;
+  cursor?: string | null;
+  limit?: number | null;
+}
+
+/** `open`: asked, or asked back. `closed`: answered or withdrawn. */
+export type QuestionFilter = "open" | "closed" | "all";
+
+/** The move's own fields sit beside `version`: `{"version":1,"move":"answer","choice":0}`. */
+export type MoveQuestionRequest = { version: number } & QuestionMove;
+
+export interface QuestionResponse {
+  question: QuestionView;
+}
+
+/** How many issues and pull requests belong to an epic. */
+export interface ItemCounts {
+  issues: number;
+  pullRequests: number;
+}
+
+/** An epic with what is worked out about it. */
+export interface EpicView {
+  epic: Epic;
+  /** The open decisions, questions and expectations in its way. */
+  inTheWay: InTheWay;
+  /** How many of the expectations in its way are late or at risk today. */
+  lateExpectations: number;
+  counts: ItemCounts;
+}
+
+export interface CategoryView {
+  category: Category;
+  /** Open ones first, then by title. */
+  epics: EpicView[];
+}
+
+/** Every category in the order of their titles, then the epics in none. */
+export interface RoadmapView {
+  categories: CategoryView[];
+  uncategorized: EpicView[];
+  /** The latest run of the automatic grouping. Null when the roadmap was never grouped automatically. */
+  lastGrouping: LastGrouping | null;
+}
+
+// The automatic grouping (roadmap/grouping.rs, api/grouping.rs). The UI
+// reads what a run did. It never builds a report or hands one in: only a
+// computer that carries out decisions does, through the runner.
+
+/** How many steps of a grouping report were skipped, by why. */
+export interface GroupingSkipCounts {
+  /** A person set the epic's category by hand. */
+  held: number;
+  /** A person took the item out of that epic. */
+  takenOut: number;
+  /** The issue or pull request is in another epic. Only a person moves one. */
+  inAnotherEpic: number;
+  /** It was there already. */
+  alreadyThere: number;
+  /** The epic to join to is done or dropped. */
+  closedEpic: number;
+  /** The same report joined the candidate to an epic already. */
+  joinedTwice: number;
+  /** The category named does not exist. */
+  unknownCategory: number;
+  /** The repository named for a new epic is not one the thread was given. The epic is made with no project. */
+  unknownProject: number;
+  /** Another rule refused it, such as an epic that is full. */
+  refused: number;
+}
+
+/** One of the reasons a step was skipped. */
+export type GroupingSkipKind = keyof GroupingSkipCounts;
+
+/** What one grouping run did. */
+export interface GroupingOutcome {
+  categoriesMade: CategoryName[];
+  epicsMade: EpicId[];
+  /** How many items it joined to an epic. */
+  joined: number;
+  /** How many existing epics it put in a category. */
+  categoriesSet: number;
+  /** How many candidates the thread said it chose to join to nothing. */
+  leftAlone: number;
+  skipped: GroupingSkipCounts;
+}
+
+/** Where a grouping run stands. Tagged by `state`. `notes` is plain text, never markup. */
+export type GroupingState =
+  | { state: "running" }
+  | { state: "done"; outcome: GroupingOutcome; notes: string; finishedAt: string }
+  | { state: "failed"; error: string; at: string };
+
+/** The latest grouping run as a screen shows it. */
+export interface LastGrouping {
+  id: string;
+  /** Whose computer ran it. */
+  startedBy: Login;
+  /** That computer's name. */
+  computer: string;
+  /** True when that person asked for it ("Group now"). */
+  requestedByPerson: boolean;
+  startedAt: string;
+  state: GroupingState;
+  /** How many candidates its thread was given. */
+  candidates: number;
+  /** How many things were left out because there were too many. */
+  leftOutCount: number;
+  /** How many issues and pull requests were left out because someone outside the project wrote them. */
+  untrustedCount: number;
+  /** When the next run may start by itself. Null when it may now. */
+  nextAllowedAt: string | null;
+  /** When a person may next ask for a run. Null when they may now. */
+  nextByPersonAt: string | null;
+}
+
+/** A computer's hold on a piece of work: core's `Claim`. */
+export interface WorkClaim {
+  device: string;
+  computer: string;
+  claimedAt: string;
+  expiresAt: string;
+}
+
+/** One thing in no epic, as the grouping thread is shown it. `ref` is how a report names it. */
+export interface GroupingCandidate {
+  ref: string;
+  kind: EpicItem["kind"];
+  title: string;
+  labels: string[];
+  milestone: string | null;
+  project: Repo | null;
+}
+
+/** Everything the grouping thread is given. Mirrors core's `GroupingInput`; only the mock builds one. */
+export interface GroupingInput {
+  categories: { name: CategoryName; title: string; summary: string | null }[];
+  epics: {
+    id: EpicId;
+    title: string;
+    summary: string | null;
+    category: CategoryName | null;
+    project: Repo | null;
+    state: EpicStateKind;
+    items: number;
+    examples: string[];
+  }[];
+  candidates: GroupingCandidate[];
+  leftOutCount: number;
+  untrustedCount: number;
+}
+
+/** One run of the automatic grouping, as the register stores it. Mirrors core's `GroupingRun`; only the mock holds one. */
+export interface GroupingRun {
+  id: string;
+  startedBy: Login;
+  requestedByPerson: boolean;
+  startedAt: string;
+  claim: WorkClaim;
+  state: GroupingState;
+  thread: string | null;
+  model: string | null;
+  /** True when the run failed and its computer said no thread was ever started for it. The next run then waits the short gap only. */
+  noThread: boolean;
+  input: GroupingInput;
+}
+
+/** One thing a grouping report joins: the epic (`R-3`, or the key of an epic the same report makes) and the candidate's `ref`. */
+export interface GroupingJoinEntry {
+  epic: string;
+  item: string;
+}
+
+/** The report a grouping thread returns. Mirrors core's `GroupingReport`; only the mock builds one. */
+export interface GroupingReport {
+  newCategories: { name: string; title: string; summary: string }[];
+  newEpics: { key: string; title: string; summary: string; category: string; project: string }[];
+  joins: GroupingJoinEntry[];
+  categoriesSet: { epic: string; category: string }[];
+  leftAlone: number;
+  notes: string;
+}
+
+/** `open`: still open. `closed`: done or dropped. */
+export type EpicFilter = "open" | "closed" | "all";
+
+/** Sent as a query string. Open epics when `show` is not given. */
+export interface ReadRoadmapQuery {
+  show?: EpicFilter | null;
+}
+
+export interface CreateEpicRequest {
+  key: IdempotencyKey;
+  epic: NewEpic;
+}
+
+export interface CreateEpicResponse {
+  epic: EpicView;
+  alreadyExisted: boolean;
+}
+
+export interface EpicResponse {
+  epic: EpicView;
+}
+
+export interface UpdateEpicRequest {
+  version: number;
+  changes: EpicChange[];
+}
+
+export interface UpdateEpicResponse {
+  epic: EpicView;
+  /** Empty for a person's own changes. */
+  skipped: EpicSkipped[];
+}
+
+export interface JoinEpicRequest {
+  version: number;
+  item: EpicItem;
+  /** For an issue or a pull request that is in another epic: true takes it out of that one in the same step. */
+  move?: boolean;
+}
+
+export interface JoinEpicResponse {
+  epic: EpicView;
+  skipped: EpicSkipped | null;
+  /** The epic the item was taken out of in the same step, when it was moved. */
+  movedFrom: EpicId | null;
+}
+
+export interface LeaveEpicRequest {
+  version: number;
+  item: EpicItem;
+}
+
+export interface PutCategoryRequest {
+  title: string;
+  summary?: string | null;
+}
+
+export interface CategoryResponse {
+  category: Category;
+}
+
 export type ErrorCode =
   | "not_found"
   | "version_conflict"
@@ -843,6 +1619,28 @@ export interface FollowUpRequest {
   text: string;
 }
 
+/**
+ * Defined by the UI. Body of `decisions_prepare_question`: a question the
+ * person wants put to a teammate as a decision, prepared by a T3 Code thread,
+ * in place of the plain question.
+ */
+export interface PrepareQuestionRequest {
+  question: string;
+  context: string;
+  /** The person asked, who becomes the decision's decider. A team is not offered. */
+  askedOf: Login;
+  /** The repository the thread reads, in its T3 Code project on this computer. */
+  project: Repo;
+  /** What waits on the answer. */
+  blocks: About[];
+}
+
+/** Defined by the UI. Answer of `decisions_prepare_question`. */
+export interface PrepareQuestionResponse {
+  /** The thread that prepares the decision. */
+  thread: ThreadId;
+}
+
 /** Defined by the UI. Body of `decisions_move_to_team`. */
 export interface MoveToTeamRequest {
   expectedVersion: number;
@@ -875,6 +1673,8 @@ export interface RunnerSettings {
   maxStartsPerDay: number;
   /** Grade new decisions filed from this computer here. */
   gradeNewDecisions: boolean;
+  /** "Group the roadmap on this computer". Off by default, and it does nothing while `enabled` is off. */
+  groupRoadmap: boolean;
 }
 
 /**

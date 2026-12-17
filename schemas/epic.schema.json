@@ -1,0 +1,534 @@
+{
+  "$defs": {
+    "CategoryName": {
+      "description": "The short name of a roadmap category, such as `pqai`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen. The same form as a team's name.",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
+      "type": "string"
+    },
+    "DecisionId": {
+      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a restricted store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
+      "pattern": "^[DL]-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "EpicId": {
+      "description": "The id of a roadmap epic: `R-<number>`. The number starts at 1 and has no leading zeros. The roadmap is the team's shared plan, so an epic lives only in the team's service and has no local form. `E-` is an expectation, so an epic takes `R-`, for roadmap.",
+      "pattern": "^R-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "EpicState": {
+      "description": "Where an epic stands. In JSON it is an object tagged by `state`, for example `{\"state\":\"open\"}` or `{\"state\":\"done\",\"at\":\"2026-12-18T12:00:00Z\"}`.",
+      "oneOf": [
+        {
+          "description": "Still being worked on, or still planned.",
+          "properties": {
+            "state": {
+              "const": "open",
+              "description": "Always `open`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Finished.",
+          "properties": {
+            "at": {
+              "description": "When it was marked done.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "state": {
+              "const": "done",
+              "description": "Always `done`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Given up: it will not be done.",
+          "properties": {
+            "at": {
+              "description": "When it was dropped.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "state": {
+              "const": "dropped",
+              "description": "Always `dropped`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExpectationId": {
+      "description": "The id of an expectation: `E-<number>`. The number starts at 1 and has no leading zeros. An expectation is always between two parties, so it lives only in the team's service and has no local form.",
+      "pattern": "^E-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "Held": {
+      "description": "Which fields of an epic a person has set by hand. The import and the automatic grouping never change a field that is held.",
+      "properties": {
+        "anchor": {
+          "default": false,
+          "description": "True once a person has set the GitHub issue that is the epic, or said that it has none.",
+          "type": "boolean"
+        },
+        "category": {
+          "description": "True once a person has set the category, or taken the epic out of one.",
+          "type": "boolean"
+        },
+        "project": {
+          "default": false,
+          "description": "True once a person has set the repository it is about, or said that it is about none.",
+          "type": "boolean"
+        },
+        "state": {
+          "description": "True once a person has set the state.",
+          "type": "boolean"
+        },
+        "summary": {
+          "description": "True once a person has set the summary.",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "True once a person has set the title.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "category",
+        "state",
+        "summary",
+        "title"
+      ],
+      "type": "object"
+    },
+    "IssueRef": {
+      "description": "One GitHub issue: the repository and the issue's number.",
+      "properties": {
+        "number": {
+          "description": "The issue's number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo",
+          "description": "The repository."
+        }
+      },
+      "required": [
+        "number",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "Item": {
+      "description": "Something that belongs to an epic. In JSON it is an object tagged by `kind`. An issue or a pull request is on GitHub and only pointed at; a decision, a question or an expectation is in this register.",
+      "oneOf": [
+        {
+          "description": "An issue on GitHub.",
+          "properties": {
+            "kind": {
+              "const": "issue",
+              "description": "Always `issue`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The issue's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A pull request on GitHub.",
+          "properties": {
+            "kind": {
+              "const": "pullRequest",
+              "description": "Always `pullRequest`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The pull request's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A decision in the team's register.",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId",
+              "description": "That decision."
+            },
+            "kind": {
+              "const": "decision",
+              "description": "Always `decision`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A question in the team's register.",
+          "properties": {
+            "kind": {
+              "const": "question",
+              "description": "Always `question`: it says which form this is.",
+              "type": "string"
+            },
+            "question": {
+              "$ref": "#/$defs/QuestionId",
+              "description": "That question."
+            }
+          },
+          "required": [
+            "kind",
+            "question"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An expectation in the team's register.",
+          "properties": {
+            "expectation": {
+              "$ref": "#/$defs/ExpectationId",
+              "description": "That expectation."
+            },
+            "kind": {
+              "const": "expectation",
+              "description": "Always `expectation`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "expectation",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Join": {
+      "description": "One item that belongs to an epic, with who joined it and when.",
+      "properties": {
+        "at": {
+          "description": "When it was joined.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "by": {
+          "$ref": "#/$defs/Source",
+          "description": "Who joined it: a person, the import, or the automatic grouping."
+        },
+        "item": {
+          "$ref": "#/$defs/Item",
+          "description": "What belongs to the epic."
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "item"
+      ],
+      "type": "object"
+    },
+    "Login": {
+      "description": "A GitHub login: 1 to 39 letters, digits or hyphens, not starting or ending with a hyphen. Two logins are equal when they differ only in letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$",
+      "type": "string"
+    },
+    "Observed": {
+      "description": "What an app last saw of an epic's anchor issue on GitHub. The register does not treat it as the truth, only as the last thing seen, so that a screen can show it where GitHub is not read.",
+      "properties": {
+        "milestone": {
+          "description": "The title of the milestone the issue is in, when it is in one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observedAt": {
+          "description": "When this was first seen. A later report of the same thing does not move it.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "open": {
+          "description": "True while the issue is open on GitHub.",
+          "type": "boolean"
+        },
+        "subIssues": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SubIssues"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its sub-issues, when GitHub gave a count."
+        },
+        "title": {
+          "description": "The issue's title on GitHub.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The issue's address on GitHub.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "observedAt",
+        "open",
+        "title",
+        "url"
+      ],
+      "type": "object"
+    },
+    "QuestionId": {
+      "description": "The id of a question one person asks another: `Q-<number>`. The number starts at 1 and has no leading zeros. A question is always between two people, so it lives only in the team's service and has no local form.",
+      "pattern": "^Q-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "Repo": {
+      "description": "A GitHub repository as `owner/name`, such as `dashpay/platform`. Equal without regard to letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$",
+      "type": "string"
+    },
+    "Source": {
+      "description": "Who made an epic, a category or a join, or made a change. In JSON it is an object tagged by `kind`, for example `{\"kind\":\"person\",\"login\":\"sam\"}` or `{\"kind\":\"import\"}`.",
+      "oneOf": [
+        {
+          "description": "A person, by hand.",
+          "properties": {
+            "kind": {
+              "const": "person",
+              "description": "Always `person`: it says which form this is.",
+              "type": "string"
+            },
+            "login": {
+              "$ref": "#/$defs/Login",
+              "description": "That person."
+            }
+          },
+          "required": [
+            "kind",
+            "login"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The import: made from a GitHub epic issue an app reported.",
+          "properties": {
+            "kind": {
+              "const": "import",
+              "description": "Always `import`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The automatic grouping, which makes epics, puts them in categories and joins items by itself.",
+          "properties": {
+            "kind": {
+              "const": "machine",
+              "description": "Always `machine`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SubIssues": {
+      "description": "How many sub-issues an issue has on GitHub, and how many are done.",
+      "properties": {
+        "done": {
+          "description": "How many of them are closed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "description": "How many sub-issues the issue has.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "done",
+        "total"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One epic of the roadmap.",
+  "properties": {
+    "anchor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/IssueRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The GitHub issue that IS this epic, when it has one. No two epics have the same anchor."
+    },
+    "category": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CategoryName"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The category it is in, when it is in one."
+    },
+    "createdAt": {
+      "description": "When it was made.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "held": {
+      "$ref": "#/$defs/Held",
+      "description": "Which of its fields a person has set by hand."
+    },
+    "id": {
+      "$ref": "#/$defs/EpicId",
+      "description": "`R-<number>`, given by the team's service."
+    },
+    "items": {
+      "default": [],
+      "description": "What belongs to it, in the order it was joined. No item twice.",
+      "items": {
+        "$ref": "#/$defs/Join"
+      },
+      "type": "array"
+    },
+    "leftOut": {
+      "default": [],
+      "description": "Items a person took out of this epic. Kept so that neither the import nor the automatic grouping joins them to it again.",
+      "items": {
+        "$ref": "#/$defs/Item"
+      },
+      "type": "array"
+    },
+    "madeBy": {
+      "$ref": "#/$defs/Source",
+      "description": "Who made it: a person, the import, or the automatic grouping."
+    },
+    "observed": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Observed"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "What an app last saw of its anchor issue on GitHub. `None` until one has reported. Noting it does not raise the version."
+    },
+    "project": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Repo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The repository it is mostly about, when there is one."
+    },
+    "state": {
+      "$ref": "#/$defs/EpicState",
+      "description": "Where it stands: open, done or dropped."
+    },
+    "summary": {
+      "description": "More about it. `None` when nothing was written.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "title": {
+      "description": "What the epic is, as one line.",
+      "type": "string"
+    },
+    "updatedAt": {
+      "description": "When it last changed.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "version": {
+      "description": "Goes up by one with every change. A change names the version it was made against, so two changes cannot overwrite each other.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "createdAt",
+    "held",
+    "id",
+    "madeBy",
+    "state",
+    "title",
+    "updatedAt",
+    "version"
+  ],
+  "title": "Epic (version 1)",
+  "type": "object"
+}

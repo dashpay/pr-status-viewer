@@ -1,0 +1,22 @@
+/* "Your move" on a question: the buttons the viewer has, in the order the
+   backend offers them, and the note that goes with a picked answer. */
+.qn-move {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--info) 35%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--selected);
+}
+.qn-move__buttons,
+.qn-move__choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.qn-move__note { max-width: 460px; }
+
+/* A move's small form: its fields one under the other. */
+.qn-move-form { gap: 10px; }
+
+:root[data-layout="phone"] .qn-move { padding: 12px; }
+:root[data-layout="phone"] .qn-move__buttons,
+:root[data-layout="phone"] .qn-move__choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+:root[data-layout="phone"] .qn-move__choices { grid-column: 1 / -1; }
+:root[data-layout="phone"] .qn-move__buttons .btn { min-height: var(--touch); padding: 6px 10px; font-size: 15px; }
+:root[data-layout="phone"] .qn-move__note { max-width: none; }
+:root[data-layout="phone"] .qn-move-form { gap: 14px; }

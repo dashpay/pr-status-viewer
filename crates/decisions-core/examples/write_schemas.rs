@@ -1,5 +1,7 @@
-//! Writes `schemas/decision.schema.json` and `schemas/grading.schema.json`
-//! at the top of the repository from the types in this crate. Run it after
+//! Writes the files of `schemas/` at the top of the repository (the
+//! decision, grading, filing, expectation, new expectation, question, new
+//! question, epic, new epic and grouping schemas)
+//! from the types in this crate. Run it after
 //! changing a type or a doc comment that the schemas show:
 //!
 //! ```text

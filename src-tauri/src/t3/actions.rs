@@ -121,8 +121,9 @@ impl ActFailure {
 /// T3 Code as the decisions runner uses it.
 pub trait T3Actions: Send + Sync + 'static {
     /// Starts a thread and answers with its id. Costs money: only the
-    /// runner calls it, for a grading job it claimed or a start the person
-    /// confirmed.
+    /// runner calls it, for a grading job it claimed, a start the person
+    /// confirmed, or a question the person asked to have prepared as a
+    /// decision.
     fn start_thread(
         &self,
         permit: &ActPermit,

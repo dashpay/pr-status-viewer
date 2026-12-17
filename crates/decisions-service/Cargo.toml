@@ -1,6 +1,6 @@
 [package]
 name = "decisions-service"
-version = "0.1.0"
+version = "0.2.0"
 description = "The team's decisions register as a small web service: the contract's calls over HTTP, a change stream, sign-in, and an operator's command line"
 authors = ["QuantumExplorer"]
 license = "MIT"

@@ -24,6 +24,22 @@ import type {
   ConfirmDraftRequest,
   ConfirmDraftResponse,
   ConfirmPlanRequest,
+  Category,
+  CategoryName,
+  CategoryResponse,
+  CreateEpicRequest,
+  CreateEpicResponse,
+  EpicId,
+  EpicResponse,
+  EpicView,
+  JoinEpicRequest,
+  JoinEpicResponse,
+  LeaveEpicRequest,
+  PutCategoryRequest,
+  ReadRoadmapQuery,
+  RoadmapView,
+  UpdateEpicRequest,
+  UpdateEpicResponse,
   CreateDeviceRequest,
   CreateDeviceResponse,
   DecisionActionsResponse,
@@ -44,8 +60,15 @@ import type {
   Empty,
   ErrorCode,
   Event,
+  ExpectationId,
+  ExpectationResponse,
+  ExpectationView,
   FileDecisionRequest,
   FileDecisionResponse,
+  FileExpectationRequest,
+  FileExpectationResponse,
+  FileQuestionRequest,
+  FileQuestionResponse,
   FindDecisionsQuery,
   FindDecisionsResponse,
   FollowUpRequest,
@@ -55,9 +78,13 @@ import type {
   ListDecisionsQuery,
   ListDraftsQuery,
   ListEventsQuery,
+  ListExpectationsQuery,
+  ListQuestionsQuery,
   LogEntry,
   Login,
   MeResponse,
+  MoveExpectationRequest,
+  MoveQuestionRequest,
   MoveToTeamRequest,
   NotADecisionRequest,
   OptionId,
@@ -66,8 +93,14 @@ import type {
   Person,
   PersonResponse,
   PlanResponse,
+  PrepareQuestionRequest,
+  PrepareQuestionResponse,
   PreviewPlanRequest,
   Problem,
+  PutTeamRequest,
+  QuestionId,
+  QuestionResponse,
+  QuestionView,
   RecordOutcomeRequest,
   RecordOutcomeResponse,
   RegradeRequest,
@@ -75,6 +108,11 @@ import type {
   ReplaceRequest,
   ResumeRequest,
   RunnerSettings,
+  Team,
+  TeamName,
+  TeamResponse,
+  TeamsResponse,
+  Trace,
   UpdateDecisionRequest,
   VersionQuery,
   WithdrawRequest,
@@ -145,6 +183,28 @@ export interface TauriContract {
   decisions_devices: { args: { query: ListDevicesQuery }; result: DevicesResponse };
   decisions_create_device: { args: { request: CreateDeviceRequest }; result: CreateDeviceResponse };
   decisions_revoke_device: { args: { device: DeviceId }; result: Empty };
+  decisions_expectations: { args: { query: ListExpectationsQuery }; result: Page<ExpectationView> };
+  decisions_expectation: { args: { id: ExpectationId }; result: ExpectationResponse };
+  decisions_file_expectation: { args: { request: FileExpectationRequest }; result: FileExpectationResponse };
+  decisions_move_expectation: { args: { id: ExpectationId; request: MoveExpectationRequest }; result: ExpectationResponse };
+  decisions_trace_expectation: { args: { id: ExpectationId }; result: Trace };
+  decisions_teams: { args: Empty; result: TeamsResponse };
+  decisions_put_team: { args: { team: TeamName; request: PutTeamRequest }; result: TeamResponse };
+  decisions_remove_team: { args: { team: TeamName }; result: Empty };
+  decisions_questions: { args: { query: ListQuestionsQuery }; result: Page<QuestionView> };
+  decisions_question: { args: { id: QuestionId }; result: QuestionResponse };
+  decisions_file_question: { args: { request: FileQuestionRequest }; result: FileQuestionResponse };
+  decisions_move_question: { args: { id: QuestionId; request: MoveQuestionRequest }; result: QuestionResponse };
+  decisions_prepare_question: { args: { request: PrepareQuestionRequest }; result: PrepareQuestionResponse };
+  decisions_roadmap: { args: { query: ReadRoadmapQuery }; result: RoadmapView };
+  decisions_epic: { args: { id: EpicId }; result: EpicResponse };
+  decisions_create_epic: { args: { request: CreateEpicRequest }; result: CreateEpicResponse };
+  decisions_update_epic: { args: { id: EpicId; request: UpdateEpicRequest }; result: UpdateEpicResponse };
+  decisions_join_epic: { args: { id: EpicId; request: JoinEpicRequest }; result: JoinEpicResponse };
+  decisions_leave_epic: { args: { id: EpicId; request: LeaveEpicRequest }; result: EpicResponse };
+  decisions_put_category: { args: { category: CategoryName; request: PutCategoryRequest }; result: CategoryResponse };
+  decisions_remove_category: { args: { category: CategoryName }; result: Empty };
+  decisions_group_roadmap_now: { args: Empty; result: Empty };
   decisions_connection: { args: Empty; result: DecisionsConnection };
   decisions_set_address: { args: { address: string | null }; result: DecisionsConnection };
   decisions_sign_in: { args: { token: string }; result: DecisionsConnection };
@@ -180,6 +240,9 @@ const EDIT: readonly ErrorCode[] = [
 const DECIDER: readonly ErrorCode[] = [...EDIT, "not_the_decider"];
 const SERVICE: readonly ErrorCode[] = ["not_allowed", "invalid_input", "unauthorized", "unavailable", "rate_limited"];
 const LOCAL: readonly ErrorCode[] = ["invalid_input", "unavailable"];
+/** Expectations, teams, questions and the roadmap are in the team's service only: without it, `unavailable`, or `unauthorized` when signed out. */
+const TEAM_READ: readonly ErrorCode[] = ["not_found", "not_allowed", "unauthorized", "unavailable"];
+const TEAM_WRITE: readonly ErrorCode[] = [...TEAM_READ, "invalid_input", "rate_limited"];
 
 export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   decisions_who_am_i: {
@@ -343,6 +406,138 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
     errors: ["not_found", ...SERVICE],
     definedBy: "core",
   },
+  decisions_expectations: {
+    method: "expectations",
+    when: "The Expectations list (open or closed) and \"Expectations that need you\" on Needs me. Core's `listExpectations`: every expectation the query allows, newest first, each as the viewer's `ExpectationView`.",
+    errors: [...TEAM_READ, "invalid_input"],
+    definedBy: "core",
+  },
+  decisions_expectation: {
+    method: "expectation",
+    when: "Opening an expectation, and again after any change event for it or for one of its sub-expectations. Core's `readExpectation`.",
+    errors: TEAM_READ,
+    definedBy: "core",
+  },
+  decisions_file_expectation: {
+    method: "fileExpectation",
+    when: "New expectation, and \"Add a sub-expectation\" (`parent` set). Core's `fileExpectation`. The viewer is who expects it. Never kept to send later: one that could not be sent is the person's to send again, with the same key.",
+    errors: TEAM_WRITE,
+    definedBy: "core",
+  },
+  decisions_move_expectation: {
+    method: "moveExpectation",
+    when: "A button of \"Your move\" on an expectation's page: agree, decline, ask, counter and the rest, at the version the page shows. Core's `moveExpectation`. A move of the other side is `not_allowed`; one the state does not take, or \"close as not met\" before the date is over, is `invalid_transition`.",
+    errors: [...TEAM_WRITE, "version_conflict", "invalid_transition"],
+    definedBy: "core",
+  },
+  decisions_trace_expectation: {
+    method: "traceExpectation",
+    when: "The \"Why\" panel of an expectation that stands at risk, late, met late or not met. Core's `traceExpectation`.",
+    errors: TEAM_READ,
+    definedBy: "core",
+  },
+  decisions_teams: {
+    method: "teams",
+    when: "Settings, Teams, and the new-expectation form's \"of whom\". Core's `listTeams`.",
+    errors: TEAM_READ,
+    definedBy: "core",
+  },
+  decisions_put_team: {
+    method: "putTeam",
+    when: "Settings, Teams (admin): add a team, or save one that was edited. Core's `putTeam`.",
+    errors: TEAM_WRITE,
+    definedBy: "core",
+  },
+  decisions_remove_team: {
+    method: "removeTeam",
+    when: "Settings, Teams (admin), \"Remove\". Core's `removeTeam`. Expectations already of the team keep the person who answers.",
+    errors: TEAM_WRITE,
+    definedBy: "core",
+  },
+  decisions_questions: {
+    method: "questions",
+    when: "The Questions list (open or closed) and \"Questions for you\" on Needs me. Core's `listQuestions`: every question the query allows, newest first, each as the viewer's `QuestionView`.",
+    errors: [...TEAM_READ, "invalid_input"],
+    definedBy: "core",
+  },
+  decisions_question: {
+    method: "question",
+    when: "Opening a question, and again after any change event for a question. Core's `readQuestion`.",
+    errors: TEAM_READ,
+    definedBy: "core",
+  },
+  decisions_file_question: {
+    method: "fileQuestion",
+    when: "\"Ask a question\", with the switch \"Have an agent prepare it as a decision\" off. Core's `fileQuestion`. The viewer is who asks. Never kept to send later: one that could not be sent is the person's to send again, with the same key.",
+    errors: TEAM_WRITE,
+    definedBy: "core",
+  },
+  decisions_move_question: {
+    method: "moveQuestion",
+    when: "A button of \"Your move\" on a question's page: answer, ask back, reply, add context or withdraw, at the version the page shows. Core's `moveQuestion`. A move of the other side is `not_allowed`; one the state does not take is `invalid_transition`.",
+    errors: [...TEAM_WRITE, "version_conflict", "invalid_transition"],
+    definedBy: "core",
+  },
+  decisions_prepare_question: {
+    method: "prepareQuestion",
+    when: "Desktop only. \"Ask a question\" with the switch \"Have an agent prepare it as a decision\" on. No question is asked. The runner starts ONE T3 Code thread in the T3 project of the repository (`t3 thread start`), only while \"This computer carries out decisions\" is on, counted against the daily cap of started threads. The thread reads the code and files a team decision whose decider is the person asked. Answers with the thread's id. `not_allowed` on a phone or with the switch off; `invalid_input` with `problems` for a question core refuses or a repository with no T3 project here; `rate_limited` when today's cap is reached.",
+    errors: ["not_allowed", "invalid_input", "rate_limited", "unavailable"],
+    definedBy: "ui",
+  },
+  decisions_roadmap: {
+    method: "roadmap",
+    when: "The Roadmap screen (open or closed epics), and again after a `roadmap` change event, or a decision, question or expectation change while it shows. Core's `readRoadmap`: every category in title order with its epics, then the epics in none, each as an `EpicView`.",
+    errors: TEAM_READ,
+    definedBy: "core",
+  },
+  decisions_epic: {
+    method: "epic",
+    when: "Opening an epic, and again after the same change events. Core's `readEpic`.",
+    errors: TEAM_READ,
+    definedBy: "core",
+  },
+  decisions_create_epic: {
+    method: "createEpic",
+    when: "\"New epic\". Core's `createEpic`. The viewer is who made it. A category it names has to exist, and no other epic may have its GitHub issue.",
+    errors: TEAM_WRITE,
+    definedBy: "core",
+  },
+  decisions_update_epic: {
+    method: "updateEpic",
+    when: "\"Edit\" on an epic's page: its title, summary, category, project, state and GitHub issue, at the version the page shows. Core's `updateEpic`. What the viewer sets is held: nothing changes it automatically after.",
+    errors: [...TEAM_WRITE, "version_conflict"],
+    definedBy: "core",
+  },
+  decisions_join_epic: {
+    method: "joinEpic",
+    when: "\"Add something\" on an epic's page, and \"Move it here\" (`move: true`). Core's `joinEpic`. An issue or a pull request that is in another epic is `invalid_transition` with a problem at `move`, and its message names that epic.",
+    errors: [...TEAM_WRITE, "version_conflict", "invalid_transition"],
+    definedBy: "core",
+  },
+  decisions_leave_epic: {
+    method: "leaveEpic",
+    when: "\"Take out\" beside an item on an epic's page. Core's `leaveEpic`. The epic remembers it, so it is not joined again automatically.",
+    errors: [...TEAM_WRITE, "version_conflict"],
+    definedBy: "core",
+  },
+  decisions_put_category: {
+    method: "putCategory",
+    when: "\"New category\", and \"Edit\" on a category's heading. Core's `putCategory`.",
+    errors: TEAM_WRITE,
+    definedBy: "core",
+  },
+  decisions_remove_category: {
+    method: "removeCategory",
+    when: "\"Remove\" on a category's heading. Core's `removeCategory`. Its epics are then in no category.",
+    errors: TEAM_WRITE,
+    definedBy: "core",
+  },
+  decisions_group_roadmap_now: {
+    method: "groupRoadmapNow",
+    when: "Desktop only. \"Group now\" on the Roadmap screen. The runner takes a grouping run from the team's register (core's `claimGrouping`, with `requestedByPerson`) and starts ONE T3 Code thread for it (`t3 thread start`), counted against the daily cap of started threads. Only while both \"This computer carries out decisions\" and \"Group the roadmap on this computer\" are on. The thread is given titles by the project's own people and returns one report, which the register applies; the UI never sees or sends a report. `not_allowed` on a phone or with either switch off; `rate_limited` when today's cap is reached; `invalid_transition` with the register's sentence when a run is in flight or the last one is not an hour old.",
+    errors: ["not_allowed", "rate_limited", "invalid_transition", "unauthorized", "unavailable"],
+    definedBy: "ui",
+  },
   decisions_connection: {
     method: "connection",
     when: "At start-up and in Settings: the service's address and how reaching it goes.",
@@ -375,7 +570,7 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_set_runner_settings: {
     method: "setRunnerSettings",
-    when: "Desktop only, Settings: the switch (off by default), the daily cap on new threads (1 to 50) and \"Grade new decisions on this computer\". Only with `enabled` may the app run `t3 thread send` and `t3 thread start`.",
+    when: "Desktop only, Settings: the switch (off by default), the daily cap on new threads (1 to 50), \"Grade new decisions on this computer\" and \"Group the roadmap on this computer\" (off by default). Only with `enabled` may the app run `t3 thread send` and `t3 thread start`.",
     errors: LOCAL,
     definedBy: "ui",
   },
@@ -400,6 +595,16 @@ export interface DecisionsFeatures {
   runner: boolean;
   /** Setting the service's address and signing in with a device token. */
   connectionSettings: boolean;
+  /** Expectations and teams, which live in the team's service only. */
+  expectations: boolean;
+  /** Questions one person asks another, which live in the team's service only. */
+  questions: boolean;
+  /** "Have an agent prepare it as a decision": a T3 Code thread started on this computer. */
+  prepareQuestion: boolean;
+  /** The roadmap: epics and their categories, which live in the team's service only. */
+  roadmap: boolean;
+  /** "Group now": a grouping run of the roadmap started from this computer. */
+  groupRoadmap: boolean;
 }
 
 export interface DecisionsApi {
@@ -448,6 +653,44 @@ export interface DecisionsApi {
   /** The token is in this answer only. Show it once; never store it. */
   createDevice(request: CreateDeviceRequest): Promise<CreateDeviceResponse>;
   revokeDevice(device: DeviceId): Promise<void>;
+  /** A page of expectations, newest first; open ones unless `show` says otherwise. */
+  expectations(query: ListExpectationsQuery): Promise<Page<ExpectationView>>;
+  expectation(id: ExpectationId): Promise<ExpectationView>;
+  /** The viewer is who expects it. */
+  fileExpectation(request: FileExpectationRequest): Promise<FileExpectationResponse>;
+  /** One move, made against the version the person was looking at. */
+  moveExpectation(id: ExpectationId, request: MoveExpectationRequest): Promise<ExpectationView>;
+  /** Why it is late or was not met, down to where it slipped first. */
+  traceExpectation(id: ExpectationId): Promise<Trace>;
+  teams(): Promise<Team[]>;
+  /** Creates the team, or replaces what it holds. Admins only. */
+  putTeam(team: TeamName, request: PutTeamRequest): Promise<Team>;
+  removeTeam(team: TeamName): Promise<void>;
+  /** A page of questions, newest first; open ones unless `show` says otherwise. */
+  questions(query: ListQuestionsQuery): Promise<Page<QuestionView>>;
+  question(id: QuestionId): Promise<QuestionView>;
+  /** The viewer is who asks. */
+  fileQuestion(request: FileQuestionRequest): Promise<FileQuestionResponse>;
+  /** One move, made against the version the person was looking at. */
+  moveQuestion(id: QuestionId, request: MoveQuestionRequest): Promise<QuestionView>;
+  /** Starts one thread that prepares the question as a decision for whoever is asked. No question is asked. */
+  prepareQuestion(request: PrepareQuestionRequest): Promise<PrepareQuestionResponse>;
+  /** Every category with its epics, then the epics in none; open epics unless `show` says otherwise. */
+  roadmap(query: ReadRoadmapQuery): Promise<RoadmapView>;
+  epic(id: EpicId): Promise<EpicView>;
+  /** The viewer is who made it. */
+  createEpic(request: CreateEpicRequest): Promise<CreateEpicResponse>;
+  /** Sets fields, at the version the person was looking at. */
+  updateEpic(id: EpicId, request: UpdateEpicRequest): Promise<UpdateEpicResponse>;
+  /** Joins an item; with `move`, takes an issue or a pull request out of the epic it is in. */
+  joinEpic(id: EpicId, request: JoinEpicRequest): Promise<JoinEpicResponse>;
+  leaveEpic(id: EpicId, request: LeaveEpicRequest): Promise<EpicView>;
+  /** Creates the category, or replaces its title and summary. */
+  putCategory(category: CategoryName, request: PutCategoryRequest): Promise<Category>;
+  /** Its epics are then in no category. */
+  removeCategory(category: CategoryName): Promise<void>;
+  /** "Group now": this computer takes a grouping run of the roadmap and starts its one thread. Rejects with one sentence when it cannot. */
+  groupRoadmapNow(): Promise<void>;
   connection(): Promise<DecisionsConnection>;
   setAddress(address: string | null): Promise<DecisionsConnection>;
   /** Hands the token to the backend, which keeps it in the keychain. The UI forgets it at once. */
@@ -537,6 +780,11 @@ const ALL_FEATURES: DecisionsFeatures = {
   goals: true,
   runner: true,
   connectionSettings: true,
+  expectations: true,
+  questions: true,
+  prepareQuestion: true,
+  roadmap: true,
+  groupRoadmap: true,
 };
 
 export function createTauriDecisionsApi(): DecisionsApi {
@@ -599,6 +847,34 @@ export function createTauriDecisionsApi(): DecisionsApi {
     revokeDevice: async (device) => {
       await call("decisions_revoke_device", { device });
     },
+    expectations: (query) => call("decisions_expectations", { query }),
+    expectation: async (id) => (await call("decisions_expectation", { id })).expectation,
+    fileExpectation: (request) => call("decisions_file_expectation", { request }),
+    moveExpectation: async (id, request) => (await call("decisions_move_expectation", { id, request })).expectation,
+    traceExpectation: (id) => call("decisions_trace_expectation", { id }),
+    teams: async () => (await call("decisions_teams", {})).teams,
+    putTeam: async (team, request) => (await call("decisions_put_team", { team, request })).team,
+    removeTeam: async (team) => {
+      await call("decisions_remove_team", { team });
+    },
+    questions: (query) => call("decisions_questions", { query }),
+    question: async (id) => (await call("decisions_question", { id })).question,
+    fileQuestion: (request) => call("decisions_file_question", { request }),
+    moveQuestion: async (id, request) => (await call("decisions_move_question", { id, request })).question,
+    prepareQuestion: (request) => call("decisions_prepare_question", { request }),
+    roadmap: (query) => call("decisions_roadmap", { query }),
+    epic: async (id) => (await call("decisions_epic", { id })).epic,
+    createEpic: (request) => call("decisions_create_epic", { request }),
+    updateEpic: (id, request) => call("decisions_update_epic", { id, request }),
+    joinEpic: (id, request) => call("decisions_join_epic", { id, request }),
+    leaveEpic: async (id, request) => (await call("decisions_leave_epic", { id, request })).epic,
+    putCategory: async (category, request) => (await call("decisions_put_category", { category, request })).category,
+    removeCategory: async (category) => {
+      await call("decisions_remove_category", { category });
+    },
+    groupRoadmapNow: async () => {
+      await call("decisions_group_roadmap_now", {});
+    },
     connection: () => call("decisions_connection", {}),
     setAddress: (address) => call("decisions_set_address", { address }),
     signIn: (token) => call("decisions_sign_in", { token }),
@@ -652,6 +928,27 @@ export const ROUTES = {
   INBOX: "/api/v1/inbox",
   INBOX_CONFIRM: "/api/v1/inbox/{draft}/confirm",
   INBOX_DISMISS: "/api/v1/inbox/{draft}/dismiss",
+  EXPECTATIONS: "/api/v1/expectations",
+  EXPECTATION: "/api/v1/expectations/{expectation}",
+  EXPECTATION_MOVES: "/api/v1/expectations/{expectation}/moves",
+  EXPECTATION_TRACE: "/api/v1/expectations/{expectation}/trace",
+  TEAMS: "/api/v1/teams",
+  TEAM: "/api/v1/teams/{team}",
+  QUESTIONS: "/api/v1/questions",
+  QUESTION: "/api/v1/questions/{question}",
+  QUESTION_MOVES: "/api/v1/questions/{question}/moves",
+  QUESTION_NOTICE_CLAIM: "/api/v1/questions/{question}/notice/claim",
+  QUESTION_NOTICE_RELEASE: "/api/v1/questions/{question}/notice/release",
+  ROADMAP: "/api/v1/roadmap",
+  EPICS: "/api/v1/epics",
+  EPIC: "/api/v1/epics/{epic}",
+  EPIC_ITEMS: "/api/v1/epics/{epic}/items",
+  EPIC_ITEMS_REMOVE: "/api/v1/epics/{epic}/items/remove",
+  EPICS_OBSERVED: "/api/v1/epics/observed",
+  CATEGORY: "/api/v1/categories/{category}",
+  ROADMAP_GROUPING_CLAIM: "/api/v1/roadmap/grouping/claim",
+  ROADMAP_GROUPING_COMPLETE: "/api/v1/roadmap/grouping/{run}/complete",
+  ROADMAP_GROUPING_FAIL: "/api/v1/roadmap/grouping/{run}/fail",
   PULL_REQUESTS_OBSERVED: "/api/v1/pull-requests/observed",
   EVENTS: "/api/v1/events",
   STREAM: "/api/v1/stream",
@@ -738,6 +1035,11 @@ const WEB_FEATURES: DecisionsFeatures = {
   goals: false,
   runner: false,
   connectionSettings: false,
+  expectations: true,
+  questions: true,
+  prepareQuestion: false,
+  roadmap: true,
+  groupRoadmap: false,
 };
 
 function notOnTheWeb(what: string): Promise<never> {
@@ -853,6 +1155,35 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
     revokeDevice: async (device) => {
       await request<Empty>("DELETE", fillRoute(ROUTES.DEVICE, device));
     },
+    expectations: (query) => get(ROUTES.EXPECTATIONS, query),
+    expectation: async (id) => (await get<ExpectationResponse>(fillRoute(ROUTES.EXPECTATION, id))).expectation,
+    fileExpectation: (body) => post(ROUTES.EXPECTATIONS, body),
+    moveExpectation: async (id, body) =>
+      (await post<ExpectationResponse>(fillRoute(ROUTES.EXPECTATION_MOVES, id), body)).expectation,
+    traceExpectation: (id) => get(fillRoute(ROUTES.EXPECTATION_TRACE, id)),
+    teams: async () => (await get<TeamsResponse>(ROUTES.TEAMS)).teams,
+    putTeam: async (team, body) => (await request<TeamResponse>("PUT", fillRoute(ROUTES.TEAM, team), body)).team,
+    removeTeam: async (team) => {
+      await request<Empty>("DELETE", fillRoute(ROUTES.TEAM, team));
+    },
+    questions: (query) => get(ROUTES.QUESTIONS, query),
+    question: async (id) => (await get<QuestionResponse>(fillRoute(ROUTES.QUESTION, id))).question,
+    fileQuestion: (body) => post(ROUTES.QUESTIONS, body),
+    moveQuestion: async (id, body) => (await post<QuestionResponse>(fillRoute(ROUTES.QUESTION_MOVES, id), body)).question,
+    prepareQuestion: () => notOnTheWeb("Having an agent prepare a question as a decision"),
+    roadmap: (query) => get(ROUTES.ROADMAP, query),
+    epic: async (id) => (await get<EpicResponse>(fillRoute(ROUTES.EPIC, id))).epic,
+    createEpic: (body) => post(ROUTES.EPICS, body),
+    updateEpic: (id, body) => request("PATCH", fillRoute(ROUTES.EPIC, id), body),
+    joinEpic: (id, body) => post(fillRoute(ROUTES.EPIC_ITEMS, id), body),
+    leaveEpic: async (id, body) => (await post<EpicResponse>(fillRoute(ROUTES.EPIC_ITEMS_REMOVE, id), body)).epic,
+    putCategory: async (category, body) =>
+      (await request<CategoryResponse>("PUT", fillRoute(ROUTES.CATEGORY, category), body)).category,
+    removeCategory: async (category) => {
+      await request<Empty>("DELETE", fillRoute(ROUTES.CATEGORY, category));
+    },
+    // The page never starts a thread, and never hands in a grouping.
+    groupRoadmapNow: () => notOnTheWeb("Grouping the roadmap"),
     connection,
     setAddress: () => notOnTheWeb("Setting the service's address"),
     signIn: () => notOnTheWeb("Signing in with a device token"),

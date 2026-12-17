@@ -1,0 +1,547 @@
+{
+  "$defs": {
+    "About": {
+      "description": "Something an expectation is about. In JSON it is an object tagged by `kind`. Tasks stay on GitHub: an expectation points at them and never copies them.",
+      "oneOf": [
+        {
+          "description": "A roadmap epic (an issue that tracks a larger piece of work).",
+          "properties": {
+            "kind": {
+              "const": "epic",
+              "description": "Always `epic`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The epic's issue number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An issue.",
+          "properties": {
+            "kind": {
+              "const": "issue",
+              "description": "Always `issue`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The issue's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A pull request.",
+          "properties": {
+            "kind": {
+              "const": "pullRequest",
+              "description": "Always `pullRequest`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The pull request's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A decision in the team's register that the expectation depends on.",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId",
+              "description": "That decision."
+            },
+            "kind": {
+              "const": "decision",
+              "description": "Always `decision`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Cause": {
+      "description": "What whoever an expectation was expected of names as the reason it is late or was not met. In JSON it is an object tagged by `kind`.",
+      "oneOf": [
+        {
+          "description": "One of its sub-expectations.",
+          "properties": {
+            "expectation": {
+              "$ref": "#/$defs/ExpectationId",
+              "description": "That sub-expectation."
+            },
+            "kind": {
+              "const": "expectation",
+              "description": "Always `expectation`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "expectation",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A decision that was not answered in time, or was answered another way than the work assumed.",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId",
+              "description": "That decision."
+            },
+            "kind": {
+              "const": "decision",
+              "description": "Always `decision`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DecisionId": {
+      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a restricted store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
+      "pattern": "^[DL]-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "ExpectationId": {
+      "description": "The id of an expectation: `E-<number>`. The number starts at 1 and has no leading zeros. An expectation is always between two parties, so it lives only in the team's service and has no local form.",
+      "pattern": "^E-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "Login": {
+      "description": "A GitHub login: 1 to 39 letters, digits or hyphens, not starting or ending with a hyphen. Two logins are equal when they differ only in letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$",
+      "type": "string"
+    },
+    "Party": {
+      "description": "Who an expectation is of. In JSON it is an object tagged by `kind`.",
+      "oneOf": [
+        {
+          "description": "One person.",
+          "properties": {
+            "kind": {
+              "const": "person",
+              "description": "Always `person`: it says which form this is.",
+              "type": "string"
+            },
+            "login": {
+              "$ref": "#/$defs/Login",
+              "description": "Their GitHub login."
+            }
+          },
+          "required": [
+            "kind",
+            "login"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A team. One person answers for it, so that an expectation always waits on someone with a name.",
+          "properties": {
+            "answers": {
+              "$ref": "#/$defs/Login",
+              "description": "Who answers for the team: its lead when the expectation was filed."
+            },
+            "kind": {
+              "const": "team",
+              "description": "Always `team`: it says which form this is.",
+              "type": "string"
+            },
+            "team": {
+              "$ref": "#/$defs/TeamName",
+              "description": "The team."
+            }
+          },
+          "required": [
+            "answers",
+            "kind",
+            "team"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Repo": {
+      "description": "A GitHub repository as `owner/name`, such as `dashpay/platform`. Equal without regard to letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$",
+      "type": "string"
+    },
+    "State": {
+      "description": "Where an expectation stands between the two parties. In JSON it is an object tagged by `state`, for example `{\"state\":\"agreed\"}` or `{\"state\":\"countered\",\"due\":\"2027-01-20\",\"agreed\":false}`.",
+      "oneOf": [
+        {
+          "description": "Asked for, and waiting for whoever it is expected of to answer.",
+          "properties": {
+            "state": {
+              "const": "proposed",
+              "description": "Always `proposed`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Whoever it is expected of asked a follow-up. It waits for whoever expects it to reply.",
+          "properties": {
+            "state": {
+              "const": "asked",
+              "description": "Always `asked`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Whoever it is expected of offered another date. It waits for whoever expects it to accept that date or keep the one in force.",
+          "properties": {
+            "agreed": {
+              "description": "True when the two had already agreed and this asks to move the agreed date. Keeping the date then leaves the agreement as it was.",
+              "type": "boolean"
+            },
+            "due": {
+              "description": "The date offered.",
+              "format": "date",
+              "type": "string"
+            },
+            "state": {
+              "const": "countered",
+              "description": "Always `countered`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "agreed",
+            "due",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Both agreed: it is a commitment for the date in force.",
+          "properties": {
+            "state": {
+              "const": "agreed",
+              "description": "Always `agreed`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Whoever it is expected of says it is done. It waits for whoever expects it to confirm.",
+          "properties": {
+            "state": {
+              "const": "delivered",
+              "description": "Always `delivered`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Confirmed as met. Final.",
+          "properties": {
+            "on": {
+              "description": "The day it was delivered, or the day it was confirmed when nobody reported it first.",
+              "format": "date",
+              "type": "string"
+            },
+            "state": {
+              "const": "met",
+              "description": "Always `met`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "on",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The date passed and whoever expects it closed it as not met. Final, though whoever it was expected of can still say why.",
+          "properties": {
+            "state": {
+              "const": "notMet",
+              "description": "Always `notMet`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Whoever it is expected of disagreed. It stays so unless whoever expects it asks again with another date or withdraws it.",
+          "properties": {
+            "state": {
+              "const": "declined",
+              "description": "Always `declined`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Taken back by whoever expected it. Final.",
+          "properties": {
+            "state": {
+              "const": "withdrawn",
+              "description": "Always `withdrawn`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Step": {
+      "description": "One thing either party said or did, kept in the exchange.",
+      "properties": {
+        "at": {
+          "description": "When it was done.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "because": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What an explanation points at as the cause, when it names one."
+        },
+        "by": {
+          "$ref": "#/$defs/Login",
+          "description": "Who did it."
+        },
+        "due": {
+          "description": "The date the step names: the one proposed, agreed, offered or kept.",
+          "format": "date",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/StepKind",
+          "description": "What was done."
+        },
+        "note": {
+          "description": "What they wrote: a reason, a follow-up, a reply or a note.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "StepKind": {
+      "description": "What a step of the exchange was.",
+      "enum": [
+        "proposed",
+        "agreed",
+        "declined",
+        "countered",
+        "asked",
+        "answered",
+        "accepted",
+        "held",
+        "delivered",
+        "confirmed",
+        "notYet",
+        "missed",
+        "explained",
+        "withdrawn"
+      ],
+      "type": "string"
+    },
+    "TeamName": {
+      "description": "The short name of a team in the register, such as `mobile`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen.",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One thing a person expects of another person or of a team, by a date.",
+  "properties": {
+    "about": {
+      "default": [],
+      "description": "The roadmap epics, issues, pull requests and decisions it is about.",
+      "items": {
+        "$ref": "#/$defs/About"
+      },
+      "type": "array"
+    },
+    "createdAt": {
+      "description": "When it was filed.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "due": {
+      "description": "The date in force: the one asked for until the two agree, then the one they agreed on. A whole day; the expectation is late once that day is over in UTC.",
+      "format": "date",
+      "type": "string"
+    },
+    "exchange": {
+      "description": "Everything the two have said to each other about it, oldest first. The first step is always the proposal.",
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "type": "array"
+    },
+    "expectedBy": {
+      "$ref": "#/$defs/Login",
+      "description": "Who expects it."
+    },
+    "expectedOf": {
+      "$ref": "#/$defs/Party",
+      "description": "Who it is expected of."
+    },
+    "firstDue": {
+      "description": "The date first asked for, kept so that a date which moved shows by how much.",
+      "format": "date",
+      "type": "string"
+    },
+    "id": {
+      "$ref": "#/$defs/ExpectationId",
+      "description": "`E-<number>`, given by the team's service."
+    },
+    "parent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExpectationId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The expectation this one serves, when it is a sub-expectation: one that whoever the parent is expected of needs from someone else."
+    },
+    "project": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Repo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The repository it is about, when there is one."
+    },
+    "state": {
+      "$ref": "#/$defs/State",
+      "description": "Where it stands between the two."
+    },
+    "updatedAt": {
+      "description": "When it last changed.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "version": {
+      "description": "Goes up by one with every move. A move names the version it was made against, so two moves cannot overwrite each other.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "what": {
+      "description": "What is expected, as one plain sentence, such as \"Post-quantum identity registration is complete on iOS.\"",
+      "type": "string"
+    },
+    "why": {
+      "description": "Why, or what \"complete\" means here. May be empty.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "createdAt",
+    "due",
+    "exchange",
+    "expectedBy",
+    "expectedOf",
+    "firstDue",
+    "id",
+    "state",
+    "updatedAt",
+    "version",
+    "what",
+    "why"
+  ],
+  "title": "Expectation (version 1)",
+  "type": "object"
+}

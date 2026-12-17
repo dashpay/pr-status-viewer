@@ -3,7 +3,7 @@
 
 import { useApp } from "../../state/store";
 import { useDecisions } from "../state/store";
-import { NEEDS_ME } from "../nav";
+import { EXPECTATIONS, NEEDS_ME, QUESTIONS, ROADMAP } from "../nav";
 
 export interface DecisionCommand {
   key: string;
@@ -15,6 +15,9 @@ export interface DecisionCommand {
 export function useDecisionCommands(): DecisionCommand[] {
   const enabled = useDecisions((s) => s.enabled && s.mode === "app");
   const goals = useDecisions((s) => s.features.goals);
+  const expectations = useDecisions((s) => s.features.expectations);
+  const questions = useDecisions((s) => s.features.questions);
+  const roadmap = useDecisions((s) => s.features.roadmap);
   const top = useDecisions((s) => s.needsMe[0]);
   const inbox = useDecisions((s) => s.inbox.length);
   const setDialog = useDecisions((s) => s.setDialog);
@@ -22,6 +25,11 @@ export function useDecisionCommands(): DecisionCommand[] {
   if (!enabled) return [];
   const commands: DecisionCommand[] = [
     { key: "decisions:needsMe", label: "Go to Decisions: Needs me", hint: "Decisions", run: () => go(NEEDS_ME) },
+    ...(expectations
+      ? [{ key: "decisions:expectations", label: "Go to Decisions: Expectations", hint: "Decisions", run: () => go(EXPECTATIONS) }]
+      : []),
+    ...(questions ? [{ key: "decisions:questions", label: "Go to Decisions: Questions", hint: "Decisions", run: () => go(QUESTIONS) }] : []),
+    ...(roadmap ? [{ key: "decisions:roadmap", label: "Go to Decisions: Roadmap", hint: "Decisions", run: () => go(ROADMAP) }] : []),
     ...(goals ? [{ key: "decisions:goals", label: "Go to Decisions: Goals", hint: "Decisions", run: () => go({ kind: "goals" }) }] : []),
     { key: "decisions:log", label: "Go to Decisions: Team log", hint: "Decisions", run: () => go({ kind: "log" }) },
     {
@@ -31,6 +39,13 @@ export function useDecisionCommands(): DecisionCommand[] {
       run: () => go({ kind: "inbox" }),
     },
     { key: "decisions:new", label: "New decision…", hint: "Decisions", run: () => setDialog({ kind: "new" }) },
+    ...(expectations
+      ? [{ key: "decisions:newExpectation", label: "New expectation…", hint: "Decisions", run: () => setDialog({ kind: "newExpectation" }) }]
+      : []),
+    ...(questions
+      ? [{ key: "decisions:askQuestion", label: "Ask a question…", hint: "Decisions", run: () => setDialog({ kind: "askQuestion" }) }]
+      : []),
+    ...(roadmap ? [{ key: "decisions:newEpic", label: "New epic…", hint: "Decisions", run: () => setDialog({ kind: "newEpic" }) }] : []),
   ];
   if (top) {
     commands.push({

@@ -8,7 +8,8 @@
 use decisions_client::ConnectionState;
 use decisions_core::Action;
 use decisions_core::api::{ChangeEvent, ListEventsQuery};
-use decisions_core::ids::{DecisionId, Login, Repo};
+use decisions_core::expectation::About;
+use decisions_core::ids::{DecisionId, Login, Repo, ThreadId};
 use decisions_core::link::PullRequestState;
 use serde::{Deserialize, Serialize};
 
@@ -63,15 +64,18 @@ pub enum ConnectionSubject {
     Connection,
 }
 
-/// The switch "This computer carries out decisions" and its two settings,
-/// as Settings shows them. The grader's provider and model are in the
-/// config file only.
+/// The switch "This computer carries out decisions" and its three
+/// settings, as Settings shows them. The grader's provider and model are
+/// in the config file only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunnerSettings {
     pub enabled: bool,
     pub max_starts_per_day: u32,
     pub grade_new_decisions: bool,
+    /// "Group the roadmap on this computer". Does nothing while `enabled`
+    /// is off.
+    pub group_roadmap: bool,
 }
 
 /// [`RunnerSettings`] as the UI sends it. The cap is read as any number so
@@ -83,6 +87,9 @@ pub struct RunnerSettingsInput {
     pub enabled: bool,
     pub max_starts_per_day: f64,
     pub grade_new_decisions: bool,
+    /// Off when a caller written before this setting leaves it out.
+    #[serde(default)]
+    pub group_roadmap: bool,
 }
 
 /// Core's `Action`, with why the runner on this computer is holding it
@@ -108,6 +115,35 @@ pub struct DecisionActionsResponse {
 #[serde(rename_all = "camelCase")]
 pub struct FollowUpRequest {
     pub text: String,
+}
+
+/// The body of `decisions_prepare_question`: a question the person wants
+/// put to a teammate as a decision, prepared by a thread, in place of the
+/// plain question.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrepareQuestionRequest {
+    /// The question, as the person typed it.
+    pub question: String,
+    /// What whoever is asked needs to know. May be empty.
+    #[serde(default)]
+    pub context: String,
+    /// The person asked, who becomes the decision's decider. A team is
+    /// not offered here.
+    pub asked_of: Login,
+    /// The repository the thread reads, in its T3 Code project here.
+    pub project: Repo,
+    /// What waits on the answer.
+    #[serde(default)]
+    pub blocks: Vec<About>,
+}
+
+/// The answer of `decisions_prepare_question`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrepareQuestionResponse {
+    /// The thread that prepares the decision.
+    pub thread: ThreadId,
 }
 
 /// The body of `decisions_move_to_team`.
@@ -257,16 +293,57 @@ mod tests {
     }
 
     #[test]
+    fn should_read_a_question_to_prepare_as_the_ui_sends_it() {
+        let request: PrepareQuestionRequest = serde_json::from_value(json!({
+            "question": "Are we using ML-DSA-44 for voting keys?",
+            "context": "",
+            "askedOf": "petra",
+            "project": "dashpay/platform",
+            "blocks": [{"kind": "pullRequest", "repo": "dashpay/platform", "number": 6101}]
+        }))
+        .unwrap();
+        assert_eq!(request.asked_of.as_str(), "petra");
+        assert_eq!(request.project.as_str(), "dashpay/platform");
+        assert_eq!(request.blocks.len(), 1);
+        // The project is needed: there is no thread without one.
+        assert!(
+            serde_json::from_value::<PrepareQuestionRequest>(json!({
+                "question": "Which host?", "askedOf": "petra", "project": null
+            }))
+            .is_err()
+        );
+        assert_eq!(
+            serde_json::to_value(PrepareQuestionResponse {
+                thread: ThreadId::parse("thr_1").unwrap()
+            })
+            .unwrap(),
+            json!({"thread": "thr_1"})
+        );
+    }
+
+    #[test]
     fn should_write_the_ui_defined_answers_in_camel_case() {
         let settings = RunnerSettings {
             enabled: false,
             max_starts_per_day: 5,
             grade_new_decisions: true,
+            group_roadmap: false,
         };
         assert_eq!(
             serde_json::to_value(settings).unwrap(),
-            json!({"enabled": false, "maxStartsPerDay": 5, "gradeNewDecisions": true})
+            json!({
+                "enabled": false,
+                "maxStartsPerDay": 5,
+                "gradeNewDecisions": true,
+                "groupRoadmap": false
+            })
         );
+        // Sent without the newer setting, it is off.
+        let input: RunnerSettingsInput = serde_json::from_value(
+            json!({"enabled": true, "maxStartsPerDay": 5, "gradeNewDecisions": true}),
+        )
+        .unwrap();
+        assert!(!input.group_roadmap);
         let goals = GoalsView {
             goals: vec![Goal {
                 id: "milestone:dashpay/platform:v5.1.0".into(),

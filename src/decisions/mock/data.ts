@@ -861,6 +861,7 @@ export function mockData(now: number): MockData {
     { login: MOCK_VIEWER, admin: true, addedBy: null, addedAt: at(-24 * 40) },
     { login: "lklimek", admin: false, addedBy: MOCK_VIEWER, addedAt: at(-24 * 30) },
     { login: "shumkov", admin: false, addedBy: MOCK_VIEWER, addedAt: at(-24 * 30) },
+    { login: "octo-dev", admin: false, addedBy: MOCK_VIEWER, addedAt: at(-24 * 12) },
   ];
 
   const devices: Device[] = [

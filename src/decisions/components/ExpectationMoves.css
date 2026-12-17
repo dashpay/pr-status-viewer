@@ -1,0 +1,16 @@
+/* "Your move": the buttons the viewer has, in the order the backend offers them. */
+.ex-move {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--info) 35%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--selected);
+}
+.ex-move__buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* A move's small form: its fields one under the other. */
+.ex-move-form { gap: 10px; }
+
+:root[data-layout="phone"] .ex-move { padding: 12px; }
+:root[data-layout="phone"] .ex-move__buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+:root[data-layout="phone"] .ex-move__buttons .btn { min-height: var(--touch); padding: 6px 10px; font-size: 15px; }
+:root[data-layout="phone"] .ex-move-form { gap: 14px; }

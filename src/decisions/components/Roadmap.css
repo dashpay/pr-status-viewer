@@ -1,0 +1,52 @@
+/* The Roadmap: the Open / Closed switch in the bar, the line about the
+   automatic grouping under it, and one folding section per category
+   (ListParts.css), whose heading also holds Edit and Remove. */
+.rm-list__seg { flex: none; }
+
+/* What the automatic grouping last did, with "Group now" at its end. */
+.rm-grouping {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px 14px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.rm-grouping__main { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.rm-grouping__line { margin: 0; overflow-wrap: anywhere; }
+.rm-grouping__details > summary { cursor: pointer; width: fit-content; color: var(--dim); }
+.rm-grouping__body { display: grid; gap: 4px; padding: 6px 0 2px; }
+.rm-grouping__body p { margin: 0; overflow-wrap: anywhere; }
+.rm-grouping__notes { white-space: pre-wrap; }
+.rm-grouping__head { font-weight: 600; }
+.rm-grouping__list { margin: 0; padding-left: 18px; }
+.rm-grouping__act { flex: none; display: grid; justify-items: end; gap: 4px; max-width: 46%; }
+.rm-grouping__why { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.rm-cat__source { flex: none; align-self: center; margin-right: 8px; }
+
+.rm-cat__bar { display: flex; align-items: stretch; border-bottom: 1px solid var(--border); background: var(--card); }
+.rm-cat__head { flex: 1; min-width: 0; }
+.rm-cat__toggle { border-bottom: 0; }
+.rm-cat__action { flex: none; align-self: center; margin-right: 6px; font-size: 11.5px; }
+.rm-cat__summary,
+.rm-cat__none {
+  margin: 0;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+:root[data-layout="phone"] .rm-list__seg > button { min-height: 32px; padding: 4px 14px; font-size: 14px; }
+:root[data-layout="phone"] .rm-grouping {
+  padding: 10px calc(var(--phone-gutter) + var(--safe-right)) 10px calc(var(--phone-gutter) + var(--safe-left));
+  font-size: 14px;
+}
+:root[data-layout="phone"] .rm-grouping__details > summary { min-height: var(--touch); display: flex; align-items: center; }
+:root[data-layout="phone"] .rm-cat__bar { background: color-mix(in srgb, var(--secondary) 70%, var(--card)); }
+:root[data-layout="phone"] .rm-cat__action { min-height: var(--touch); font-size: 14px; }
+:root[data-layout="phone"] .rm-cat__summary,
+:root[data-layout="phone"] .rm-cat__none {
+  padding: 10px calc(var(--phone-gutter) + var(--safe-right)) 10px calc(var(--phone-gutter) + var(--safe-left));
+  font-size: 14px;
+}

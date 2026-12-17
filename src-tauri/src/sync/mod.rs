@@ -33,6 +33,7 @@ use tokio::time::Instant;
 use crate::error::{AppError, AppResult};
 use crate::feed::FeedSnapshot;
 use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
+use crate::github::roadmap::{GhCandidates, GhEpicIssues};
 use crate::github::types::{GhAccountKind, GhPrAuthor, GhProject};
 use crate::merge::{self, MergeInput, PostedSelfReview, ProjectInput};
 use crate::model::{
@@ -1219,6 +1220,30 @@ where
         let client = self.client().await.map_err(|e| self.absorb(e))?;
         client
             .issue_titles(issues)
+            .await
+            .map_err(|e| self.absorb(e))
+    }
+
+    /// The issues of `repo` that carry the roadmap epic label, open and
+    /// closed, in one small query. Read-only. Like the other reads the
+    /// Decisions area makes by itself, it is not made while GitHub's rate
+    /// limit is in force.
+    pub async fn epic_issues(&self, repo: &str) -> AppResult<GhEpicIssues> {
+        self.decisions_read_allowed()?;
+        let client = self.client().await.map_err(|e| self.absorb(e))?;
+        client.epic_issues(repo).await.map_err(|e| self.absorb(e))
+    }
+
+    /// The open issues and open pull requests of `repo`, for the roadmap's
+    /// automatic grouping: two small queries. Read-only. Like the other
+    /// reads the Decisions area makes by itself, it is not made while
+    /// GitHub's rate limit is in force. Nothing calls it on a sync: only
+    /// the decisions runner does, right before it asks for a grouping run.
+    pub async fn roadmap_candidates(&self, repo: &str) -> AppResult<GhCandidates> {
+        self.decisions_read_allowed()?;
+        let client = self.client().await.map_err(|e| self.absorb(e))?;
+        client
+            .roadmap_candidates(repo)
             .await
             .map_err(|e| self.absorb(e))
     }

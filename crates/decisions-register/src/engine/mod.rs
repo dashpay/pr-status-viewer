@@ -9,9 +9,13 @@
 mod access;
 mod answer;
 mod decisions;
+mod expectations;
 mod grading;
+mod grouping;
 mod inbox;
 mod log;
+mod questions;
+mod roadmap;
 #[cfg(test)]
 mod tests;
 mod work;
@@ -27,15 +31,18 @@ use decisions_core::api::{ApiError, ChangeEvent, ChangeKind, DecisionView, Devic
 use decisions_core::decision::{Actor, Decision, Level, ReadAt};
 use decisions_core::edit::FieldChange;
 use decisions_core::event::{Event, EventKind};
+use decisions_core::expectation::Expectation;
 use decisions_core::filing::NewDecision;
 use decisions_core::grading::Grading;
 use decisions_core::ids::{
-    CommitSha, DecisionId, DeviceId, DraftId, EventId, IdError, JobId, Login, Repo, StoreKind,
+    CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId, IdError, JobId, Login, Repo,
+    StoreKind,
 };
 use decisions_core::importance::Register as Index;
 use decisions_core::job::GradingJob;
 use decisions_core::limits::MAX_EVENT_SUMMARY_CHARS;
 use decisions_core::link::{Direction, Link, LinkTarget};
+use decisions_core::question::Question;
 use decisions_core::status::Status;
 use decisions_core::validate::{Problem, ready_for_decider};
 use rusqlite::{Connection, TransactionBehavior};
@@ -425,6 +432,10 @@ impl<'c> Ctx<'c> {
                 at: event.at,
                 decision: Some(id),
                 draft: None,
+                expectation: None,
+                question: None,
+                roadmap: false,
+                epic: None,
                 only_for: None,
                 version: Some(version),
                 change: Some(change),
@@ -455,6 +466,10 @@ impl<'c> Ctx<'c> {
                 at: self.now,
                 decision: Some(id),
                 draft: None,
+                expectation: None,
+                question: None,
+                roadmap: false,
+                epic: None,
                 only_for: None,
                 version: Some(version),
                 change: Some(change),
@@ -484,6 +499,10 @@ impl<'c> Ctx<'c> {
                 at: self.now,
                 decision: None,
                 draft: Some(draft),
+                expectation: None,
+                question: None,
+                roadmap: false,
+                epic: None,
                 only_for: Some(owner),
                 version: None,
                 change: None,
@@ -497,6 +516,120 @@ impl<'c> Ctx<'c> {
                 draft: draft.clone(),
             },
             only_for: Some(owner.clone()),
+        });
+        Ok(())
+    }
+
+    /// Announces that an expectation was filed or moved.
+    pub(crate) fn notify_expectation(&mut self, expectation: &Expectation) -> Run<()> {
+        let seq = self.next_seq()?;
+        rows::insert_event(
+            self.conn,
+            &NewEvent {
+                seq,
+                at: self.now,
+                decision: None,
+                draft: None,
+                expectation: Some(&expectation.id),
+                question: None,
+                roadmap: false,
+                epic: None,
+                only_for: None,
+                version: Some(expectation.version),
+                change: None,
+                event: None,
+            },
+        )?;
+        self.changes.push(Change {
+            event: ChangeEvent::Expectation {
+                seq,
+                at: self.now,
+                expectation: expectation.id.clone(),
+                version: expectation.version,
+            },
+            only_for: None,
+        });
+        Ok(())
+    }
+
+    /// Announces that a question was asked or moved, or that a computer
+    /// took its answer to tell its threads.
+    pub(crate) fn notify_question(&mut self, question: &Question) -> Run<()> {
+        let seq = self.next_seq()?;
+        rows::insert_event(
+            self.conn,
+            &NewEvent {
+                seq,
+                at: self.now,
+                decision: None,
+                draft: None,
+                expectation: None,
+                question: Some(&question.id),
+                roadmap: false,
+                epic: None,
+                only_for: None,
+                version: Some(question.version),
+                change: None,
+                event: None,
+            },
+        )?;
+        self.changes.push(Change {
+            event: ChangeEvent::Question {
+                seq,
+                at: self.now,
+                question: question.id.clone(),
+                version: question.version,
+            },
+            only_for: None,
+        });
+        Ok(())
+    }
+
+    /// Announces that the roadmap changed: an epic, a category, what
+    /// belongs to an epic, or a run of the automatic grouping. One kind
+    /// of change for all of them, announced at most once per call. It
+    /// names `epic` when the call changed that one epic and nothing else
+    /// of the roadmap: a call that announces a second change of another
+    /// epic, or of none, leaves the one announcement naming none.
+    pub(crate) fn notify_roadmap(&mut self, epic: Option<&EpicId>) -> Run<()> {
+        let conn = self.conn;
+        for change in &mut self.changes {
+            if let ChangeEvent::Roadmap {
+                seq, epic: named, ..
+            } = &mut change.event
+            {
+                if named.is_some() && named.as_ref() != epic {
+                    *named = None;
+                    rows::clear_event_epic(conn, *seq)?;
+                }
+                return Ok(());
+            }
+        }
+        let seq = self.next_seq()?;
+        rows::insert_event(
+            self.conn,
+            &NewEvent {
+                seq,
+                at: self.now,
+                decision: None,
+                draft: None,
+                expectation: None,
+                question: None,
+                roadmap: true,
+                epic,
+                only_for: None,
+                version: None,
+                change: None,
+                event: None,
+            },
+        )?;
+        self.changes.push(Change {
+            event: ChangeEvent::Roadmap {
+                seq,
+                at: self.now,
+                epic: epic.cloned(),
+            },
+            only_for: None,
         });
         Ok(())
     }

@@ -7,8 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::action::ActionError;
 use crate::claim::ClaimError;
 use crate::edit::RuleError;
+use crate::expectation::MoveError;
 use crate::ids::IdError;
 use crate::inbox::DraftSettled;
+use crate::question;
+use crate::roadmap::{EpicError, GroupingError};
 use crate::status::TransitionError;
 use crate::validate::Problem;
 
@@ -183,6 +186,91 @@ impl From<TransitionError> for ApiError {
                 ..Self::new(ErrorCode::InvalidTransition, message)
             },
             _ => Self::new(ErrorCode::InvalidTransition, message),
+        }
+    }
+}
+
+impl From<MoveError> for ApiError {
+    fn from(error: MoveError) -> Self {
+        let message = sentence(&error);
+        match error {
+            MoveError::VersionConflict { actual, .. } => Self {
+                current_version: Some(actual),
+                ..Self::new(ErrorCode::VersionConflict, message)
+            },
+            MoveError::NotYours { .. } => Self::new(ErrorCode::NotAllowed, message),
+            MoveError::NotNow { .. } | MoveError::TooEarly { .. } => {
+                Self::new(ErrorCode::InvalidTransition, message)
+            }
+            MoveError::Invalid(problems) => Self::invalid(problems),
+        }
+    }
+}
+
+impl From<question::MoveError> for ApiError {
+    fn from(error: question::MoveError) -> Self {
+        let message = sentence(&error);
+        match error {
+            question::MoveError::VersionConflict { actual, .. } => Self {
+                current_version: Some(actual),
+                ..Self::new(ErrorCode::VersionConflict, message)
+            },
+            question::MoveError::NotYours { .. } => Self::new(ErrorCode::NotAllowed, message),
+            question::MoveError::NotNow { .. } => Self::new(ErrorCode::InvalidTransition, message),
+            question::MoveError::Invalid(problems) => Self::invalid(problems),
+        }
+    }
+}
+
+impl From<question::NoticeError> for ApiError {
+    fn from(error: question::NoticeError) -> Self {
+        let code = match error {
+            question::NoticeError::NotTheAsker { .. }
+            | question::NoticeError::NotTheHolder { .. } => ErrorCode::NotAllowed,
+            question::NoticeError::NotAnswered { .. }
+            | question::NoticeError::NoThreads
+            | question::NoticeError::AlreadyTold { .. }
+            | question::NoticeError::NothingHeld => ErrorCode::InvalidTransition,
+        };
+        Self::new(code, sentence(&error))
+    }
+}
+
+impl From<GroupingError> for ApiError {
+    fn from(error: GroupingError) -> Self {
+        let message = sentence(&error);
+        match error {
+            GroupingError::Running { .. }
+            | GroupingError::TooSoon { .. }
+            | GroupingError::NothingToGroup
+            | GroupingError::Finished => Self::new(ErrorCode::InvalidTransition, message),
+            GroupingError::NotTheHolder { .. } => Self::new(ErrorCode::NotAllowed, message),
+            GroupingError::NoSuchRun(_) => Self::new(ErrorCode::NotFound, message),
+            GroupingError::Invalid(problems) => Self::invalid(problems),
+        }
+    }
+}
+
+impl From<EpicError> for ApiError {
+    fn from(error: EpicError) -> Self {
+        let message = sentence(&error);
+        match error {
+            EpicError::VersionConflict { actual, .. } => Self {
+                current_version: Some(actual),
+                ..Self::new(ErrorCode::VersionConflict, message)
+            },
+            EpicError::Invalid(problems) => Self::invalid(problems),
+            EpicError::AlreadyJoined { .. } | EpicError::NotJoined { .. } => {
+                Self::invalid(vec![Problem::new("item", message)])
+            }
+            // The one refusal a caller can get past by asking again with
+            // `move`: the problem's field says so.
+            EpicError::InAnotherEpic { .. } => Self {
+                problems: vec![Problem::new("move", message.clone())],
+                ..Self::new(ErrorCode::InvalidTransition, message)
+            },
+            EpicError::AnchorTaken { .. } => Self::invalid(vec![Problem::new("anchor", message)]),
+            EpicError::NoSuchEpic(_) => Self::new(ErrorCode::NotFound, message),
         }
     }
 }
@@ -391,6 +479,140 @@ mod tests {
         assert_eq!(wrong.code, ErrorCode::InvalidInput);
         let settled: ApiError = DraftSettled.into();
         assert_eq!(settled.code, ErrorCode::InvalidTransition);
+    }
+
+    #[test]
+    fn should_map_the_refusals_of_a_question() {
+        use crate::question::{MoveError, MoveKind, NoticeError, Role};
+
+        let conflict: ApiError = MoveError::VersionConflict {
+            expected: 1,
+            actual: 3,
+        }
+        .into();
+        assert_eq!(conflict.code, ErrorCode::VersionConflict);
+        assert_eq!(conflict.current_version, Some(3));
+        assert_eq!(
+            conflict.message,
+            "The question has changed since it was read: it is at version 3, not 1."
+        );
+        let not_yours: ApiError = MoveError::NotYours {
+            role: Role::Asked,
+            who: crate::testing::login("petra"),
+        }
+        .into();
+        assert_eq!(not_yours.code, ErrorCode::NotAllowed);
+        assert_eq!(not_yours.message, "Only petra, who was asked, can do this.");
+        let not_now: ApiError = MoveError::NotNow {
+            kind: MoveKind::AskBack,
+            state: "answered",
+        }
+        .into();
+        assert_eq!(not_now.code, ErrorCode::InvalidTransition);
+        let invalid: ApiError =
+            MoveError::Invalid(vec![Problem::new("text", "The answer is empty.")]).into();
+        assert_eq!(invalid.code, ErrorCode::InvalidInput);
+        assert_eq!(invalid.problems.len(), 1);
+
+        let not_the_asker: ApiError = NoticeError::NotTheAsker {
+            asker: crate::testing::login("sam"),
+        }
+        .into();
+        assert_eq!(not_the_asker.code, ErrorCode::NotAllowed);
+        let told: ApiError = NoticeError::AlreadyTold {
+            by: crate::testing::device("mac"),
+        }
+        .into();
+        assert_eq!(told.code, ErrorCode::InvalidTransition);
+        assert_eq!(
+            told.message,
+            "Its threads are already told of this answer, by mac."
+        );
+        for refusal in [
+            NoticeError::NoThreads,
+            NoticeError::NothingHeld,
+            NoticeError::NotAnswered { state: "withdrawn" },
+        ] {
+            assert_eq!(ApiError::from(refusal).code, ErrorCode::InvalidTransition);
+        }
+        let other: ApiError = NoticeError::NotTheHolder {
+            by: crate::testing::device("mac"),
+        }
+        .into();
+        assert_eq!(other.code, ErrorCode::NotAllowed);
+    }
+
+    #[test]
+    fn should_map_the_refusals_of_an_epic() {
+        use crate::ids::EpicId;
+        use crate::roadmap::{IssueRef, Item};
+
+        let issue = Item::Issue {
+            repo: crate::testing::repo("dashpay/platform"),
+            number: 7100,
+        };
+        let conflict: ApiError = EpicError::VersionConflict {
+            expected: 1,
+            actual: 3,
+        }
+        .into();
+        assert_eq!(conflict.code, ErrorCode::VersionConflict);
+        assert_eq!(conflict.current_version, Some(3));
+        assert_eq!(
+            conflict.message,
+            "The epic has changed since it was read: it is at version 3, not 1."
+        );
+        let invalid: ApiError =
+            EpicError::Invalid(vec![Problem::new("title", "The title is empty.")]).into();
+        assert_eq!(invalid.code, ErrorCode::InvalidInput);
+        assert_eq!(invalid.problems.len(), 1);
+
+        let twice: ApiError = EpicError::AlreadyJoined {
+            item: issue.clone(),
+        }
+        .into();
+        assert_eq!(twice.code, ErrorCode::InvalidInput);
+        assert_eq!(twice.problems[0].field, "item");
+        assert_eq!(
+            twice.problems[0].message,
+            "Issue dashpay/platform#7100 is already in this epic."
+        );
+        let absent: ApiError = EpicError::NotJoined {
+            item: issue.clone(),
+        }
+        .into();
+        assert_eq!(absent.code, ErrorCode::InvalidInput);
+
+        // In another epic: refused, with the way past it named.
+        let elsewhere: ApiError = EpicError::InAnotherEpic {
+            item: issue,
+            other: EpicId::numbered(2),
+        }
+        .into();
+        assert_eq!(elsewhere.code, ErrorCode::InvalidTransition);
+        assert_eq!(elsewhere.problems.len(), 1);
+        assert_eq!(elsewhere.problems[0].field, "move");
+        assert_eq!(
+            elsewhere.message,
+            "Issue dashpay/platform#7100 is already in epic R-2. An issue or a pull request belongs to one epic. Move it here to take it out of R-2."
+        );
+        let taken: ApiError = EpicError::AnchorTaken {
+            anchor: IssueRef {
+                repo: crate::testing::repo("dashpay/platform"),
+                number: 7005,
+            },
+            other: EpicId::numbered(4),
+        }
+        .into();
+        let missing: ApiError = EpicError::NoSuchEpic(EpicId::numbered(9)).into();
+        assert_eq!(missing.code, ErrorCode::NotFound);
+        assert_eq!(missing.message, "There is no epic R-9.");
+        assert_eq!(taken.code, ErrorCode::InvalidInput);
+        assert_eq!(taken.problems[0].field, "anchor");
+        assert_eq!(
+            taken.message,
+            "anchor: Epic R-4 is already the GitHub issue dashpay/platform#7005."
+        );
     }
 
     #[test]

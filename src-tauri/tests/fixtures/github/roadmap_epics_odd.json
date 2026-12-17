@@ -1,0 +1,57 @@
+{
+  "data": {
+    "rateLimit": { "cost": 1 },
+    "repository": {
+      "issues": {
+        "nodes": [
+          {
+            "number": 7006,
+            "title": "Epic: wallet backups",
+            "state": "OPEN",
+            "url": "https://github.com/dashpay/platform/issues/7006",
+            "milestone": { "title": "  " }
+          },
+          {
+            "number": 7007,
+            "title": "Epic: more done than there are",
+            "state": "CLOSED",
+            "url": "https://github.com/dashpay/platform/issues/7007",
+            "milestone": null,
+            "subIssuesSummary": { "total": 2, "completed": 5 }
+          },
+          {
+            "number": 7008,
+            "title": "   ",
+            "state": "OPEN",
+            "url": "https://github.com/dashpay/platform/issues/7008"
+          },
+          {
+            "number": 7009,
+            "title": "Epic: a state of the future",
+            "state": "ARCHIVED",
+            "url": "https://github.com/dashpay/platform/issues/7009"
+          },
+          {
+            "number": 7010,
+            "title": "Epic: somewhere else",
+            "state": "OPEN",
+            "url": "https://example.org/dashpay/platform/issues/7010"
+          },
+          {
+            "number": 0,
+            "title": "Epic: no number",
+            "state": "OPEN",
+            "url": "https://github.com/dashpay/platform/issues/0"
+          },
+          null,
+          {
+            "number": 7006,
+            "title": "Epic: wallet backups, again",
+            "state": "OPEN",
+            "url": "https://github.com/dashpay/platform/issues/7006"
+          }
+        ]
+      }
+    }
+  }
+}

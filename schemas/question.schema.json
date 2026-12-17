@@ -1,0 +1,523 @@
+{
+  "$defs": {
+    "About": {
+      "description": "Something an expectation is about. In JSON it is an object tagged by `kind`. Tasks stay on GitHub: an expectation points at them and never copies them.",
+      "oneOf": [
+        {
+          "description": "A roadmap epic (an issue that tracks a larger piece of work).",
+          "properties": {
+            "kind": {
+              "const": "epic",
+              "description": "Always `epic`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The epic's issue number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An issue.",
+          "properties": {
+            "kind": {
+              "const": "issue",
+              "description": "Always `issue`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The issue's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A pull request.",
+          "properties": {
+            "kind": {
+              "const": "pullRequest",
+              "description": "Always `pullRequest`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The pull request's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A decision in the team's register that the expectation depends on.",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId",
+              "description": "That decision."
+            },
+            "kind": {
+              "const": "decision",
+              "description": "Always `decision`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Answer": {
+      "description": "The answer to a question: one of its choices, the answerer's own words, or a choice with a note.",
+      "properties": {
+        "at": {
+          "description": "When they answered.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "by": {
+          "$ref": "#/$defs/Login",
+          "description": "Who answered."
+        },
+        "choice": {
+          "description": "The choice picked, as its place in the question's `choices`: 0 for the first. `None` for an answer in the answerer's own words.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "The answer in the answerer's own words, or a note beside the choice picked. `None` for a choice alone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "by"
+      ],
+      "type": "object"
+    },
+    "DecisionId": {
+      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a restricted store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
+      "pattern": "^[DL]-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "DeviceId": {
+      "description": "The id of a device: one computer or phone that holds a token. 1 to 64 letters, digits, `_` or `-`.",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "type": "string"
+    },
+    "Login": {
+      "description": "A GitHub login: 1 to 39 letters, digits or hyphens, not starting or ending with a hyphen. Two logins are equal when they differ only in letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$",
+      "type": "string"
+    },
+    "Party": {
+      "description": "Who an expectation is of. In JSON it is an object tagged by `kind`.",
+      "oneOf": [
+        {
+          "description": "One person.",
+          "properties": {
+            "kind": {
+              "const": "person",
+              "description": "Always `person`: it says which form this is.",
+              "type": "string"
+            },
+            "login": {
+              "$ref": "#/$defs/Login",
+              "description": "Their GitHub login."
+            }
+          },
+          "required": [
+            "kind",
+            "login"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A team. One person answers for it, so that an expectation always waits on someone with a name.",
+          "properties": {
+            "answers": {
+              "$ref": "#/$defs/Login",
+              "description": "Who answers for the team: its lead when the expectation was filed."
+            },
+            "kind": {
+              "const": "team",
+              "description": "Always `team`: it says which form this is.",
+              "type": "string"
+            },
+            "team": {
+              "$ref": "#/$defs/TeamName",
+              "description": "The team."
+            }
+          },
+          "required": [
+            "answers",
+            "kind",
+            "team"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "QuestionId": {
+      "description": "The id of a question one person asks another: `Q-<number>`. The number starts at 1 and has no leading zeros. A question is always between two people, so it lives only in the team's service and has no local form.",
+      "pattern": "^Q-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "Repo": {
+      "description": "A GitHub repository as `owner/name`, such as `dashpay/platform`. Equal without regard to letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$",
+      "type": "string"
+    },
+    "State": {
+      "description": "Where a question stands between the two. In JSON it is an object tagged by `state`, for example `{\"state\":\"asked\"}` or `{\"state\":\"answered\",\"answer\":{...}}`.",
+      "oneOf": [
+        {
+          "description": "Asked, and waiting for whoever is asked to answer.",
+          "properties": {
+            "state": {
+              "const": "asked",
+              "description": "Always `asked`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Whoever is asked asked something back. It waits for the asker to reply.",
+          "properties": {
+            "state": {
+              "const": "clarifying",
+              "description": "Always `clarifying`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Answered. Whoever answered can still change the answer.",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/Answer",
+              "description": "The answer in force."
+            },
+            "state": {
+              "const": "answered",
+              "description": "Always `answered`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Taken back by the asker. Final.",
+          "properties": {
+            "state": {
+              "const": "withdrawn",
+              "description": "Always `withdrawn`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Step": {
+      "description": "One thing either of the two said or did, kept in the exchange.",
+      "properties": {
+        "at": {
+          "description": "When it was done.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "by": {
+          "$ref": "#/$defs/Login",
+          "description": "Who did it."
+        },
+        "choice": {
+          "description": "The choice an answer picked, as its place in `choices`: 0 for the first. `None` for every other step.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/StepKind",
+          "description": "What was done."
+        },
+        "text": {
+          "description": "What they wrote: an answer in their own words, a note beside a choice, what was asked back, a reply, added context or a reason.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "StepKind": {
+      "description": "What a step of the exchange was.",
+      "enum": [
+        "asked",
+        "answered",
+        "askedBack",
+        "clarified",
+        "context",
+        "withdrawn"
+      ],
+      "type": "string"
+    },
+    "TeamName": {
+      "description": "The short name of a team in the register, such as `mobile`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen.",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
+      "type": "string"
+    },
+    "ThreadId": {
+      "description": "The id of a T3 Code thread, as T3 Code gives it. Not ours to shape: any text of 1 to 200 characters without spaces, control characters or `/`.",
+      "pattern": "^[^\\s/]{1,200}$",
+      "type": "string"
+    },
+    "Told": {
+      "description": "Which answer the threads of a question were told of. A computer of the asker takes an answer before it sends anything, so two computers never both send.",
+      "properties": {
+        "answer": {
+          "description": "The answer the threads are told of: the question's `answers` count when it was taken.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "at": {
+          "description": "When it took it.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToldBefore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What was told before this, kept so that a computer whose sending failed can give the answer back to be tried again."
+        },
+        "by": {
+          "$ref": "#/$defs/DeviceId",
+          "description": "The computer that took it."
+        }
+      },
+      "required": [
+        "answer",
+        "at",
+        "by"
+      ],
+      "type": "object"
+    },
+    "ToldBefore": {
+      "description": "An earlier telling, as [`Told`] keeps it.",
+      "properties": {
+        "answer": {
+          "description": "The answer the threads were told of then.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "at": {
+          "description": "When it took that answer.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "by": {
+          "$ref": "#/$defs/DeviceId",
+          "description": "The computer that told them."
+        }
+      },
+      "required": [
+        "answer",
+        "at",
+        "by"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One plain question a person asks another person or a team.",
+  "properties": {
+    "answers": {
+      "description": "How many times it has been answered: 0 until the first answer, and one more each time the answer is changed.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "askedBy": {
+      "$ref": "#/$defs/Login",
+      "description": "Who asks."
+    },
+    "askedOf": {
+      "$ref": "#/$defs/Party",
+      "description": "Who is asked. A question for a team goes to the team's lead when it is asked, and stays with that person."
+    },
+    "blocks": {
+      "default": [],
+      "description": "What waits on the answer: roadmap epics, issues, pull requests and decisions.",
+      "items": {
+        "$ref": "#/$defs/About"
+      },
+      "type": "array"
+    },
+    "choices": {
+      "default": [],
+      "description": "Short answers to pick from, such as \"Yes\" and \"No\". May be empty: the answer is then in the answerer's own words.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "context": {
+      "description": "What whoever is asked needs to know to answer. May be empty.",
+      "type": "string"
+    },
+    "createdAt": {
+      "description": "When it was asked.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "exchange": {
+      "description": "Everything the two have said about it, oldest first. The first step is always the asking.",
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "type": "array"
+    },
+    "id": {
+      "$ref": "#/$defs/QuestionId",
+      "description": "`Q-<number>`, given by the team's service."
+    },
+    "project": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Repo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The repository it is about, when there is one."
+    },
+    "question": {
+      "description": "The question, as one line that ends in a question mark.",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/$defs/State",
+      "description": "Where it stands between the two."
+    },
+    "threads": {
+      "default": [],
+      "description": "The T3 Code threads to tell when it is answered. A computer of the asker sends each one message with the answer.",
+      "items": {
+        "$ref": "#/$defs/ThreadId"
+      },
+      "type": "array"
+    },
+    "told": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Told"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Which answer the threads were told of, and by which computer. `None` until a computer takes that on."
+    },
+    "updatedAt": {
+      "description": "When it last changed.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "version": {
+      "description": "Goes up by one with every move. A move names the version it was made against, so two moves cannot overwrite each other.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "answers",
+    "askedBy",
+    "askedOf",
+    "context",
+    "createdAt",
+    "exchange",
+    "id",
+    "question",
+    "state",
+    "updatedAt",
+    "version"
+  ],
+  "title": "Question (version 1)",
+  "type": "object"
+}

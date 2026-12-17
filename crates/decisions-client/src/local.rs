@@ -126,6 +126,41 @@ pub const NOT_LOCAL: &[&str] = &[
     port::CreateDevice::NAME,
     port::RevokeDevice::NAME,
     port::Export::NAME,
+    // An expectation is between two people, so it is never restricted to
+    // one computer: these go to the team's service only.
+    port::FileExpectation::NAME,
+    port::ListExpectations::NAME,
+    port::ReadExpectation::NAME,
+    port::MoveExpectation::NAME,
+    port::TraceExpectation::NAME,
+    port::ListTeams::NAME,
+    port::PutTeam::NAME,
+    port::RemoveTeam::NAME,
+    // A question is between two people too, and telling its threads the
+    // answer is noted where the question lives: the team's service only.
+    port::FileQuestion::NAME,
+    port::ListQuestions::NAME,
+    port::ReadQuestion::NAME,
+    port::MoveQuestion::NAME,
+    port::ClaimQuestionNotice::NAME,
+    port::ReleaseQuestionNotice::NAME,
+    // The roadmap is the team's shared plan: its epics and categories are
+    // never restricted to one computer, so these go to the team's service
+    // only.
+    port::ReadRoadmap::NAME,
+    port::ReadEpic::NAME,
+    port::CreateEpic::NAME,
+    port::UpdateEpic::NAME,
+    port::JoinEpic::NAME,
+    port::LeaveEpic::NAME,
+    port::PutCategory::NAME,
+    port::RemoveCategory::NAME,
+    port::ReportEpicIssues::NAME,
+    // The automatic grouping changes the team's roadmap, and its runs are
+    // handed out by the team's service: one for the whole team.
+    port::ClaimGrouping::NAME,
+    port::CompleteGrouping::NAME,
+    port::FailGrouping::NAME,
 ];
 
 /// The restricted register on this computer.

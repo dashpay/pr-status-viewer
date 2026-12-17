@@ -13,7 +13,19 @@
 //! - carries out the actions of answers the person confirmed (`actions.rs`):
 //!   a message to a waiting thread, the answer to a question card (sent as
 //!   a message), a prepared thread, a comment on GitHub;
-//! - attaches the pull request of work it started to the decision.
+//! - attaches the pull request of work it started to the decision;
+//! - tells the threads a question of the viewer's names its answer, once
+//!   it has one (`questions.rs`);
+//! - follows the grouping run of the roadmap it holds and hands in its
+//!   report; and, when "Group the roadmap on this computer" is on too,
+//!   takes a grouping run when one is due and starts ONE thread for it
+//!   (`grouping.rs`, with the brief in `grouping_brief.md`).
+//!
+//! Outside a pass it does three things when the person asks: it sends
+//! their follow-up question to the thread that graded a decision, it
+//! starts one thread that prepares a question for a teammate as a decision
+//! (`questions.rs`, with the brief in `question_brief.md`), and it takes
+//! a grouping run of the roadmap at once ("Group now", `grouping.rs`).
 //!
 //! This is the ONLY code in the app that acts in T3 Code. It does so
 //! through the app's one gate, `t3::cli::run`, with an [`ActPermit`] it
@@ -28,9 +40,12 @@
 
 mod actions;
 pub mod brief;
+mod follow;
 mod grading;
+mod grouping;
 mod permit;
 pub mod projects;
+mod questions;
 pub mod state;
 
 #[cfg(test)]
@@ -46,8 +61,9 @@ use decisions_client::Hub;
 use decisions_core::Action;
 use decisions_core::api::{AddCommentRequest, ApiError, ErrorCode};
 use decisions_core::event::CommentKind;
-use decisions_core::ids::{ActionId, DecisionId};
+use decisions_core::ids::{ActionId, DecisionId, GroupingRunId, ThreadId};
 use decisions_core::limits::MAX_COMMENT_CHARS;
+use decisions_core::roadmap::GroupingInput;
 use serde_json::Value;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -58,6 +74,7 @@ pub use state::{RunnerState, STATE_FILE, StateFile};
 
 use super::service::{Decisions, api, invalid, refusal};
 use super::source::{AppSide, Boxed, HubBuilder, RunnerSide};
+use super::types::PrepareQuestionRequest;
 use crate::model::RunnerConfig;
 use crate::t3::actions::{ActFailure, T3Actions};
 
@@ -114,8 +131,8 @@ pub struct RunnerPaths {
     pub cache_dir: PathBuf,
 }
 
-/// A grading thread that was asked to hand its report in again, and what
-/// came of it. See `grading.rs`.
+/// A thread that was asked to hand its report in again, and what came of
+/// it. See `follow.rs`.
 enum Resubmission {
     /// Asked. The task that waits for the answer.
     Waiting(JoinHandle<Result<Value, ActFailure>>),
@@ -136,11 +153,18 @@ pub struct Runner<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> {
     /// Why each action that waits is waiting, by action id. Rebuilt on
     /// every pass.
     queued: Mutex<HashMap<String, String>>,
-    /// The grading threads asked to hand their report in again, by job id,
-    /// for as long as the job is in flight. In memory only: a report is
-    /// never written to the state file, which notes just that the thread
-    /// was asked.
+    /// The threads asked to hand their report in again, by the id of the
+    /// grading job or the grouping run, for as long as that is in flight.
+    /// In memory only: a report is never written to the state file, which
+    /// notes just that the thread was asked.
     resubmissions: Mutex<HashMap<String, Resubmission>>,
+    /// What the thread of the grouping run this computer holds was given,
+    /// to check its report against. In memory only: it holds titles, and
+    /// the state file holds none. After a restart the register checks.
+    grouping_input: Mutex<Option<(GroupingRunId, GroupingInput)>>,
+    /// Held while a grouping run is being started or looked at, so that a
+    /// pass and "Group now" never both start one.
+    grouping_gate: tokio::sync::Mutex<()>,
     wake: Notify,
 }
 
@@ -166,6 +190,8 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             state: Mutex::new(state),
             queued: Mutex::new(HashMap::new()),
             resubmissions: Mutex::new(HashMap::new()),
+            grouping_input: Mutex::new(None),
+            grouping_gate: tokio::sync::Mutex::new(()),
             wake: Notify::new(),
         })
     }
@@ -184,6 +210,12 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
 
     fn resubmissions(&self) -> MutexGuard<'_, HashMap<String, Resubmission>> {
         self.resubmissions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn grouping_input(&self) -> MutexGuard<'_, Option<(GroupingRunId, GroupingInput)>> {
+        self.grouping_input
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -269,6 +301,13 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         }
         self.run_actions(&hub).await;
         self.attach_pull_requests(&hub).await;
+        self.tell_answers(&hub).await;
+        // A run in flight is followed to its end whatever the second
+        // switch says now. A new one starts only while it is on.
+        self.follow_grouping(&hub).await;
+        if settings.group_roadmap {
+            self.start_grouping_when_due(&hub).await;
+        }
     }
 
     /// Sends the person's question to the thread that graded `decision`,
@@ -392,5 +431,17 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> RunnerSide for R
         text: &'a str,
     ) -> Boxed<'a, Result<(), ApiError>> {
         Box::pin(self.follow_up(hub, decision, text))
+    }
+
+    fn prepare_question<'a>(
+        &'a self,
+        hub: &'a Hub,
+        request: &'a PrepareQuestionRequest,
+    ) -> Boxed<'a, Result<ThreadId, ApiError>> {
+        Box::pin(self.prepare(hub, request))
+    }
+
+    fn group_roadmap_now<'a>(&'a self, hub: &'a Hub) -> Boxed<'a, Result<(), ApiError>> {
+        Box::pin(self.group_now(hub))
     }
 }

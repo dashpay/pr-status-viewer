@@ -6,7 +6,8 @@
 //!
 //! All of them are registered on a desktop and on a phone. The ones the
 //! contract calls desktop only (`decisions_move_to_team`,
-//! `decisions_ask_follow_up`, `decisions_runner_settings`,
+//! `decisions_ask_follow_up`, `decisions_prepare_question`,
+//! `decisions_group_roadmap_now`, `decisions_runner_settings`,
 //! `decisions_set_runner_settings`) answer `not_allowed` on a phone: the
 //! runner behind them is not part of a phone build at all.
 
@@ -17,13 +18,26 @@ use decisions_core::api::{
     ApiError, CommentResponse, ConfirmDraftRequest, ConfirmDraftResponse, ConfirmPlanRequest,
     CreateDeviceRequest, CreateDeviceResponse, DecisionResponse, DecisionView, DeferRequest,
     DevicesResponse, DismissDraftRequest, DraftResponse, EditOptionRequest, Empty,
-    FileDecisionRequest, FileDecisionResponse, FindDecisionsQuery, FindDecisionsResponse,
-    ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, LogEntry, MeResponse,
-    NotADecisionRequest, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
-    RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest,
-    ResumeRequest, UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+    ExpectationResponse, ExpectationView, FileDecisionRequest, FileDecisionResponse,
+    FileExpectationRequest, FileExpectationResponse, FileQuestionRequest, FileQuestionResponse,
+    FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListDevicesQuery,
+    ListDraftsQuery, ListExpectationsQuery, ListQuestionsQuery, LogEntry, MeResponse,
+    MoveExpectationRequest, MoveQuestionRequest, NotADecisionRequest, Page, PeopleResponse,
+    PersonResponse, PlanResponse, PreviewPlanRequest, PutTeamRequest, QuestionResponse,
+    QuestionView, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
+    ReplaceRequest, ResumeRequest, TeamResponse, TeamsResponse, UpdateDecisionRequest,
+    VersionQuery, WithdrawRequest,
 };
-use decisions_core::ids::{DecisionId, DeviceId, DraftId, LinkId, Login, OptionId};
+use decisions_core::api::{
+    CategoryResponse, CreateEpicRequest, CreateEpicResponse, EpicResponse, JoinEpicRequest,
+    JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, RoadmapView,
+    UpdateEpicRequest, UpdateEpicResponse,
+};
+use decisions_core::expectation::Trace;
+use decisions_core::ids::{
+    CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login, OptionId,
+    QuestionId, TeamName,
+};
 use decisions_core::inbox::InboxDraft;
 use tauri::State;
 
@@ -31,7 +45,8 @@ use super::service::Decisions;
 use super::source::RealHubs;
 use super::types::{
     DecisionActionsResponse, DecisionsConnection, EventsQuery, FollowUpRequest, GoalsView,
-    MoveToTeamRequest, RunnerSettings, RunnerSettingsInput,
+    MoveToTeamRequest, PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings,
+    RunnerSettingsInput,
 };
 use crate::commands::AppEngine;
 
@@ -80,6 +95,28 @@ pub const COMMANDS: &[&str] = &[
     "decisions_devices",
     "decisions_create_device",
     "decisions_revoke_device",
+    "decisions_expectations",
+    "decisions_expectation",
+    "decisions_file_expectation",
+    "decisions_move_expectation",
+    "decisions_trace_expectation",
+    "decisions_teams",
+    "decisions_put_team",
+    "decisions_remove_team",
+    "decisions_questions",
+    "decisions_question",
+    "decisions_file_question",
+    "decisions_move_question",
+    "decisions_prepare_question",
+    "decisions_roadmap",
+    "decisions_epic",
+    "decisions_create_epic",
+    "decisions_update_epic",
+    "decisions_join_epic",
+    "decisions_leave_epic",
+    "decisions_put_category",
+    "decisions_remove_category",
+    "decisions_group_roadmap_now",
     "decisions_connection",
     "decisions_set_address",
     "decisions_sign_in",
@@ -376,6 +413,177 @@ pub async fn decisions_create_device(
 #[tauri::command]
 pub async fn decisions_revoke_device(area: Area<'_>, device: DeviceId) -> Result<Empty, ApiError> {
     area.revoke_device(device).await
+}
+
+#[tauri::command]
+pub async fn decisions_expectations(
+    area: Area<'_>,
+    query: ListExpectationsQuery,
+) -> Result<Page<ExpectationView>, ApiError> {
+    area.expectations(query).await
+}
+
+#[tauri::command]
+pub async fn decisions_expectation(
+    area: Area<'_>,
+    id: ExpectationId,
+) -> Result<ExpectationResponse, ApiError> {
+    area.expectation(id).await
+}
+
+#[tauri::command]
+pub async fn decisions_file_expectation(
+    area: Area<'_>,
+    request: FileExpectationRequest,
+) -> Result<FileExpectationResponse, ApiError> {
+    area.file_expectation(request).await
+}
+
+#[tauri::command]
+pub async fn decisions_move_expectation(
+    area: Area<'_>,
+    id: ExpectationId,
+    request: MoveExpectationRequest,
+) -> Result<ExpectationResponse, ApiError> {
+    area.move_expectation(id, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_trace_expectation(
+    area: Area<'_>,
+    id: ExpectationId,
+) -> Result<Trace, ApiError> {
+    area.trace_expectation(id).await
+}
+
+#[tauri::command]
+pub async fn decisions_teams(area: Area<'_>) -> Result<TeamsResponse, ApiError> {
+    area.teams().await
+}
+
+#[tauri::command]
+pub async fn decisions_put_team(
+    area: Area<'_>,
+    team: TeamName,
+    request: PutTeamRequest,
+) -> Result<TeamResponse, ApiError> {
+    area.put_team(team, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_remove_team(area: Area<'_>, team: TeamName) -> Result<Empty, ApiError> {
+    area.remove_team(team).await
+}
+
+#[tauri::command]
+pub async fn decisions_questions(
+    area: Area<'_>,
+    query: ListQuestionsQuery,
+) -> Result<Page<QuestionView>, ApiError> {
+    area.questions(query).await
+}
+
+#[tauri::command]
+pub async fn decisions_question(
+    area: Area<'_>,
+    id: QuestionId,
+) -> Result<QuestionResponse, ApiError> {
+    area.question(id).await
+}
+
+#[tauri::command]
+pub async fn decisions_file_question(
+    area: Area<'_>,
+    request: FileQuestionRequest,
+) -> Result<FileQuestionResponse, ApiError> {
+    area.file_question(request).await
+}
+
+#[tauri::command]
+pub async fn decisions_move_question(
+    area: Area<'_>,
+    id: QuestionId,
+    request: MoveQuestionRequest,
+) -> Result<QuestionResponse, ApiError> {
+    area.move_question(id, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_prepare_question(
+    area: Area<'_>,
+    request: PrepareQuestionRequest,
+) -> Result<PrepareQuestionResponse, ApiError> {
+    area.prepare_question(request).await
+}
+
+#[tauri::command]
+pub async fn decisions_roadmap(
+    area: Area<'_>,
+    query: ReadRoadmapQuery,
+) -> Result<RoadmapView, ApiError> {
+    area.roadmap(query).await
+}
+
+#[tauri::command]
+pub async fn decisions_epic(area: Area<'_>, id: EpicId) -> Result<EpicResponse, ApiError> {
+    area.epic(id).await
+}
+
+#[tauri::command]
+pub async fn decisions_create_epic(
+    area: Area<'_>,
+    request: CreateEpicRequest,
+) -> Result<CreateEpicResponse, ApiError> {
+    area.create_epic(request).await
+}
+
+#[tauri::command]
+pub async fn decisions_update_epic(
+    area: Area<'_>,
+    id: EpicId,
+    request: UpdateEpicRequest,
+) -> Result<UpdateEpicResponse, ApiError> {
+    area.update_epic(id, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_join_epic(
+    area: Area<'_>,
+    id: EpicId,
+    request: JoinEpicRequest,
+) -> Result<JoinEpicResponse, ApiError> {
+    area.join_epic(id, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_leave_epic(
+    area: Area<'_>,
+    id: EpicId,
+    request: LeaveEpicRequest,
+) -> Result<EpicResponse, ApiError> {
+    area.leave_epic(id, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_put_category(
+    area: Area<'_>,
+    category: CategoryName,
+    request: PutCategoryRequest,
+) -> Result<CategoryResponse, ApiError> {
+    area.put_category(category, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_remove_category(
+    area: Area<'_>,
+    category: CategoryName,
+) -> Result<Empty, ApiError> {
+    area.remove_category(category).await
+}
+
+#[tauri::command]
+pub async fn decisions_group_roadmap_now(area: Area<'_>) -> Result<Empty, ApiError> {
+    area.group_roadmap_now().await
 }
 
 #[tauri::command]

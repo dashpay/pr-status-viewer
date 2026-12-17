@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::event::{CommentKind, Event, EventKind};
-use crate::ids::{CommitSha, DecisionId, DraftId, Login, Repo};
+use crate::ids::{CommitSha, DecisionId, DraftId, EpicId, ExpectationId, Login, QuestionId, Repo};
 use crate::link::{PullRequestObserved, PullRequestState};
 
 /// Which events to list: the team log, or one decision's history. Sent as
@@ -95,13 +95,55 @@ pub enum ChangeEvent {
         /// The draft that changed.
         draft: DraftId,
     },
+    /// An expectation was filed, or one of its two parties made a move.
+    Expectation {
+        /// The number of this change.
+        seq: u64,
+        /// When it happened.
+        at: DateTime<Utc>,
+        /// The expectation that changed.
+        expectation: ExpectationId,
+        /// Its version after the change.
+        version: u64,
+    },
+    /// A question was asked, one of the two made a move on it, or a
+    /// computer took its answer to tell its threads.
+    Question {
+        /// The number of this change.
+        seq: u64,
+        /// When it happened.
+        at: DateTime<Utc>,
+        /// The question that changed.
+        question: QuestionId,
+        /// Its version after the change.
+        version: u64,
+    },
+    /// The roadmap changed: an epic or a category was made, changed or
+    /// removed, an item was joined or taken out, or an app saw something
+    /// new of an epic's issue, or the automatic grouping ran. Read the
+    /// roadmap again.
+    Roadmap {
+        /// The number of this change.
+        seq: u64,
+        /// When it happened.
+        at: DateTime<Utc>,
+        /// The epic that changed, when the change was to one epic only.
+        /// Left out when it was to several, to a category, or to none. A
+        /// reader that does not know the field reads the change as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        epic: Option<EpicId>,
+    },
 }
 
 impl ChangeEvent {
     /// The number of this change.
     pub fn seq(&self) -> u64 {
         match self {
-            ChangeEvent::Decision { seq, .. } | ChangeEvent::Inbox { seq, .. } => *seq,
+            ChangeEvent::Decision { seq, .. }
+            | ChangeEvent::Inbox { seq, .. }
+            | ChangeEvent::Expectation { seq, .. }
+            | ChangeEvent::Question { seq, .. }
+            | ChangeEvent::Roadmap { seq, .. } => *seq,
         }
     }
 }
@@ -234,6 +276,60 @@ mod tests {
         };
         assert_eq!(serde_json::to_value(&inbox).unwrap()["subject"], "inbox");
         assert_eq!(inbox.seq(), 42);
+        let question = ChangeEvent::Question {
+            seq: 43,
+            at: at(2),
+            question: QuestionId::numbered(3),
+            version: 2,
+        };
+        assert_eq!(
+            serde_json::to_value(&question).unwrap(),
+            serde_json::json!({
+                "subject": "question",
+                "seq": 43,
+                "at": "2026-12-16T12:02:00Z",
+                "question": "Q-3",
+                "version": 2
+            })
+        );
+        assert_eq!(question.seq(), 43);
+        let roadmap = ChangeEvent::Roadmap {
+            seq: 44,
+            at: at(3),
+            epic: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&roadmap).unwrap(),
+            serde_json::json!({
+                "subject": "roadmap",
+                "seq": 44,
+                "at": "2026-12-16T12:03:00Z"
+            })
+        );
+        assert_eq!(roadmap.seq(), 44);
+        // A change to one epic names it. One written before the field
+        // existed reads as a change that names none.
+        let one = ChangeEvent::Roadmap {
+            seq: 45,
+            at: at(3),
+            epic: Some(EpicId::numbered(3)),
+        };
+        assert_eq!(
+            serde_json::to_value(&one).unwrap(),
+            serde_json::json!({
+                "subject": "roadmap",
+                "seq": 45,
+                "at": "2026-12-16T12:03:00Z",
+                "epic": "R-3"
+            })
+        );
+        assert_eq!(
+            serde_json::from_str::<ChangeEvent>(
+                r#"{"subject":"roadmap","seq":44,"at":"2026-12-16T12:03:00Z"}"#
+            )
+            .unwrap(),
+            roadmap
+        );
     }
 
     #[test]

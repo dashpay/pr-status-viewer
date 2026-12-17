@@ -19,13 +19,26 @@ use decisions_core::api::{
     ApiError, CommentResponse, ConfirmDraftRequest, ConfirmDraftResponse, ConfirmPlanRequest,
     CreateDeviceRequest, CreateDeviceResponse, DecisionResponse, DecisionView, DeferRequest,
     DevicesResponse, DismissDraftRequest, DraftResponse, EditOptionRequest, Empty, ErrorCode,
-    FileDecisionRequest, FileDecisionResponse, FindDecisionsQuery, FindDecisionsResponse,
-    ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListOrder, LogEntry, MeResponse,
-    NotADecisionRequest, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
-    RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest,
-    ResumeRequest, StatusFilter, UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+    ExpectationResponse, ExpectationView, FileDecisionRequest, FileDecisionResponse,
+    FileExpectationRequest, FileExpectationResponse, FileQuestionRequest, FileQuestionResponse,
+    FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListDevicesQuery,
+    ListDraftsQuery, ListExpectationsQuery, ListOrder, ListQuestionsQuery, LogEntry, MeResponse,
+    MoveExpectationRequest, MoveQuestionRequest, NotADecisionRequest, Page, PeopleResponse,
+    PersonResponse, PlanResponse, PreviewPlanRequest, PutTeamRequest, QuestionResponse,
+    QuestionView, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
+    ReplaceRequest, ResumeRequest, StatusFilter, TeamResponse, TeamsResponse,
+    UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
-use decisions_core::ids::{DecisionId, DeviceId, DraftId, LinkId, Login, OptionId};
+use decisions_core::api::{
+    CategoryResponse, CreateEpicRequest, CreateEpicResponse, EpicResponse, JoinEpicRequest,
+    JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, RoadmapView,
+    UpdateEpicRequest, UpdateEpicResponse,
+};
+use decisions_core::expectation::Trace;
+use decisions_core::ids::{
+    CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login, OptionId,
+    QuestionId, TeamName,
+};
 use decisions_core::inbox::InboxDraft;
 use decisions_core::limits::MAX_PAGE_SIZE;
 use tokio::time::Instant;
@@ -35,7 +48,8 @@ use super::service::{Decisions, api, app_error, invalid, refusal};
 use super::source::{AppSide, HubBuilder};
 use super::types::{
     ActionView, DecisionActionsResponse, EventsQuery, FollowUpRequest, GoalsView,
-    MoveToTeamRequest, RunnerSettings, RunnerSettingsInput,
+    MoveToTeamRequest, PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings,
+    RunnerSettingsInput,
 };
 use crate::config::STARTS_PER_DAY_RANGE;
 use crate::github::decisions::BATCH;
@@ -49,6 +63,10 @@ const MSG_DESKTOP_ONLY_MOVE: &str =
     "Moving a decision to the team register is only in PR Status on the computer that keeps it.";
 const MSG_DESKTOP_ONLY_FOLLOW_UP: &str =
     "Asking the grader a follow-up is only in PR Status on a desktop computer.";
+const MSG_DESKTOP_ONLY_PREPARE: &str =
+    "Having an agent prepare a question as a decision is only in PR Status on a desktop computer.";
+const MSG_DESKTOP_ONLY_GROUP: &str =
+    "Grouping the roadmap is only started from PR Status on a desktop computer.";
 
 fn same_text(a: Option<&str>, b: &str) -> bool {
     a.is_some_and(|a| a.trim().eq_ignore_ascii_case(b.trim()))
@@ -445,6 +463,36 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         runner.ask_follow_up(&hub, &id, text).await
     }
 
+    /// Starts one T3 Code thread that prepares the person's question as a
+    /// decision for whoever is asked, in place of asking the question.
+    /// Desktop only, and only while "This computer carries out decisions"
+    /// is on: the runner starts it, and refuses otherwise.
+    pub async fn prepare_question(
+        &self,
+        request: PrepareQuestionRequest,
+    ) -> Result<PrepareQuestionResponse, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_PREPARE));
+        };
+        let hub = self.hub().await?;
+        let thread = runner.prepare_question(&hub, &request).await?;
+        Ok(PrepareQuestionResponse { thread })
+    }
+
+    /// "Group now": asks the runner to take a grouping run of the roadmap
+    /// at once and start its one thread. Desktop only, and only while both
+    /// "This computer carries out decisions" and "Group the roadmap on
+    /// this computer" are on: the runner refuses otherwise, and when the
+    /// day's allowance of started threads is used up.
+    pub async fn group_roadmap_now(&self) -> Result<Empty, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_GROUP));
+        };
+        let hub = self.hub().await?;
+        runner.group_roadmap_now(&hub).await?;
+        Ok(Empty {})
+    }
+
     pub fn runner_settings(&self) -> Result<RunnerSettings, ApiError> {
         if !self.desktop {
             return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_RUNNER));
@@ -454,10 +502,11 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             enabled: runner.enabled,
             max_starts_per_day: crate::config::starts_per_day(&runner),
             grade_new_decisions: runner.grade_new_decisions,
+            group_roadmap: runner.group_roadmap,
         })
     }
 
-    /// Saves the switch and its two settings. The grader's provider and
+    /// Saves the switch and its three settings. The grader's provider and
     /// model in the config file are left as they are.
     pub fn set_runner_settings(
         &self,
@@ -490,6 +539,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
                 held.runner.enabled = settings.enabled;
                 held.runner.max_starts_per_day = cap;
                 held.runner.grade_new_decisions = settings.grade_new_decisions;
+                held.runner.group_roadmap = settings.group_roadmap;
             })
             .map_err(app_error)?;
         if was_on != settings.enabled {
@@ -587,5 +637,180 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
 
     pub async fn revoke_device(&self, device: DeviceId) -> Result<Empty, ApiError> {
         self.hub().await?.revoke_device(&device).await.map_err(api)
+    }
+
+    // ---- Expectations and teams: the team's service only ----
+    //
+    // An expectation is between two people, so there is none on this
+    // computer alone. Without the service every one of these answers
+    // `unavailable` (or `unauthorized` when signed out), as the hub says it.
+
+    pub async fn expectations(
+        &self,
+        query: ListExpectationsQuery,
+    ) -> Result<Page<ExpectationView>, ApiError> {
+        self.hub().await?.expectations(query).await.map_err(api)
+    }
+
+    pub async fn expectation(&self, id: ExpectationId) -> Result<ExpectationResponse, ApiError> {
+        self.hub().await?.expectation(&id).await.map_err(api)
+    }
+
+    pub async fn file_expectation(
+        &self,
+        request: FileExpectationRequest,
+    ) -> Result<FileExpectationResponse, ApiError> {
+        self.hub()
+            .await?
+            .file_expectation(request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn move_expectation(
+        &self,
+        id: ExpectationId,
+        request: MoveExpectationRequest,
+    ) -> Result<ExpectationResponse, ApiError> {
+        self.hub()
+            .await?
+            .move_expectation(&id, request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn trace_expectation(&self, id: ExpectationId) -> Result<Trace, ApiError> {
+        self.hub().await?.trace_expectation(&id).await.map_err(api)
+    }
+
+    pub async fn teams(&self) -> Result<TeamsResponse, ApiError> {
+        self.hub().await?.teams().await.map_err(api)
+    }
+
+    pub async fn put_team(
+        &self,
+        team: TeamName,
+        request: PutTeamRequest,
+    ) -> Result<TeamResponse, ApiError> {
+        self.hub()
+            .await?
+            .put_team(&team, request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn remove_team(&self, team: TeamName) -> Result<Empty, ApiError> {
+        self.hub().await?.remove_team(&team).await.map_err(api)
+    }
+
+    // ---- Questions: the team's service only ----
+    //
+    // A question is between two people too. Asking, listing, reading and
+    // moving one are each one call on the hub. Telling a question's
+    // threads the answer is the runner's (`runner/questions.rs`), not a
+    // command: nothing here acts in T3 Code.
+
+    pub async fn questions(
+        &self,
+        query: ListQuestionsQuery,
+    ) -> Result<Page<QuestionView>, ApiError> {
+        self.hub().await?.questions(query).await.map_err(api)
+    }
+
+    pub async fn question(&self, id: QuestionId) -> Result<QuestionResponse, ApiError> {
+        self.hub().await?.question(&id).await.map_err(api)
+    }
+
+    pub async fn file_question(
+        &self,
+        request: FileQuestionRequest,
+    ) -> Result<FileQuestionResponse, ApiError> {
+        self.hub().await?.file_question(request).await.map_err(api)
+    }
+
+    pub async fn move_question(
+        &self,
+        id: QuestionId,
+        request: MoveQuestionRequest,
+    ) -> Result<QuestionResponse, ApiError> {
+        self.hub()
+            .await?
+            .move_question(&id, request)
+            .await
+            .map_err(api)
+    }
+
+    // ---- The roadmap: the team's service only ----
+    //
+    // Epics and the categories they are in are the team's shared plan, so
+    // there is none on this computer alone. Each of these is one call on
+    // the hub. Reporting the epic issues the app sees on GitHub is no
+    // command: the area does it itself after a snapshot (`roadmap.rs`).
+
+    pub async fn roadmap(&self, query: ReadRoadmapQuery) -> Result<RoadmapView, ApiError> {
+        self.hub().await?.roadmap(query).await.map_err(api)
+    }
+
+    pub async fn epic(&self, id: EpicId) -> Result<EpicResponse, ApiError> {
+        self.hub().await?.epic(&id).await.map_err(api)
+    }
+
+    pub async fn create_epic(
+        &self,
+        request: CreateEpicRequest,
+    ) -> Result<CreateEpicResponse, ApiError> {
+        self.hub().await?.create_epic(request).await.map_err(api)
+    }
+
+    pub async fn update_epic(
+        &self,
+        id: EpicId,
+        request: UpdateEpicRequest,
+    ) -> Result<UpdateEpicResponse, ApiError> {
+        self.hub()
+            .await?
+            .update_epic(&id, request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn join_epic(
+        &self,
+        id: EpicId,
+        request: JoinEpicRequest,
+    ) -> Result<JoinEpicResponse, ApiError> {
+        self.hub().await?.join_epic(&id, request).await.map_err(api)
+    }
+
+    pub async fn leave_epic(
+        &self,
+        id: EpicId,
+        request: LeaveEpicRequest,
+    ) -> Result<EpicResponse, ApiError> {
+        self.hub()
+            .await?
+            .leave_epic(&id, request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn put_category(
+        &self,
+        category: CategoryName,
+        request: PutCategoryRequest,
+    ) -> Result<CategoryResponse, ApiError> {
+        self.hub()
+            .await?
+            .put_category(&category, request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn remove_category(&self, category: CategoryName) -> Result<Empty, ApiError> {
+        self.hub()
+            .await?
+            .remove_category(&category)
+            .await
+            .map_err(api)
     }
 }

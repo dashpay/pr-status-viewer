@@ -75,6 +75,36 @@
 .dl-status.carriedOut,
 .dl-status.done { color: var(--success); }
 
+/* How an expectation stands: the pill carries the words; the tint repeats them. */
+.dl-standing { --tone: var(--dim); flex: none; color: var(--tone); border-color: color-mix(in srgb, var(--tone) 40%, transparent); }
+.dl-standing.onTrack,
+.dl-standing.met { --tone: var(--success); }
+.dl-standing.atRisk,
+.dl-standing.metLate { --tone: var(--warning); background: color-mix(in srgb, var(--warning) 10%, transparent); }
+.dl-standing.late,
+.dl-standing.notMet { --tone: var(--destructive); background: color-mix(in srgb, var(--destructive) 10%, transparent); }
+.dl-standing.unanswered { border-style: dashed; }
+.dl-standing.declined,
+.dl-standing.withdrawn { font-weight: 500; }
+
+/* Where a question stands: the pill carries the words; the tint repeats them. */
+.dl-qstate { --tone: var(--dim); flex: none; color: var(--tone); border-color: color-mix(in srgb, var(--tone) 40%, transparent); }
+.dl-qstate.asked { --tone: var(--info); }
+.dl-qstate.clarifying { --tone: var(--warning); background: color-mix(in srgb, var(--warning) 10%, transparent); }
+.dl-qstate.answered { --tone: var(--success); }
+.dl-qstate.withdrawn { font-weight: 500; }
+
+/* Where an epic stands: the pill carries the word; the tint repeats it. */
+.dl-estate { --tone: var(--dim); flex: none; color: var(--tone); border-color: color-mix(in srgb, var(--tone) 40%, transparent); }
+.dl-estate.open { --tone: var(--info); }
+.dl-estate.done { --tone: var(--success); }
+.dl-estate.dropped { font-weight: 500; border-style: dashed; }
+
+/* Who made an epic, when no person did. The words say it; the dots repeat it. */
+.dl-esource.machine { border-style: dotted; color: var(--foreground); }
+
+.dl-overdue { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+
 :root[data-layout="phone"] .dl-tag { font-size: 12px; line-height: 17px; padding: 1px 6px; }
 :root[data-layout="phone"] .dl-letter { min-width: 22px; height: 22px; font-size: 13px; }
 :root[data-layout="phone"] .dl-status { font-size: 13px; }

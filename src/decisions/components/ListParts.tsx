@@ -1,5 +1,6 @@
 // Parts every Decisions list shares: the toolbar above it, the calm empty
-// line, a section that folds, and the keys that move between rows.
+// line, a heading over a part of it, a section that folds, and the keys that
+// move between rows.
 
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { focusIsBusy } from "../../lib/keys";
@@ -21,6 +22,15 @@ export function EmptyLine({ children }: { children: ReactNode }) {
     <p className="dl-empty" role="status">
       {children}
     </p>
+  );
+}
+
+/** A heading over a part of a list that is always shown: its name and how many rows it has. */
+export function ListHead({ id, title, count }: { id: string; title: string; count: number }) {
+  return (
+    <h3 className="dl-listhead" id={id}>
+      <span className="dl-fold__title">{title}</span> <span className="dl-fold__count">{count}</span>
+    </h3>
   );
 }
 

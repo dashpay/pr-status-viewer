@@ -85,6 +85,25 @@ impl Problems {
         }
     }
 
+    /// Requires `question` to be a question: not empty, one line, ending
+    /// in a question mark, and within [`MAX_QUESTION_CHARS`]. A decision's
+    /// question and a question one person asks another are held to the
+    /// same checks.
+    pub(crate) fn question(&mut self, field: &str, question: &str) {
+        let question = question.trim();
+        if question.is_empty() {
+            self.add(field, "The question is empty.");
+        } else {
+            if !question.ends_with('?') {
+                self.add(field, "The question must end in a question mark.");
+            }
+            if question.contains('\n') {
+                self.add(field, "The question must be one line.");
+            }
+            self.at_most(field, "The question", question, MAX_QUESTION_CHARS);
+        }
+    }
+
     /// Requires `text` to fit in `max` characters. Empty is fine.
     pub(crate) fn at_most(&mut self, field: &str, what: &str, text: &str, max: usize) {
         let length = chars(text);
@@ -199,18 +218,7 @@ pub fn store_problem(id: &DecisionId, visibility: Visibility) -> Option<Problem>
 fn check_content(content: &Content<'_>) -> Vec<Problem> {
     let mut problems = Problems::default();
 
-    let question = content.question.trim();
-    if question.is_empty() {
-        problems.add("question", "The question is empty.");
-    } else {
-        if !question.ends_with('?') {
-            problems.add("question", "The question must end in a question mark.");
-        }
-        if question.contains('\n') {
-            problems.add("question", "The question must be one line.");
-        }
-        problems.at_most("question", "The question", question, MAX_QUESTION_CHARS);
-    }
+    problems.question("question", content.question);
     problems.text(
         "whyItMatters",
         "\"Why it matters\"",

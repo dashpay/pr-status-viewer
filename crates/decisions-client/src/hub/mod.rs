@@ -26,23 +26,33 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use decisions_core::api::{
     ActionResponse, ActionsResponse, AddCommentRequest, AddLinkRequest, AddLinkResponse,
-    AddOptionRequest, AddPersonRequest, ApiError, ClaimJobResponse, ClaimRequest, CommentResponse,
-    CompleteActionRequest, CompleteJobRequest, CompleteJobResponse, ConfirmDraftRequest,
-    ConfirmDraftResponse, ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse,
+    AddOptionRequest, AddPersonRequest, ApiError, CategoryResponse, ClaimGroupingRequest,
+    ClaimGroupingResponse, ClaimJobResponse, ClaimQuestionNoticeResponse, ClaimRequest,
+    CommentResponse, CompleteActionRequest, CompleteGroupingRequest, CompleteJobRequest,
+    CompleteJobResponse, ConfirmDraftRequest, ConfirmDraftResponse, ConfirmPlanRequest,
+    CreateDeviceRequest, CreateDeviceResponse, CreateEpicRequest, CreateEpicResponse,
     DecisionResponse, DecisionView, DeferRequest, DeviceKind, DeviceToken, DevicesResponse,
-    DismissDraftRequest, DraftResponse, EditOptionRequest, Empty, ErrorCode, FailRequest,
-    FileDecisionRequest, FileDecisionResponse, FileDraftRequest, FileDraftResponse,
-    FindDecisionsQuery, FindDecisionsResponse, JobResponse, JobsResponse, ListActionsQuery,
-    ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListEventsQuery, ListJobsQuery,
-    ListOrder, LogEntry, MeResponse, NotADecisionRequest, Page, PeopleResponse, PersonResponse,
-    PlanResponse, PreviewPlanRequest, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest,
-    RegradeResponse, ReplaceRequest, ReportPullRequestsRequest, ReportPullRequestsResponse,
-    ResumeRequest, StatusFilter, UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+    DismissDraftRequest, DraftResponse, EditOptionRequest, Empty, EpicResponse, ErrorCode,
+    ExpectationResponse, ExpectationView, FailGroupingRequest, FailRequest, FileDecisionRequest,
+    FileDecisionResponse, FileDraftRequest, FileDraftResponse, FileExpectationRequest,
+    FileExpectationResponse, FileQuestionRequest, FileQuestionResponse, FindDecisionsQuery,
+    FindDecisionsResponse, GroupingResponse, JobResponse, JobsResponse, JoinEpicRequest,
+    JoinEpicResponse, LeaveEpicRequest, ListActionsQuery, ListDecisionsQuery, ListDevicesQuery,
+    ListDraftsQuery, ListEventsQuery, ListExpectationsQuery, ListJobsQuery, ListOrder,
+    ListQuestionsQuery, LogEntry, MeResponse, MoveExpectationRequest, MoveQuestionRequest,
+    NotADecisionRequest, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
+    PutCategoryRequest, PutTeamRequest, QuestionResponse, QuestionView, ReadRoadmapQuery,
+    RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest,
+    ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportPullRequestsRequest,
+    ReportPullRequestsResponse, ResumeRequest, RoadmapView, StatusFilter, TeamResponse,
+    TeamsResponse, UpdateDecisionRequest, UpdateEpicRequest, UpdateEpicResponse, VersionQuery,
+    WithdrawRequest,
 };
 use decisions_core::decision::Visibility;
+use decisions_core::expectation::Trace;
 use decisions_core::ids::{
-    ActionId, DecisionId, DeviceId, DraftId, IdempotencyKey, JobId, LinkId, Login, OptionId,
-    StoreKind,
+    ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, GroupingRunId,
+    IdempotencyKey, JobId, LinkId, Login, OptionId, QuestionId, StoreKind, TeamName,
 };
 use decisions_core::inbox::InboxDraft;
 use decisions_core::limits::{DEFAULT_FIND_LIMIT, MAX_PAGE_SIZE};
@@ -279,13 +289,33 @@ impl fmt::Debug for Hub {
     }
 }
 
-/// True for a failure that keeps a filing for later instead of losing it:
-/// the service gave no answer, or said it cannot answer right now.
-fn can_wait(error: &HubError) -> bool {
+/// True for a failure that passes by itself: the service gave no answer,
+/// said it cannot answer right now (`unavailable`, which it answers for
+/// any failure of its database, a busy one included), or asked for a pause
+/// (`rate_limited`). Nothing was decided about what was asked, so the same
+/// call may be made again later.
+///
+/// This is the one place that knows. A runner tries its call again on a
+/// later pass after such a failure instead of reading it as the register's
+/// "no". What a filing is queued for is narrower: see [`can_queue`].
+pub fn can_wait(error: &HubError) -> bool {
     match error {
         HubError::Unavailable(unavailable) => unavailable.state == ConnectionState::Unreachable,
-        HubError::Api(error) => error.code == ErrorCode::Unavailable,
+        HubError::Api(error) => {
+            matches!(error.code, ErrorCode::Unavailable | ErrorCode::RateLimited)
+        }
         HubError::Failed(_) => false,
+    }
+}
+
+/// True for a failure a filing is kept in the outbox for: the service gave
+/// no answer, or said it cannot answer right now. Narrower than
+/// [`can_wait`] on purpose: a filing the service asks to wait with
+/// (`rate_limited`) is not queued. Whoever filed is told, and files again.
+fn can_queue(error: &HubError) -> bool {
+    match error {
+        HubError::Api(error) => error.code == ErrorCode::Unavailable,
+        other => can_wait(other),
     }
 }
 
@@ -860,7 +890,7 @@ impl Hub {
             )),
             Visibility::Team => match self.team::<port::FileDecision>(&(), &request).await {
                 Ok(filed) => Ok(Filed::Done(filed)),
-                Err(error) if can_wait(&error) => {
+                Err(error) if can_queue(&error) => {
                     self.queue(QueuedRequest::Decision(request)).await
                 }
                 Err(error) => Err(error),
@@ -881,7 +911,7 @@ impl Hub {
             )),
             Visibility::Team => match self.team::<port::FileDraft>(&(), &request).await {
                 Ok(filed) => Ok(Filed::Done(filed)),
-                Err(error) if can_wait(&error) => self.queue(QueuedRequest::Draft(request)).await,
+                Err(error) if can_queue(&error) => self.queue(QueuedRequest::Draft(request)).await,
                 Err(error) => Err(error),
             },
         }
@@ -1125,6 +1155,234 @@ impl Hub {
     /// Revokes a device's token.
     pub async fn revoke_device(&self, device: &DeviceId) -> Result<Empty, HubError> {
         self.team::<port::RevokeDevice>(device, &Empty {}).await
+    }
+
+    // ------------------------------------------------------------------
+    // Expectations and teams: the team's service only. An expectation is
+    // between two people, so there is none on this computer alone, and
+    // nothing here waits in the outbox: one that could not be sent is the
+    // person's to send again.
+
+    /// Expects something of another person or of a team. The caller is
+    /// who expects it.
+    pub async fn file_expectation(
+        &self,
+        request: FileExpectationRequest,
+    ) -> Result<FileExpectationResponse, HubError> {
+        self.team::<port::FileExpectation>(&(), &request).await
+    }
+
+    /// Lists expectations, newest first, a page at a time.
+    pub async fn expectations(
+        &self,
+        query: ListExpectationsQuery,
+    ) -> Result<Page<ExpectationView>, HubError> {
+        self.team::<port::ListExpectations>(&(), &query).await
+    }
+
+    /// Reads one expectation.
+    pub async fn expectation(&self, id: &ExpectationId) -> Result<ExpectationResponse, HubError> {
+        self.team::<port::ReadExpectation>(id, &Empty {}).await
+    }
+
+    /// Makes one move on an expectation: agree, decline, ask a follow-up,
+    /// offer another date and the rest.
+    pub async fn move_expectation(
+        &self,
+        id: &ExpectationId,
+        request: MoveExpectationRequest,
+    ) -> Result<ExpectationResponse, HubError> {
+        self.team::<port::MoveExpectation>(id, &request).await
+    }
+
+    /// Follows an expectation down its sub-expectations to why it is late
+    /// or was not met.
+    pub async fn trace_expectation(&self, id: &ExpectationId) -> Result<Trace, HubError> {
+        self.team::<port::TraceExpectation>(id, &Empty {}).await
+    }
+
+    /// The teams an expectation can be of.
+    pub async fn teams(&self) -> Result<TeamsResponse, HubError> {
+        self.team::<port::ListTeams>(&(), &Empty {}).await
+    }
+
+    /// Creates a team or replaces what it holds. Admins only.
+    pub async fn put_team(
+        &self,
+        name: &TeamName,
+        request: PutTeamRequest,
+    ) -> Result<TeamResponse, HubError> {
+        self.team::<port::PutTeam>(name, &request).await
+    }
+
+    /// Removes a team. Admins only.
+    pub async fn remove_team(&self, name: &TeamName) -> Result<Empty, HubError> {
+        self.team::<port::RemoveTeam>(name, &Empty {}).await
+    }
+
+    // ------------------------------------------------------------------
+    // Questions: the team's service only, for the same reason. A question
+    // is between two people, and one that could not be sent is the
+    // person's to send again.
+
+    /// Asks a question of another person or of a team. The caller is who
+    /// asks.
+    pub async fn file_question(
+        &self,
+        request: FileQuestionRequest,
+    ) -> Result<FileQuestionResponse, HubError> {
+        self.team::<port::FileQuestion>(&(), &request).await
+    }
+
+    /// Lists questions, newest first, a page at a time.
+    pub async fn questions(
+        &self,
+        query: ListQuestionsQuery,
+    ) -> Result<Page<QuestionView>, HubError> {
+        self.team::<port::ListQuestions>(&(), &query).await
+    }
+
+    /// Reads one question.
+    pub async fn question(&self, id: &QuestionId) -> Result<QuestionResponse, HubError> {
+        self.team::<port::ReadQuestion>(id, &Empty {}).await
+    }
+
+    /// Makes one move on a question: answer, ask back, clarify, add
+    /// context or withdraw.
+    pub async fn move_question(
+        &self,
+        id: &QuestionId,
+        request: MoveQuestionRequest,
+    ) -> Result<QuestionResponse, HubError> {
+        self.team::<port::MoveQuestion>(id, &request).await
+    }
+
+    /// For a runner: takes a question's answer for this computer, which
+    /// then tells the question's threads. Answers with the message.
+    pub async fn claim_question_notice(
+        &self,
+        id: &QuestionId,
+    ) -> Result<ClaimQuestionNoticeResponse, HubError> {
+        self.team::<port::ClaimQuestionNotice>(id, &Empty {}).await
+    }
+
+    /// For a runner: gives that answer back after sending failed.
+    pub async fn release_question_notice(
+        &self,
+        id: &QuestionId,
+    ) -> Result<QuestionResponse, HubError> {
+        self.team::<port::ReleaseQuestionNotice>(id, &Empty {})
+            .await
+    }
+
+    // ------------------------------------------------------------------
+    // The roadmap: the team's service only. It is the team's shared plan,
+    // so there is none on this computer alone, and nothing here waits in
+    // the outbox: a change that could not be sent is the person's to make
+    // again.
+
+    /// The roadmap: every category with its epics, and what is in each
+    /// epic's way.
+    pub async fn roadmap(&self, query: ReadRoadmapQuery) -> Result<RoadmapView, HubError> {
+        self.team::<port::ReadRoadmap>(&(), &query).await
+    }
+
+    /// Reads one epic.
+    pub async fn epic(&self, id: &EpicId) -> Result<EpicResponse, HubError> {
+        self.team::<port::ReadEpic>(id, &Empty {}).await
+    }
+
+    /// Makes an epic by hand. The caller is who made it.
+    pub async fn create_epic(
+        &self,
+        request: CreateEpicRequest,
+    ) -> Result<CreateEpicResponse, HubError> {
+        self.team::<port::CreateEpic>(&(), &request).await
+    }
+
+    /// Changes fields of an epic.
+    pub async fn update_epic(
+        &self,
+        id: &EpicId,
+        request: UpdateEpicRequest,
+    ) -> Result<UpdateEpicResponse, HubError> {
+        self.team::<port::UpdateEpic>(id, &request).await
+    }
+
+    /// Joins an item to an epic.
+    pub async fn join_epic(
+        &self,
+        id: &EpicId,
+        request: JoinEpicRequest,
+    ) -> Result<JoinEpicResponse, HubError> {
+        self.team::<port::JoinEpic>(id, &request).await
+    }
+
+    /// Takes an item out of an epic.
+    pub async fn leave_epic(
+        &self,
+        id: &EpicId,
+        request: LeaveEpicRequest,
+    ) -> Result<EpicResponse, HubError> {
+        self.team::<port::LeaveEpic>(id, &request).await
+    }
+
+    /// Creates a category of the roadmap, or replaces its title and
+    /// summary.
+    pub async fn put_category(
+        &self,
+        name: &CategoryName,
+        request: PutCategoryRequest,
+    ) -> Result<CategoryResponse, HubError> {
+        self.team::<port::PutCategory>(name, &request).await
+    }
+
+    /// Removes a category. Its epics are then in none.
+    pub async fn remove_category(&self, name: &CategoryName) -> Result<Empty, HubError> {
+        self.team::<port::RemoveCategory>(name, &Empty {}).await
+    }
+
+    /// Reports what the app saw of the epic issues on GitHub, to the
+    /// team's service only: the roadmap is not on this computer. A report
+    /// holds what GitHub shows of each issue (its title, state, milestone
+    /// and sub-issue counts), and nothing of a decision.
+    pub async fn report_epic_issues(
+        &self,
+        request: ReportEpicIssuesRequest,
+    ) -> Result<ReportEpicIssuesResponse, HubError> {
+        self.team::<port::ReportEpicIssues>(&(), &request).await
+    }
+
+    /// Asks the team's service for a run of the roadmap's automatic
+    /// grouping, for this computer. The request holds the open issues and
+    /// pull requests the app read from GitHub, by authors the project
+    /// trusts: their titles, labels, milestones and numbers, and nothing
+    /// else of them. Refused while a run is in flight or the last one
+    /// started too short a time ago.
+    pub async fn claim_grouping(
+        &self,
+        request: ClaimGroupingRequest,
+    ) -> Result<ClaimGroupingResponse, HubError> {
+        self.team::<port::ClaimGrouping>(&(), &request).await
+    }
+
+    /// Hands in the report the thread of a grouping run returned. Only
+    /// the computer that holds the run may.
+    pub async fn complete_grouping(
+        &self,
+        run: &GroupingRunId,
+        request: CompleteGroupingRequest,
+    ) -> Result<GroupingResponse, HubError> {
+        self.team::<port::CompleteGrouping>(run, &request).await
+    }
+
+    /// Reports that a grouping run failed.
+    pub async fn fail_grouping(
+        &self,
+        run: &GroupingRunId,
+        request: FailGroupingRequest,
+    ) -> Result<GroupingResponse, HubError> {
+        self.team::<port::FailGrouping>(run, &request).await
     }
 
     // ------------------------------------------------------------------

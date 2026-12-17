@@ -305,6 +305,150 @@ impl DecisionId {
     }
 }
 
+fn expectation_number(text: &str) -> Option<u64> {
+    let digits = text.strip_prefix("E-")?;
+    // Canonical decimal only, as for a decision id.
+    if digits.is_empty() || digits.starts_with('0') || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+fn is_expectation_id(text: &str) -> bool {
+    expectation_number(text).is_some()
+}
+
+text_id!(
+    /// The id of an expectation: `E-<number>`. The number starts at 1 and
+    /// has no leading zeros. An expectation is always between two parties,
+    /// so it lives only in the team's service and has no local form.
+    ExpectationId,
+    "expectation id",
+    "^E-[1-9][0-9]*$",
+    is_expectation_id
+);
+exact_eq!(ExpectationId);
+
+impl ExpectationId {
+    /// The id the team's service gives its `number`th expectation. Zero is
+    /// treated as one.
+    pub fn numbered(number: u64) -> Self {
+        Self(format!("E-{}", number.max(1)))
+    }
+
+    /// The number after the prefix.
+    pub fn number(&self) -> u64 {
+        expectation_number(&self.0).unwrap_or(1)
+    }
+}
+
+fn question_number(text: &str) -> Option<u64> {
+    let digits = text.strip_prefix("Q-")?;
+    // Canonical decimal only, as for a decision id.
+    if digits.is_empty() || digits.starts_with('0') || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+fn is_question_id(text: &str) -> bool {
+    question_number(text).is_some()
+}
+
+text_id!(
+    /// The id of a question one person asks another: `Q-<number>`. The
+    /// number starts at 1 and has no leading zeros. A question is always
+    /// between two people, so it lives only in the team's service and has
+    /// no local form.
+    QuestionId,
+    "question id",
+    "^Q-[1-9][0-9]*$",
+    is_question_id
+);
+exact_eq!(QuestionId);
+
+impl QuestionId {
+    /// The id the team's service gives its `number`th question. Zero is
+    /// treated as one.
+    pub fn numbered(number: u64) -> Self {
+        Self(format!("Q-{}", number.max(1)))
+    }
+
+    /// The number after the prefix.
+    pub fn number(&self) -> u64 {
+        question_number(&self.0).unwrap_or(1)
+    }
+}
+
+fn is_team_name(text: &str) -> bool {
+    (1..=39).contains(&text.len())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !text.starts_with('-')
+        && !text.ends_with('-')
+}
+
+text_id!(
+    /// The short name of a team in the register, such as `mobile`: 1 to 39
+    /// lower-case letters, digits or hyphens, not starting or ending with a
+    /// hyphen.
+    TeamName,
+    "team name",
+    "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
+    is_team_name
+);
+exact_eq!(TeamName);
+
+fn epic_number(text: &str) -> Option<u64> {
+    let digits = text.strip_prefix("R-")?;
+    // Canonical decimal only, as for a decision id.
+    if digits.is_empty() || digits.starts_with('0') || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+fn is_epic_id(text: &str) -> bool {
+    epic_number(text).is_some()
+}
+
+text_id!(
+    /// The id of a roadmap epic: `R-<number>`. The number starts at 1 and
+    /// has no leading zeros. The roadmap is the team's shared plan, so an
+    /// epic lives only in the team's service and has no local form. `E-`
+    /// is an expectation, so an epic takes `R-`, for roadmap.
+    EpicId,
+    "epic id",
+    "^R-[1-9][0-9]*$",
+    is_epic_id
+);
+exact_eq!(EpicId);
+
+impl EpicId {
+    /// The id the team's service gives its `number`th epic. Zero is
+    /// treated as one.
+    pub fn numbered(number: u64) -> Self {
+        Self(format!("R-{}", number.max(1)))
+    }
+
+    /// The number after the prefix.
+    pub fn number(&self) -> u64 {
+        epic_number(&self.0).unwrap_or(1)
+    }
+}
+
+text_id!(
+    /// The short name of a roadmap category, such as `pqai`: 1 to 39
+    /// lower-case letters, digits or hyphens, not starting or ending with
+    /// a hyphen. The same form as a team's name.
+    CategoryName,
+    "category name",
+    "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
+    is_team_name
+);
+exact_eq!(CategoryName);
+
 text_id!(
     /// A key the filer makes up once per filing and sends with every retry
     /// of it, so a filing sent twice (for example from an offline outbox)
@@ -362,6 +506,16 @@ text_id!(
     is_plain_token
 );
 exact_eq!(JobId);
+
+text_id!(
+    /// The id of one run of the roadmap's automatic grouping. 1 to 64
+    /// letters, digits, `_` or `-`.
+    GroupingRunId,
+    "grouping run id",
+    "^[A-Za-z0-9_-]{1,64}$",
+    is_plain_token
+);
+exact_eq!(GroupingRunId);
 
 text_id!(
     /// The id of a history event. 1 to 64 letters, digits, `_` or `-`.
@@ -475,6 +629,96 @@ mod tests {
         assert_ne!(service, local);
         assert_eq!(service, DecisionId::service(12));
         assert_eq!(local, DecisionId::local(12));
+    }
+
+    #[test]
+    fn should_parse_expectation_ids_in_one_spelling_only() {
+        let id = ExpectationId::parse("E-12").unwrap();
+        assert_eq!(id.number(), 12);
+        assert_eq!(id, ExpectationId::numbered(12));
+        assert_eq!(ExpectationId::numbered(0).as_str(), "E-1");
+        for bad in [
+            "", "E-", "E-0", "E-012", "e-1", "E1", "D-1", "L-1", "E-1 ", "E--1",
+        ] {
+            assert!(ExpectationId::parse(bad).is_err(), "{bad:?} was accepted");
+        }
+        // A decision id is never an expectation id, and the other way round.
+        assert!(DecisionId::parse("E-1").is_err());
+    }
+
+    #[test]
+    fn should_parse_question_ids_in_one_spelling_only() {
+        let id = QuestionId::parse("Q-12").unwrap();
+        assert_eq!(id.number(), 12);
+        assert_eq!(id, QuestionId::numbered(12));
+        assert_eq!(QuestionId::numbered(0).as_str(), "Q-1");
+        assert_eq!(id.to_string(), "Q-12");
+        for bad in [
+            "", "Q-", "Q-0", "Q-012", "q-1", "Q1", "D-1", "E-1", "Q-1 ", "Q--1",
+        ] {
+            assert!(QuestionId::parse(bad).is_err(), "{bad:?} was accepted");
+        }
+        // A question id names neither a decision nor an expectation, and
+        // the other way round.
+        assert!(DecisionId::parse("Q-1").is_err());
+        assert!(ExpectationId::parse("Q-1").is_err());
+    }
+
+    #[test]
+    fn should_parse_epic_ids_in_one_spelling_only() {
+        let id = EpicId::parse("R-12").unwrap();
+        assert_eq!(id.number(), 12);
+        assert_eq!(id, EpicId::numbered(12));
+        assert_eq!(EpicId::numbered(0).as_str(), "R-1");
+        assert_eq!(id.to_string(), "R-12");
+        for bad in [
+            "", "R-", "R-0", "R-012", "r-1", "R1", "D-1", "E-1", "Q-1", "R-1 ", "R--1",
+        ] {
+            assert!(EpicId::parse(bad).is_err(), "{bad:?} was accepted");
+        }
+        // An epic id names no decision, expectation or question, and the
+        // other way round.
+        assert!(DecisionId::parse("R-1").is_err());
+        assert!(ExpectationId::parse("R-1").is_err());
+        assert!(QuestionId::parse("R-1").is_err());
+    }
+
+    #[test]
+    fn should_accept_only_short_lower_case_category_names() {
+        for good in ["pqai", "core", "platform-sdk", "v3", "a"] {
+            assert!(CategoryName::parse(good).is_ok(), "{good:?} was refused");
+        }
+        let long = "a".repeat(40);
+        for bad in [
+            "",
+            "PQAI",
+            "pq ai",
+            "-pqai",
+            "pqai-",
+            "pq/ai",
+            long.as_str(),
+        ] {
+            assert!(CategoryName::parse(bad).is_err(), "{bad:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn should_accept_only_short_lower_case_team_names() {
+        for good in ["mobile", "core", "platform-sdk", "t3", "a"] {
+            assert!(TeamName::parse(good).is_ok(), "{good:?} was refused");
+        }
+        let long = "a".repeat(40);
+        for bad in [
+            "",
+            "Mobile",
+            "mobile team",
+            "-mobile",
+            "mobile-",
+            "mob/ile",
+            long.as_str(),
+        ] {
+            assert!(TeamName::parse(bad).is_err(), "{bad:?} was accepted");
+        }
     }
 
     #[test]

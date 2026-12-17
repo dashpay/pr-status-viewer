@@ -1,45 +1,81 @@
-// Where the Decisions area is: which list, or which decision. The app keeps
-// it in its store (`decisionScreen`; null while a pull request view shows),
-// the web page in the address's hash, written by hand.
+// Where the Decisions area is: which list, which decision, which expectation,
+// which question or which roadmap epic. The app keeps it in its store (`decisionScreen`; null while a
+// pull request view shows), the web page in the address's hash, written by
+// hand.
 
-import type { DecisionId } from "./types";
+import type { DecisionId, EpicId, ExpectationId, QuestionId } from "./types";
 
-export type DecisionListScreen = { kind: "needsMe" } | { kind: "goals" } | { kind: "log" } | { kind: "inbox" };
+export type DecisionListScreen =
+  | { kind: "needsMe" }
+  | { kind: "expectations" }
+  | { kind: "questions" }
+  | { kind: "roadmap" }
+  | { kind: "goals" }
+  | { kind: "log" }
+  | { kind: "inbox" };
 
 export type DecisionScreen =
   | DecisionListScreen
   /** One decision, and the list to go back to. */
-  | { kind: "decision"; id: DecisionId; back: DecisionListScreen };
+  | { kind: "decision"; id: DecisionId; back: DecisionListScreen }
+  /** One expectation, and the list to go back to. */
+  | { kind: "expectation"; id: ExpectationId; back: DecisionListScreen }
+  /** One question a person asked another, and the list to go back to. */
+  | { kind: "question"; id: QuestionId; back: DecisionListScreen }
+  /** One epic of the roadmap, and the list to go back to. */
+  | { kind: "epic"; id: EpicId; back: DecisionListScreen };
 
 export const NEEDS_ME: DecisionListScreen = { kind: "needsMe" };
+export const EXPECTATIONS: DecisionListScreen = { kind: "expectations" };
+export const QUESTIONS: DecisionListScreen = { kind: "questions" };
+export const ROADMAP: DecisionListScreen = { kind: "roadmap" };
 
 export const LIST_TITLE: Record<DecisionListScreen["kind"], string> = {
   needsMe: "Needs me",
+  expectations: "Expectations",
+  questions: "Questions",
+  roadmap: "Roadmap",
   goals: "Goals",
   log: "Team log",
   inbox: "Inbox",
 };
 
-/** The heading for a screen: the list's name, or the decision's id. */
+/** The heading for a screen: the list's name, or the id of the decision, the expectation, the question or the epic. */
 export function screenTitle(screen: DecisionScreen): string {
-  return screen.kind === "decision" ? `Decision ${screen.id}` : LIST_TITLE[screen.kind];
+  if (screen.kind === "decision") return `Decision ${screen.id}`;
+  if (screen.kind === "expectation") return `Expectation ${screen.id}`;
+  if (screen.kind === "question") return `Question ${screen.id}`;
+  if (screen.kind === "epic") return `Epic ${screen.id}`;
+  return LIST_TITLE[screen.kind];
 }
 
-/** The list a screen belongs to: itself, or the one a decision goes back to. */
+/** True for the page of one decision, one expectation, one question or one epic. */
+export function isPage(screen: DecisionScreen): screen is Exclude<DecisionScreen, DecisionListScreen> {
+  return screen.kind === "decision" || screen.kind === "expectation" || screen.kind === "question" || screen.kind === "epic";
+}
+
+/** The list a screen belongs to: itself, or the one a page goes back to. */
 export function listOf(screen: DecisionScreen): DecisionListScreen {
-  return screen.kind === "decision" ? screen.back : screen;
+  return isPage(screen) ? screen.back : screen;
 }
 
 const HASH: Record<DecisionListScreen["kind"], string> = {
   needsMe: "#/needs-me",
+  expectations: "#/expectations",
+  questions: "#/questions",
+  roadmap: "#/roadmap",
   goals: "#/goals",
   log: "#/log",
   inbox: "#/inbox",
 };
 
-/** `#/needs-me`, `#/log`, `#/inbox`, `#/goals`, or `#/d/D-12`. */
+/** `#/needs-me`, `#/expectations`, `#/questions`, `#/roadmap`, `#/log`, `#/inbox`, `#/goals`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3` or `#/r/R-3`. */
 export function screenToHash(screen: DecisionScreen): string {
-  return screen.kind === "decision" ? `#/d/${encodeURIComponent(screen.id)}` : HASH[screen.kind];
+  if (screen.kind === "decision") return `#/d/${encodeURIComponent(screen.id)}`;
+  if (screen.kind === "expectation") return `#/e/${encodeURIComponent(screen.id)}`;
+  if (screen.kind === "question") return `#/q/${encodeURIComponent(screen.id)}`;
+  if (screen.kind === "epic") return `#/r/${encodeURIComponent(screen.id)}`;
+  return HASH[screen.kind];
 }
 
 /** The screen a hash names. Anything it does not know is Needs me. */
@@ -47,6 +83,12 @@ export function hashToScreen(hash: string, back: DecisionListScreen = NEEDS_ME):
   const path = hash.replace(/^#/, "");
   const decision = /^\/d\/([^/?#]+)$/.exec(path);
   if (decision) return { kind: "decision", id: decodeURIComponent(decision[1]), back };
+  const expectation = /^\/e\/([^/?#]+)$/.exec(path);
+  if (expectation) return { kind: "expectation", id: decodeURIComponent(expectation[1]), back };
+  const question = /^\/q\/([^/?#]+)$/.exec(path);
+  if (question) return { kind: "question", id: decodeURIComponent(question[1]), back };
+  const epic = /^\/r\/([^/?#]+)$/.exec(path);
+  if (epic) return { kind: "epic", id: decodeURIComponent(epic[1]), back };
   for (const [kind, h] of Object.entries(HASH) as [DecisionListScreen["kind"], string][]) {
     if (h === `#${path}`) return { kind } as DecisionListScreen;
   }
@@ -55,6 +97,6 @@ export function hashToScreen(hash: string, back: DecisionListScreen = NEEDS_ME):
 
 export function sameScreen(a: DecisionScreen | null, b: DecisionScreen | null): boolean {
   if (a == null || b == null) return a === b;
-  if (a.kind === "decision") return b.kind === "decision" && a.id === b.id;
+  if (isPage(a)) return b.kind === a.kind && a.id === b.id;
   return a.kind === b.kind;
 }

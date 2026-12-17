@@ -1,18 +1,23 @@
 // The web page's frame: a bar with the area's name, its views (Needs me,
-// Team log, Inbox with counts), New decision, Settings and who is signed in;
-// the area under it. The screen follows the address's hash, written by hand:
-// `#/needs-me`, `#/d/D-12`, `#/log`, `#/inbox`, so Back and links work.
+// Expectations, Questions, Roadmap, Team log, Inbox, with counts), New decision,
+// Settings and who is signed in; the area under it. The screen follows the
+// address's hash, written by hand: `#/needs-me`, `#/expectations`,
+// `#/questions`, `#/roadmap`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`,
+// `#/log`, `#/inbox`, so Back and links work.
 
 import { useEffect, useRef } from "react";
 import { useApp } from "../../state/store";
 import { useDecisions } from "../state/store";
-import { hashToScreen, listOf, NEEDS_ME, sameScreen, screenToHash, type DecisionListScreen } from "../nav";
+import { EXPECTATIONS, hashToScreen, listOf, NEEDS_ME, QUESTIONS, ROADMAP, sameScreen, screenToHash, type DecisionListScreen } from "../nav";
 import { DecisionsArea } from "../components/DecisionsArea";
 import { DecisionsDialogs } from "../components/DecisionsDialogs";
 import "./WebApp.css";
 
 const LINKS: { screen: DecisionListScreen; label: string }[] = [
   { screen: NEEDS_ME, label: "Needs me" },
+  { screen: EXPECTATIONS, label: "Expectations" },
+  { screen: QUESTIONS, label: "Questions" },
+  { screen: ROADMAP, label: "Roadmap" },
   { screen: { kind: "log" }, label: "Team log" },
   { screen: { kind: "inbox" }, label: "Inbox" },
 ];
@@ -51,6 +56,11 @@ export function WebApp() {
   const ready = useDecisions((s) => s.status === "ready" && s.connection?.state !== "signedOut");
   const waiting = useDecisions((s) => s.needsMe.length);
   const drafts = useDecisions((s) => s.inbox.length);
+  const needYou = useDecisions((s) => s.needsMeExpectations.length);
+  const expectations = useDecisions((s) => s.features.expectations);
+  const questions = useDecisions((s) => s.features.questions);
+  const forYou = useDecisions((s) => s.needsMeQuestions.length);
+  const roadmap = useDecisions((s) => s.features.roadmap);
   const setDialog = useDecisions((s) => s.setDialog);
   const current = screen ? listOf(screen).kind : "needsMe";
 
@@ -60,15 +70,34 @@ export function WebApp() {
         <span className="dw-name">Decisions</span>
         {ready && (
           <nav className="dw-nav" aria-label="Decisions">
-            {LINKS.map(({ screen: s, label }) => {
-              const count = s.kind === "needsMe" ? waiting : s.kind === "inbox" ? drafts : null;
+            {LINKS.filter(
+              (l) => (l.screen.kind !== "expectations" || expectations) && (l.screen.kind !== "questions" || questions) && (l.screen.kind !== "roadmap" || roadmap),
+            ).map(({ screen: s, label }) => {
+              const count =
+                s.kind === "needsMe"
+                  ? waiting
+                  : s.kind === "inbox"
+                    ? drafts
+                    : s.kind === "expectations" && needYou > 0
+                      ? needYou
+                      : s.kind === "questions" && forYou > 0
+                        ? forYou
+                        : null;
               return (
                 <a key={s.kind} className="dw-link" href={screenToHash(s)} aria-current={current === s.kind ? "page" : undefined}>
                   {label}
                   {count != null && (
                     <span className="dw-link__n">
                       {count}
-                      <span className="sr-only">{s.kind === "inbox" ? " drafts" : " waiting for you"}</span>
+                      <span className="sr-only">
+                        {s.kind === "inbox"
+                          ? " drafts"
+                          : s.kind === "expectations"
+                            ? " that need you"
+                            : s.kind === "questions"
+                              ? " that wait on you"
+                              : " waiting for you"}
+                      </span>
                     </span>
                   )}
                 </a>

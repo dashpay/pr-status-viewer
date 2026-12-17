@@ -9,10 +9,13 @@ use serde::{Deserialize, Serialize};
 use crate::action::Action;
 use crate::decision::Decision;
 use crate::event::Event;
+use crate::expectation::{Expectation, Team};
 use crate::grading::Grading;
 use crate::ids::{DecisionId, DeviceId, Login};
 use crate::inbox::InboxDraft;
 use crate::job::GradingJob;
+use crate::question::Question;
+use crate::roadmap::{Category, Epic, GroupingRun, IssueRef};
 
 /// Who the caller is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,6 +237,39 @@ pub struct ExportResponse {
     pub people: Vec<Person>,
     /// Every device, without its token.
     pub devices: Vec<Device>,
+    /// Every expectation, with its whole exchange.
+    #[serde(default)]
+    pub expectations: Vec<Expectation>,
+    /// Every team.
+    #[serde(default)]
+    pub teams: Vec<Team>,
+    /// Every question one person asked another, with its whole exchange.
+    #[serde(default)]
+    pub questions: Vec<Question>,
+    /// Every epic of the roadmap, with what belongs to it.
+    #[serde(default)]
+    pub epics: Vec<Epic>,
+    /// Every category of the roadmap.
+    #[serde(default)]
+    pub categories: Vec<Category>,
+    /// Every GitHub epic issue an app has reported, with when it first
+    /// did. An issue in here never makes a second epic.
+    #[serde(default)]
+    pub epic_imports: Vec<EpicImport>,
+    /// Every run of the roadmap's automatic grouping, with what its
+    /// thread was given and what it did.
+    #[serde(default)]
+    pub grouping_runs: Vec<GroupingRun>,
+}
+
+/// One GitHub epic issue an app has reported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpicImport {
+    /// The issue.
+    pub anchor: IssueRef,
+    /// When it was first reported.
+    pub at: DateTime<Utc>,
 }
 
 /// One grading in an export, with the decision it is of.

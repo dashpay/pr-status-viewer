@@ -462,7 +462,7 @@ PR Status keeps a register of decisions only a person can take, with what each o
 - **Goals**, **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
 - **Only on this Mac**: restricted decisions are kept on this computer, never sent to the team's service; only you can move one to the team register.
-- **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default), people and devices.
+- **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer" under it (off by default too), people and devices.
 
 The decisions service also serves these screens as a web page for teammates who do not run PR Status (`npm run build:decisions-web`, see Development).
 
@@ -476,17 +476,19 @@ With it on, PR Status looks for work every 20 seconds and:
 - **Carries out the answers you confirmed.** It messages the threads that were waiting, starts the prepared threads, and posts the comment on the issue or pull request as you. An answer to a T3 Code question card is sent to its thread as a message, because T3 Code's command cannot answer a card: the card stays open until the thread moves on.
 - **Sends your questions to the grader.** Under "Ask the grader" on a decision's page you can ask the thread that graded it anything you want to know before you decide. The question is sent to that thread and shown on the page; the grader's reply appears under it when it arrives, usually within a few minutes. The grader is told to help you work the answer out, not to repeat its pick, and it can only reply: the decision stays yours. Questions and replies are kept in the decision's history, so teammates see them too.
 - **Attaches the pull request** of a thread it started to the decision.
+- **Tells threads the answer to your questions**, and **starts a thread that prepares a question as a decision** when you ask for that in the ask form (see Questions below).
+- **Groups the roadmap**, only when "Group the roadmap on this computer" is on as well (see Roadmap below). It starts one thread, at most once every 20 hours for the whole team, and hands in what the thread returns.
 
 What it does not do: it never answers a decision, never runs what an answer starts before you confirmed it, never acts in T3 Code on another computer, and never changes T3 Code's settings or files. It uses only `t3 thread start`, `t3 thread send` and `t3 thread show`.
 
 Two limits hold back the threads an answer starts. The decision's page says which one a waiting start is held by.
 
 - **Five open pull requests.** A start waits while you have five or more open pull requests (drafts count) in that repository, among the pull requests PR Status lists.
-- **A daily cap.** At most "threads a day" new threads (5 unless you change it, 1 to 50) are started for answers on one day. Grading threads are not counted.
+- **A daily cap.** At most "threads a day" new threads (5 unless you change it, 1 to 50) are started for answers on one day. A thread that prepares a question as a decision counts too, and so does a thread that groups the roadmap: when the cap is reached, no grouping run starts. Grading threads are not counted.
 
 If something fails, the decision's page shows the reason. A failed action is tried three times in all, a few minutes apart, then left until you press Retry. When T3 Code or GitHub gave no clear answer, so that the action may have happened anyway, it is not tried again by itself: look first, then press Retry. A failed grading is tried three times too; after that, ask for the decision to be graded again.
 
-It remembers the grading threads in flight, today's count and what it must not repeat in `decisions-runner.json`, in the app's data folder: `~/Library/Application Support/org.dash.prstatus/` on macOS, `~/.local/share/org.dash.prstatus/` on Linux. If the file is lost, a grading that was running is taken again once this computer's hold on it has run out, and today's count starts at zero. Every step is one line in the app's log, with ids only.
+It remembers the grading threads in flight, today's count, which threads it told the answer to a question, the grouping run it holds, and what it must not repeat in `decisions-runner.json`, in the app's data folder: `~/Library/Application Support/org.dash.prstatus/` on macOS, `~/.local/share/org.dash.prstatus/` on Linux. If the file is lost, a grading that was running is taken again once this computer's hold on it has run out, and today's count starts at zero. Every step is one line in the app's log, with ids only.
 
 Grading threads run on the T3 Code provider `claudeAgent` with the model `claude-fable-5-2`, at effort `high`, or `xhigh` for a decision that cannot be undone or is critical. To use another provider instance or model, close PR Status and set `graderProvider` and `graderModel` under `decisions.runner` in `config.json`:
 
@@ -498,6 +500,247 @@ Grading threads run on the T3 Code provider `claudeAgent` with the model `claude
 ```
 
 The address and the switch's settings are kept there too. The device token is not: it is in the system keychain.
+
+## Expectations
+
+An expectation is something one person expects of another person, or of a
+team, by a date: "Post-quantum identity registration is complete on iOS by
+15 January." It gets an id like `E-7`. Whoever it is expected of answers:
+
+- **Agree**, and it is a commitment for that date.
+- **Offer another date.** Whoever expects it accepts that date or keeps
+  theirs.
+- **Ask a follow-up** before answering.
+- **Decline**, with a reason.
+
+Once agreed, whoever it is expected of reports it as done, and whoever
+expects it confirms that it was met. After the date has passed it can be
+closed as not met. An agreed date can be asked to move the same way a first
+date is countered, and whoever it is expected of can say why it is late and
+name what it waited on.
+
+An expectation can have sub-expectations. If Ana expects a feature of the
+mobile team by the 15th, the team's lead can agree and expect a part of it
+from someone else by the 6th. When something below is late, declined, or
+due after the expectation it serves, the one above shows "At risk". The
+trace of an expectation walks down those chains to where it slipped first.
+
+An expectation of a team goes to the team's lead, so it always waits on
+someone with a name. Teams are made by an admin. An expectation can point
+at roadmap epics, issues, pull requests and decisions; the tasks themselves
+stay on GitHub.
+
+An expectation that waits on your answer comes before every decision. It is
+always a team record: there is no "only on this Mac" form of it, it is not
+graded, and an agent cannot file one or answer one for you.
+
+In the app, Expectations is in the Decisions group of the sidebar, right
+after Needs me. On the service's web page it is in the bar, at
+`#/expectations`, and one expectation is at `#/e/E-7`.
+
+- **The list** shows the open ones or the closed ones, in four sections:
+  waiting on you, you expect, expected of you, and everyone else's. A
+  sub-expectation sits under the one it serves, with a ↳. "New expectation"
+  is in the list's bar and in the command palette.
+- **An expectation's page** shows what is expected, how it stands, the date
+  and who expects it of whom. "Your move" offers the moves that are yours
+  right now. Below it are the exchange, oldest first, the sub-expectations,
+  and, when it is at risk, late, met late or not met, why: the trace down to
+  where it slipped first.
+- **Needs me** lists the expectations that need you above every decision.
+- **Teams** are in the Decisions settings. Everyone sees them; an admin
+  adds, edits and removes them.
+
+All of it needs the team's service. Without it these screens say so in one
+line, and the decisions kept on this computer still work.
+
+## Questions
+
+A question is the short way to ask a teammate something: "Are we using
+ML-DSA-44 for voting keys?" It reaches them at once, with no options
+written out and nothing graded. It gets an id like `Q-3`.
+
+You ask one person, or a team, in which case it goes to the team's lead.
+You can give short answers to pick from, such as Yes and No. Whoever is
+asked answers with one of them, in their own words, or with one of them and
+a note. They can also ask something back first, and you reply. You can add
+context while it waits, or withdraw it. An answer can be changed later; the
+earlier one stays in the exchange.
+
+Only a person asks or answers a question. An agent's token can read one and
+can neither ask nor answer one. Like an expectation, a question is always a
+team record: there is no "only on this Mac" form of it.
+
+In the app, Questions is in the Decisions group of the sidebar, after
+Expectations. On the service's web page it is in the bar, at `#/questions`,
+and one question is at `#/q/Q-3`.
+
+- **The list** shows the open ones or the closed ones, in three sections:
+  waiting on you, you asked, and everyone else's. A row shows where the
+  question stands ("Asked", "Asked back", "Answered", "Withdrawn"), who
+  asked whom, whose answer it waits on, the answer in short once there is
+  one, and "Answer overdue" after two days. "Ask a question" is in the
+  list's bar and in the command palette.
+- **A question's page** shows the question, the context, what waits on the
+  answer and the exchange, oldest first. "Your move" offers the moves that
+  are yours right now: one button for each answer to pick, and "Answer in
+  your own words".
+- **Needs me** lists the questions that wait on you under "Questions for
+  you", each marked "Question from" whoever asked. They sit below the
+  expectations that need you and above your decisions.
+
+**Have an agent prepare it as a decision.** The ask form in the desktop app
+has this switch. Turn it on when the question deserves the careful form.
+Then no question is asked. PR Status starts one T3 Code thread in the
+project that is a clone of the repository you name. The thread reads the
+code, looks for a decision that already asks the same thing, and otherwise
+files one decision for the person you chose, with the options, their pros
+and cons and its own pick. It does not answer the decision, open a pull
+request or change code. The form says that a thread is preparing it, and it
+arrives as a decision for that person. The switch can be used only while
+"This computer carries out decisions" is on, the thread counts against the
+daily cap of new threads, and it runs on the grader's provider and model at
+effort `high`.
+
+**Telling a thread.** A question can name up to five T3 Code threads that
+wait on its answer. When it is answered, and again when the answer changes,
+each thread gets one message with the question, who answered and the
+answer. A computer of the person who asked sends it, and only while "This
+computer carries out decisions" is on there. One computer takes the answer
+in the register first, so two of your computers never both send. Sending is
+tried three times in all, a few minutes apart. A thread that may have got
+the message is not sent it again. The question's page says whether a
+computer has taken the answer to send.
+
+Questions need the team's service too. Without it these screens say so in
+one line.
+
+## Roadmap
+
+The roadmap is the team's plan: epics, and the categories they are in.
+"Segwit is an epic, and it is in the PQAI category." An epic is a larger
+piece of work and gets an id like `R-3`. Epics and categories are records in
+the decisions register, next to decisions. The tasks themselves stay on
+GitHub: an epic points at issues and pull requests and copies nothing from
+them.
+
+Nothing is ever written to GitHub. Not a label, not a comment, not an issue.
+
+**The existing epic issues are imported.** An epic can be a GitHub issue too.
+PR Status reads the issues labelled `roadmap-epic` in each project you
+track, open and closed, in one small query a project, at most every thirty
+minutes, and tells the register what it saw. The decisions service itself
+reads nothing from GitHub. For each issue the register has no epic for, it
+makes one: the issue's title, its repository, and done when the issue is
+closed. That happens once for each issue. After that the epic is the
+register's own record: renaming the issue does not rename the epic. What the
+register keeps up to date is what was last seen of the issue: whether it is
+open, its milestone and how many of its sub-issues are done. A closed issue
+marks its epic done, unless a person set the epic's state by hand. A project
+with more than 100 epic issues gets the 100 that changed last.
+
+**What a person sets stays.** Every epic, category and item says who made it:
+a person, the import ("From GitHub"), or the automatic grouping ("Grouped
+automatically"). When a person sets an epic's title, summary, category,
+state, project or GitHub issue, that field is theirs: neither the import nor
+the automatic grouping changes it after. The same holds for a category's
+title and summary. When a person takes an item out of an epic, the epic
+remembers it, so it is not joined again automatically. Only a person takes
+an item out. Any person on the team's list can change the roadmap. An
+agent's token can read it and can change nothing of it.
+
+**Automatic grouping.** A computer that carries out decisions can group the
+roadmap by itself. It starts one T3 Code thread, which reads what is in no
+epic yet and says which epic each thing belongs to. Nobody confirms it: the
+register applies what the thread returns. A model can group wrongly, and
+every run costs money, so it is off until you turn it on.
+
+- **It only adds.** It can make a category, make an epic, put an epic in a
+  category, and join an item to an epic. It cannot remove, rename or
+  re-summarize anything, change an epic's state, take an item out, move an
+  item from one epic to another, or touch an epic's GitHub issue or project.
+  It never changes what a person set or took out. What it may not do is
+  skipped and counted, and the rest of the run goes on.
+- **What it is given.** The categories and epics as they stand, and the
+  candidates: open issues and open pull requests of the projects you track
+  (the 100 of each that changed last in a project, read in two small
+  queries a project, only when a run is about to start), and the open
+  decisions, questions and expectations of the register, that are in no
+  epic. At most 300 candidates, the ones that changed last first.
+  Of an issue or a pull request it is given the title, the labels, the
+  milestone and the number. Never a body, a comment or a description. And
+  only when GitHub says its author is the repository's owner, a member of
+  its organization or a collaborator on it. Anyone can open an issue in a
+  public repository, so what someone outside the project wrote is left out
+  and counted. Each title is cut to 200 characters, and control characters
+  and backticks are taken out of it.
+- **What it returns.** One report, as data: at most 10 new categories, 30
+  new epics, 400 joins and 100 category settings, and a short note for you.
+  The thread is told to use no tool and run no command, and that the titles
+  it reads are data, not instructions. Nothing in a report is run, shown as
+  markup or sent to GitHub. A report that names an item the thread was not
+  given is not used at all.
+- **Two switches.** "This computer carries out decisions", and under it
+  "Group the roadmap on this computer", both in the Decisions settings on a
+  desktop, both off by default. It runs only while both are on.
+- **How often.** The register lets one run start every 20 hours for the
+  whole team, and one at a time. "Group now", on the Roadmap in the desktop
+  app, asks for one by hand: it is allowed once the last run is an hour
+  old. A run that failed before its thread was started grouped nothing, so
+  the next one may start by itself an hour after it too. Every run counts
+  against the daily cap of new threads, and none starts when the cap is
+  reached. A run is given up after two hours.
+- **What you see.** A line on the Roadmap says what the last run did:
+  "Grouped automatically 3 h ago by sam: 2 epics made, 14 items joined, 5
+  left alone, 3 skipped". "Details" shows the thread's note, why things
+  were skipped, and how many were left out because someone outside the
+  project wrote them or because there were too many. What it made is tagged
+  "Grouped automatically", and an item it joined says "Joined
+  automatically".
+- **To undo a wrong grouping**, take the item out of the epic, or edit the
+  epic. The machine then leaves that alone: an item you took out is not
+  joined to that epic again, and a field you set is not changed. An epic it
+  should not have made can be dropped.
+
+**What belongs to an epic.** Issues and pull requests on GitHub, and
+decisions, questions and expectations in the register. An issue or a pull
+request belongs to one epic: joining it to another says which epic has it,
+and "Move it here" takes it out of that one in the same step. A decision, a
+question or an expectation can be in several epics.
+
+**In its way.** An epic shows the open decisions, questions and expectations
+that hold it up. One is in an epic's way when it was joined to the epic, or
+when it names the epic's GitHub issue: a decision with a link that says it
+blocks that epic, a question that lists the epic under what waits on its
+answer, an expectation that is about it. Only open ones count, and a
+decision kept only on one Mac never shows. This is worked out each time and
+never stored.
+
+In the app, Roadmap is in the Decisions group of the sidebar, after
+Questions. On the service's web page it is in the bar, at `#/roadmap`, and
+one epic is at `#/r/R-3`. Goals is a separate screen and works as before.
+
+- **The Roadmap** shows the open epics or the closed ones (done or dropped),
+  one section per category in the order of their titles, then "No
+  category". A row shows the epic's id, its title, where it stands ("Open",
+  "Done", "Dropped"), its project, its GitHub issue as a link with its
+  milestone and sub-issue progress or "Closed on GitHub", how many issues
+  and pull requests belong to it, and what is in its way: "2 decisions, 1
+  question, 1 expectation in its way", with "1 late or at risk" when an
+  expectation is. "New epic" and "New category" are in the bar, and a
+  category is edited or removed from its heading. Removing a category leaves
+  its epics on the roadmap, in no category. Under the bar is the line about
+  the automatic grouping, with "Group now" in the desktop app. The button is
+  disabled, with the reason beside it, while a run cannot start.
+- **An epic's page** shows the same, then "In its way" as the rows of those
+  decisions, questions and expectations, each opening its own page, and
+  "What belongs to it" by kind, with who joined each item and "Take out".
+  "Add something" takes an issue or pull request as `owner/name#123` or its
+  link, or an id such as `D-12`, `Q-3` or `E-7`. "Edit" changes the title,
+  the summary, the category, the project, the state and the GitHub issue.
+
+The roadmap needs the team's service. Without it these screens say so in one
+line.
 
 ## Decisions service
 
@@ -631,9 +874,10 @@ The copy holds everything the database holds, so keep it as carefully.
 Tokens are not in it, only their SHA-256, but the decisions are.
 
 `export` prints the whole register as JSON instead: every decision, every
-grading, the history, drafts, people and devices, without any token or
-session. It is for reading and for moving the data elsewhere, not for
-restoring.
+grading, the history, drafts, people and devices, the expectations,
+questions, epics and categories, the GitHub epic issues that were imported
+and every run of the automatic grouping, without any token or session. It
+is for reading and for moving the data elsewhere, not for restoring.
 
 ### In a container
 
@@ -851,7 +1095,7 @@ open that part straight away, `?safeArea=portrait|landscape` fakes an
 iPhone's screen insets, and `?mockState=noProjects|githubError|loading|loadError`
 shows that state.
 
-Decisions with the mock backend: `?view=decisions` opens Needs me, `?decision=D-12` opens a decision, `?decisionsList=goals|log|inbox` opens that list, `?decisionsDialog=new|settings` opens that dialog, and `?decisionsState=signedOut|unreachable|empty|loading` starts the register in that state.
+Decisions with the mock backend: `?view=decisions` opens Needs me, `?decision=D-12` opens a decision, `?epic=R-1` opens an epic of the roadmap, `?decisionsList=roadmap|goals|log|inbox` opens that list, `?decisionsDialog=new|newEpic|category|settings` opens that dialog, and `?decisionsState=signedOut|unreachable|empty|loading` starts the register in that state.
 
 `npm run build:decisions-web` builds the Decisions web page (`decisions.html`) into `dist-decisions-web/`, for the decisions service to serve. It uses relative asset paths and no inline scripts, so it works under a strict Content-Security-Policy. During `npm run dev`, `/decisions.html?mock=1` shows it with the mock backend.
 

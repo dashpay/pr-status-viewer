@@ -1,6 +1,6 @@
 [package]
 name = "decisions-register"
-version = "0.1.0"
+version = "0.2.0"
 description = "The decisions register's engine: every call of the contract over one SQLite file, with no HTTP in it"
 authors = ["QuantumExplorer"]
 license = "MIT"

@@ -1,0 +1,233 @@
+{
+  "$defs": {
+    "About": {
+      "description": "Something an expectation is about. In JSON it is an object tagged by `kind`. Tasks stay on GitHub: an expectation points at them and never copies them.",
+      "oneOf": [
+        {
+          "description": "A roadmap epic (an issue that tracks a larger piece of work).",
+          "properties": {
+            "kind": {
+              "const": "epic",
+              "description": "Always `epic`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The epic's issue number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An issue.",
+          "properties": {
+            "kind": {
+              "const": "issue",
+              "description": "Always `issue`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The issue's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A pull request.",
+          "properties": {
+            "kind": {
+              "const": "pullRequest",
+              "description": "Always `pullRequest`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The pull request's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A decision in the team's register that the expectation depends on.",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId",
+              "description": "That decision."
+            },
+            "kind": {
+              "const": "decision",
+              "description": "Always `decision`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DecisionId": {
+      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a restricted store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
+      "pattern": "^[DL]-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "ExpectationId": {
+      "description": "The id of an expectation: `E-<number>`. The number starts at 1 and has no leading zeros. An expectation is always between two parties, so it lives only in the team's service and has no local form.",
+      "pattern": "^E-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "Login": {
+      "description": "A GitHub login: 1 to 39 letters, digits or hyphens, not starting or ending with a hyphen. Two logins are equal when they differ only in letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$",
+      "type": "string"
+    },
+    "NewParty": {
+      "description": "Who a new expectation is of. In JSON it is an object tagged by `kind`. For a team the store fills in who answers: the team's lead.",
+      "oneOf": [
+        {
+          "description": "One person.",
+          "properties": {
+            "kind": {
+              "const": "person",
+              "description": "Always `person`: it says which form this is.",
+              "type": "string"
+            },
+            "login": {
+              "$ref": "#/$defs/Login",
+              "description": "Their GitHub login."
+            }
+          },
+          "required": [
+            "kind",
+            "login"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A team in the register.",
+          "properties": {
+            "kind": {
+              "const": "team",
+              "description": "Always `team`: it says which form this is.",
+              "type": "string"
+            },
+            "team": {
+              "$ref": "#/$defs/TeamName",
+              "description": "The team's short name."
+            }
+          },
+          "required": [
+            "kind",
+            "team"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Repo": {
+      "description": "A GitHub repository as `owner/name`, such as `dashpay/platform`. Equal without regard to letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$",
+      "type": "string"
+    },
+    "TeamName": {
+      "description": "The short name of a team in the register, such as `mobile`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen.",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "An expectation as it is filed: what the person who expects it knows, and nothing a store gives (the id, who filed it, the state, the times).",
+  "properties": {
+    "about": {
+      "default": [],
+      "description": "The roadmap epics, issues, pull requests and decisions it is about.",
+      "items": {
+        "$ref": "#/$defs/About"
+      },
+      "type": "array"
+    },
+    "due": {
+      "description": "The date asked for.",
+      "format": "date",
+      "type": "string"
+    },
+    "expectedOf": {
+      "$ref": "#/$defs/NewParty",
+      "description": "Who it is expected of."
+    },
+    "parent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExpectationId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The expectation this one serves. Only whoever that one is expected of can add a sub-expectation to it."
+    },
+    "project": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Repo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The repository it is about, when there is one."
+    },
+    "what": {
+      "description": "What is expected, as one plain sentence.",
+      "type": "string"
+    },
+    "why": {
+      "default": "",
+      "description": "Why, or what \"complete\" means here. May be left out.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "due",
+    "expectedOf",
+    "what"
+  ],
+  "title": "New expectation (version 1)",
+  "type": "object"
+}
