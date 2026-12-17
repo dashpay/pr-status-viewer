@@ -201,6 +201,17 @@ Acting in T3 Code happens in exactly one place, the decisions runner
   itself is tested against a shell script that stands in for the command.
 - Never on a phone, never on T3 Code on another computer, and nothing ever
   writes to T3 Code's files.
+- Only for these things, and nothing else: a grading job it claimed (a
+  start, and one request to hand the report in again); the actions of an
+  answer the person confirmed (a message, a start); the person's follow-up
+  question to the grader (a message); a question the person asked to have
+  prepared as a decision (ONE start, `runner/questions.rs`); telling the
+  threads a question of the viewer's names its answer (one message each,
+  after core's claim); and a grouping run of the roadmap it claimed (ONE
+  start, and one request to hand the report in again,
+  `runner/grouping.rs`), only while "Group the roadmap on this computer"
+  (`RunnerConfig::group_roadmap`, off by default) is on as well. A new
+  reason to act is a change to this list.
 
 `run/` builds a pull request's code and opens the project's iOS or Android
 example app on a simulator or emulator. It is separate from the sync engine:
@@ -257,7 +268,11 @@ owns:
   answer, the paths under `/api/v1`, the one error body with its fixed
   codes, and each call described as a type (`port::Endpoint`).
 - **The schemas** (`schema.rs`): `schemas/decision.schema.json`,
-  `schemas/grading.schema.json` and `schemas/filing.schema.json` are
+  `schemas/grading.schema.json`, `schemas/filing.schema.json`,
+  `schemas/expectation.schema.json`,
+  `schemas/new-expectation.schema.json`, `schemas/question.schema.json`,
+  `schemas/new-question.schema.json`, `schemas/epic.schema.json`,
+  `schemas/new-epic.schema.json` and `schemas/grouping.schema.json` are
   generated from the types and committed. A test fails when they differ;
   regenerate them with
   `cargo run -p decisions-core --example write_schemas`. The grading schema
@@ -266,7 +281,86 @@ owns:
   agent, and keep every field required. The filing schema is what an agent
   reads before it files (`decide schema filing`), so the doc comments on
   `NewDecision` and the types inside it are instructions too: every field
-  has a description.
+  has a description. The grouping schema is what the thread that groups
+  the roadmap is held to, in the same narrow form as the grading schema,
+  so the doc comments on `GroupingReport` and the types inside it are that
+  agent's instructions too.
+- **Expectations** (`expectation/`): what one person expects of another
+  person or of a team by a date (`E-<number>`). `mod.rs` is the record,
+  who it is between (`Party`, `Team`), what it is about (`About`: epics,
+  issues, pull requests, decisions) and how one is filed; `moves.rs` is
+  the one table of moves and whose each is (`Expectation::apply`: agree,
+  decline, ask, counter, answer, accept, hold, propose, deliver, not yet,
+  confirm, miss, explain, withdraw); `trace.rs` is the tree of
+  sub-expectations, "at risk", and the trace from one that is late or was
+  not met down to where it slipped first. An expectation is never
+  restricted and never graded: it is one person's word to another, so it
+  lives only in the team's service, and an agent's device can read one
+  but never file or move one. A team expectation is addressed to the
+  team's lead at filing and stays with that person. Whose answer one waits
+  on comes first, above every decision (`is_critical_for`). Its JSON is
+  pinned by `tests/fixtures/expectation.json`, which `expectation/wire.rs`
+  builds through the rules, move by move.
+- **Questions** (`question/`): a plain question one person asks another
+  person or a team (`Q-<number>`), answered with one of its `choices`, in
+  the answerer's own words, or both. `mod.rs` is the record and how one is
+  asked; it reuses an expectation's `Party` (a team question goes to the
+  team's lead and stays there) and `About` (what waits on the answer).
+  `moves.rs` is the one table of moves and whose each is
+  (`Question::apply`: answer, ask back, clarify, add context, withdraw; a
+  changed answer keeps the earlier one in the exchange and raises
+  `answers`). `notice.rs` is telling the threads a question names: the
+  wording of the message (`answer_message`), and `claim_notice` and
+  `release_notice`, by which one computer of the asker takes an answer in
+  `told` so that two never both send. Taking and giving back are not moves:
+  they leave the version alone. A question is never restricted and never
+  graded, it lives only in the team's service, and an agent's device can
+  read one but never ask, answer or tell. Its JSON is pinned by
+  `tests/fixtures/question.json`, which `question/wire.rs` builds through
+  the rules, move by move.
+- **The roadmap** (`roadmap/`): the team's epics (`R-<number>`; `E-` is
+  an expectation) and the categories they are in. `mod.rs` is the records:
+  `Epic`, `Category`, who made each thing (`Source`: a person, the import
+  of a GitHub epic issue, or the automatic grouping), what belongs to an
+  epic (`Item`: issues and pull requests on GitHub, decisions, questions
+  and expectations here; `Join` says who joined each), the epic's own
+  GitHub issue (`anchor`) and what an app last saw of it (`observed`,
+  which never raises the version). `change.rs` is every way an epic
+  changes (`Epic::apply`, `join`, `leave`, `see`, `category_removed`, and
+  `join_among` for the one rule across epics: an issue or a pull request
+  is in one epic only, and only a person moves it). What a person sets is
+  held (`Held`: the title, summary, category, state, project and anchor of
+  an epic; `CategoryHeld`: the title and summary of a category), and what
+  a person takes out is remembered (`left_out`): a change by the import or
+  the machine to either is skipped and answered as `Skipped`, never an
+  error. Only a person takes an item out: `Epic::leave` by the import or
+  the machine is skipped too. `way.rs` is what is in an epic's
+  way: the open decisions, questions and expectations joined to it, or
+  naming its anchor. Worked out, never stored. The roadmap is never
+  restricted, and an agent's device can read it and change nothing of it.
+  Nothing is ever written to GitHub. Its JSON is pinned by
+  `tests/fixtures/epic.json`, which `roadmap/wire.rs` builds through the
+  rules, change by change.
+- **The automatic grouping** (`roadmap/grouping.rs`): an agent thread
+  groups the roadmap, and nobody confirms it, so every rule about it is
+  here. The thread is given data only (`GroupingInput`, built by
+  `build_input`: categories, epics, and at most 300 candidates that are in
+  no epic) and returns data only (`GroupingReport`). Every text in the
+  input went through `clean_text`: one line, cut, no control character,
+  no backtick. `is_trusted_author` says whose issues and pull requests an
+  app may offer (GitHub's `OWNER`, `MEMBER`, `COLLABORATOR`).
+  `GroupingReport::problems` is what makes a whole report unusable; an
+  item that was not among the input's candidates is one. `steps` and
+  `apply` are everything a report can do, as `Source::Machine`: make a
+  category, make an epic, set the category of an epic nobody holds it
+  for, join an item. There is no step for anything else, so the machine
+  can only add. Do not add a step that removes, renames, closes or moves.
+  What is not allowed is skipped and counted (`SkipCounts`), never an
+  error that stops the rest. `GroupingRun` is one run and its lease;
+  `check_start` is when one may start (one at a time, every 20 hours by
+  itself, once an hour when a person asks; every start counts, however it
+  ended). The limits are in `limits.rs` (`MAX_GROUPING_*`). Its JSON is
+  pinned by `tests/fixtures/grouping-run.json`.
 - **Agent devices** (`agent.rs`): a device is a person's own or an agent's
   (`DeviceKind`). `AGENT_ACCESS` is the one table of what a token of an
   agent's device may do with each call: file and describe, take work, and
@@ -318,6 +412,48 @@ Rules that must not be broken:
   restricted filing, and a restricted draft too, so the text of a
   restricted decision never reaches the service. A local register refuses
   team ones.
+- **Expectations are the team register's only.** `engine/expectations.rs`
+  refuses every expectation and team call on a local register
+  (`Register::team_only`). The engine looks up what core's rules ask about
+  (the parent, the team, the cause an explanation names, whether whoever
+  it is expected of can sign in) and changes an expectation only through
+  `Expectation::from_filing` and `Expectation::apply`. A filing or a move
+  adds a change that names the expectation (`ChangeEvent::Expectation`),
+  not a line of the team log: its own `exchange` is its history. Teams are
+  an admin's to make and remove.
+- **Questions are the team register's only**, as expectations are.
+  `engine/questions.rs` refuses every question call on a local register.
+  It looks up what core's rules ask about (the team, whether whoever is
+  asked can sign in, the decisions that wait on the answer) and changes a
+  question only through `Question::from_filing`, `Question::apply`,
+  `claim_notice` and `release_notice`. The two notice calls need a caller
+  with a device (`Caller::computer`). Each asking, move and notice call
+  adds a change that names the question (`ChangeEvent::Question`).
+- **The roadmap is the team register's only**, as expectations and
+  questions are. `engine/roadmap.rs` refuses every roadmap call on a local
+  register. It looks up what core's rules ask about across records
+  (whether the category exists, whether another epic has the GitHub issue
+  or the item, whether a joined decision, question or expectation exists)
+  and changes an epic only through `Epic::from_new`, `Epic::from_issue`,
+  `Epic::apply`, `join_among`, `Epic::leave`, `Epic::see` and
+  `Epic::category_removed`. Its steps take who is changing as a `Source`;
+  every call makes them as the person calling. It reads nothing from
+  GitHub: `report_epic_issues` takes what an app saw, makes one epic for
+  each issue it has none for, and never a second (`epic_imports`
+  remembers every issue reported). Each call adds ONE change
+  (`ChangeEvent::Roadmap`), which names the epic when the call changed
+  that one epic and nothing else; a report adds it only when something a
+  screen shows is different.
+- **The automatic grouping is core's too.** `engine/grouping.rs` is three
+  calls: `claim_grouping` (core's `check_start`, `build_input` from what
+  the app sent and the register's own open records, `GroupingRun::start`),
+  `complete_grouping` (core's `GroupingRun::accept` and `apply`, everything
+  stored in one transaction, as `Source::Machine`) and `fail_grouping`.
+  All three need a caller with a device, are `Denied` to an agent's device
+  and refused on a local register. The engine never applies part of a
+  report core refused, and adds no way for the machine to change the
+  roadmap beyond core's four steps. Runs are in the `grouping_runs` table
+  and in the export, as are the imported issues (`epic_imports`).
 - **Events are only ever added.** Every change gets the next number in the
   `events` table; the change stream and paging read from it. A change to a
   decision by a person raises its version; what a machine observes (a pull
@@ -377,6 +513,12 @@ Rules that must not be broken:
 - **It never calls GitHub in tests.** GitHub is behind the `SignInApi`
   trait and tests use the fake in `tests/common`. The real client is tested
   against a stand-in on a loopback port.
+- **It reads nothing from GitHub for the roadmap either.** What it knows
+  of an epic's issue is what an app reported (`reportEpicIssues`). Making
+  an epic counts against the filing rate limit. The candidates of a
+  grouping run come in with `claimGrouping`, from the app that read them;
+  the service starts no thread and talks to no model. It only hands a run
+  to one computer at a time and applies the report that comes back.
 - **Never log a secret**: no `Authorization` or `Cookie` header, token,
   session id, sign-in code, state, verifier or the client secret, and never
   a query string. `tests/logs.rs` captures the log through sign-ins and
@@ -437,6 +579,12 @@ Rules that must not be broken:
 - **Nothing is sent before the address is checked**, and no redirect is
   followed: a token is never carried to an address the person did not
   give, or in the clear across a network.
+- **Expectations, questions and the roadmap go to the team's service
+  only** (`Hub::team`): the calls are in `local::NOT_LOCAL`, nothing of
+  them is kept on this computer, and none waits in the outbox. The three
+  grouping calls (`claim_grouping`, `complete_grouping`, `fail_grouping`)
+  are among them. The `decide` tool makes none of them: an agent's device
+  is refused all three.
 - **This crate never reads the system keychain** and does not link
   `keyring`. The app keeps its own token there and hands it in. The tool's
   token comes from `DECISIONS_TOKEN` or the file `agent-token`, which is
@@ -516,7 +664,7 @@ call and merges the two registers.
   unchanged; a failure rejects with core's `ApiError` body, never an
   `AppError` string. A test compares the command list with the TypeScript
   table and with the handler list in `lib.rs`: add a command in all three.
-  The four desktop-only commands answer `not_allowed` on a phone.
+  The six desktop-only commands answer `not_allowed` on a phone.
 - `types.rs`: the types the UI defines itself (`ActionView`, `GoalsView`,
   `DecisionsConnection`, `RunnerSettings`, the `decisions-changed`
   payload). They mirror "Defined by the UI" in `src/decisions/types.ts`.
@@ -535,13 +683,60 @@ call and merges the two registers.
   into `decisions-changed`; it ends when the hub is replaced. A read of
   both registers answers this computer's part when the service is away,
   and the connection event says why.
+- Expectations and teams: the eight commands at the end of `api.rs` and
+  `commands.rs` (`decisions_expectations`, `decisions_expectation`,
+  `decisions_file_expectation`, `decisions_move_expectation`,
+  `decisions_trace_expectation`, `decisions_teams`, `decisions_put_team`,
+  `decisions_remove_team`). Each is one call on the hub, to the team's
+  service only: nothing of an expectation is kept on this computer or
+  waits in the outbox. Without the service they answer `unavailable`, or
+  `unauthorized` when signed out. Their change events reach the UI through
+  the same `decisions-changed` feed.
+- Questions: `decisions_questions`, `decisions_question`,
+  `decisions_file_question` and `decisions_move_question` are each one
+  call on the hub, to the team's service only, as the expectation commands
+  are. `decisions_prepare_question` is the fifth desktop-only command: it
+  asks no question, and hands the request to the runner, which starts one
+  thread (below). Telling a question's threads the answer is no command at
+  all: the runner does it on its pass.
+- The roadmap: `decisions_roadmap`, `decisions_epic`,
+  `decisions_create_epic`, `decisions_update_epic`, `decisions_join_epic`,
+  `decisions_leave_epic`, `decisions_put_category` and
+  `decisions_remove_category` are each one call on the hub, to the team's
+  service only, as the question commands are.
+  `decisions_group_roadmap_now` ("Group now") is the sixth desktop-only
+  command: it hands the request to the runner, which claims a grouping run
+  and starts its one thread (below). There is no command that hands a
+  report in: only the runner does.
 - `goals.rs`: `build_goals`, a pure function from the open decisions, the
-  snapshot and the epics' titles.
+  snapshot and the epics' titles. Goals is its own screen and does not
+  read the roadmap's records.
 - `observe.rs`: after each snapshot, reports the state and head commit of
   the pull requests decisions link to. A linked pull request the snapshot
   does not hold is read from GitHub in ONE small query
   (`github/decisions.rs`), each at most every five minutes and never again
   once seen merged or closed. Watch the rate limit when touching it.
+- `roadmap.rs`: the import of the roadmap, beside `observe.rs` and run
+  after it on each snapshot. For each tracked project it reads the issues
+  labelled `model::ROADMAP_EPIC_LABEL`, open and closed, in ONE small
+  query (`github/roadmap.rs`: at most 100, the ones that changed last
+  first), at most every thirty minutes a project, and five minutes after
+  a read or a report that failed. It reports them with
+  `Hub::report_epic_issues`. Only while GitHub could be read, the service
+  is set up and connected, and the viewer is signed in to it. Read-only
+  on GitHub: no command, and nothing in this feature, ever writes there.
+  Its one log line holds counts and nothing from an issue. Watch the rate
+  limit when touching it.
+- `github/roadmap.rs` also reads the candidates for a grouping run
+  (`GitHubClient::roadmap_candidates`): the open issues and the open pull
+  requests of one project, one small query each, at most 100 of each (one
+  page), with the title, label names, milestone title,
+  `authorAssociation` and `updatedAt`. Never a body, a comment or a
+  description: do not add one to the query. `trusted_candidates` keeps
+  only what core's `is_trusted_author` allows, counts the rest and drops
+  it, title and all, and cleans what it keeps with core's `clean_title`.
+  It is read only when the runner is about to claim a grouping run
+  (`Engine::roadmap_candidates`), never on a sync.
 - `source.rs`: the seams (`AppSide`, `HubBuilder`, `DecisionsEvents`,
   `RunnerSide`), as `sync/source.rs` is for the engine.
 - `runner/` (desktop only, off by default): takes grading jobs and the
@@ -563,6 +758,51 @@ call and merges the two registers.
   the state file before it is sent so that a restart never asks twice).
   When that gives no report either, the job fails with a sentence saying
   so.
+  `questions.rs` is the two things the runner does for questions.
+  Preparing one as a decision (`RunnerSide::prepare_question`, when the
+  person asks): core's own checks of the question, the T3 project of the
+  repository (none: refused with one sentence), its default base, the
+  daily cap of started threads as a prepared-work start counts it, then
+  ONE `start_thread` with the grader's provider and model at effort `high`,
+  no output schema, and the brief in `question_brief.md`. That brief is an
+  instruction a model follows: what the person typed goes into it as JSON
+  in one fenced block the brief calls data (`brief::render_question`
+  writes it so that nothing typed can end the block or pass for a
+  placeholder), and a test holds its rules. Telling threads the answer
+  (`tell_answers`, on every pass): for the viewer's own answered questions
+  that name threads, core's claim first, then one `send_message` a thread,
+  each noted in the state file before it is sent (`NoticeNote`); the claim
+  is given back when nothing went out; `MAX_ATTEMPTS` tries with
+  `ACTION_RETRY_AFTER` between; a thread that may have got the message is
+  never sent it again. The pass asks the register only for the questions
+  whose threads are still to be told (`needsTelling`), and reads by id the
+  ones this computer took and has not finished.
+  `follow.rs` is how a thread started for a report is followed, for a
+  grading and for a grouping alike: one look (`Runner::look`), and the ONE
+  request to hand the report in again (`Runner::ask_again`), the only place
+  `T3Actions::request_output` is called from.
+  `grouping.rs` groups the roadmap, only while both
+  `RunnerConfig::enabled` and `RunnerConfig::group_roadmap` are on. On a
+  pass, with no run of its own in flight and nothing asked in the last
+  hour: it notes the time, checks the day's cap of started threads, finds
+  the T3 project of the first tracked project that has one, asks the
+  register whether a run may start (one read), and only then reads the
+  candidates from GitHub and claims the run. "Group now"
+  (`RunnerSide::group_roadmap_now`) does the same at once, asked by the
+  person. Then ONE `start_thread`: the grader's provider and model, effort
+  `high`, the grouping schema as output schema, and the brief in
+  `grouping_brief.md` with core's `GroupingInput` as JSON in one fenced
+  block (`brief::render_grouping` writes it so that nothing in a title can
+  end the block). The brief is an instruction a model follows: it calls
+  the block data, forbids every tool, and a test holds its rules. The run
+  is noted in the state file before the start, and that the thread is
+  being started is noted before T3 Code is asked, so a run never gets two
+  threads: one found after a restart with no thread is failed, not
+  started again. The thread is followed through `follow.rs`, given up
+  after two hours, and its report is handed in with `complete_grouping`,
+  or the run is failed with one plain sentence that holds nothing the
+  report said. No `send_message` is ever made for a grouping. The state
+  file and the log hold no title and no report.
 
 Rules that must not be broken:
 
@@ -590,12 +830,20 @@ Rules that must not be broken:
 - `api.ts` is the only file in the area that talks to a backend. It holds `DecisionsApi`, the Tauri command contract table (`TAURI_CONTRACT`, one `decisions_*` command per method, plus the `decisions-changed` event), the Tauri implementation, and the HTTP implementation for the web page (core's routes under `/api/v1` on the same origin, the cookie session, `EventSource` on the stream). `ROUTES` copies core's `api/routes.rs`; a test reads that file and fails when they differ. `backend.ts` chooses Tauri or the mock; `web/main.tsx` builds the HTTP backend.
 - The mock (`mock/`) is the backend in a browser and in tests. Its `engine.ts` copies core's rules; only the mock may use it. The UI shows what the backend's `DecisionView` says and never works out importance, order, letters, next statuses or a plan's summary itself.
 - State lives in `state/store.ts` (`useDecisions`); without a `DecisionsProvider` the hooks read an inert store, so screens and tests that do not wire the area in see nothing of it. Every edit passes the version the person was looking at; on `version_conflict` the store reads the decision again and keeps one sentence in `notices`.
-- Navigation is `decisionScreen` in the app store (`nav.ts`); the web page mirrors it into the hash (`#/needs-me`, `#/d/D-12`, `#/log`, `#/inbox`).
+- Navigation is `decisionScreen` in the app store (`nav.ts`); the web page mirrors it into the hash (`#/needs-me`, `#/expectations`, `#/questions`, `#/roadmap`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`, `#/log`, `#/inbox`).
+- Expectations: `types.ts` mirrors core's `expectation/` and `api/expectations.rs` name for name. The mock's rules are `mock/expectationEngine.ts`, a port of core's filing, `moves.rs`, `trace.rs` and `ExpectationView::of`; its test replays core's fixture move by move, so change it together with core. `mock/expectations.ts` holds the made-up data (built through those rules) and the calls; `mockApi.ts` loads it on first use, which keeps it out of the main chunk. The screens show the backend's `ExpectationView` as it is sent: `standing`, `waitsOn`, `criticalForMe`, `moves` and the trace are never worked out in the UI.
+- Expectation screens: `components/Expectations.tsx` (the list; its sections and the ↳ nesting are `lib/expectationList.ts`), `ExpectationRow.tsx`, `ExpectationPage.tsx`, `ExpectationMoves.tsx` ("Your move" and the form of each move that carries text or a date), `NewExpectationDialog.tsx`, "Expectations that need you" at the top of `NeedsMe.tsx`, and Teams in `SettingsDialog.tsx`. Their words are `lib/expectationText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `expectationList`, `needsMeExpectations`, `expectations`, `subExpectations`, `traces`; an `expectation` change event reads them again. When the team's service does not answer, the screens show the one line `EXPECTATIONS_NEED_SERVICE`, never a dialog.
+- Questions: `types.ts` mirrors core's `question/` and `api/questions.rs`, with `Question` in front of the names an expectation also has (`QuestionState`, `QuestionStep`, `QuestionMove`) and `QuestionAnswer` for core's `question::Answer`. The mock's rules are `mock/questionEngine.ts`, a port of core's asking, `moves.rs`, `notice.rs` and `QuestionView::of`; its test replays core's fixture move by move, so change it together with core. `mock/questions.ts` holds the made-up data and the calls, and `mockApi.ts` loads it on first use. The screens show the backend's `QuestionView` as it is sent: `waitsOn`, `needsMe` and `moves` are never worked out in the UI.
+- Question screens: `components/AskedQuestions.tsx` (the list; its sections are `lib/questionList.ts`), `QuestionRow.tsx`, `QuestionPage.tsx`, `QuestionMoves.tsx` ("Your move": one button per choice, and the forms), `AskQuestionDialog.tsx`, and "Questions for you" on `NeedsMe.tsx`, below the expectations and above the decisions. Their words are `lib/questionText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `questionList`, `needsMeQuestions`, `questions`; a `question` change event reads them again. Without the team's service the screens show the one line `QUESTIONS_NEED_SERVICE`. These are not "Ask the grader" (`components/Questions.tsx`, below), which is a question put to a grading thread: do not merge or rename the two.
+- "Have an agent prepare it as a decision" is a switch in `AskQuestionDialog.tsx`, offered only where `features.prepareQuestion` is true and the layout is not a phone, and usable only while the runner's switch is on (else disabled, with `PREPARE_NEEDS_RUNNER`). With it on the form calls `prepareQuestion` and files no question. The threads to tell are offered in the desktop app only, too.
+- The roadmap: `types.ts` mirrors core's `roadmap/` and `api/roadmap.rs`, with `Epic` or `Roadmap` in front of the names another record also has (`RoadmapSource`, `EpicItem`, `EpicJoin`, `EpicHeld`, `EpicObserved`, `EpicSkipped`, `EpicStateKind`). The mock's rules are `mock/roadmapEngine.ts`, a port of core's `mod.rs`, `change.rs`, `way.rs` and the views; its test replays core's fixture change by change, so change it together with core. `mock/roadmap.ts` holds the made-up data and the calls; `mockApi.ts` fetches it as a chunk of its own when the mock is made, so the Roadmap screen does not wait on a module the first time it shows. What is in an epic's way there is worked out from the mock's own decisions, questions and expectations. The screens show the backend's `RoadmapView` and `EpicView` as they are sent: which section an epic is in, the order, `inTheWay`, `lateExpectations` and `counts` are never worked out in the UI.
+- The automatic grouping in the UI: `RoadmapView.lastGrouping` (core's `LastGrouping`) is all a screen knows of a run. `components/Roadmap.tsx` shows it as one line under the bar (`GroupingLine`), with the thread's notes, the skip reasons and the counts left out behind "Details", and "Group now" in the desktop app only (`features.groupRoadmap`, not on a phone), disabled with the reason from `groupNowBlocked` while a run cannot start. The notes are rendered as plain text, never as markup. The words are in `lib/roadmapText.ts`; a test reads core's `SkipKind::label` and fails when they differ. The UI never builds or sends a report: `groupRoadmapNow` only asks the runner to try. The mock's rules are `mock/groupingEngine.ts`, a port of core's `roadmap/grouping.rs`, loaded when a run is first started; its test replays core's `grouping-run.json`, so change it together with core. What the roadmap read needs of a run (`lastGroupingOf`, `allowedAt`) is in `mock/roadmapEngine.ts`.
+- Roadmap screens: `components/Roadmap.tsx` (one folding section per category, with Edit and Remove on its heading, then "No category"), `EpicRow.tsx` (the row opens the epic; its GitHub issue is a link beside the row, never inside the button), `EpicPage.tsx` ("In its way" as `DecisionRow`, `QuestionRow` and `ExpectationRow`; "What belongs to it" by kind, where an issue or a pull request is only its reference and opens on GitHub; "Add something"; "Move it here" when the refusal has a problem at `move`), and `EpicDialogs.tsx` (New epic, Edit, and a category's form). Their words are `lib/roadmapText.ts`; a test reads core's `EpicState::label` and fails when they differ. In the store: `roadmap`, `epics`, `epicNotices`, and `roadmapChanges`, which goes up on a `roadmap` change event and on every decision, question and expectation change; the Roadmap screen and an open epic's page read themselves again when it does, and nothing is read while neither shows. Without the team's service the screens show the one line `ROADMAP_NEEDS_SERVICE`. Goals (`Goals.tsx`) is another screen and is not built from these records.
 - Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
 - `L-` ids and `visibility: "restricted"` are "Only on this Mac": never offered for sharing, except "Move to the team register" on the desktop.
-- On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team.
+- On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, a question's threads to tell, and "Group now".
 - "Ask the grader" (`components/Questions.tsx`) is read from the history: a comment whose `detail.kind` is `question` or `reply` (core's `CommentKind`). The runner sends the question to the grading's thread and then records it; the grader replies with `decide comment <id> --reply -`. A register refuses a `question` from an agent's tool, and `decide` has no way to post one. The history shows one line for each and keeps their text in the panel.
-- The screens and dialogs are loaded lazily from `App.tsx`; keep the main chunk under 500 kB.
+- The screens and dialogs are loaded lazily from `App.tsx`; keep the main chunk under 500 kB. The mock is loaded lazily too: `backend.ts` hands the app a stand-in that loads `mock/mockApi.ts` on its first call (`createLazyMockDecisionsApi`), so nothing in the app's own code may import `mock/` directly. Tests build the mock themselves.
 - Same UI rules as the rest: tokens only, one `.css` per component, every state in words, sentence case, tests beside the code.
 
 ## Commands

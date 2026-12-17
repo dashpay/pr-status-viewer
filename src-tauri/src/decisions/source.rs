@@ -12,13 +12,14 @@ use decisions_client::{
 };
 use decisions_core::Action;
 use decisions_core::api::{ApiError, DeviceToken, Empty, MeResponse};
-use decisions_core::ids::{ActionId, DecisionId};
+use decisions_core::ids::{ActionId, DecisionId, ThreadId};
 use decisions_core::port;
 use tauri::{AppHandle, Emitter};
 
-use super::types::{DecisionsChange, EVENT_DECISIONS_CHANGED};
+use super::types::{DecisionsChange, EVENT_DECISIONS_CHANGED, PrepareQuestionRequest};
 use crate::error::AppResult;
 use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
+use crate::github::roadmap::{GhCandidates, GhEpicIssues};
 use crate::model::{DecisionsSettings, Snapshot};
 use crate::sync::Engine;
 use crate::sync::source::{
@@ -49,6 +50,16 @@ pub trait AppSide: Send + Sync + 'static {
         &self,
         issues: &[GhRef],
     ) -> impl Future<Output = AppResult<Vec<GhIssueTitle>>> + Send;
+    /// The issues of `repo` labelled as roadmap epics, open and closed, in
+    /// one small query. Read-only.
+    fn epic_issues(&self, repo: &str) -> impl Future<Output = AppResult<GhEpicIssues>> + Send;
+    /// The open issues and open pull requests of `repo`, in two small
+    /// queries. Read-only. Only the runner calls it, right before it asks
+    /// for a grouping run of the roadmap.
+    fn roadmap_candidates(
+        &self,
+        repo: &str,
+    ) -> impl Future<Output = AppResult<GhCandidates>> + Send;
     /// Posts a comment on an issue or pull request as the user, and answers
     /// with its address when GitHub gave one. Only the runner calls it.
     fn comment(
@@ -89,6 +100,14 @@ where
 
     async fn issue_titles(&self, issues: &[GhRef]) -> AppResult<Vec<GhIssueTitle>> {
         Engine::issue_titles(self, issues).await
+    }
+
+    async fn epic_issues(&self, repo: &str) -> AppResult<GhEpicIssues> {
+        Engine::epic_issues(self, repo).await
+    }
+
+    async fn roadmap_candidates(&self, repo: &str) -> AppResult<GhCandidates> {
+        Engine::roadmap_candidates(self, repo).await
     }
 
     async fn comment(&self, repo: &str, number: u64, body: &str) -> AppResult<Option<String>> {
@@ -182,4 +201,15 @@ pub trait RunnerSide: Send + Sync + 'static {
         decision: &'a DecisionId,
         text: &'a str,
     ) -> Boxed<'a, Result<(), ApiError>>;
+    /// Starts one thread that prepares the person's question as a decision
+    /// for whoever is asked. Answers with the thread.
+    fn prepare_question<'a>(
+        &'a self,
+        hub: &'a Hub,
+        request: &'a PrepareQuestionRequest,
+    ) -> Boxed<'a, Result<ThreadId, ApiError>>;
+    /// The person pressed "Group now": takes a grouping run of the
+    /// roadmap at once and starts its one thread. `Err` says in one
+    /// sentence why no thread runs.
+    fn group_roadmap_now<'a>(&'a self, hub: &'a Hub) -> Boxed<'a, Result<(), ApiError>>;
 }

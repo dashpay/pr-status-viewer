@@ -2,6 +2,10 @@
 // (`npm run dev`) and in tests. It applies every change in memory, so each
 // flow can be clicked through: decide, confirm, defer, comment, file, the
 // inbox, settings. Its rules come from `engine.ts`, a rough copy of core's.
+// Expectations and teams are in `expectations.ts`, on `expectationEngine.ts`;
+// questions are in `questions.ts`, on `questionEngine.ts`; the roadmap is in
+// `roadmap.ts`, on `roadmapEngine.ts`. Each loads when first asked for, so
+// that the mock's copy of their rules stays out of the app's main chunk.
 
 import type { DecisionsApi, DecisionsFeatures, Unsubscribe } from "../api";
 import { DecisionsError, SIGN_IN_PATH } from "../api";
@@ -22,18 +26,23 @@ import type {
   NewDecision,
   Person,
   Problem,
+  QuestionMove,
+  QuestionView,
   RunnerSettings,
   Status,
 } from "../types";
 import { MOCK_ADDRESS, MOCK_COMPUTER, MOCK_VIEWER, mockData, type MockData } from "./data";
 import { actionsFrom, compareViews, freesMost, isOpenStatus, planFor, planSummary, viewOf } from "./engine";
+import type { MockExpectationsApi } from "./expectations";
+import type { MockQuestionsApi } from "./questions";
+import type { MockRoadmapApi } from "./roadmap";
 
 export type MockDecisionsState = "signedOut" | "unreachable" | "empty" | "loading";
 
 export interface MockDecisionsOptions {
   /** Milliseconds each call takes. 0 in tests. Default 150. */
   latencyMs?: number;
-  /** The clock the made-up data is built around. Default: now. */
+  /** The clock the made-up data is built around, read again at every call. Default: now. */
   now?: number;
   /** `app`: the desktop app's backend (restricted decisions, goals, the runner). `web`: the decisions service's own page. */
   mode?: "app" | "web";
@@ -43,7 +52,13 @@ export interface MockDecisionsOptions {
   simulateRunner?: boolean;
 }
 
-export interface MockDecisionsApi extends DecisionsApi {
+export interface MockDecisionsApi extends DecisionsApi, Pick<MockExpectationsApi, "simulateExpectationMove"> {
+  /** The roadmap's own mock, for what a test does that no screen can: another person's edit, an app's report, the machine's join, the end of a grouping run. */
+  roadmapMock(): Promise<MockRoadmapApi>;
+  /** Someone else moves on a question: its version goes up by one. `notify: false` holds back the change event. */
+  simulateQuestionMove(id: string, notify?: boolean): void;
+  /** Someone else makes this move on a question, as the service would record it. */
+  moveQuestionAs(who: string, id: string, move: QuestionMove): Promise<QuestionView>;
   /**
    * Someone else changes the decision: its version goes up by one, as on the
    * service. `notify: false` holds back the change event, as a stream that
@@ -55,8 +70,37 @@ export interface MockDecisionsApi extends DecisionsApi {
 export const MOCK_QUEUED_REASON = "dashpay/platform has 5 open pull requests of yours.";
 export const MOCK_BAD_TOKEN = "bad-token";
 
-const APP_FEATURES: DecisionsFeatures = { restricted: true, followUp: true, goals: true, runner: true, connectionSettings: true };
-const WEB_FEATURES: DecisionsFeatures = { restricted: false, followUp: false, goals: false, runner: false, connectionSettings: false };
+const APP_FEATURES: DecisionsFeatures = {
+  restricted: true,
+  followUp: true,
+  goals: true,
+  runner: true,
+  connectionSettings: true,
+  expectations: true,
+  questions: true,
+  prepareQuestion: true,
+  roadmap: true,
+  groupRoadmap: true,
+};
+const WEB_FEATURES: DecisionsFeatures = {
+  restricted: false,
+  followUp: false,
+  goals: false,
+  runner: false,
+  connectionSettings: false,
+  expectations: true,
+  questions: true,
+  prepareQuestion: false,
+  roadmap: true,
+  groupRoadmap: false,
+};
+
+/** Why "Group now" cannot run: the runner's own sentences (`runner/grouping.rs`). */
+export const MOCK_GROUP_RUNNER_OFF =
+  "Turn on \"This computer carries out decisions\" in the Decisions settings to group the roadmap on this computer.";
+export const MOCK_GROUP_SWITCH_OFF = "Turn on \"Group the roadmap on this computer\" in the Decisions settings to group the roadmap here.";
+/** How long a made-up grouping run takes in a browser, so the screen can be seen changing. */
+const MOCK_GROUPING_MS = 4000;
 
 const fail = (code: DecisionsError["code"], message: string, extra: Partial<DecisionsError> = {}) =>
   new DecisionsError({ code, message, ...extra });
@@ -122,7 +166,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
   let seq = 100;
   let actionNo = 100;
   let eventNo = 1000;
-  let runner: RunnerSettings = { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true };
+  let runner: RunnerSettings = { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false };
   let connection: DecisionsConnection =
     state === "signedOut"
       ? { address: MOCK_ADDRESS, state: "signedOut", login: null, message: "The service did not accept this computer's token. Sign in again." }
@@ -317,6 +361,77 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     return d;
   };
 
+  // Expectations and teams: the team's service only, so nothing of them
+  // answers while it is away. Made on first use, around the same clock as
+  // the rest of the made-up data.
+  let expectations: MockExpectationsApi | null = null;
+  let expectationsLoading: Promise<MockExpectationsApi> | null = null;
+  const expectationsMock = (): Promise<MockExpectationsApi> => {
+    expectationsLoading ??= import("./expectations").then(({ createMockExpectations, mockExpectationData }) => {
+      expectations = createMockExpectations({
+        data: state === "empty" ? { expectations: [], teams: [] } : mockExpectationData(start, MOCK_VIEWER),
+        viewer: MOCK_VIEWER,
+        now,
+        wait,
+        guard: guardService,
+        people: () => people,
+        decisionExists: (id) => decisions.some((d) => d.id === id),
+        keyFiledADecision: (key) => filedKeys.has(key),
+        nextSeq: () => ++seq,
+        emit,
+      });
+      return expectations;
+    });
+    return expectationsLoading;
+  };
+
+  // Questions: the team's service only, as expectations are. Made on first use.
+  let questionsLoading: Promise<MockQuestionsApi> | null = null;
+  const questionsMock = (): Promise<MockQuestionsApi> => {
+    questionsLoading ??= import("./questions").then(({ createMockQuestions, mockQuestionData }) => {
+      return createMockQuestions({
+        data: state === "empty" ? [] : mockQuestionData(start, MOCK_VIEWER),
+        viewer: MOCK_VIEWER,
+        now,
+        wait,
+        guard: guardService,
+        people: () => people,
+        // The teams as Settings has them now.
+        teams: async () => (await expectationsMock()).teams(),
+        decisionExists: (id) => decisions.some((d) => d.id === id),
+        keyFiledSomethingElse: (key) => filedKeys.has(key),
+        nextSeq: () => ++seq,
+        emit,
+      });
+    });
+    return questionsLoading;
+  };
+  // The roadmap: the team's service only too. Made on first use. What is in
+  // an epic's way is worked out from this mock's own decisions, questions
+  // and expectations, as they are when it is asked.
+  let roadmapLoading: Promise<MockRoadmapApi> | null = null;
+  const roadmapMock = (): Promise<MockRoadmapApi> => {
+    roadmapLoading ??= import("./roadmap").then(({ createMockRoadmap, mockRoadmapData }) =>
+      createMockRoadmap({
+        data: state === "empty" ? { categories: [], epics: [] } : mockRoadmapData(start, MOCK_VIEWER),
+        viewer: MOCK_VIEWER,
+        now,
+        wait,
+        guard: guardService,
+        decisions: () => decisions,
+        questions: async () => (await (await questionsMock()).questions({ show: "all", limit: 200 })).items.map((v) => v.question),
+        expectations: async () => (await (await expectationsMock()).expectations({ show: "all", limit: 200 })).items.map((v) => v.expectation),
+        keyFiledSomethingElse: (key) => filedKeys.has(key),
+        nextSeq: () => ++seq,
+        emit,
+      }),
+    );
+    return roadmapLoading;
+  };
+  // The roadmap's module is fetched when the mock is made, not when the
+  // Roadmap screen first asks, so the screen shows its rows without waiting
+  // on a module load. It is still a chunk of its own, apart from this one.
+  void roadmapMock();
   const move = (id: DecisionId, expected: number, to: Status, kind: EventKind, summary: string, deciderOnly = true) => {
     const d = find(id);
     checkVersion(d, expected);
@@ -768,6 +883,54 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       const device = devices.find((d) => d.id === id);
       if (!device) throw fail("not_found", `There is no device ${id}.`);
       devices = devices.map((d) => (d.id === id ? { ...d, revokedAt: iso() } : d));
+    },
+    expectations: async (query) => (await expectationsMock()).expectations(query),
+    expectation: async (id) => (await expectationsMock()).expectation(id),
+    fileExpectation: async (request) => (await expectationsMock()).fileExpectation(request),
+    moveExpectation: async (id, request) => (await expectationsMock()).moveExpectation(id, request),
+    traceExpectation: async (id) => (await expectationsMock()).traceExpectation(id),
+    teams: async () => (await expectationsMock()).teams(),
+    putTeam: async (team, request) => (await expectationsMock()).putTeam(team, request),
+    removeTeam: async (team) => (await expectationsMock()).removeTeam(team),
+    simulateExpectationMove(id, notify = true) {
+      // At once when the expectations are loaded, as a test that has read one expects.
+      if (expectations) expectations.simulateExpectationMove(id, notify);
+      else void expectationsMock().then((loaded) => loaded.simulateExpectationMove(id, notify));
+    },
+    questions: async (query) => (await questionsMock()).questions(query),
+    question: async (id) => (await questionsMock()).question(id),
+    fileQuestion: async (request) => (await questionsMock()).fileQuestion(request),
+    moveQuestion: async (id, request) => (await questionsMock()).moveQuestion(id, request),
+    async prepareQuestion(request) {
+      await wait();
+      // The runner's settings as they are now, or none on the web page, which never acts in T3 Code.
+      return (await questionsMock()).prepareQuestion(request, mode === "app" ? runner : null);
+    },
+    simulateQuestionMove(id, notify = true) {
+      // Before whatever call is made next: that one waits for the same load.
+      void questionsMock().then((loaded) => loaded.simulateQuestionMove(id, notify));
+    },
+    moveQuestionAs: async (who, id, movement) => (await questionsMock()).moveQuestionAs(who, id, movement),
+    roadmapMock,
+    roadmap: async (query) => (await roadmapMock()).roadmap(query),
+    epic: async (id) => (await roadmapMock()).epic(id),
+    createEpic: async (request) => (await roadmapMock()).createEpic(request),
+    updateEpic: async (id, request) => (await roadmapMock()).updateEpic(id, request),
+    joinEpic: async (id, request) => (await roadmapMock()).joinEpic(id, request),
+    leaveEpic: async (id, request) => (await roadmapMock()).leaveEpic(id, request),
+    putCategory: async (category, request) => (await roadmapMock()).putCategory(category, request),
+    removeCategory: async (category) => (await roadmapMock()).removeCategory(category),
+    async groupRoadmapNow() {
+      await wait();
+      if (mode !== "app") throw fail("not_allowed", "Grouping the roadmap is only in the PR Status app.");
+      // The runner's settings as they are now: both switches have to be on.
+      if (!runner.enabled) throw fail("not_allowed", MOCK_GROUP_RUNNER_OFF);
+      if (!runner.groupRoadmap) throw fail("not_allowed", MOCK_GROUP_SWITCH_OFF);
+      const roadmap = await roadmapMock();
+      // In a browser the run takes a moment, as a thread would; in tests it
+      // stays in flight until the test ends it.
+      await roadmap.groupNow(false);
+      if (simulateRunner) setTimeout(() => void roadmap.finishGrouping().catch(() => undefined), MOCK_GROUPING_MS);
     },
     async connection() {
       await wait();

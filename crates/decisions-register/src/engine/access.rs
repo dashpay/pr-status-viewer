@@ -532,6 +532,13 @@ impl Register {
                 drafts: rows::all_drafts(conn)?,
                 people: rows::people(conn)?,
                 devices: rows::devices(conn, None)?,
+                expectations: rows::load_expectations(conn)?,
+                teams: rows::teams(conn)?,
+                questions: rows::load_questions(conn)?,
+                epics: rows::load_epics(conn)?,
+                categories: rows::categories(conn)?,
+                epic_imports: rows::all_epic_imports(conn)?,
+                grouping_runs: rows::all_grouping_runs(conn)?,
             })
         })
     }

@@ -29,15 +29,17 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use super::grading::NO_USABLE_REPORT;
-use super::state::STATE_FILE;
+use super::questions::MSG_PREPARE_SWITCH_OFF;
+use super::state::{NoticeNote, STATE_FILE};
 use super::{
-    ACTION_RETRY_AFTER, ActPermit, GRADING_GIVE_UP, GRADING_RETRY_AFTER, ProjectSource, Runner,
-    RunnerClock, RunnerPaths, RunnerState, StateFile, brief, follow_up_message,
+    ACTION_RETRY_AFTER, ActPermit, GRADING_GIVE_UP, GRADING_RETRY_AFTER, MAX_ATTEMPTS,
+    ProjectSource, Runner, RunnerClock, RunnerPaths, RunnerState, StateFile, brief,
+    follow_up_message,
 };
 use crate::decisions::testing::{
     CommentFails, FakeApp, FakeHubs, Start, VIEWER, World, pr, snapshot, with_thread,
 };
-use crate::decisions::types::{EventsQuery, FollowUpRequest};
+use crate::decisions::types::{EventsQuery, FollowUpRequest, PrepareQuestionRequest};
 use crate::error::AppResult;
 use crate::t3::T3Project;
 use crate::t3::actions::{
@@ -47,6 +49,8 @@ use crate::t3::actions::{
 const PLATFORM: &str = "dashpay/platform";
 const PROJECT_ROOT: &str = "/src/platform";
 const DEFAULT_REF: &str = "origin/v5.1-dev";
+
+mod grouping;
 
 // ----------------------------------------------------------------------
 // The fakes.
@@ -60,6 +64,9 @@ struct T3World {
     states: Mutex<HashMap<String, Result<ThreadState, String>>>,
     start_fails: Mutex<Option<ActFailure>>,
     send_fails: Mutex<Option<ActFailure>>,
+    /// How sending to one thread fails, by thread. A thread not named here
+    /// fails as `send_fails` says, or not at all.
+    send_fails_for: Mutex<HashMap<String, ActFailure>>,
     /// Called while a message is being sent, to change the world under it.
     during_send: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// Called while a thread is being read, likewise.
@@ -150,6 +157,9 @@ impl T3Actions for FakeT3 {
             .push((thread.to_owned(), text.to_owned()));
         if let Some(hook) = self.0.during_send.lock().unwrap().as_ref() {
             hook();
+        }
+        if let Some(failure) = self.0.send_fails_for.lock().unwrap().get(thread).cloned() {
+            return Err(failure);
         }
         match self.0.send_fails.lock().unwrap().clone() {
             Some(failure) => Err(failure),
@@ -737,7 +747,7 @@ async fn should_grade_a_restricted_decision_without_the_service_hearing_of_it() 
             .service
             .calls()
             .iter()
-            .all(|call| ["listJobs", "listActions"].contains(call)),
+            .all(|call| ["listJobs", "listActions", "listQuestions"].contains(call)),
         "{:?}",
         bench.world.service.calls()
     );
@@ -2124,6 +2134,794 @@ async fn should_send_a_follow_up_to_the_thread_that_graded_and_say_how_to_answer
     );
     // A question that was not sent is not recorded as asked.
     assert_eq!(questions(bench.history(&id).await), asked);
+}
+
+// ----------------------------------------------------------------------
+// Questions: preparing one as a decision, and telling threads the answer.
+
+mod questions {
+    use decisions_client::{Hub, Outbox, Service};
+    use decisions_core::api::{
+        DeviceKind, FileQuestionRequest, ListQuestionsQuery, MoveQuestionRequest, QuestionFilter,
+    };
+    use decisions_core::expectation::{About, NewParty};
+    use decisions_core::ids::{DeviceId, QuestionId};
+    use decisions_core::question::{Move, NewQuestion, Question};
+
+    use decisions_client::fixtures::key;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    const QUESTION: &str = "Are we using ML-DSA-44 for voting keys?";
+
+    fn to_prepare() -> PrepareQuestionRequest {
+        PrepareQuestionRequest {
+            question: QUESTION.to_owned(),
+            context: "The wallet has to know the key size.".to_owned(),
+            asked_of: "ana".parse().unwrap(),
+            project: repo(),
+            blocks: vec![About::PullRequest {
+                repo: repo(),
+                number: 6101,
+            }],
+        }
+    }
+
+    /// The hub of `who` on a computer of their own, signed in to the same
+    /// service.
+    fn hub_of(bench: &Bench, who: &str, computer: &str) -> Hub {
+        let token = bench.world.service.token(who, computer, DeviceKind::Person);
+        Hub::new(
+            Service::Ready(bench.world.service.client(&token)),
+            None,
+            Outbox::in_memory().unwrap(),
+            who.parse().unwrap(),
+        )
+    }
+
+    fn new_question(of: &str, threads: &[&str]) -> NewQuestion {
+        NewQuestion {
+            question: QUESTION.to_owned(),
+            context: String::new(),
+            asked_of: NewParty::Person {
+                login: of.parse().unwrap(),
+            },
+            choices: vec!["Yes".to_owned(), "No".to_owned()],
+            project: None,
+            blocks: Vec::new(),
+            threads: threads.iter().map(|id| thread(id)).collect(),
+        }
+    }
+
+    /// The viewer asks ana, naming `threads`, and ana answers yes.
+    async fn asked_and_answered(bench: &Bench, threads: &[&str]) -> QuestionId {
+        let asked = bench
+            .world
+            .area
+            .file_question(FileQuestionRequest {
+                key: key(&format!("question-{}", threads.join("-"))),
+                question: new_question("ana", threads),
+            })
+            .await
+            .unwrap()
+            .question;
+        let id = asked.question.id.clone();
+        answer(bench, &id, Some(0)).await;
+        id
+    }
+
+    /// Ana answers, or changes her answer.
+    async fn answer(bench: &Bench, id: &QuestionId, choice: Option<u32>) {
+        let ana = hub_of(bench, "ana", "ana's mac");
+        let version = ana.question(id).await.unwrap().question.question.version;
+        ana.move_question(
+            id,
+            MoveQuestionRequest {
+                version,
+                movement: Move::Answer { choice, text: None },
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn read(bench: &Bench, id: &QuestionId) -> Question {
+        bench
+            .world
+            .area
+            .question(id.clone())
+            .await
+            .unwrap()
+            .question
+            .question
+    }
+
+    fn note(bench: &Bench, id: &QuestionId) -> NoticeNote {
+        bench
+            .state_file()
+            .notices
+            .get(id.as_str())
+            .cloned()
+            .unwrap_or_else(|| panic!("there is no note about {id}"))
+    }
+
+    fn clearly_not_sent() -> ActFailure {
+        ActFailure::not_done("T3 Code could not send the message: it is not running.")
+    }
+
+    // ---- Preparing a question as a decision ----
+
+    #[tokio::test]
+    async fn should_start_one_thread_that_prepares_the_question_as_a_decision() {
+        let bench = Bench::new();
+        bench.set_runner(|runner| {
+            runner.grader_provider = "claudeAgent_cliproxy".to_owned();
+            runner.grader_model = "claude-test-model".to_owned();
+        });
+        bench.world.service.forget_seen();
+        let started = bench
+            .world
+            .area
+            .prepare_question(to_prepare())
+            .await
+            .unwrap();
+        assert_eq!(started.thread, thread("thr_1"));
+
+        let starts = bench.t3.starts();
+        assert_eq!(starts.len(), 1);
+        let start = &starts[0];
+        // In the T3 project that is a clone of the repository, on its
+        // default base, with the grader's provider and model, effort high.
+        assert_eq!(start.project, PROJECT_ROOT);
+        assert_eq!(start.worktree, DEFAULT_REF);
+        assert_eq!(start.provider, "claudeAgent_cliproxy");
+        assert_eq!(start.model, "claude-test-model");
+        assert_eq!(start.effort, "high");
+        assert_eq!(start.output_schema, None);
+        assert_eq!(
+            start.title,
+            "Prepare a decision: Are we using ML-DSA-44 for voting keys?"
+        );
+        let request = to_prepare();
+        let viewer = VIEWER.parse().unwrap();
+        assert_eq!(
+            start.message,
+            brief::render_question(&brief::QuestionBrief {
+                question: &request.question,
+                context: &request.context,
+                asked_by: &viewer,
+                asked_of: &request.asked_of,
+                repo: &request.project,
+                base: DEFAULT_REF,
+                blocks: &request.blocks,
+            })
+            .unwrap()
+        );
+        assert!(start.message.contains("sam asks ana."));
+        assert!(
+            start
+                .message
+                .contains("- pull request dashpay/platform#6101")
+        );
+        assert!(
+            start
+                .message
+                .contains("file ONE decision with `decide file --team`")
+        );
+
+        // It counts against the day's allowance of started threads.
+        assert_eq!(bench.state_file().starts.count, 1);
+        // No question was asked, and nothing was sent to anyone.
+        assert!(
+            !bench.world.service.calls().contains(&"fileQuestion"),
+            "{:?}",
+            bench.world.service.calls()
+        );
+        let all = ListQuestionsQuery {
+            show: Some(QuestionFilter::All),
+            ..ListQuestionsQuery::default()
+        };
+        assert!(
+            bench
+                .world
+                .area
+                .questions(all)
+                .await
+                .unwrap()
+                .items
+                .is_empty()
+        );
+        assert!(bench.t3.sends().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_refuse_to_prepare_a_question_while_the_switch_is_off() {
+        let bench = Bench::with_switch(false);
+        let refused = bench
+            .world
+            .area
+            .prepare_question(to_prepare())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::NotAllowed);
+        assert_eq!(refused.message, MSG_PREPARE_SWITCH_OFF);
+        assert!(
+            refused
+                .message
+                .contains("This computer carries out decisions")
+        );
+        assert!(bench.t3.starts().is_empty());
+        assert!(!bench.dir.path().join("data").exists());
+    }
+
+    #[tokio::test]
+    async fn should_refuse_a_question_core_refuses_before_anything_is_started() {
+        let bench = Bench::new();
+        let refused = bench
+            .world
+            .area
+            .prepare_question(PrepareQuestionRequest {
+                question: "Use ML-DSA-44".to_owned(),
+                asked_of: VIEWER.parse().unwrap(),
+                ..to_prepare()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidInput);
+        let fields: Vec<&str> = refused
+            .problems
+            .iter()
+            .map(|problem| problem.field.as_str())
+            .collect();
+        assert_eq!(fields, ["question", "askedOf"]);
+        assert!(bench.t3.starts().is_empty());
+        assert_eq!(bench.state_file().starts.count, 0);
+    }
+
+    #[tokio::test]
+    async fn should_refuse_with_one_sentence_when_there_is_no_t3_project_for_the_repository() {
+        let bench = Bench::new();
+        let refused = bench
+            .world
+            .area
+            .prepare_question(PrepareQuestionRequest {
+                project: Repo::parse("dashpay/grovedb").unwrap(),
+                blocks: Vec::new(),
+                ..to_prepare()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidInput);
+        assert_eq!(refused.problems.len(), 1);
+        assert_eq!(refused.problems[0].field, "project");
+        assert_eq!(
+            refused.problems[0].message,
+            "No T3 Code project on this computer is a clone of dashpay/grovedb, so there is nowhere to start the thread."
+        );
+
+        // The clone does not say what its default branch is.
+        *bench.projects.default_ref.lock().unwrap() = None;
+        let refused = bench
+            .world
+            .area
+            .prepare_question(to_prepare())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.problems[0].field, "project");
+        assert!(
+            refused.problems[0]
+                .message
+                .starts_with("The default branch of dashpay/platform could not be read"),
+            "{}",
+            refused.problems[0].message
+        );
+
+        // T3 Code is not installed at all.
+        *bench.projects.projects.lock().unwrap() = None;
+        let refused = bench
+            .world
+            .area
+            .prepare_question(to_prepare())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Unavailable);
+        assert_eq!(
+            refused.message,
+            "T3 Code is not installed on this computer, so no thread can be started here."
+        );
+        assert!(bench.t3.starts().is_empty());
+        assert_eq!(bench.state_file().starts.count, 0);
+    }
+
+    #[tokio::test]
+    async fn should_count_a_prepared_question_against_the_days_started_threads() {
+        let bench = Bench::new();
+        bench.set_runner(|runner| runner.max_starts_per_day = 2);
+        // One start of prepared work today.
+        let decision = bench
+            .world
+            .waiting(
+                "work",
+                with_links(
+                    asking(World::filing(), "Which fetch call should the SDK keep?"),
+                    vec![work(PROJECT_ROOT)],
+                ),
+            )
+            .await;
+        bench.decide(&decision).await;
+        bench.runner.pass().await;
+        assert_eq!(bench.state_file().starts.count, 1);
+
+        // The second start of the day is the question's, and the third is
+        // refused, whichever kind it is.
+        bench
+            .world
+            .area
+            .prepare_question(to_prepare())
+            .await
+            .unwrap();
+        assert_eq!(bench.state_file().starts.count, 2);
+        let refused = bench
+            .world
+            .area
+            .prepare_question(to_prepare())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::RateLimited);
+        assert_eq!(
+            refused.message,
+            "Today's limit of 2 started threads is reached."
+        );
+        assert_eq!(bench.t3.starts().len(), 2);
+
+        // Tomorrow there is room again.
+        bench.pass_time(TimeDelta::days(1));
+        bench
+            .world
+            .area
+            .prepare_question(to_prepare())
+            .await
+            .unwrap();
+        assert_eq!(bench.t3.starts().len(), 3);
+        assert_eq!(bench.state_file().starts.count, 1);
+    }
+
+    #[tokio::test]
+    async fn should_say_why_a_thread_was_not_started_and_count_one_that_may_run() {
+        let bench = Bench::new();
+        *bench.t3.start_fails.lock().unwrap() = Some(ActFailure::not_done(
+            "T3 Code could not start the thread: it is not running.",
+        ));
+        let refused = bench
+            .world
+            .area
+            .prepare_question(to_prepare())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Unavailable);
+        assert_eq!(
+            refused.message,
+            "T3 Code could not start the thread: it is not running."
+        );
+        // Nothing was started for certain: the allowance is untouched.
+        assert_eq!(bench.state_file().starts.count, 0);
+
+        *bench.t3.start_fails.lock().unwrap() = Some(ActFailure::unclear(
+            "T3 Code gave no answer within 180 seconds.",
+        ));
+        let refused = bench
+            .world
+            .area
+            .prepare_question(to_prepare())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Unavailable);
+        // A thread may run: it counts.
+        assert_eq!(bench.state_file().starts.count, 1);
+    }
+
+    // ---- Telling threads the answer ----
+
+    #[tokio::test]
+    async fn should_tell_each_thread_of_an_answered_question_once() {
+        let bench = Bench::new();
+        let id = asked_and_answered(&bench, &["thr_wallet", "thr_sdk"]).await;
+        let expected = read(&bench, &id).await.answer_message().unwrap();
+
+        bench.runner.pass().await;
+        assert_eq!(
+            bench.t3.sends(),
+            vec![
+                ("thr_wallet".to_owned(), expected.clone()),
+                ("thr_sdk".to_owned(), expected.clone()),
+            ]
+        );
+        assert!(expected.starts_with("Question Q-1 has been answered by ana."));
+        assert!(expected.contains("Answer: Yes"));
+        // The register notes which computer told them.
+        let told = read(&bench, &id).await.told.unwrap();
+        assert_eq!(told.answer, 1);
+        let held = note(&bench, &id);
+        assert!(held.done);
+        assert_eq!(held.held_as, Some(told.by));
+        assert_eq!(held.sent, vec![thread("thr_wallet"), thread("thr_sdk")]);
+        assert!(held.trying.is_empty() && held.stopped.is_empty());
+
+        // Later passes, and a restart, send nothing more.
+        let mut bench = bench;
+        bench.runner.pass().await;
+        bench.restart();
+        bench.runner.pass().await;
+        bench.pass_time(TimeDelta::hours(1));
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_tell_nothing_while_the_switch_is_off() {
+        let bench = Bench::with_switch(false);
+        let id = asked_and_answered(&bench, &["thr_wallet"]).await;
+        bench.world.service.forget_seen();
+        bench.runner.pass().await;
+        assert!(bench.t3.sends().is_empty());
+        // The register was not even asked.
+        assert!(bench.world.service.calls().is_empty());
+        assert_eq!(read(&bench, &id).await.told, None);
+
+        bench.set_runner(|runner| runner.enabled = true);
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_tell_only_the_threads_of_questions_the_viewer_asked_that_have_an_answer() {
+        let bench = Bench::new();
+        // Ana asks the viewer, naming a thread of hers; the viewer answers.
+        let ana = hub_of(&bench, "ana", "ana's mac");
+        let hers = ana
+            .file_question(FileQuestionRequest {
+                key: key("hers"),
+                question: new_question(VIEWER, &["thr_ana"]),
+            })
+            .await
+            .unwrap()
+            .question;
+        bench
+            .world
+            .area
+            .move_question(
+                hers.question.id.clone(),
+                MoveQuestionRequest {
+                    version: 1,
+                    movement: Move::Answer {
+                        choice: Some(1),
+                        text: None,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        // The viewer's own: one still waiting, one answered with no thread.
+        bench
+            .world
+            .area
+            .file_question(FileQuestionRequest {
+                key: key("waiting"),
+                question: new_question("ana", &["thr_waiting"]),
+            })
+            .await
+            .unwrap();
+        asked_and_answered(&bench, &[]).await;
+
+        bench.runner.pass().await;
+        assert!(bench.t3.sends().is_empty());
+        assert_eq!(read(&bench, &hers.question.id).await.told, None);
+        assert!(bench.state_file().notices.is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_ask_the_register_only_for_questions_whose_threads_are_still_to_be_told() {
+        let bench = Bench::new();
+        // Three of the viewer's own, all answered: one names no thread,
+        // one is told on the first pass, and one is told in part.
+        asked_and_answered(&bench, &[]).await;
+        let told = asked_and_answered(&bench, &["thr_wallet"]).await;
+        bench
+            .t3
+            .send_fails_for
+            .lock()
+            .unwrap()
+            .insert("thr_sdk".to_owned(), clearly_not_sent());
+        let partly = asked_and_answered(&bench, &["thr_app", "thr_sdk"]).await;
+        bench.runner.pass().await;
+        assert!(note(&bench, &told).done);
+        assert_eq!(note(&bench, &partly).sent, vec![thread("thr_app")]);
+
+        // The register no longer lists any of them as still to be told:
+        // a computer has taken each answer that names a thread.
+        let hub = bench.world.area.hub().await.unwrap();
+        let still_to_tell = hub
+            .questions(decisions_core::api::ListQuestionsQuery {
+                involves: Some(VIEWER.parse().unwrap()),
+                needs_telling: Some(true),
+                show: Some(decisions_core::api::QuestionFilter::Closed),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(still_to_tell.items.is_empty());
+
+        // A pass asks for that short list once. It reads by id only the
+        // one question this computer took and has not finished telling,
+        // and not the other closed ones.
+        bench.world.service.forget_seen();
+        bench.runner.pass().await;
+        let calls = bench.world.service.calls();
+        let count = |name: &str| calls.iter().filter(|call| **call == name).count();
+        assert_eq!(count("listQuestions"), 1);
+        assert_eq!(count("readQuestion"), 1);
+        assert_eq!(count("claimQuestionNotice"), 0);
+        let read_paths: Vec<String> = bench
+            .world
+            .service
+            .seen()
+            .into_iter()
+            .map(|(_, path)| path)
+            .filter(|path| path.starts_with("/api/v1/questions/"))
+            .collect();
+        assert_eq!(read_paths, vec![format!("/api/v1/questions/{partly}")]);
+
+        // The rest of the answer still goes out once T3 Code is back.
+        bench.t3.send_fails_for.lock().unwrap().clear();
+        bench.pass_time(ACTION_RETRY_AFTER);
+        bench.runner.pass().await;
+        assert!(note(&bench, &partly).done);
+        // And then nothing is read by id any more.
+        bench.world.service.forget_seen();
+        bench.runner.pass().await;
+        let calls = bench.world.service.calls();
+        assert!(!calls.contains(&"readQuestion"), "{calls:?}");
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| **call == "listQuestions")
+                .count(),
+            1
+        );
+
+        // A new answer is listed again, and told.
+        answer(&bench, &told, Some(1)).await;
+        bench.runner.pass().await;
+        assert_eq!(note(&bench, &told).answer, 2);
+        assert!(note(&bench, &told).done);
+    }
+
+    #[tokio::test]
+    async fn should_tell_the_threads_again_when_the_answer_changes() {
+        let bench = Bench::new();
+        let id = asked_and_answered(&bench, &["thr_wallet"]).await;
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 1);
+
+        answer(&bench, &id, Some(1)).await;
+        bench.runner.pass().await;
+        let sends = bench.t3.sends();
+        assert_eq!(sends.len(), 2);
+        assert!(
+            sends[1]
+                .1
+                .starts_with("The answer to question Q-1 was changed by ana.")
+        );
+        assert!(sends[1].1.contains("Answer: No"));
+        let told = read(&bench, &id).await.told.unwrap();
+        assert_eq!(told.answer, 2);
+        assert_eq!(told.before.unwrap().answer, 1);
+        assert_eq!(note(&bench, &id).answer, 2);
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_give_the_answer_back_when_nothing_went_out_and_try_three_times_in_all() {
+        let bench = Bench::new();
+        *bench.t3.send_fails.lock().unwrap() = Some(clearly_not_sent());
+        let id = asked_and_answered(&bench, &["thr_wallet", "thr_sdk"]).await;
+
+        bench.runner.pass().await;
+        // Both threads were tried, and nothing went out.
+        assert_eq!(bench.t3.sends().len(), 2);
+        let first = note(&bench, &id);
+        assert_eq!(first.attempts, 1);
+        assert!(!first.done);
+        assert_eq!(first.held_as, None);
+        assert!(first.sent.is_empty() && first.stopped.is_empty());
+        // The answer was given back: the register holds no telling.
+        let held = read(&bench, &id).await;
+        assert_eq!(held.told, None);
+        assert!(held.needs_telling());
+
+        // Not at once again: what was wrong gets time to pass.
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 2);
+        for attempt in 2..=MAX_ATTEMPTS {
+            bench.pass_time(ACTION_RETRY_AFTER);
+            bench.runner.pass().await;
+            assert_eq!(note(&bench, &id).attempts, attempt);
+        }
+        assert_eq!(bench.t3.sends().len(), 6);
+
+        // Three tries in all, then it is left, also once T3 Code is back.
+        *bench.t3.send_fails.lock().unwrap() = None;
+        bench.pass_time(ACTION_RETRY_AFTER);
+        bench.runner.pass().await;
+        bench.pass_time(TimeDelta::hours(3));
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 6);
+        // Another computer of the asker's can still take it.
+        assert_eq!(read(&bench, &id).await.told, None);
+        let laptop = hub_of(&bench, VIEWER, "laptop");
+        laptop.claim_question_notice(&id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_send_again_only_to_the_thread_that_was_not_told() {
+        let bench = Bench::new();
+        bench
+            .t3
+            .send_fails_for
+            .lock()
+            .unwrap()
+            .insert("thr_sdk".to_owned(), clearly_not_sent());
+        let id = asked_and_answered(&bench, &["thr_wallet", "thr_sdk"]).await;
+
+        bench.runner.pass().await;
+        let after_first = note(&bench, &id);
+        assert_eq!(after_first.sent, vec![thread("thr_wallet")]);
+        assert_eq!(after_first.attempts, 1);
+        assert!(!after_first.done);
+        // Something went out, so this computer keeps the answer.
+        assert!(after_first.held_as.is_some());
+        assert_eq!(read(&bench, &id).await.told.unwrap().answer, 1);
+        let laptop = hub_of(&bench, VIEWER, "laptop");
+        assert_eq!(
+            code(laptop.claim_question_notice(&id).await.map_err(api_of)),
+            ErrorCode::InvalidTransition
+        );
+
+        // T3 Code is back: only the thread that was not told is sent to.
+        bench.t3.send_fails_for.lock().unwrap().clear();
+        bench.pass_time(ACTION_RETRY_AFTER);
+        bench.runner.pass().await;
+        let to: Vec<String> = bench.t3.sends().into_iter().map(|(to, _)| to).collect();
+        assert_eq!(to, ["thr_wallet", "thr_sdk", "thr_sdk"]);
+        let done = note(&bench, &id);
+        assert!(done.done);
+        assert_eq!(done.sent, vec![thread("thr_wallet"), thread("thr_sdk")]);
+    }
+
+    #[tokio::test]
+    async fn should_not_tell_a_thread_again_that_may_have_been_told() {
+        let bench = Bench::new();
+        *bench.t3.send_fails.lock().unwrap() = Some(ActFailure::unclear(
+            "T3 Code gave no answer within 60 seconds.",
+        ));
+        let id = asked_and_answered(&bench, &["thr_wallet"]).await;
+        bench.runner.pass().await;
+        let held = note(&bench, &id);
+        assert_eq!(held.stopped, vec![thread("thr_wallet")]);
+        assert!(held.done);
+        assert_eq!(held.attempts, 0);
+        // The answer is kept, so no other computer sends it either.
+        assert_eq!(read(&bench, &id).await.told.unwrap().answer, 1);
+
+        *bench.t3.send_fails.lock().unwrap() = None;
+        bench.pass_time(TimeDelta::hours(1));
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_send_nothing_when_another_computer_took_the_answer() {
+        let bench = Bench::new();
+        let id = asked_and_answered(&bench, &["thr_wallet"]).await;
+        let laptop = hub_of(&bench, VIEWER, "laptop");
+        let taken = laptop.claim_question_notice(&id).await.unwrap();
+        bench.runner.pass().await;
+        bench.runner.pass().await;
+        assert!(bench.t3.sends().is_empty());
+        assert_eq!(read(&bench, &id).await.told, taken.question.question.told);
+        assert!(bench.state_file().notices.is_empty());
+
+        // The laptop could not send and gives it back: now it is taken here.
+        laptop.release_question_notice(&id).await.unwrap();
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 1);
+    }
+
+    /// The device the register knows the viewer's computer as.
+    async fn this_device(bench: &Bench, id: &QuestionId) -> DeviceId {
+        let hub = bench.world.area.hub().await.unwrap();
+        hub.claim_question_notice(id)
+            .await
+            .unwrap()
+            .question
+            .question
+            .told
+            .unwrap()
+            .by
+    }
+
+    #[tokio::test]
+    async fn should_not_tell_a_thread_twice_when_the_app_stopped_while_sending() {
+        let mut bench = Bench::new();
+        let id = asked_and_answered(&bench, &["thr_wallet", "thr_sdk"]).await;
+        // As the state file is left when the app stops between noting that
+        // a message goes to thr_wallet and hearing that it went.
+        let device = this_device(&bench, &id).await;
+        let mut state = bench.state_file();
+        state.notices.insert(
+            id.as_str().to_owned(),
+            NoticeNote {
+                answer: 1,
+                held_as: Some(device),
+                trying: vec![thread("thr_wallet")],
+                at: Some(*bench.clock.lock().unwrap()),
+                ..NoticeNote::default()
+            },
+        );
+        StateFile::new(bench.dir.path().join("data").join(STATE_FILE))
+            .save(&state)
+            .unwrap();
+        bench.restart();
+
+        bench.runner.pass().await;
+        // Only the other thread is sent to.
+        let to: Vec<String> = bench.t3.sends().into_iter().map(|(to, _)| to).collect();
+        assert_eq!(to, ["thr_sdk"]);
+        let held = note(&bench, &id);
+        assert_eq!(held.stopped, vec![thread("thr_wallet")]);
+        assert_eq!(held.sent, vec![thread("thr_sdk")]);
+        assert!(held.trying.is_empty());
+        assert!(held.done);
+    }
+
+    #[tokio::test]
+    async fn should_find_out_whether_the_answer_was_taken_when_the_registers_reply_was_lost() {
+        let mut bench = Bench::new();
+        let id = asked_and_answered(&bench, &["thr_wallet"]).await;
+        // The register took the claim, and this computer never heard: its
+        // note still says that it was asking.
+        this_device(&bench, &id).await;
+        let mut state = bench.state_file();
+        state.notices.insert(
+            id.as_str().to_owned(),
+            NoticeNote {
+                answer: 1,
+                claiming: true,
+                at: Some(*bench.clock.lock().unwrap()),
+                ..NoticeNote::default()
+            },
+        );
+        StateFile::new(bench.dir.path().join("data").join(STATE_FILE))
+            .save(&state)
+            .unwrap();
+        bench.restart();
+
+        // First it gives back what it holds without knowing, sending
+        // nothing; then it takes the answer afresh and tells the thread.
+        bench.runner.pass().await;
+        assert!(bench.t3.sends().is_empty());
+        assert_eq!(read(&bench, &id).await.told, None);
+        assert!(!note(&bench, &id).claiming);
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 1);
+        assert!(note(&bench, &id).done);
+    }
+
+    fn api_of(error: decisions_client::HubError) -> ApiError {
+        error.into_api_error()
+    }
 }
 
 // ----------------------------------------------------------------------

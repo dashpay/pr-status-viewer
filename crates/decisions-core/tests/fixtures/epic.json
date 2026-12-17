@@ -1,0 +1,104 @@
+{
+  "id": "R-3",
+  "title": "Post-quantum identity keys",
+  "summary": "Identity keys that stay safe against a quantum computer.",
+  "category": "pqai",
+  "project": "dashpay/platform",
+  "anchor": {
+    "repo": "dashpay/platform",
+    "number": 7012
+  },
+  "items": [
+    {
+      "item": {
+        "kind": "issue",
+        "repo": "dashpay/platform",
+        "number": 7100
+      },
+      "by": {
+        "kind": "machine"
+      },
+      "at": "2026-12-17T12:00:00Z"
+    },
+    {
+      "item": {
+        "kind": "pullRequest",
+        "repo": "dashpay/platform",
+        "number": 6101
+      },
+      "by": {
+        "kind": "machine"
+      },
+      "at": "2026-12-17T12:00:00Z"
+    },
+    {
+      "item": {
+        "kind": "decision",
+        "decision": "D-15"
+      },
+      "by": {
+        "kind": "person",
+        "login": "sam"
+      },
+      "at": "2026-12-18T12:00:00Z"
+    },
+    {
+      "item": {
+        "kind": "question",
+        "question": "Q-3"
+      },
+      "by": {
+        "kind": "person",
+        "login": "sam"
+      },
+      "at": "2026-12-18T12:00:00Z"
+    },
+    {
+      "item": {
+        "kind": "expectation",
+        "expectation": "E-7"
+      },
+      "by": {
+        "kind": "person",
+        "login": "sam"
+      },
+      "at": "2026-12-18T12:00:00Z"
+    }
+  ],
+  "leftOut": [
+    {
+      "kind": "issue",
+      "repo": "dashpay/platform",
+      "number": 7101
+    }
+  ],
+  "state": {
+    "state": "done",
+    "at": "2026-12-20T12:00:00Z"
+  },
+  "madeBy": {
+    "kind": "import"
+  },
+  "held": {
+    "title": true,
+    "summary": false,
+    "category": false,
+    "state": true,
+    "project": false,
+    "anchor": false
+  },
+  "observed": {
+    "title": "Epic: post-quantum identity keys",
+    "open": true,
+    "milestone": "v5.2",
+    "subIssues": {
+      "total": 8,
+      "done": 6
+    },
+    "url": "https://github.com/dashpay/platform/issues/7012",
+    "observedAt": "2026-12-19T12:00:00Z"
+  },
+  "version": 11,
+  "createdAt": "2026-12-17T12:00:00Z",
+  "updatedAt": "2026-12-20T12:00:00Z"
+}

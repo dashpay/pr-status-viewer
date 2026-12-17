@@ -1,0 +1,570 @@
+// The mock's copy of core's rules for the roadmap, held to the same cases as
+// core's own tests (`crates/decisions-core/src/roadmap/`), and to core's
+// fixture: the example there is replayed through these rules, change by
+// change, and must come out as the file shows it.
+import { describe, expect, it } from "vitest";
+import fixture from "../../../crates/decisions-core/tests/fixtures/epic.json";
+import { DecisionsError } from "../api";
+import type { Category, Decision, Epic, EpicItem, EpicObserved, Expectation, Question, RoadmapSource } from "../types";
+import { mockData } from "./data";
+import { applyMove, fromFiling } from "./expectationEngine";
+import { applyQuestionMove, questionFromFiling } from "./questionEngine";
+import {
+  EPIC_FIELD_LABEL,
+  MAX_EPIC_ITEMS,
+  MAX_EPIC_LEFT_OUT,
+  anchoredTo,
+  applyEpicChanges,
+  categoryProblem,
+  categoryRemoved,
+  describeItem,
+  epicFromIssue,
+  epicFromNew,
+  epicViewOf,
+  hasItem,
+  holderOf,
+  inTheWay,
+  isCategoryName,
+  joinAmong,
+  joinItem,
+  leaveItem,
+  putCategory,
+  roadmapViewOf,
+  seeIssue,
+} from "./roadmapEngine";
+
+/** Noon UTC on a day of December 2026. */
+const dec = (day: number) => Date.UTC(2026, 11, day, 12);
+const at = (day: number) => new Date(dec(day)).toISOString();
+
+const REPO = "dashpay/platform";
+const sam: RoadmapSource = { kind: "person", login: "sam" };
+const ana: RoadmapSource = { kind: "person", login: "ana" };
+const machine: RoadmapSource = { kind: "machine" };
+const theImport: RoadmapSource = { kind: "import" };
+const issue = (number: number): EpicItem => ({ kind: "issue", repo: REPO, number });
+const pullRequest = (number: number): EpicItem => ({ kind: "pullRequest", repo: REPO, number });
+
+const seen = (number: number, title: string, open: boolean, extra: Partial<EpicObserved> = {}): EpicObserved => ({
+  title,
+  open,
+  milestone: "v5.2",
+  subIssues: { total: 8, done: 3 },
+  url: `https://github.com/${REPO}/issues/${number}`,
+  observedAt: at(17),
+  ...extra,
+});
+
+/** `R-<number>`, made by sam at noon on 2026-12-17. */
+const epic = (number: number): Epic => epicFromNew({ title: "Segwit" }, `R-${number}`, sam, dec(17));
+/** `R-<number>`, imported from the open epic issue `anchor`. */
+const imported = (number: number, anchor: number): Epic =>
+  epicFromIssue({ repo: REPO, number: anchor }, seen(anchor, "Epic: post-quantum identity keys", true), `R-${number}`, dec(17));
+
+const change = (e: Epic, by: RoadmapSource, day: number, changes: Parameters<typeof applyEpicChanges>[1]) =>
+  applyEpicChanges(e, changes, by, e.version, dec(day));
+const join = (e: Epic, by: RoadmapSource, item: EpicItem, day = 18) => joinItem(e, item, by, e.version, dec(day));
+const leave = (e: Epic, by: RoadmapSource, item: EpicItem, day = 19) => leaveItem(e, item, by, e.version, dec(day)).epic;
+/** What taking `item` out was skipped with, when it was. */
+const leaveSkipped = (e: Epic, by: RoadmapSource, item: EpicItem) => leaveItem(e, item, by, e.version, dec(19)).skipped;
+
+/** The refusal of a call, as the API says it. */
+function refusal(run: () => unknown): DecisionsError {
+  try {
+    run();
+  } catch (e) {
+    if (e instanceof DecisionsError) return e;
+    throw e;
+  }
+  throw new Error("it was not refused");
+}
+
+describe("making an epic", () => {
+  it("should start open at version 1, with the title held when a person makes it", () => {
+    const made = epic(3);
+    expect(made).toMatchObject({ id: "R-3", title: "Segwit", state: { state: "open" }, madeBy: sam, version: 1, items: [], leftOut: [], observed: null });
+    expect(made.held).toEqual({ title: true, summary: false, category: false, state: false, project: false, anchor: false });
+  });
+
+  it("should hold the summary and the category a person gave, and nothing for the machine", () => {
+    const fresh = { title: "  Segwit ", summary: " Smaller signatures on chain.\n", category: "pqai", project: REPO, anchor: { repo: REPO, number: 7005 } };
+    const byHand = epicFromNew(fresh, "R-1", sam, dec(17));
+    expect(byHand).toMatchObject({ title: "Segwit", summary: "Smaller signatures on chain." });
+    expect(byHand.held).toEqual({ title: true, summary: true, category: true, state: false, project: true, anchor: true });
+    expect(epicFromNew(fresh, "R-2", machine, dec(17)).held).toEqual({
+      title: false,
+      summary: false,
+      category: false,
+      state: false,
+      project: false,
+      anchor: false,
+    });
+    expect(epicFromNew({ title: "Segwit", summary: "  " }, "R-3", sam, dec(17))).toMatchObject({ summary: null, held: { summary: false } });
+  });
+
+  it("should name every problem of a new epic, not only the first", () => {
+    const error = refusal(() =>
+      epicFromNew({ title: `${"x".repeat(120)}\nmore`, summary: "x".repeat(2001), anchor: { repo: REPO, number: 0 } }, "R-1", sam, dec(17)),
+    );
+    expect(error.code).toBe("invalid_input");
+    expect(error.problems.map((p) => p.field)).toEqual(["title", "title", "summary", "anchor.number"]);
+    expect(error.problems[0].message).toBe("The title is 125 characters long; the most is 120.");
+    expect(error.problems[1].message).toBe("The title must be one line.");
+    expect(refusal(() => epicFromNew({ title: " " }, "R-1", sam, dec(17))).problems[0].message).toBe("The title is empty.");
+  });
+
+  it("should make the epic of an issue an app saw, done when the issue is closed", () => {
+    const made = imported(4, 7005);
+    expect(made).toMatchObject({ title: "Epic: post-quantum identity keys", madeBy: theImport, project: REPO, anchor: { repo: REPO, number: 7005 }, version: 1 });
+    expect(made.held).toEqual({ title: false, summary: false, category: false, state: false, project: false, anchor: false });
+    expect(made.observed?.milestone).toBe("v5.2");
+    const closed = epicFromIssue({ repo: REPO, number: 7006 }, seen(7006, "Epic: withdrawals", false), "R-5", dec(18));
+    expect(closed.state).toEqual({ state: "done", at: at(18) });
+    // A long title is cut to one line that fits; what was seen keeps it whole.
+    const long = `${"x".repeat(120)} tail`;
+    const cut = epicFromIssue({ repo: REPO, number: 7007 }, seen(7007, long, true), "R-6", dec(17));
+    expect(cut.title).toBe("x".repeat(120));
+    expect(cut.observed?.title).toBe(long);
+  });
+
+  it("should refuse what an app could not have seen", () => {
+    const odd = seen(7005, " ", true, { url: "https://example.org/issues/7005", milestone: "m".repeat(301), subIssues: { total: 2, done: 3 } });
+    const error = refusal(() => epicFromIssue({ repo: REPO, number: 0 }, odd, "R-1", dec(17)));
+    expect(error.problems.map((p) => p.field)).toEqual(["observed.title", "observed.milestone", "observed.url", "observed.subIssues", "anchor.number"]);
+    expect(error.problems[3].message).toBe("3 sub-issues are done, of only 2.");
+  });
+
+  it("should make a category, and keep who made it when it is edited", () => {
+    const made = putCategory(null, "pqai", " PQAI ", " Post-quantum and AI work. ", sam, dec(17));
+    expect(made).toEqual({
+      name: "pqai",
+      title: "PQAI",
+      summary: "Post-quantum and AI work.",
+      madeBy: sam,
+      held: { title: true, summary: true },
+      createdAt: at(17),
+      updatedAt: at(17),
+    });
+    const edited = putCategory(made, "pqai", "Post-quantum", "  ", ana, dec(19));
+    expect(edited).toEqual({
+      name: "pqai",
+      title: "Post-quantum",
+      summary: null,
+      madeBy: sam,
+      // Ana removed the summary Sam wrote: that is her choice, and held.
+      held: { title: true, summary: true },
+      createdAt: at(17),
+      updatedAt: at(19),
+    });
+    // What a person set of a category is held, and the machine's change to it is not made.
+    const byMachine = putCategory(null, "wallet", "Wallet", "Wallet work.", machine, dec(17));
+    expect(byMachine.held).toEqual({ title: false, summary: false });
+    const titled = putCategory(byMachine, "wallet", "Wallet apps", "Wallet work.", sam, dec(18));
+    expect(titled.held).toEqual({ title: true, summary: false });
+    const changed = putCategory(titled, "wallet", "Something else", "Everything about wallets.", machine, dec(19));
+    expect(changed).toMatchObject({ title: "Wallet apps", summary: "Everything about wallets.", madeBy: machine });
+    expect(putCategory(null, "core", "Core", null, sam, dec(17)).held).toEqual({ title: true, summary: false });
+    expect(refusal(() => putCategory(null, "pqai", "t".repeat(101), "s".repeat(1001), machine, dec(17))).problems.map((p) => p.field)).toEqual(["title", "summary"]);
+    expect(refusal(() => putCategory(null, "pqai", " ", null, sam, dec(17))).problems[0].message).toBe("The category's title is empty.");
+    expect(categoryProblem("core", [made])).toEqual({ field: "category", message: "There is no category named core." });
+    expect(categoryProblem("pqai", [made])).toBeNull();
+    expect(categoryProblem(null, [made])).toBeNull();
+    for (const good of ["pqai", "platform-sdk", "v3", "a"]) expect(isCategoryName(good), good).toBe(true);
+    for (const bad of ["", "PQAI", "pq ai", "-pqai", "pqai-", "a".repeat(40)]) expect(isCategoryName(bad), bad).toBe(false);
+  });
+});
+
+describe("changing an epic", () => {
+  it("should make each change a person asks for, in one version, and hold what can be held", () => {
+    let e = change(imported(1, 7005), sam, 18, [{ field: "title", value: "  Post-quantum keys " }]).epic;
+    expect(e).toMatchObject({ title: "Post-quantum keys", version: 2, updatedAt: at(18) });
+    expect(e.held).toEqual({ title: true, summary: false, category: false, state: false, project: false, anchor: false });
+    e = change(e, sam, 18, [
+      { field: "summary", value: " Identity keys that survive. " },
+      { field: "category", value: "pqai" },
+      { field: "project", value: "dashpay/grovedb" },
+      { field: "anchor", value: { repo: REPO, number: 7010 } },
+      { field: "state", value: "dropped" },
+    ]).epic;
+    expect(e).toMatchObject({ version: 3, summary: "Identity keys that survive.", category: "pqai", project: "dashpay/grovedb", state: { state: "dropped", at: at(18) } });
+    expect(e.anchor).toEqual({ repo: REPO, number: 7010 });
+    // What was seen was seen of the old issue.
+    expect(e.observed).toBeNull();
+    expect(e.held).toEqual({ title: true, summary: true, category: true, state: true, project: true, anchor: true });
+    e = change(e, sam, 19, [
+      { field: "state", value: "open" },
+      { field: "summary", value: "  " },
+      { field: "category", value: null },
+      { field: "anchor", value: null },
+      { field: "project", value: null },
+    ]).epic;
+    expect(e).toMatchObject({ state: { state: "open" }, summary: null, category: null, anchor: null, project: null, version: 4 });
+  });
+
+  it("should keep the time an epic was done when it is marked done again", () => {
+    let e = change(epic(1), sam, 18, [{ field: "state", value: "done" }]).epic;
+    e = change(e, ana, 20, [{ field: "state", value: "done" }]).epic;
+    expect(e.state).toEqual({ state: "done", at: at(18) });
+  });
+
+  it("should skip a held field for the import and the machine, and say why", () => {
+    const held = change(imported(1, 7005), sam, 18, [
+      { field: "title", value: "Post-quantum keys" },
+      { field: "state", value: "open" },
+    ]).epic;
+    for (const by of [theImport, machine]) {
+      const tried = change(held, by, 19, [
+        { field: "title", value: "Something else" },
+        { field: "state", value: "done" },
+      ]);
+      expect(tried.skipped).toEqual([
+        { field: "title", reason: "A person set the title by hand, so it is not changed automatically." },
+        { field: "state", reason: "A person set the state by hand, so it is not changed automatically." },
+      ]);
+      // All skipped: nothing has changed, not even the version.
+      expect(tried.epic).toBe(held);
+    }
+    const mixed = change(held, machine, 19, [
+      { field: "title", value: "Something else" },
+      { field: "category", value: "pqai" },
+      { field: "summary", value: "Grouped from its issues." },
+    ]);
+    expect(mixed.skipped.map((s) => s.field)).toEqual(["title"]);
+    expect(mixed.epic).toMatchObject({ title: "Post-quantum keys", category: "pqai", summary: "Grouped from its issues.", version: held.version + 1 });
+    expect(mixed.epic.held).toMatchObject({ category: false, summary: false });
+    // A person then sets the category: now it is held.
+    const byAna = change(mixed.epic, ana, 20, [{ field: "category", value: null }]).epic;
+    expect(byAna.held.category).toBe(true);
+    expect(change(byAna, machine, 21, [{ field: "category", value: "pqai" }])).toMatchObject({ skipped: [{ field: "category" }], epic: { category: null } });
+    expect(EPIC_FIELD_LABEL.anchor).toBe("the GitHub issue");
+  });
+
+  it("should refuse a change made against another version, and one that leaves a bad epic", () => {
+    const e = epic(1);
+    const conflict = refusal(() => applyEpicChanges(e, [{ field: "title", value: "Later" }], ana, 7, dec(18)));
+    expect(conflict).toMatchObject({ code: "version_conflict", currentVersion: 1, message: "The epic has changed since it was read: it is at version 1, not 7." });
+    expect(refusal(() => joinItem(e, issue(1), ana, 7, dec(18))).code).toBe("version_conflict");
+    expect(refusal(() => leaveItem(e, issue(1), ana, 7, dec(18))).code).toBe("version_conflict");
+    const bad = refusal(() =>
+      change(e, sam, 18, [
+        { field: "title", value: "x".repeat(121) },
+        { field: "summary", value: "x".repeat(2001) },
+        { field: "anchor", value: { repo: REPO, number: 0 } },
+      ]),
+    );
+    expect(bad.problems.map((p) => p.field)).toEqual(["title", "summary", "anchor.number"]);
+    expect(refusal(() => change(e, sam, 18, [])).problems).toEqual([{ field: "changes", message: "There is nothing to change." }]);
+  });
+
+  it("should leave its category, no longer held, when the category is removed", () => {
+    const e = change(epic(1), sam, 18, [{ field: "category", value: "pqai" }]).epic;
+    expect(categoryRemoved(e, "core", dec(19))).toBeNull();
+    expect(categoryRemoved(e, "pqai", dec(19))).toMatchObject({ category: null, held: { category: false }, version: 3, updatedAt: at(19) });
+  });
+});
+
+describe("what belongs to an epic", () => {
+  const decision: EpicItem = { kind: "decision", decision: "D-5" };
+
+  it("should join items of every kind and say who joined each, and no item twice", () => {
+    let e = imported(1, 7005);
+    const items: EpicItem[] = [issue(7100), pullRequest(6101), decision, { kind: "question", question: "Q-3" }, { kind: "expectation", expectation: "E-7" }];
+    for (const item of items) e = join(e, sam, item).epic;
+    e = join(e, machine, issue(7101)).epic;
+    e = join(e, theImport, issue(7102)).epic;
+    expect(e.items.map((j) => j.by.kind)).toEqual(["person", "person", "person", "person", "person", "machine", "import"]);
+    expect(e.version).toBe(8);
+    expect(e.items[0].at).toBe(at(18));
+    for (const item of items) expect(hasItem(e, item)).toBe(true);
+    const twice = refusal(() => join(e, machine, { kind: "issue", repo: "DashPay/Platform", number: 7100 }));
+    expect(twice.code).toBe("invalid_input");
+    expect(twice.problems).toEqual([{ field: "item", message: "Issue DashPay/Platform#7100 is already in this epic." }]);
+    expect(describeItem(pullRequest(6101))).toBe("pull request dashpay/platform#6101");
+  });
+
+  it("should refuse a number of zero and the epic's own issue", () => {
+    const e = imported(1, 7005);
+    expect(refusal(() => join(e, sam, pullRequest(0))).problems).toEqual([{ field: "item.number", message: "The number must be above zero." }]);
+    expect(refusal(() => join(e, sam, issue(7005))).problems).toEqual([
+      { field: "item", message: "Issue dashpay/platform#7005 is the epic itself, so it cannot also belong to it." },
+    ]);
+  });
+
+  it("should remember what a person took out, and keep the machine from joining it again", () => {
+    let e = join(join(imported(1, 7005), machine, issue(7100)).epic, machine, issue(7101)).epic;
+    // Only a person takes something out: asked by the machine or the import it is skipped, and nothing changes.
+    for (const by of [machine, theImport]) {
+      expect(leaveSkipped(e, by, issue(7101))).toEqual({
+        field: "items",
+        reason: "Only a person takes something out of an epic, so the issue dashpay/platform#7101 stays.",
+      });
+      expect(leave(e, by, issue(7101))).toBe(e);
+    }
+    expect(e.leftOut).toEqual([]);
+    // Taken out by a person: remembered, and skipped for the machine and the import.
+    e = leave(e, sam, issue(7100));
+    expect(e.leftOut).toEqual([issue(7100)]);
+    for (const by of [machine, theImport]) {
+      const tried = join(e, by, issue(7100));
+      expect(tried.skipped).toEqual({
+        field: "items",
+        reason: "A person took the issue dashpay/platform#7100 out of this epic, so it is not joined again automatically.",
+      });
+      expect(tried.epic).toBe(e);
+    }
+    // A person may join it again, and that forgets it was taken out.
+    const back = join(e, ana, issue(7100)).epic;
+    expect(back.leftOut).toEqual([]);
+    expect(back.items[back.items.length - 1].by).toEqual(ana);
+    expect(refusal(() => leave(back, sam, pullRequest(9))).problems[0].message).toBe("Pull request dashpay/platform#9 is not in this epic.");
+  });
+
+  it("should keep at most five hundred items, and never forget one a person took out", () => {
+    let e = imported(1, 7005);
+    for (let n = 1; n <= MAX_EPIC_ITEMS; n++) e = join(e, machine, issue(10_000 + n)).epic;
+    expect(refusal(() => join(e, sam, issue(1))).problems[0].message).toBe("This epic already has 500 items. Take one out, or make another epic.");
+    for (let n = 1; n <= MAX_EPIC_ITEMS; n++) e = leave(e, sam, issue(10_000 + n));
+    expect(e.leftOut).toHaveLength(MAX_EPIC_LEFT_OUT);
+    // One more cannot be remembered, so a person's taking it out is refused: none is forgotten to make room.
+    const full = join(e, machine, issue(1)).epic;
+    expect(refusal(() => leave(full, sam, issue(1))).problems).toEqual([
+      {
+        field: "item",
+        message:
+          "This epic already remembers 500 items that people took out of it, which is the most. It cannot remember one more, so the issue dashpay/platform#1 stays.",
+      },
+    ]);
+    // The machine takes nothing out, so it is no way around that.
+    expect(leaveSkipped(full, machine, issue(1))).not.toBeNull();
+    expect(leave(full, machine, issue(1))).toBe(full);
+    expect(full.leftOut).toContainEqual(issue(10_001));
+  });
+
+  it("should keep an issue in one epic, and let a person move it", () => {
+    let epics = joinAmong([imported(1, 7005), imported(2, 7006)], "R-1", issue(7100), sam, 1, false, dec(18)).epics;
+    for (const [by, move] of [
+      [sam, false],
+      [machine, false],
+      [machine, true],
+    ] as const) {
+      const refused = refusal(() => joinAmong(epics, "R-2", issue(7100), by, 1, move, dec(19)));
+      expect(refused.code).toBe("invalid_transition");
+      expect(refused.problems.map((p) => p.field)).toEqual(["move"]);
+      expect(refused.message).toBe(
+        "Issue dashpay/platform#7100 is already in epic R-1. An issue or a pull request belongs to one epic. Move it here to take it out of R-1.",
+      );
+    }
+    const moved = joinAmong(epics, "R-2", issue(7100), sam, 1, true, dec(19));
+    expect(moved.movedFrom).toBe("R-1");
+    epics = moved.epics;
+    expect(epics[0]).toMatchObject({ items: [], leftOut: [issue(7100)], version: 3 });
+    expect(hasItem(epics[1], issue(7100))).toBe(true);
+    expect(holderOf(epics, issue(7100), "R-1")?.id).toBe("R-2");
+    // A decision may be in several epics.
+    const both = joinAmong(joinAmong(epics, "R-1", decision, sam, 3, false, dec(19)).epics, "R-2", decision, sam, 2, false, dec(19));
+    expect(both.movedFrom).toBeNull();
+    expect(holderOf(both.epics, decision, "R-1")).toBeNull();
+    expect(refusal(() => joinAmong(epics, "R-9", issue(1), sam, 1, false, dec(19)))).toMatchObject({ code: "not_found", message: "There is no epic R-9." });
+    // The wrong version of the epic it is moved to: nothing moves.
+    expect(refusal(() => joinAmong(epics, "R-1", issue(7100), sam, 9, true, dec(19))).code).toBe("version_conflict");
+    expect(anchoredTo(epics, { repo: "DashPay/Platform", number: 7006 }, null)?.id).toBe("R-2");
+    expect(anchoredTo(epics, { repo: REPO, number: 7006 }, "R-2")).toBeNull();
+  });
+});
+
+describe("what an app saw on GitHub", () => {
+  it("should note it without raising the version, and keep the time the same sight was first seen", () => {
+    const e = imported(1, 7005);
+    const again = seeIssue(e, seen(7005, "Epic: post-quantum identity keys", true, { observedAt: at(20) }), dec(20));
+    expect(again).toEqual({ epic: e, changed: false });
+    const progress = seen(7005, "Epic: PQ keys", true, { subIssues: { total: 8, done: 5 }, observedAt: at(21) });
+    const noted = seeIssue(e, progress, dec(21));
+    expect(noted.changed).toBe(true);
+    // The epic's own title stays: once made, it is its own record.
+    expect(noted.epic).toMatchObject({ title: "Epic: post-quantum identity keys", version: 1, updatedAt: at(17), observed: progress });
+    // An older sight is ignored.
+    expect(seeIssue(noted.epic, seen(7005, "Old", true, { observedAt: at(18) }), dec(22)).changed).toBe(false);
+  });
+
+  it("should mark an epic done when its issue closes, unless a person holds the state", () => {
+    const closed = (day: number) => seen(7005, "Epic: post-quantum identity keys", false, { observedAt: at(day) });
+    const done = seeIssue(imported(1, 7005), closed(20), dec(20));
+    expect(done.epic).toMatchObject({ state: { state: "done", at: at(20) }, version: 2 });
+    expect(seeIssue(done.epic, closed(21), dec(21)).changed).toBe(false);
+    const held = change(imported(2, 7005), sam, 18, [{ field: "state", value: "open" }]).epic;
+    const kept = seeIssue(held, closed(20), dec(20));
+    expect(kept.changed).toBe(true);
+    expect(kept.epic).toMatchObject({ state: { state: "open" }, version: 2, observed: { open: false } });
+    const dropped = change(imported(3, 7005), machine, 18, [{ field: "state", value: "dropped" }]).epic;
+    expect(seeIssue(dropped, closed(20), dec(20)).epic.state.state).toBe("dropped");
+  });
+});
+
+describe("what is in an epic's way", () => {
+  const data = mockData(dec(17));
+  const waiting = (id: string, anchor: number | null): Decision => ({
+    ...data.decisions.find((d) => d.status.state === "needsYou")!,
+    id,
+    links:
+      anchor == null
+        ? []
+        : [{ id: "1", target: { kind: "epic", repo: REPO, number: anchor, release: false, nextStep: false }, direction: "blocks", onChoice: [], addedBy: "sam" }],
+  });
+  const asked = (number: number, anchor: number | null): Question =>
+    questionFromFiling(
+      {
+        question: "Are we using ML-DSA-44 for voting keys?",
+        context: "",
+        askedOf: { kind: "person", login: "petra" },
+        choices: ["Yes", "No"],
+        project: null,
+        blocks: anchor == null ? [] : [{ kind: "epic", repo: REPO, number: anchor }],
+        threads: [],
+      },
+      `Q-${number}`,
+      "sam",
+      { team: null },
+      dec(17),
+    );
+  const expected = (number: number, anchor: number | null, due: string): Expectation =>
+    fromFiling(
+      {
+        what: "Post-quantum identity registration is complete on iOS.",
+        why: "",
+        expectedOf: { kind: "person", login: "bruno" },
+        due,
+        parent: null,
+        project: null,
+        about: anchor == null ? [] : [{ kind: "epic", repo: REPO, number: anchor }],
+      },
+      `E-${number}`,
+      "sam",
+      { parent: null, team: null },
+      dec(17),
+    );
+
+  it("should find what names the epic's GitHub issue, and what was joined to it", () => {
+    const anchored = imported(1, 7005);
+    const decisions = [waiting("D-1", 7005), waiting("D-2", 7006), waiting("D-3", null)];
+    const questions = [asked(1, 7005), asked(2, null)];
+    const expectations = [expected(1, 7006, "2027-01-15"), expected(2, 7005, "2027-01-15")];
+    expect(inTheWay(anchored, decisions, questions, expectations)).toEqual({ decisions: ["D-1"], questions: ["Q-1"], expectations: ["E-2"] });
+    // An epic with no GitHub issue: only what is joined can be in its way.
+    let byHand = epic(2);
+    for (const item of [
+      { kind: "decision", decision: "D-3" },
+      { kind: "question", question: "Q-2" },
+      { kind: "expectation", expectation: "E-1" },
+    ] as EpicItem[]) {
+      byHand = join(byHand, sam, item).epic;
+    }
+    expect(inTheWay(byHand, decisions, questions, expectations)).toEqual({ decisions: ["D-3"], questions: ["Q-2"], expectations: ["E-1"] });
+    // Both ways at once is still once.
+    expect(inTheWay(join(anchored, sam, { kind: "decision", decision: "D-1" }).epic, decisions, [], []).decisions).toEqual(["D-1"]);
+  });
+
+  it("should leave out what is no longer open, what only waits on the epic, and every restricted decision", () => {
+    const e = imported(1, 7005);
+    const decided: Decision = { ...waiting("D-1", 7005), status: { state: "done" } as Decision["status"] };
+    const answered = applyQuestionMove(asked(1, 7005), { move: "answer", choice: 0, text: null }, "petra", 1, dec(18));
+    const declined = applyMove(
+      expected(1, 7005, "2027-01-15"),
+      { move: "decline", reason: "Not this quarter." },
+      "bruno",
+      1,
+      { cause: null, decisionExists: false },
+      dec(18),
+    );
+    expect(inTheWay(e, [decided], [answered], [declined])).toEqual({ decisions: [], questions: [], expectations: [] });
+    const waitsOnIt: Decision = { ...waiting("D-2", 7005), links: waiting("D-2", 7005).links.map((l) => ({ ...l, direction: "blockedBy" as const })) };
+    const anIssue: Decision = { ...waiting("D-3", null), links: [{ id: "1", target: { kind: "issue", repo: REPO, number: 7005 }, direction: "blocks", onChoice: [], addedBy: "sam" }] };
+    expect(inTheWay(e, [waitsOnIt, anIssue, waiting("L-1", 7005)], [], []).decisions).toEqual([]);
+  });
+
+  it("should count what belongs to it, and the expectations in its way that are late", () => {
+    let e = imported(1, 7005);
+    for (const item of [issue(7100), issue(7101), pullRequest(6101)]) e = join(e, machine, item, 17).epic;
+    const agree = (x: Expectation) => applyMove(x, { move: "agree" }, "bruno", 1, { cause: null, decisionExists: false }, dec(18));
+    const world = {
+      decisions: [waiting("D-1", 7005)],
+      questions: [asked(1, 7005)],
+      expectations: [agree(expected(1, 7005, "2026-12-20")), agree(expected(2, 7005, "2027-03-01")), expected(3, null, "2026-12-20")],
+    };
+    const view = epicViewOf(e, world, dec(22));
+    expect(view.inTheWay).toEqual({ decisions: ["D-1"], questions: ["Q-1"], expectations: ["E-1", "E-2"] });
+    expect(view.lateExpectations).toBe(1);
+    expect(view.counts).toEqual({ issues: 2, pullRequests: 1 });
+    expect(epicViewOf(e, world, dec(19)).lateExpectations).toBe(0);
+  });
+});
+
+describe("the roadmap's layout", () => {
+  const put = (name: string, title: string): Category => putCategory(null, name, title, null, sam, dec(17));
+  const made = (number: number, title: string, category: string | null): Epic => epicFromNew({ title, category }, `R-${number}`, sam, dec(17));
+  const done = (e: Epic) => change(e, sam, 18, [{ field: "state", value: "done" }]).epic;
+  const world = { decisions: [], questions: [], expectations: [] };
+  const titles = (views: { epic: Epic }[]) => views.map((v) => v.epic.title);
+
+  it("should list categories by title, and inside each the open epics first, then by title", () => {
+    const categories = [put("wallet", "wallet"), put("pqai", "PQAI"), put("core", "Core")];
+    const epics = [
+      made(1, "segwit", "pqai"),
+      done(made(2, "Addresses", "pqai")),
+      made(3, "Voting keys", "pqai"),
+      made(4, "Backups", "wallet"),
+      made(5, "Zebra", null),
+      made(6, "apple", null),
+      made(8, "apple", null),
+      // A category the register no longer has.
+      made(7, "Orphan", "gone"),
+    ];
+    const all = roadmapViewOf(categories, epics, "all", world, dec(19));
+    expect(all.categories.map((c) => c.category.name)).toEqual(["core", "pqai", "wallet"]);
+    expect(all.categories[0].epics).toEqual([]);
+    expect(titles(all.categories[1].epics)).toEqual(["segwit", "Voting keys", "Addresses"]);
+    expect(titles(all.uncategorized)).toEqual(["apple", "apple", "Orphan", "Zebra"]);
+    expect(all.uncategorized[0].epic.id).toBe("R-6");
+    expect(titles(roadmapViewOf(categories, epics, "open", world, dec(19)).categories[1].epics)).toEqual(["segwit", "Voting keys"]);
+    const closed = roadmapViewOf(categories, epics, "closed", world, dec(19));
+    expect(titles(closed.categories[1].epics)).toEqual(["Addresses"]);
+    expect(closed.uncategorized).toEqual([]);
+    // Every category is listed, with or without epics.
+    expect(closed.categories).toHaveLength(3);
+  });
+});
+
+describe("core's fixture", () => {
+  it("should come out as core's fixture shows it when its example is replayed change by change", () => {
+    let e = epicFromIssue({ repo: REPO, number: 7012 }, seen(7012, "Epic: post-quantum identity keys", true), "R-3", dec(17));
+    const first = change(e, machine, 17, [
+      { field: "category", value: "pqai" },
+      { field: "summary", value: "Identity keys that stay safe against a quantum computer." },
+    ]);
+    expect(first.skipped).toEqual([]);
+    e = first.epic;
+    for (const item of [issue(7100), issue(7101), pullRequest(6101)]) e = join(e, machine, item, 17).epic;
+    e = change(e, sam, 18, [{ field: "title", value: "Post-quantum identity keys" }]).epic;
+    for (const item of [
+      { kind: "decision", decision: "D-15" },
+      { kind: "question", question: "Q-3" },
+      { kind: "expectation", expectation: "E-7" },
+    ] as EpicItem[]) {
+      e = join(e, sam, item, 18).epic;
+    }
+    e = leave(e, sam, issue(7101), 18);
+    // The machine comes back: what Sam set by hand stays.
+    expect(change(e, machine, 19, [{ field: "title", value: "PQ keys" }]).skipped).toHaveLength(1);
+    expect(join(e, machine, issue(7101), 19).skipped).not.toBeNull();
+    e = seeIssue(e, seen(7012, "Epic: post-quantum identity keys", true, { subIssues: { total: 8, done: 6 }, observedAt: at(19) }), dec(19)).epic;
+    e = change(e, sam, 20, [{ field: "state", value: "done" }]).epic;
+
+    // Core writes whole seconds without a fraction; a JavaScript date writes `.000`.
+    const core = JSON.parse(JSON.stringify(fixture).replace(/(\d\d:\d\d:\d\d)Z/g, "$1.000Z")) as Epic;
+    expect(e).toEqual(core);
+    // Field for field, in core's order.
+    expect(Object.keys(e)).toEqual(Object.keys(fixture));
+    expect(Object.keys(e.items[0])).toEqual(Object.keys(fixture.items[0]));
+    expect(Object.keys(e.held)).toEqual(Object.keys(fixture.held));
+    expect(Object.keys(e.observed!)).toEqual(Object.keys(fixture.observed));
+  });
+});

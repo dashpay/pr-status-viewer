@@ -19,6 +19,9 @@
 //! - `goals.rs`: the Goals view, built by a pure function.
 //! - `observe.rs`: tells the registers the state of the pull requests
 //!   decisions link to, after each sync.
+//! - `roadmap.rs`: the import of the roadmap. Tells the team's register
+//!   what the app sees of the GitHub issues labelled as roadmap epics, at
+//!   most every thirty minutes per project. Read-only on GitHub.
 //! - `source.rs`: the seams: the rest of the app (`AppSide`), the hub
 //!   builder, the events, and what the commands ask of the runner.
 //! - `runner/` (desktop only): carries decisions out through T3 Code. Off
@@ -42,6 +45,7 @@ pub mod api;
 pub mod commands;
 pub mod goals;
 pub mod observe;
+pub mod roadmap;
 #[cfg(not(mobile))]
 pub mod runner;
 pub mod service;

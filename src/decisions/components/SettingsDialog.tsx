@@ -1,7 +1,8 @@
 // Settings for Decisions: the team's service (its address, how reaching it
 // goes, signing in with a device token), the desktop app's "This computer
 // carries out decisions" switch with its limits, the people who may sign in
-// (admins only) and the viewer's devices.
+// (admins only), the teams an expectation can be of (an admin adds, edits and
+// removes them) and the viewer's devices.
 
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog } from "../../components/ui/Dialog";
@@ -10,8 +11,9 @@ import { exactLocal, relativeAgo } from "../../lib/format";
 import { useNow } from "../../lib/useNow";
 import { toDecisionsError } from "../api";
 import { useDecisions } from "../state/store";
-import type { Device, Person, RunnerSettings } from "../types";
+import type { Device, Person, Problem, RunnerSettings, Team } from "../types";
 import { CONNECTION_LABEL, sameLogin } from "../lib/text";
+import "./OptionFields.css";
 import "./SettingsDialog.css";
 
 const message = (e: unknown) => toDecisionsError(e).message;
@@ -27,6 +29,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         <ServiceSection />
         {features.runner && !isPhone && <RunnerSection />}
         {connected && admin && <PeopleSection />}
+        {connected && features.expectations && <TeamsSection admin={admin} />}
         {connected && <DevicesSection />}
       </div>
       <div className="dialog-actions">
@@ -164,6 +167,10 @@ function ServiceSection() {
   );
 }
 
+/** The one sentence under "Group the roadmap on this computer". */
+export const GROUP_ROADMAP_EXPLAINED =
+  "By itself it starts at most one agent thread every 20 hours for the whole team, which puts issues, pull requests and decisions into epics, and each run costs money.";
+
 function RunnerSection() {
   const runner = useDecisions((s) => s.runner);
   const setRunner = useDecisions((s) => s.setRunner);
@@ -173,6 +180,7 @@ function RunnerSection() {
   const switchId = useId();
   const explainId = useId();
   const capId = useId();
+  const groupingId = useId();
 
   useEffect(() => {
     if (!runner) void loadRunner();
@@ -189,7 +197,7 @@ function RunnerSection() {
       setError(message(e));
     }
   };
-  const current: RunnerSettings = runner ?? { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true };
+  const current: RunnerSettings = runner ?? { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false };
   const saveCap = () => {
     const n = Number(cap);
     if (Number.isInteger(n) && n !== current.maxStartsPerDay) void save({ ...current, maxStartsPerDay: n });
@@ -241,6 +249,18 @@ function RunnerSection() {
           <input type="checkbox" checked={current.gradeNewDecisions} onChange={(e) => void save({ ...current, gradeNewDecisions: e.target.checked })} />
           <span>Grade new decisions on this computer</span>
         </label>
+        <label className="dl-check">
+          <input
+            type="checkbox"
+            checked={current.groupRoadmap}
+            aria-describedby={groupingId}
+            onChange={(e) => void save({ ...current, groupRoadmap: e.target.checked })}
+          />
+          <span>Group the roadmap on this computer</span>
+        </label>
+        <p className="dl-settings__text dl-settings__note dim" id={groupingId}>
+          {GROUP_ROADMAP_EXPLAINED}
+        </p>
       </fieldset>
       {error && (
         <p className="dialog-error" role="alert">
@@ -316,6 +336,205 @@ function PeopleSection() {
           Add
         </button>
       </form>
+      {error && (
+        <p className="dialog-error" role="alert">
+          {error}
+        </p>
+      )}
+    </Section>
+  );
+}
+
+/** Core's `TeamName`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen. */
+const TEAM_NAME = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+/** A GitHub login, as core's `Login` reads it. */
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+
+interface TeamDraft {
+  /** The team being edited, or null for a new one. */
+  editing: string | null;
+  name: string;
+  title: string;
+  lead: string;
+  /** Logins separated by commas or spaces. */
+  members: string;
+}
+
+const NEW_TEAM: TeamDraft = { editing: null, name: "", title: "", lead: "", members: "" };
+
+const logins = (text: string) =>
+  text
+    .split(/[\s,]+/)
+    .map((l) => l.trim().replace(/^@/, ""))
+    .filter(Boolean);
+
+function TeamsSection({ admin }: { admin: boolean }) {
+  const listTeams = useDecisions((s) => s.teams);
+  const putTeam = useDecisions((s) => s.putTeam);
+  const removeTeam = useDecisions((s) => s.removeTeam);
+  const [teams, setTeams] = useState<Team[] | null>(null);
+  const [draft, setDraft] = useState<TeamDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const base = useId();
+
+  useEffect(() => {
+    listTeams()
+      .then(setTeams)
+      .catch((e: unknown) => {
+        setTeams([]);
+        setError(message(e));
+      });
+  }, [listTeams]);
+
+  const open = (next: TeamDraft | null) => {
+    setDraft(next);
+    setError(null);
+    setProblems([]);
+  };
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!draft || busy) return;
+    const name = draft.name.trim();
+    const lead = draft.lead.trim().replace(/^@/, "");
+    const members = logins(draft.members);
+    // Only what a name or a login cannot be is said here; the rest is the service's to check.
+    const local: Problem[] = [];
+    if (!TEAM_NAME.test(name)) local.push({ field: "name", message: "Use 1 to 39 lower-case letters, digits or hyphens, such as mobile." });
+    if (!LOGIN.test(lead)) local.push({ field: "lead", message: lead ? `"${lead}" is not a GitHub login.` : "Name who answers for the team." });
+    const bad = members.find((m) => !LOGIN.test(m));
+    if (bad) local.push({ field: "members", message: `"${bad}" is not a GitHub login.` });
+    setError(null);
+    setProblems(local);
+    if (local.length) return;
+    setBusy(true);
+    try {
+      const team = await putTeam(name, { title: draft.title.trim(), lead, members });
+      setTeams((held) => {
+        const rest = (held ?? []).filter((t) => t.name !== team.name);
+        return [...rest, team].sort((a, b) => a.name.localeCompare(b.name));
+      });
+      setDraft(null);
+    } catch (err) {
+      const failed = toDecisionsError(err);
+      setProblems(failed.problems);
+      setError(failed.problems.length ? null : failed.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (team: Team) => {
+    setError(null);
+    try {
+      await removeTeam(team.name);
+      setTeams((held) => (held ?? []).filter((t) => t.name !== team.name));
+      if (draft?.editing === team.name) setDraft(null);
+    } catch (err) {
+      setError(message(err));
+    }
+  };
+
+  const id = (name: string) => `${base}-${name}`;
+  /** The problem of one field: `members[2]` is a member's. */
+  const problemOf = (field: string) => problems.find((p) => p.field === field || p.field.startsWith(`${field}[`))?.message;
+  const others = problems.filter((p) => !/^(name|title|lead|members)(\[\d+\])?$/.test(p.field));
+  const field = (name: keyof Omit<TeamDraft, "editing">, label: string, extra: { placeholder?: string; disabled?: boolean; mono?: boolean } = {}) => (
+    <div className="dl-field">
+      <label className="dialog-label" htmlFor={id(name)}>
+        {label}
+      </label>
+      <input
+        id={id(name)}
+        className={extra.mono ? "input mono" : "input"}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={extra.placeholder}
+        disabled={extra.disabled}
+        value={draft?.[name] ?? ""}
+        aria-invalid={problemOf(name) ? true : undefined}
+        aria-describedby={problemOf(name) ? `${id(name)}-problem` : undefined}
+        onChange={(e) => draft && setDraft({ ...draft, [name]: e.target.value })}
+      />
+      {problemOf(name) && (
+        <span className="dialog-error" id={`${id(name)}-problem`}>
+          {problemOf(name)}
+        </span>
+      )}
+    </div>
+  );
+
+  return (
+    <Section title="Teams">
+      <p className="dl-settings__text dim">
+        Something can be expected of a team. It goes to the team's lead, so it always waits on someone with a name.
+      </p>
+      {teams == null ? (
+        <p className="dim dl-settings__text">Loading…</p>
+      ) : teams.length === 0 ? (
+        <p className="dim dl-settings__text">No teams yet.</p>
+      ) : (
+        <ul className="dl-settings__list dl-settings__teams">
+          {teams.map((t) => (
+            <li key={t.name}>
+              <span className="dl-settings__name">
+                {t.title} <span className="dim mono">{t.name}</span>
+              </span>
+              <span className="dim">
+                Lead {t.lead}
+                {t.members.length > 0 ? ` · Members ${t.members.join(", ")}` : " · No other members"}
+              </span>
+              {admin && (
+                <span className="dl-settings__team-actions">
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    aria-label={`Edit ${t.title}`}
+                    onClick={() => open({ editing: t.name, name: t.name, title: t.title, lead: t.lead, members: t.members.join(", ") })}
+                  >
+                    Edit
+                  </button>
+                  <button type="button" className="btn ghost danger" aria-label={`Remove ${t.title}`} onClick={() => void remove(t)}>
+                    Remove
+                  </button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {admin && !draft && (
+        <button type="button" className="btn dl-settings__add" onClick={() => open(NEW_TEAM)}>
+          Add a team
+        </button>
+      )}
+      {admin && draft && (
+        <form className="dl-settings__team" aria-label={draft.editing ? `Edit ${draft.editing}` : "New team"} onSubmit={(e) => void save(e)} noValidate>
+          <div className="dl-field-row">
+            {field("name", "Short name", { placeholder: "mobile", disabled: draft.editing != null, mono: true })}
+            {field("title", "Title", { placeholder: "Mobile" })}
+          </div>
+          <div className="dl-field-row">
+            {field("lead", "Lead", { placeholder: "Their GitHub login" })}
+            {field("members", "Members", { placeholder: "Logins, separated by commas" })}
+          </div>
+          {others.map((p, i) => (
+            <p key={i} className="dialog-error" role="alert">
+              {p.message}
+            </p>
+          ))}
+          <div className="dl-settings__token-actions">
+            <button type="submit" className="btn primary" disabled={busy}>
+              {busy ? "Saving…" : draft.editing ? "Save the team" : "Add the team"}
+            </button>
+            <button type="button" className="btn" onClick={() => open(null)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
       {error && (
         <p className="dialog-error" role="alert">
           {error}

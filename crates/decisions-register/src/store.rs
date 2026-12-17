@@ -163,6 +163,86 @@ const MIGRATIONS: &[&str] = &[
     "
     ALTER TABLE devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'person';
     ",
+    // 3: expectations, the teams they can be of, and a change that names
+    // an expectation.
+    "
+    -- One row per expectation: its record as JSON, and the columns lists
+    -- look it up by.
+    CREATE TABLE expectations (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        expected_by TEXT NOT NULL COLLATE NOCASE,
+        answers TEXT NOT NULL COLLATE NOCASE,
+        parent TEXT,
+        updated_at TEXT NOT NULL,
+        record TEXT NOT NULL
+    );
+    CREATE INDEX expectations_by_parent ON expectations (parent);
+
+    CREATE TABLE teams (
+        name TEXT PRIMARY KEY,
+        record TEXT NOT NULL
+    ) WITHOUT ROWID;
+
+    ALTER TABLE events ADD COLUMN expectation TEXT;
+    ",
+    // 4: questions one person asks another, and a change that names a
+    // question.
+    "
+    -- One row per question: its record as JSON, and who it is between.
+    CREATE TABLE questions (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        asked_by TEXT NOT NULL COLLATE NOCASE,
+        answers TEXT NOT NULL COLLATE NOCASE,
+        updated_at TEXT NOT NULL,
+        record TEXT NOT NULL
+    );
+
+    ALTER TABLE events ADD COLUMN question TEXT;
+    ",
+    // 5: the roadmap (epics and the categories they are in), and a change
+    // that says the roadmap changed.
+    "
+    -- One row per epic: its record as JSON, and its GitHub issue as
+    -- `owner/name#number`, which no two epics share.
+    CREATE TABLE epics (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        anchor TEXT COLLATE NOCASE,
+        updated_at TEXT NOT NULL,
+        record TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX epics_by_anchor ON epics (anchor) WHERE anchor IS NOT NULL;
+
+    CREATE TABLE categories (
+        name TEXT PRIMARY KEY,
+        record TEXT NOT NULL
+    ) WITHOUT ROWID;
+
+    -- The GitHub epic issues an app has reported, each once. An issue in
+    -- here never makes a second epic, whatever became of the first.
+    CREATE TABLE epic_imports (
+        anchor TEXT PRIMARY KEY COLLATE NOCASE,
+        at TEXT NOT NULL
+    ) WITHOUT ROWID;
+
+    ALTER TABLE events ADD COLUMN roadmap INTEGER;
+    ",
+    // 6: the runs of the roadmap's automatic grouping, and the epic a
+    // change to the roadmap is about, when it is about one.
+    "
+    -- One row per run: its record as JSON, which holds what its thread
+    -- was given and, once it is over, what it did.
+    CREATE TABLE grouping_runs (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        started_at TEXT NOT NULL,
+        record TEXT NOT NULL
+    );
+
+    ALTER TABLE events ADD COLUMN epic TEXT;
+    ",
 ];
 
 /// Why a store could not be opened, pinned to a kind, or copied.
@@ -445,6 +525,13 @@ mod tests {
             "devices",
             "sessions",
             "prelogins",
+            "expectations",
+            "teams",
+            "questions",
+            "epics",
+            "categories",
+            "epic_imports",
+            "grouping_runs",
         ] {
             assert!(table_names(&store).contains(&table.to_owned()), "{table}");
         }

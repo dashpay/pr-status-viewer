@@ -7,49 +7,53 @@
 //! when the register says so. The thread of a job is remembered in the
 //! state file, so a restart of the app does not lose a running grading.
 //!
-//! How the report is got. The thread is started without waiting for it (a
-//! grading takes far longer than a command may hang), and is followed with
-//! `t3 thread show`, which never prints the data a thread handed in. So,
-//! once the thread has finished:
-//!
-//! 1. Its last message is read, which costs nothing. A JSON object in it
-//!    that reads as core's `GradingReport` and passes core's own check of
-//!    a report against the decision is the report.
-//! 2. Otherwise the thread is asked ONCE to hand its report in again,
-//!    unchanged, with `t3 thread send --output-schema --wait`, which
-//!    prints what the thread hands in. That it was asked is written to the
-//!    state file before the request is made, so neither a restart nor a
-//!    later pass asks a thread twice. When this gives no report either,
-//!    the job fails, saying so.
+//! How the report is got is in `follow.rs`, which the thread that groups
+//! the roadmap is followed through as well: the finished thread's last
+//! message first, then ONE request to hand the report in again. Here, a
+//! JSON object in the last message is the report when it reads as core's
+//! `GradingReport` and passes core's own check of a report against the
+//! decision.
 
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use decisions_client::{Hub, HubError};
 use decisions_core::api::{
     ClaimJobResponse, ClaimRequest, CompleteJobRequest, ErrorCode, FailRequest,
 };
 use decisions_core::grading::GradingReport;
-use decisions_core::ids::{JobId, ThreadId};
+use decisions_core::ids::ThreadId;
 use decisions_core::job::{GradingJob, JobState};
 use decisions_core::limits::MAX_GRADINGS_AT_ONCE;
 use serde_json::Value;
 
+use super::follow::{Seen, Watch, asked_before_a_restart, could_not_ask, gave_none, not_a_report};
 use super::projects::{ProjectSource, for_repo};
 use super::state::GradingRun;
-use super::{
-    GRADING_GIVE_UP, GRADING_RETRY_AFTER, MAX_ATTEMPTS, RENEW_WHEN_LEFT, Resubmission, Runner,
-    brief,
-};
+use super::{GRADING_RETRY_AFTER, MAX_ATTEMPTS, RENEW_WHEN_LEFT, Runner, brief};
 use crate::config;
 use crate::decisions::source::{AppSide, HubBuilder};
-use crate::t3::actions::{
-    ActFailure, REQUEST_OUTPUT_TIMEOUT, StartRequest, T3Actions, ThreadState,
-};
+use crate::t3::actions::{StartRequest, T3Actions};
 
 /// How the failure of a job begins when its thread finished and no report
-/// could be got from it. What was tried follows it.
+/// could be got from it. What was tried follows it. The same words
+/// `follow::no_usable_report` gives for a grading.
+#[cfg(test)]
 pub(super) const NO_USABLE_REPORT: &str = "The grading thread finished without a usable report.";
+/// What a grading thread does, for a sentence about it.
+const NOUN: &str = "grading";
+
+/// The grading thread of `run`, as it is followed.
+fn watch_of(run: &GradingRun) -> Watch<'_> {
+    Watch {
+        key: run.job.as_str(),
+        thread: &run.thread,
+        noun: NOUN,
+        what: format!("grading job {} of {}", run.job, run.decision),
+        started_at: run.started_at,
+        resubmission_asked_at: run.resubmission_asked_at,
+    }
+}
 
 /// What becomes of a grading in flight after one look at it.
 enum Next {
@@ -59,24 +63,8 @@ enum Next {
     Forget,
 }
 
-/// Whether a thread was asked, in this run of the app, to hand its report
-/// in again, and what came of it.
-enum Asked {
-    No,
-    /// The request still waits for the thread.
-    Waiting,
-    /// What the thread handed in, or why there is nothing.
-    Answered(Result<Value, ActFailure>),
-}
-
 /// The register could not be asked just now: the next pass looks again.
 struct Later;
-
-/// How long a thread that was asked to hand its report in again is given,
-/// as the runner's clock counts.
-fn resubmission_wait() -> TimeDelta {
-    TimeDelta::from_std(REQUEST_OUTPUT_TIMEOUT).unwrap_or(GRADING_GIVE_UP)
-}
 
 /// When this computer's hold on `job` runs out.
 fn lease_end(job: &GradingJob, fallback: DateTime<Utc>) -> DateTime<Utc> {
@@ -99,9 +87,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                     }
                 }),
                 Next::Forget => {
-                    // A request that is still out ends by itself, and its
-                    // answer is then no longer wanted.
-                    self.resubmissions().remove(job.as_str());
+                    self.forget_resubmission(job.as_str());
                     self.change(|state| state.gradings.retain(|held| held.job != job));
                 }
             }
@@ -110,102 +96,28 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
 
     async fn follow_grading(self: &Arc<Self>, hub: &Hub, run: GradingRun) -> Next {
         let now = self.clock.now();
-        match self.resubmission(&run.job).await {
-            Asked::No => {}
-            // The request ends by itself, at its own time limit. Until
-            // then the thread is not read: the hold on the job is kept.
-            Asked::Waiting => return self.renew(hub, run, now).await,
-            Asked::Answered(Ok(output)) => {
-                return match serde_json::from_value::<GradingReport>(output) {
-                    Ok(report) => self.hand_in(hub, run, report).await,
-                    Err(error) => {
-                        log::info!(
-                            "decisions runner: thread {} of {} was asked to hand its report in again and handed in something else",
-                            run.thread,
-                            run.decision
-                        );
-                        self.fail_grading(
-                            hub,
-                            run,
-                            format!(
-                                "{NO_USABLE_REPORT} What it handed in when asked again is not a grading report: {error}."
-                            ),
-                        )
-                        .await
-                    }
-                };
-            }
-            Asked::Answered(Err(failure)) => {
-                log::info!(
-                    "decisions runner: thread {} of {} was asked to hand its report in again and gave none",
-                    run.thread,
-                    run.decision
-                );
-                return self
-                    .fail_grading(
-                        hub,
-                        run,
-                        format!(
-                            "{NO_USABLE_REPORT} It was asked once to hand the report in again: {}",
-                            failure.message
-                        ),
-                    )
-                    .await;
-            }
-        }
-        match self.t3.thread_state(run.thread.as_str()).await {
-            Ok(ThreadState::Finished { output }) => self.finished(hub, run, output, now).await,
-            Ok(ThreadState::Failed { reason }) => {
-                let why = match reason {
-                    Some(reason) => format!("The grading thread failed: {reason}"),
-                    None => "The grading thread failed or was stopped.".to_owned(),
-                };
-                self.fail_grading(hub, run, why).await
-            }
-            Ok(ThreadState::WaitingForUser) => {
-                self.fail_grading(
-                    hub,
-                    run,
-                    "The grading thread stopped to ask a question, and a grading has to run without one. Its thread is left as it is in T3 Code.".to_owned(),
-                )
-                .await
-            }
-            running_or_unknown => {
-                if let Err(why) = running_or_unknown {
-                    log::debug!(
-                        "decisions runner: thread {} of {} could not be read: {why}",
+        let seen = self.look(&watch_of(&run), now).await;
+        match seen {
+            // While a request to hand the report in again is out the
+            // thread is not read: the hold on the job is kept.
+            Seen::Waiting | Seen::Running => self.renew(hub, run, now).await,
+            Seen::HandedIn(Ok(output)) => match serde_json::from_value::<GradingReport>(output) {
+                Ok(report) => self.hand_in(hub, run, report).await,
+                Err(error) => {
+                    log::info!(
+                        "decisions runner: thread {} of {} was asked to hand its report in again and handed in something else",
                         run.thread,
                         run.decision
                     );
+                    self.fail_grading(hub, run, not_a_report(NOUN, &error))
+                        .await
                 }
-                // Asked in an earlier run of the app, which did not live to
-                // hear the answer: the thread is followed for as long as
-                // the request would have waited, and not asked again.
-                if run
-                    .resubmission_asked_at
-                    .is_some_and(|asked| now - asked >= resubmission_wait())
-                {
-                    return self
-                        .fail_grading(
-                            hub,
-                            run,
-                            format!(
-                                "{NO_USABLE_REPORT} It was asked once to hand the report in again, and gave none in time."
-                            ),
-                        )
-                        .await;
-                }
-                if now - run.started_at >= GRADING_GIVE_UP {
-                    return self
-                        .fail_grading(
-                            hub,
-                            run,
-                            "The grading did not finish within two hours. Its thread is left as it is in T3 Code.".to_owned(),
-                        )
-                        .await;
-                }
-                self.renew(hub, run, now).await
+            },
+            Seen::HandedIn(Err(failure)) => {
+                self.fail_grading(hub, run, gave_none(NOUN, &failure)).await
             }
+            Seen::Finished(reply) => self.finished(hub, run, reply, now).await,
+            Seen::Failed(why) => self.fail_grading(hub, run, why).await,
         }
     }
 
@@ -234,16 +146,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 run.decision
             );
             return self
-                .fail_grading(
-                    hub,
-                    run,
-                    format!(
-                        "{NO_USABLE_REPORT} It was asked once to hand the report in again, and PR Status was restarted before the answer came."
-                    ),
-                )
+                .fail_grading(hub, run, asked_before_a_restart(NOUN))
                 .await;
         }
-        self.ask_again(hub, run, now).await
+        self.ask_for_the_report_again(hub, run, now).await
     }
 
     /// The report in a finished thread's last message, when what was found
@@ -275,22 +181,11 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         }
     }
 
-    /// Asks a finished thread, once, to hand its report in again.
-    ///
-    /// The request waits for the run it starts, for up to
-    /// [`REQUEST_OUTPUT_TIMEOUT`]. Every other T3 Code call of a pass is
-    /// made in line, one after the other, and nothing else of the runner
-    /// moves while one is out: fine for a read (20 s at most) or a start
-    /// (three minutes), but a quarter of an hour in line would hold up
-    /// every action and every other grading. So this one call runs as a
-    /// task of its own. The task holds no lock, the pass goes on at once,
-    /// and a later pass picks the answer up ([`Self::resubmission`]); the
-    /// task wakes the runner when the answer is there.
-    ///
-    /// That the thread was asked is written to the state file BEFORE the
-    /// request is made. Should the app stop in between, the thread was
-    /// never asked and its job fails; it is not asked twice.
-    async fn ask_again(
+    /// Asks a finished grading thread, once, to hand its report in again
+    /// (`follow::ask_again`): held to the grading schema, with the fixed
+    /// text [`brief::HAND_IN_AGAIN`], and noted in the state file before
+    /// the request is made.
+    async fn ask_for_the_report_again(
         self: &Arc<Self>,
         hub: &Hub,
         mut run: GradingRun,
@@ -299,77 +194,21 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         let schema = match brief::schema_file(&self.cache_dir) {
             Ok(schema) => schema,
             Err(why) => {
-                let why = format!(
-                    "{NO_USABLE_REPORT} It could not be asked to hand the report in again. {why}"
-                );
-                return self.fail_grading(hub, run, why).await;
+                return self.fail_grading(hub, run, could_not_ask(NOUN, &why)).await;
             }
         };
-        // Made here from the settings as they are now, and used by the
-        // task at once. The switch was turned off during this pass: nothing
-        // is asked and nothing is noted.
-        let Some(permit) = self.permit() else {
-            return Next::Keep(run);
-        };
-        run.resubmission_asked_at = Some(now);
-        self.change(|state| {
-            if let Some(held) = state.gradings.iter_mut().find(|held| held.job == run.job) {
+        let job = run.job.clone();
+        let asked = self.ask_again(&watch_of(&run), schema, brief::HAND_IN_AGAIN, |state| {
+            if let Some(held) = state.gradings.iter_mut().find(|held| held.job == job) {
                 held.resubmission_asked_at = Some(now);
             }
         });
-        log::info!(
-            "decisions runner: thread {} of {} finished without a usable report in its last message; asked it once to hand the report in again (job {})",
-            run.thread,
-            run.decision,
-            run.job
-        );
-        let runner = Arc::clone(self);
-        let thread = run.thread.clone();
-        let task = tokio::spawn(async move {
-            let answer = runner
-                .t3
-                .request_output(
-                    &permit,
-                    thread.as_str(),
-                    &schema,
-                    brief::HAND_IN_AGAIN,
-                    REQUEST_OUTPUT_TIMEOUT,
-                )
-                .await;
-            runner.wake.notify_one();
-            answer
-        });
-        self.resubmissions()
-            .insert(run.job.as_str().to_owned(), Resubmission::Waiting(task));
+        // The switch was turned off during this pass: nothing was asked
+        // and nothing was noted.
+        if asked {
+            run.resubmission_asked_at = Some(now);
+        }
         Next::Keep(run)
-    }
-
-    /// What came of asking the thread of `job` to hand its report in
-    /// again, when it was asked in this run of the app. An answer is kept
-    /// until the job has ended ([`Self::follow_gradings`] drops it then),
-    /// so that a report the register could not take just now is handed in
-    /// on a later pass.
-    async fn resubmission(&self, job: &JobId) -> Asked {
-        let held = self.resubmissions().remove(job.as_str());
-        let answer = match held {
-            None => return Asked::No,
-            Some(Resubmission::Waiting(task)) if !task.is_finished() => {
-                self.resubmissions()
-                    .insert(job.as_str().to_owned(), Resubmission::Waiting(task));
-                return Asked::Waiting;
-            }
-            Some(Resubmission::Waiting(task)) => task.await.unwrap_or_else(|_| {
-                Err(ActFailure::unclear(
-                    "The request stopped before T3 Code answered.",
-                ))
-            }),
-            Some(Resubmission::Answered(answer)) => answer,
-        };
-        self.resubmissions().insert(
-            job.as_str().to_owned(),
-            Resubmission::Answered(answer.clone()),
-        );
-        Asked::Answered(answer)
     }
 
     /// Renews this computer's hold on the job while its thread runs, when
@@ -643,5 +482,16 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             message: brief::render(input, repo, &base)?,
         };
         Ok((request, model))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decisions::runner::follow::no_usable_report;
+
+    #[test]
+    fn should_word_a_grading_without_a_report_as_it_always_was() {
+        assert_eq!(no_usable_report(NOUN), NO_USABLE_REPORT);
     }
 }

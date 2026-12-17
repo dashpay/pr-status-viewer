@@ -1,0 +1,37 @@
+/* An epic's page: a decision page's frame (DecisionPage.css) and the plain
+   lists of an expectation's page (ExpectationPage.css), with what belongs to
+   the epic and the field to add to it. */
+.rm-issue { margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.rm-issue__seen { font-weight: 600; }
+.rm-issue__seen .dim { font-weight: 400; }
+
+/* What belongs to it, a short list per kind. */
+.rm-group { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.rm-group__title { display: flex; align-items: baseline; gap: 6px; margin: 4px 0 0; font-size: 12px; font-weight: 650; }
+.rm-items { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.rm-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 4px 6px 4px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rm-item:last-child { border-bottom: 0; }
+.rm-item__by { flex: 1; min-width: 0; font-size: 11.5px; }
+.rm-item__out { flex: none; font-size: 11.5px; }
+
+/* "Add something": the field, what a short reference names, and Add. */
+.rm-add { display: grid; grid-template-columns: minmax(0, 1fr) 140px auto; gap: 6px; align-items: start; max-width: 720px; }
+.rm-add__problem { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+
+:root[data-layout="phone"] .rm-issue { font-size: 14px; }
+:root[data-layout="phone"] .rm-way { margin: 0 calc(-1 * var(--phone-gutter)); border-width: 1px 0; border-radius: 0; }
+:root[data-layout="phone"] .rm-group__title { font-size: 15px; }
+:root[data-layout="phone"] .rm-item { min-height: var(--touch); padding: 6px 8px 6px 12px; font-size: 14px; }
+:root[data-layout="phone"] .rm-item__by { font-size: 13px; }
+:root[data-layout="phone"] .rm-item__out { min-height: var(--touch); font-size: 14px; }
+:root[data-layout="phone"] .rm-add { grid-template-columns: minmax(0, 1fr); max-width: none; }
+:root[data-layout="phone"] .rm-add .btn { min-height: var(--touch); font-size: 15px; }

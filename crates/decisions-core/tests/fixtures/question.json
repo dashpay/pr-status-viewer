@@ -1,0 +1,97 @@
+{
+  "id": "Q-3",
+  "question": "Are we using ML-DSA-44 for voting keys?",
+  "context": "The wallet has to know the key size before the 5.2 freeze.",
+  "askedBy": "sam",
+  "askedOf": {
+    "kind": "team",
+    "team": "crypto",
+    "answers": "petra"
+  },
+  "choices": [
+    "Yes",
+    "No"
+  ],
+  "project": "dashpay/platform",
+  "blocks": [
+    {
+      "kind": "pullRequest",
+      "repo": "dashpay/platform",
+      "number": 6101
+    },
+    {
+      "kind": "decision",
+      "decision": "D-15"
+    }
+  ],
+  "threads": [
+    "thr_wallet"
+  ],
+  "state": {
+    "state": "answered",
+    "answer": {
+      "choice": 1,
+      "text": "We settled on Falcon-512 for its smaller signatures.",
+      "by": "petra",
+      "at": "2026-12-19T12:00:00Z"
+    }
+  },
+  "exchange": [
+    {
+      "kind": "asked",
+      "by": "sam",
+      "at": "2026-12-17T12:00:00Z",
+      "choice": null,
+      "text": null
+    },
+    {
+      "kind": "askedBack",
+      "by": "petra",
+      "at": "2026-12-17T12:00:00Z",
+      "choice": null,
+      "text": "For identity keys too, or only voting?"
+    },
+    {
+      "kind": "clarified",
+      "by": "sam",
+      "at": "2026-12-18T12:00:00Z",
+      "choice": null,
+      "text": "Only voting."
+    },
+    {
+      "kind": "context",
+      "by": "sam",
+      "at": "2026-12-18T12:00:00Z",
+      "choice": null,
+      "text": "The audit starts on Monday."
+    },
+    {
+      "kind": "answered",
+      "by": "petra",
+      "at": "2026-12-18T12:00:00Z",
+      "choice": 0,
+      "text": null
+    },
+    {
+      "kind": "answered",
+      "by": "petra",
+      "at": "2026-12-19T12:00:00Z",
+      "choice": 1,
+      "text": "We settled on Falcon-512 for its smaller signatures."
+    }
+  ],
+  "answers": 2,
+  "told": {
+    "answer": 2,
+    "by": "laptop-sam",
+    "at": "2026-12-19T12:00:00Z",
+    "before": {
+      "answer": 1,
+      "by": "mac-sam",
+      "at": "2026-12-18T12:00:00Z"
+    }
+  },
+  "version": 6,
+  "createdAt": "2026-12-17T12:00:00Z",
+  "updatedAt": "2026-12-19T12:00:00Z"
+}

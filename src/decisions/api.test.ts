@@ -23,7 +23,17 @@ import {
   type DecisionsApi,
   type TauriCommand,
 } from "./api";
-import type { DecisionsChange, DecisionOption, NewDecision, RunnerSettings } from "./types";
+import type {
+  DecisionsChange,
+  DecisionOption,
+  EpicItem,
+  NewDecision,
+  NewEpic,
+  NewExpectation,
+  NewQuestion,
+  PrepareQuestionRequest,
+  RunnerSettings,
+} from "./types";
 
 const OPTION: DecisionOption = {
   id: "C",
@@ -51,7 +61,36 @@ const FILING: NewDecision = {
   dueAt: null,
   visibility: "team",
 };
-const RUNNER: RunnerSettings = { enabled: true, maxStartsPerDay: 3, gradeNewDecisions: false };
+const RUNNER: RunnerSettings = { enabled: true, maxStartsPerDay: 3, gradeNewDecisions: false, groupRoadmap: true };
+const EXPECTATION: NewExpectation = {
+  what: "Post-quantum identity registration is complete on iOS.",
+  why: "",
+  expectedOf: { kind: "team", team: "mobile" },
+  due: "2027-01-15",
+  parent: null,
+  project: null,
+  about: [],
+};
+
+const QUESTION: NewQuestion = {
+  question: "Are we using ML-DSA-44 for voting keys?",
+  context: "",
+  askedOf: { kind: "person", login: "petra" },
+  choices: ["Yes", "No"],
+  project: null,
+  blocks: [],
+  threads: ["thr_wallet"],
+};
+const TO_PREPARE: PrepareQuestionRequest = {
+  question: "Are we using ML-DSA-44 for voting keys?",
+  context: "",
+  askedOf: "petra",
+  project: "dashpay/platform",
+  blocks: [{ kind: "pullRequest", repo: "dashpay/platform", number: 6101 }],
+};
+
+const EPIC: NewEpic = { title: "Segwit", summary: null, category: "pqai", project: "dashpay/platform", anchor: { repo: "dashpay/platform", number: 7005 } };
+const ISSUE: EpicItem = { kind: "issue", repo: "dashpay/platform", number: 7100 };
 
 /** One call of every method, with made-up arguments. */
 function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknown>> {
@@ -92,6 +131,28 @@ function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknow
     devices: () => api.devices(),
     createDevice: () => api.createDevice({ name: "Mac" }),
     revokeDevice: () => api.revokeDevice("d1"),
+    expectations: () => api.expectations({ show: "closed", involves: "sam" }),
+    expectation: () => api.expectation("E-7"),
+    fileExpectation: () => api.fileExpectation({ key: "ui-key-0002", expectation: EXPECTATION }),
+    moveExpectation: () => api.moveExpectation("E-7", { version: 3, move: "counter", due: "2027-01-20", reason: null }),
+    traceExpectation: () => api.traceExpectation("E-7"),
+    teams: () => api.teams(),
+    putTeam: () => api.putTeam("mobile", { title: "Mobile", lead: "bruno", members: ["ana"] }),
+    removeTeam: () => api.removeTeam("mobile"),
+    questions: () => api.questions({ show: "closed", waitsOn: "sam" }),
+    question: () => api.question("Q-3"),
+    fileQuestion: () => api.fileQuestion({ key: "ui-key-0003", question: QUESTION }),
+    moveQuestion: () => api.moveQuestion("Q-3", { version: 1, move: "answer", choice: 0, text: null }),
+    prepareQuestion: () => api.prepareQuestion(TO_PREPARE),
+    roadmap: () => api.roadmap({ show: "closed" }),
+    epic: () => api.epic("R-3"),
+    createEpic: () => api.createEpic({ key: "ui-key-0004", epic: EPIC }),
+    updateEpic: () => api.updateEpic("R-3", { version: 2, changes: [{ field: "category", value: "pqai" }] }),
+    joinEpic: () => api.joinEpic("R-3", { version: 2, item: ISSUE, move: true }),
+    leaveEpic: () => api.leaveEpic("R-3", { version: 3, item: ISSUE }),
+    putCategory: () => api.putCategory("pqai", { title: "PQAI", summary: null }),
+    removeCategory: () => api.removeCategory("pqai"),
+    groupRoadmapNow: () => api.groupRoadmapNow(),
     connection: () => api.connection(),
     setAddress: () => api.setAddress("https://decisions.example.org"),
     signIn: () => api.signIn("token-value"),
@@ -111,6 +172,13 @@ const ANY_ANSWER = {
   people: [],
   person: { login: "ana" },
   devices: [],
+  expectation: { expectation: { id: "E-7" } },
+  teams: [],
+  team: { name: "mobile" },
+  question: { question: { id: "Q-3" } },
+  epic: { epic: { id: "R-3" } },
+  category: { name: "pqai" },
+  thread: "thr_1",
   login: "QuantumExplorer",
   items: [],
   nextCursor: null,
@@ -154,6 +222,62 @@ describe("the Tauri implementation", () => {
     expect(invoke).toHaveBeenLastCalledWith("decisions_sign_in", { token: "token-value" });
     await api.whoAmI();
     expect(invoke).toHaveBeenLastCalledWith("decisions_who_am_i", {});
+    // A move travels as core's request: its own fields beside `version`.
+    await api.moveExpectation("E-7", { version: 3, move: "decline", reason: "Mobile does not own that screen." });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_move_expectation", {
+      id: "E-7",
+      request: { version: 3, move: "decline", reason: "Mobile does not own that screen." },
+    });
+    await api.putTeam("mobile", { title: "Mobile", lead: "bruno", members: [] });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_put_team", { team: "mobile", request: { title: "Mobile", lead: "bruno", members: [] } });
+  });
+
+  it("should answer with the expectation view, the teams and the trace inside core's responses", async () => {
+    const api = createTauriDecisionsApi();
+    invoke.mockResolvedValue({ expectation: { expectation: { id: "E-7", version: 4 }, standing: "late" } });
+    expect(await api.expectation("E-7")).toEqual({ expectation: { id: "E-7", version: 4 }, standing: "late" });
+    expect(await api.moveExpectation("E-7", { version: 3, move: "agree" })).toMatchObject({ standing: "late" });
+    invoke.mockResolvedValue({ teams: [{ name: "mobile" }] });
+    expect(await api.teams()).toEqual([{ name: "mobile" }]);
+    invoke.mockResolvedValue({ of: "E-7", steps: [], causes: [], decisions: [], truncated: false });
+    expect(await api.traceExpectation("E-7")).toMatchObject({ of: "E-7", causes: [] });
+  });
+
+  it("should send a question's move as core's request, and answer with the view inside core's response", async () => {
+    const api = createTauriDecisionsApi();
+    invoke.mockResolvedValue({ question: { question: { id: "Q-3", version: 2 }, needsMe: false } });
+    expect(await api.moveQuestion("Q-3", { version: 1, move: "askBack", question: "Which keys?" })).toEqual({
+      question: { id: "Q-3", version: 2 },
+      needsMe: false,
+    });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_move_question", {
+      id: "Q-3",
+      request: { version: 1, move: "askBack", question: "Which keys?" },
+    });
+    expect(await api.question("Q-3")).toMatchObject({ needsMe: false });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_question", { id: "Q-3" });
+    // A question to prepare travels whole, and the thread comes back.
+    invoke.mockResolvedValue({ thread: "thr_9" });
+    expect(await api.prepareQuestion(TO_PREPARE)).toEqual({ thread: "thr_9" });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_prepare_question", { request: TO_PREPARE });
+  });
+
+  it("should send a roadmap call as core's request, and answer with the view inside core's response", async () => {
+    const api = createTauriDecisionsApi();
+    invoke.mockResolvedValue({ epic: { epic: { id: "R-3", version: 3 }, lateExpectations: 1 }, skipped: null, movedFrom: "R-1" });
+    // A join answers whole: the page needs to know where the item came from.
+    expect(await api.joinEpic("R-3", { version: 2, item: ISSUE, move: true })).toMatchObject({ movedFrom: "R-1", epic: { lateExpectations: 1 } });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_join_epic", { id: "R-3", request: { version: 2, item: ISSUE, move: true } });
+    expect(await api.epic("R-3")).toEqual({ epic: { id: "R-3", version: 3 }, lateExpectations: 1 });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_epic", { id: "R-3" });
+    expect(await api.leaveEpic("R-3", { version: 3, item: ISSUE })).toMatchObject({ lateExpectations: 1 });
+    await api.roadmap({ show: "closed" });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_roadmap", { query: { show: "closed" } });
+    invoke.mockResolvedValue({ category: { name: "pqai", title: "PQAI" } });
+    expect(await api.putCategory("pqai", { title: "PQAI" })).toEqual({ name: "pqai", title: "PQAI" });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_put_category", { category: "pqai", request: { title: "PQAI" } });
+    await api.removeCategory("pqai");
+    expect(invoke).toHaveBeenLastCalledWith("decisions_remove_category", { category: "pqai" });
   });
 
   it("should answer with the decision view inside core's response", async () => {
@@ -288,6 +412,26 @@ describe("the HTTP implementation", () => {
     await expectCall("createDevice", "POST", "/api/v1/devices", { name: "Mac" });
     await expectCall("revokeDevice", "DELETE", "/api/v1/devices/d1");
     await expectCall("whoAmI", "GET", "/api/v1/me");
+    await expectCall("expectations", "GET", "/api/v1/expectations?show=closed&involves=sam");
+    await expectCall("expectation", "GET", "/api/v1/expectations/E-7");
+    await expectCall("fileExpectation", "POST", "/api/v1/expectations", { key: "ui-key-0002", expectation: EXPECTATION });
+    await expectCall("moveExpectation", "POST", "/api/v1/expectations/E-7/moves", { version: 3, move: "counter", due: "2027-01-20", reason: null });
+    await expectCall("traceExpectation", "GET", "/api/v1/expectations/E-7/trace");
+    await expectCall("teams", "GET", "/api/v1/teams");
+    await expectCall("putTeam", "PUT", "/api/v1/teams/mobile", { title: "Mobile", lead: "bruno", members: ["ana"] });
+    await expectCall("removeTeam", "DELETE", "/api/v1/teams/mobile");
+    await expectCall("questions", "GET", "/api/v1/questions?show=closed&waitsOn=sam");
+    await expectCall("question", "GET", "/api/v1/questions/Q-3");
+    await expectCall("fileQuestion", "POST", "/api/v1/questions", { key: "ui-key-0003", question: QUESTION });
+    await expectCall("moveQuestion", "POST", "/api/v1/questions/Q-3/moves", { version: 1, move: "answer", choice: 0, text: null });
+    await expectCall("roadmap", "GET", "/api/v1/roadmap?show=closed");
+    await expectCall("epic", "GET", "/api/v1/epics/R-3");
+    await expectCall("createEpic", "POST", "/api/v1/epics", { key: "ui-key-0004", epic: EPIC });
+    await expectCall("updateEpic", "PATCH", "/api/v1/epics/R-3", { version: 2, changes: [{ field: "category", value: "pqai" }] });
+    await expectCall("joinEpic", "POST", "/api/v1/epics/R-3/items", { version: 2, item: ISSUE, move: true });
+    await expectCall("leaveEpic", "POST", "/api/v1/epics/R-3/items/remove", { version: 3, item: ISSUE });
+    await expectCall("putCategory", "PUT", "/api/v1/categories/pqai", { title: "PQAI", summary: null });
+    await expectCall("removeCategory", "DELETE", "/api/v1/categories/pqai");
   });
 
   it("should list Needs me as the viewer's decisions waiting for them, in importance order", async () => {
@@ -353,8 +497,28 @@ describe("the HTTP implementation", () => {
     const { fetch, sent } = fakeFetch(() => ok());
     const api = createHttpDecisionsApi({ fetch, eventSource: null });
     expect(api.signInUrl).toBe("/auth/login");
-    expect(api.features).toEqual({ restricted: false, followUp: false, goals: false, runner: false, connectionSettings: false });
-    for (const refused of [api.askFollowUp("D-1", { text: "x" }), api.goals(), api.moveToTeam("L-1", { expectedVersion: 1 }), api.signIn("t"), api.setRunnerSettings(RUNNER)]) {
+    // Expectations, questions and the roadmap are the service's own, so its page has them. Nothing of it acts in T3 Code.
+    expect(api.features).toEqual({
+      restricted: false,
+      followUp: false,
+      goals: false,
+      runner: false,
+      connectionSettings: false,
+      expectations: true,
+      questions: true,
+      prepareQuestion: false,
+      roadmap: true,
+      groupRoadmap: false,
+    });
+    for (const refused of [
+      api.askFollowUp("D-1", { text: "x" }),
+      api.goals(),
+      api.moveToTeam("L-1", { expectedVersion: 1 }),
+      api.signIn("t"),
+      api.setRunnerSettings(RUNNER),
+      api.prepareQuestion(TO_PREPARE),
+      api.groupRoadmapNow(),
+    ]) {
       await expect(refused).rejects.toMatchObject({ code: "not_allowed" });
     }
     expect(sent).toEqual([]);

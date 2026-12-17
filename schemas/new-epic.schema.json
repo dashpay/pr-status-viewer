@@ -1,0 +1,91 @@
+{
+  "$defs": {
+    "CategoryName": {
+      "description": "The short name of a roadmap category, such as `pqai`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen. The same form as a team's name.",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
+      "type": "string"
+    },
+    "IssueRef": {
+      "description": "One GitHub issue: the repository and the issue's number.",
+      "properties": {
+        "number": {
+          "description": "The issue's number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo",
+          "description": "The repository."
+        }
+      },
+      "required": [
+        "number",
+        "repo"
+      ],
+      "type": "object"
+    },
+    "Repo": {
+      "description": "A GitHub repository as `owner/name`, such as `dashpay/platform`. Equal without regard to letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "An epic as it is made by hand: what its maker knows, and nothing a store gives (the id, who made it, the state, the times).",
+  "properties": {
+    "anchor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/IssueRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The GitHub issue that IS this epic, when it has one. May be left out. No other epic may have the same one."
+    },
+    "category": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CategoryName"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The category to put it in: one the register has. May be left out."
+    },
+    "project": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Repo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The repository it is mostly about. May be left out."
+    },
+    "summary": {
+      "default": null,
+      "description": "More about it. May be left out.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "title": {
+      "description": "What the epic is, as one line of at most 120 characters.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "title"
+  ],
+  "title": "New epic (version 1)",
+  "type": "object"
+}

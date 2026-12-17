@@ -2,10 +2,13 @@
 //! JSON file in the app's data folder: the grading threads in flight (and
 //! which of them was already asked to hand its report in again), how many
 //! threads were started today, the actions it must not run again by itself,
-//! and the threads it started for decisions.
+//! the threads it started for decisions, which threads it has told the
+//! answer to a question, and the grouping run of the roadmap it holds.
 //!
-//! The file holds ids, times and counts. It never holds a token, a message
-//! or anything a decision says.
+//! The file holds ids, times and counts, and the plain sentence a grouping
+//! run failed with when the register has not been told yet. It never
+//! holds a token, a message, a title, a report or anything a decision
+//! says.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -14,7 +17,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use decisions_core::action::ActionResult;
 use decisions_core::decision::ReadAt;
-use decisions_core::ids::{DecisionId, JobId, ThreadId};
+use decisions_core::ids::{DecisionId, DeviceId, GroupingRunId, JobId, ThreadId};
 use serde::{Deserialize, Serialize};
 
 /// The file's name in the app's data folder.
@@ -92,6 +95,81 @@ pub struct StartedWork {
     pub linked: Vec<String>,
 }
 
+/// What the runner remembers about telling the threads of one question its
+/// answer. A note is about one answer: when the answer changes, a new note
+/// replaces it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NoticeNote {
+    /// Which answer this is about: the question's count of answers.
+    pub answer: u32,
+    /// Written before the register is asked for the answer, and cleared
+    /// once it has said yes or no. Still set on a later pass, the register
+    /// may hold the answer for this computer without it knowing.
+    pub claiming: bool,
+    /// This computer holds the answer in the register: the device the
+    /// register knows it as. `None` when it does not.
+    pub held_as: Option<DeviceId>,
+    /// The threads that were told.
+    pub sent: Vec<ThreadId>,
+    /// The thread a message is being sent to, written before it is sent. A
+    /// thread found here when the app starts may have got the message.
+    pub trying: Vec<ThreadId>,
+    /// The threads that may have got the message although T3 Code gave no
+    /// clear answer. They are not told again.
+    pub stopped: Vec<ThreadId>,
+    /// How many times sending failed.
+    pub attempts: u32,
+    /// When sending last failed, by this computer's clock.
+    pub failed_at: Option<DateTime<Utc>>,
+    /// Nothing is left to send for this answer.
+    pub done: bool,
+    pub at: Option<DateTime<Utc>>,
+}
+
+/// The grouping run of the roadmap this computer holds, and its thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupingThread {
+    pub run: GroupingRunId,
+    /// The thread that groups, once T3 Code has said which it is. While
+    /// this is `None` no thread is known for the run.
+    #[serde(default)]
+    pub thread: Option<ThreadId>,
+    /// Written before the thread is started, and cleared once T3 Code has
+    /// answered. Still set with no thread known, a thread may run: the
+    /// app stopped in between. A second one is never started for the run.
+    #[serde(default)]
+    pub starting: bool,
+    /// The model the thread was started with.
+    pub model: String,
+    /// When this computer took the run. The run is given up two hours
+    /// later.
+    pub claimed_at: DateTime<Utc>,
+    /// When the thread was asked to hand its report in again. Written
+    /// before the request is made, and never cleared: a thread is asked
+    /// once.
+    #[serde(default)]
+    pub resubmission_asked_at: Option<DateTime<Utc>>,
+    /// The run failed here with this sentence, and the register has not
+    /// been told yet. It is told on a later pass; nothing else is done
+    /// for the run.
+    #[serde(default)]
+    pub failing: Option<String>,
+}
+
+/// What the runner remembers about grouping the roadmap.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GroupingNote {
+    /// When this computer last set out, by itself, to ask the register
+    /// for a run, by this computer's clock. It does not ask again within
+    /// the hour, whatever came of asking.
+    pub asked_at: Option<DateTime<Utc>>,
+    /// The run this computer holds, until it has ended.
+    pub run: Option<GroupingThread>,
+}
+
 /// Everything in the file.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -107,6 +185,10 @@ pub struct RunnerState {
     /// id and by this computer's clock.
     pub failed_jobs: BTreeMap<String, DateTime<Utc>>,
     pub started: Vec<StartedWork>,
+    /// By question id.
+    pub notices: BTreeMap<String, NoticeNote>,
+    /// The automatic grouping of the roadmap.
+    pub grouping: GroupingNote,
 }
 
 impl RunnerState {
@@ -134,6 +216,10 @@ impl RunnerState {
             .retain(|_, note| note.ran.is_some() || fresh(note.at));
         self.started.retain(|work| fresh(Some(work.started_at)));
         self.failed_jobs.retain(|_, at| fresh(Some(*at)));
+        // A note of tries that failed is what keeps an answer from being
+        // tried for ever: it stays until the answer changes.
+        self.notices
+            .retain(|_, note| fresh(note.at) || (!note.done && note.attempts > 0));
         let extra = self.stopped_jobs.len().saturating_sub(MOST_STOPPED_JOBS);
         self.stopped_jobs.drain(..extra);
     }
@@ -258,8 +344,48 @@ mod tests {
             started_at: at(16, 12),
             linked: vec!["dashpay/platform#7".into()],
         });
+        state.notices.insert(
+            "Q-3".into(),
+            NoticeNote {
+                answer: 2,
+                claiming: false,
+                held_as: Some(DeviceId::parse("dev_1").unwrap()),
+                sent: vec![ThreadId::parse("thr_wallet").unwrap()],
+                trying: Vec::new(),
+                stopped: vec![ThreadId::parse("thr_sdk").unwrap()],
+                attempts: 1,
+                failed_at: Some(at(16, 11)),
+                done: false,
+                at: Some(at(16, 12)),
+            },
+        );
+        state.grouping = GroupingNote {
+            asked_at: Some(at(16, 10)),
+            run: Some(GroupingThread {
+                run: GroupingRunId::parse("g_4").unwrap(),
+                thread: Some(ThreadId::parse("thr_grouping").unwrap()),
+                starting: false,
+                model: "claude-fable-5-2".into(),
+                claimed_at: at(16, 10),
+                resubmission_asked_at: Some(at(16, 11)),
+                failing: Some("The grouping thread failed.".into()),
+            }),
+        };
         file.save(&state).unwrap();
         assert_eq!(file.load(), state);
+        // A state file written before the grouping existed has none.
+        let mut before = serde_json::to_value(&state).unwrap();
+        before.as_object_mut().unwrap().remove("grouping");
+        let read: RunnerState = serde_json::from_value(before).unwrap();
+        assert_eq!(read.grouping, GroupingNote::default());
+        assert_eq!(read.gradings, state.gradings);
+        // A run noted with only what it must hold reads as one whose
+        // thread is not known and was not being started.
+        let bare: GroupingThread =
+            serde_json::from_str(r#"{"run":"g_4","model":"m","claimedAt":"2026-12-16T10:00:00Z"}"#)
+                .unwrap();
+        assert_eq!(bare.thread, None);
+        assert!(!bare.starting && bare.failing.is_none());
 
         let text = std::fs::read_to_string(file.path()).unwrap();
         assert!(text.contains("\"leaseUntil\""), "{text}");
@@ -356,7 +482,36 @@ mod tests {
             .failed_jobs
             .insert("j_old".into(), at(1, 0) - TimeDelta::days(90));
         state.failed_jobs.insert("j_new".into(), at(16, 0));
+        state.notices.insert(
+            "Q-old".into(),
+            NoticeNote {
+                done: true,
+                at: old,
+                ..NoticeNote::default()
+            },
+        );
+        state.notices.insert(
+            "Q-new".into(),
+            NoticeNote {
+                at: Some(at(16, 0)),
+                ..NoticeNote::default()
+            },
+        );
+        state.notices.insert(
+            "Q-gave-up".into(),
+            NoticeNote {
+                attempts: 3,
+                at: old,
+                ..NoticeNote::default()
+            },
+        );
         state.prune(at(16, 12));
+        // The old note of failed tries stays: without it they would start
+        // again.
+        assert_eq!(
+            state.notices.keys().cloned().collect::<Vec<_>>(),
+            vec!["Q-gave-up".to_owned(), "Q-new".to_owned()]
+        );
         assert_eq!(
             state.failed_jobs.keys().cloned().collect::<Vec<_>>(),
             vec!["j_new".to_owned()]

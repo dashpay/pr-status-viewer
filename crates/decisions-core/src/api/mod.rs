@@ -11,8 +11,12 @@
 mod access;
 mod decisions;
 pub mod error;
+mod expectations;
+mod grouping;
 mod inbox;
 mod log;
+mod questions;
+mod roadmap;
 pub mod routes;
 mod work;
 
@@ -20,8 +24,8 @@ use serde::{Deserialize, Serialize};
 
 pub use access::{
     AddPersonRequest, CreateDeviceRequest, CreateDeviceResponse, Device, DeviceKind, DeviceToken,
-    DevicesResponse, ExportResponse, GradingRecord, HealthResponse, ListDevicesQuery, MeResponse,
-    PeopleResponse, Person, PersonResponse,
+    DevicesResponse, EpicImport, ExportResponse, GradingRecord, HealthResponse, ListDevicesQuery,
+    MeResponse, PeopleResponse, Person, PersonResponse,
 };
 pub use decisions::{
     AddLinkRequest, AddLinkResponse, AddOptionRequest, DecisionResponse, DecisionView,
@@ -32,6 +36,15 @@ pub use decisions::{
     UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
 pub use error::{ApiError, ErrorCode};
+pub use expectations::{
+    ExpectationFilter, ExpectationResponse, ExpectationView, FileExpectationRequest,
+    FileExpectationResponse, ListExpectationsQuery, MoveExpectationRequest, PutTeamRequest,
+    TeamResponse, TeamsResponse,
+};
+pub use grouping::{
+    ClaimGroupingRequest, ClaimGroupingResponse, CompleteGroupingRequest, FailGroupingRequest,
+    GroupingResponse, LastGrouping,
+};
 pub use inbox::{
     ConfirmDraftRequest, ConfirmDraftResponse, DismissDraftRequest, DraftFilter, DraftResponse,
     FileDraftRequest, FileDraftResponse, ListDraftsQuery,
@@ -39,6 +52,16 @@ pub use inbox::{
 pub use log::{
     AddCommentRequest, ChangeEvent, ChangeKind, CommentResponse, ListEventsQuery, LogEntry,
     PullRequestReport, ReportPullRequestsRequest, ReportPullRequestsResponse, StreamQuery,
+};
+pub use questions::{
+    ClaimQuestionNoticeResponse, FileQuestionRequest, FileQuestionResponse, ListQuestionsQuery,
+    MoveQuestionRequest, QuestionFilter, QuestionResponse, QuestionView,
+};
+pub use roadmap::{
+    CategoryResponse, CategoryView, CreateEpicRequest, CreateEpicResponse, EpicFilter,
+    EpicIssueReport, EpicResponse, EpicView, ItemCounts, JoinEpicRequest, JoinEpicResponse,
+    LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, ReportEpicIssuesRequest,
+    ReportEpicIssuesResponse, RoadmapView, RoadmapWorld, UpdateEpicRequest, UpdateEpicResponse,
 };
 pub use work::{
     ActionResponse, ActionsResponse, ClaimJobResponse, ClaimRequest, CompleteActionRequest,

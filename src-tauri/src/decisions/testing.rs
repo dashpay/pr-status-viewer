@@ -25,6 +25,7 @@ use super::source::{AppSide, DecisionsEvents, HubBuilder};
 use super::types::DecisionsChange;
 use crate::error::{AppError, AppResult};
 use crate::github::decisions::{GhIssueTitle, GhPrLife, GhPrObserved, GhRef};
+use crate::github::roadmap::{GhCandidate, GhCandidates, GhEpicIssue, GhEpicIssues};
 use crate::model::{
     DecisionsSettings, FeedHealth, ProjectSnapshot, PullRequest, Snapshot, SourceHealth, T3Thread,
     T3ThreadState, Viewer,
@@ -63,6 +64,19 @@ pub struct FakeApp {
     pub github_fails: AtomicBool,
     pub titles: Mutex<HashMap<(String, u64), String>>,
     pub title_queries: Mutex<Vec<Vec<GhRef>>>,
+    /// The epic issues GitHub has, by lower-cased repository.
+    pub epic_issues: Mutex<HashMap<String, Vec<GhEpicIssue>>>,
+    /// Every read of a project's epic issues: the repository asked for.
+    pub epic_queries: Mutex<Vec<String>>,
+    /// The open issues and pull requests GitHub has, by lower-cased
+    /// repository.
+    pub candidates: Mutex<HashMap<String, GhCandidates>>,
+    /// Every read of a project's open issues and pull requests: the
+    /// repository asked for.
+    pub candidate_queries: Mutex<Vec<String>>,
+    /// Called while the open issues and pull requests are being read, to
+    /// change the world under the read.
+    pub during_candidates: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// Every comment posted: (repository, number, body).
     pub comments: Mutex<Vec<(String, u64, String)>>,
     pub comment_fails: Mutex<Option<CommentFails>>,
@@ -79,6 +93,30 @@ impl FakeApp {
 
     pub fn comments(&self) -> Vec<(String, u64, String)> {
         self.comments.lock().unwrap().clone()
+    }
+
+    pub fn epic_queries(&self) -> Vec<String> {
+        self.epic_queries.lock().unwrap().clone()
+    }
+
+    pub fn candidate_queries(&self) -> Vec<String> {
+        self.candidate_queries.lock().unwrap().clone()
+    }
+
+    /// Says which open issues and pull requests GitHub has for `repo`.
+    pub fn set_candidates(&self, repo: &str, candidates: GhCandidates) {
+        self.candidates
+            .lock()
+            .unwrap()
+            .insert(repo.to_ascii_lowercase(), candidates);
+    }
+
+    /// Says which epic issues GitHub has for `repo`.
+    pub fn set_epic_issues(&self, repo: &str, issues: Vec<GhEpicIssue>) {
+        self.epic_issues
+            .lock()
+            .unwrap()
+            .insert(repo.to_ascii_lowercase(), issues);
     }
 }
 
@@ -143,6 +181,41 @@ impl AppSide for FakeApp {
                 })
             })
             .collect())
+    }
+
+    async fn epic_issues(&self, repo: &str) -> AppResult<GhEpicIssues> {
+        self.epic_queries.lock().unwrap().push(repo.to_owned());
+        if self.github_fails.load(Ordering::SeqCst) {
+            return Err(AppError::Network("GitHub is away".into()));
+        }
+        let issues = self
+            .epic_issues
+            .lock()
+            .unwrap()
+            .get(&repo.to_ascii_lowercase())
+            .cloned()
+            .unwrap_or_default();
+        Ok(GhEpicIssues {
+            total: issues.len() as u64,
+            issues,
+        })
+    }
+
+    async fn roadmap_candidates(&self, repo: &str) -> AppResult<GhCandidates> {
+        self.candidate_queries.lock().unwrap().push(repo.to_owned());
+        if let Some(hook) = self.during_candidates.lock().unwrap().as_ref() {
+            hook();
+        }
+        if self.github_fails.load(Ordering::SeqCst) {
+            return Err(AppError::Network("GitHub is away".into()));
+        }
+        Ok(self
+            .candidates
+            .lock()
+            .unwrap()
+            .get(&repo.to_ascii_lowercase())
+            .cloned()
+            .unwrap_or_default())
     }
 
     async fn comment(&self, repo: &str, number: u64, body: &str) -> AppResult<Option<String>> {
@@ -307,6 +380,20 @@ pub fn pr(repo: &str, number: u64, author: &str) -> PullRequest {
         "needsMe": false
     }))
     .unwrap_or_else(|e| panic!("the test pull request does not fit the model: {e}"))
+}
+
+/// An open issue or pull request of a project, as the candidates read
+/// gives it: written by someone who stands to the repository as
+/// `association` says, and last changed `minutes_ago`.
+pub fn candidate(number: u64, title: &str, association: &str, minutes_ago: i64) -> GhCandidate {
+    GhCandidate {
+        number,
+        title: title.to_owned(),
+        labels: Vec::new(),
+        milestone: None,
+        author_association: association.to_owned(),
+        updated_at: Utc::now() - chrono::TimeDelta::minutes(minutes_ago),
+    }
 }
 
 /// The same pull request tied to a T3 Code thread.

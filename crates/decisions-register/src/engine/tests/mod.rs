@@ -2,10 +2,14 @@
 
 mod access;
 mod agent;
+pub(crate) mod expectations;
 mod grading;
+mod grouping;
 mod inbox;
 mod life;
 mod lists;
+pub(crate) mod questions;
+pub(crate) mod roadmap;
 mod stream;
 mod work;
 

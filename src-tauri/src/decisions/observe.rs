@@ -365,6 +365,9 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
                     log::debug!("decisions: pull requests not reported: {}", error.message)
                 }
             }
+            // The roadmap's epic issues, at most every thirty minutes a
+            // project (`roadmap.rs`).
+            self.import_epics_after_snapshot().await;
         }
     }
 }

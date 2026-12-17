@@ -1,0 +1,232 @@
+{
+  "$defs": {
+    "About": {
+      "description": "Something an expectation is about. In JSON it is an object tagged by `kind`. Tasks stay on GitHub: an expectation points at them and never copies them.",
+      "oneOf": [
+        {
+          "description": "A roadmap epic (an issue that tracks a larger piece of work).",
+          "properties": {
+            "kind": {
+              "const": "epic",
+              "description": "Always `epic`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The epic's issue number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An issue.",
+          "properties": {
+            "kind": {
+              "const": "issue",
+              "description": "Always `issue`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The issue's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A pull request.",
+          "properties": {
+            "kind": {
+              "const": "pullRequest",
+              "description": "Always `pullRequest`: it says which form this is.",
+              "type": "string"
+            },
+            "number": {
+              "description": "The pull request's number.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "$ref": "#/$defs/Repo",
+              "description": "The repository."
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "repo"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A decision in the team's register that the expectation depends on.",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId",
+              "description": "That decision."
+            },
+            "kind": {
+              "const": "decision",
+              "description": "Always `decision`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DecisionId": {
+      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a restricted store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
+      "pattern": "^[DL]-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "Login": {
+      "description": "A GitHub login: 1 to 39 letters, digits or hyphens, not starting or ending with a hyphen. Two logins are equal when they differ only in letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$",
+      "type": "string"
+    },
+    "NewParty": {
+      "description": "Who a new expectation is of. In JSON it is an object tagged by `kind`. For a team the store fills in who answers: the team's lead.",
+      "oneOf": [
+        {
+          "description": "One person.",
+          "properties": {
+            "kind": {
+              "const": "person",
+              "description": "Always `person`: it says which form this is.",
+              "type": "string"
+            },
+            "login": {
+              "$ref": "#/$defs/Login",
+              "description": "Their GitHub login."
+            }
+          },
+          "required": [
+            "kind",
+            "login"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A team in the register.",
+          "properties": {
+            "kind": {
+              "const": "team",
+              "description": "Always `team`: it says which form this is.",
+              "type": "string"
+            },
+            "team": {
+              "$ref": "#/$defs/TeamName",
+              "description": "The team's short name."
+            }
+          },
+          "required": [
+            "kind",
+            "team"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Repo": {
+      "description": "A GitHub repository as `owner/name`, such as `dashpay/platform`. Equal without regard to letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$",
+      "type": "string"
+    },
+    "TeamName": {
+      "description": "The short name of a team in the register, such as `mobile`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen.",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
+      "type": "string"
+    },
+    "ThreadId": {
+      "description": "The id of a T3 Code thread, as T3 Code gives it. Not ours to shape: any text of 1 to 200 characters without spaces, control characters or `/`.",
+      "pattern": "^[^\\s/]{1,200}$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A question as it is asked: what the asker knows, and nothing a store gives (the id, who asked, the state, the times).",
+  "properties": {
+    "askedOf": {
+      "$ref": "#/$defs/NewParty",
+      "description": "Who is asked: a person, or a team, whose lead it then goes to."
+    },
+    "blocks": {
+      "default": [],
+      "description": "What waits on the answer: roadmap epics, issues, pull requests and decisions.",
+      "items": {
+        "$ref": "#/$defs/About"
+      },
+      "type": "array"
+    },
+    "choices": {
+      "default": [],
+      "description": "Short answers to pick from, such as \"Yes\" and \"No\". At most eight, each one line. Leave it out for an answer in their own words.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "context": {
+      "default": "",
+      "description": "What whoever is asked needs to know to answer. May be left out.",
+      "type": "string"
+    },
+    "project": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Repo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The repository it is about, when there is one."
+    },
+    "question": {
+      "description": "The question, as one line that ends in a question mark.",
+      "type": "string"
+    },
+    "threads": {
+      "default": [],
+      "description": "The T3 Code threads to tell when it is answered. At most five.",
+      "items": {
+        "$ref": "#/$defs/ThreadId"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "askedOf",
+    "question"
+  ],
+  "title": "New question (version 1)",
+  "type": "object"
+}

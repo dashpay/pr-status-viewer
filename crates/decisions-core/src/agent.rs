@@ -33,8 +33,18 @@ use AgentAccess::{Allowed, Denied, Limited};
 ///
 /// Denied: answering (an outcome, the "confirm once"), putting a decision
 /// aside or bringing it back, closing one (withdraw, replace, "not a
-/// decision"), settling an inbox draft, everything about people and
-/// devices, and the export. Limited: changing fields, where the decider and
+/// decision"), settling an inbox draft, expecting something of someone and
+/// every move on an expectation (each is one person's own word to
+/// another), asking a question of someone, every move on one and telling
+/// its threads the answer (only a person asks or answers, and only a
+/// person's own computer acts in T3 Code), every change to the roadmap
+/// (making and changing epics, joining and taking out items, categories,
+/// and reporting the epic issues an app saw: the roadmap is the team's
+/// plan, and a token in a file is not a person on the team's list),
+/// taking a run of the roadmap's automatic grouping, handing one in and
+/// failing one (the thread that groups could reach a token in a file, and
+/// must never be able to hand in a grouping of its own),
+/// changing teams, everything about people and devices, and the export. Limited: changing fields, where the decider and
 /// the importance set by hand stay a person's. Everything else is open:
 /// filing, finding, reading, describing, commenting, asking for a grading,
 /// and taking and reporting on work.
@@ -76,6 +86,32 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::ListDrafts::NAME, Allowed),
     (port::ConfirmDraft::NAME, Denied),
     (port::DismissDraft::NAME, Denied),
+    (port::FileExpectation::NAME, Denied),
+    (port::ListExpectations::NAME, Allowed),
+    (port::ReadExpectation::NAME, Allowed),
+    (port::MoveExpectation::NAME, Denied),
+    (port::TraceExpectation::NAME, Allowed),
+    (port::ListTeams::NAME, Allowed),
+    (port::PutTeam::NAME, Denied),
+    (port::RemoveTeam::NAME, Denied),
+    (port::FileQuestion::NAME, Denied),
+    (port::ListQuestions::NAME, Allowed),
+    (port::ReadQuestion::NAME, Allowed),
+    (port::MoveQuestion::NAME, Denied),
+    (port::ClaimQuestionNotice::NAME, Denied),
+    (port::ReleaseQuestionNotice::NAME, Denied),
+    (port::ReadRoadmap::NAME, Allowed),
+    (port::ReadEpic::NAME, Allowed),
+    (port::CreateEpic::NAME, Denied),
+    (port::UpdateEpic::NAME, Denied),
+    (port::JoinEpic::NAME, Denied),
+    (port::LeaveEpic::NAME, Denied),
+    (port::PutCategory::NAME, Denied),
+    (port::RemoveCategory::NAME, Denied),
+    (port::ReportEpicIssues::NAME, Denied),
+    (port::ClaimGrouping::NAME, Denied),
+    (port::CompleteGrouping::NAME, Denied),
+    (port::FailGrouping::NAME, Denied),
     (port::ReportPullRequests::NAME, Allowed),
     (port::ListEvents::NAME, Allowed),
     (port::ChangeStream::NAME, Allowed),
@@ -189,11 +225,50 @@ mod tests {
             | "listEvents"
             | "changeStream"
             | "whoAmI"
+            | "listExpectations"
+            | "readExpectation"
+            | "traceExpectation"
+            | "listTeams"
+            | "listQuestions"
+            | "readQuestion"
+            | "readRoadmap"
+            | "readEpic"
             | "health" => Allowed,
             "updateDecision" => Limited,
-            "recordOutcome" | "confirmPlan" | "defer" | "resume" | "withdraw" | "replace"
-            | "markNotADecision" | "confirmDraft" | "dismissDraft" | "listPeople" | "addPerson"
-            | "removePerson" | "listDevices" | "createDevice" | "revokeDevice" | "export" => Denied,
+            "recordOutcome"
+            | "confirmPlan"
+            | "defer"
+            | "resume"
+            | "withdraw"
+            | "replace"
+            | "markNotADecision"
+            | "confirmDraft"
+            | "dismissDraft"
+            | "listPeople"
+            | "addPerson"
+            | "removePerson"
+            | "listDevices"
+            | "createDevice"
+            | "revokeDevice"
+            | "export"
+            | "fileExpectation"
+            | "moveExpectation"
+            | "putTeam"
+            | "removeTeam"
+            | "fileQuestion"
+            | "moveQuestion"
+            | "claimQuestionNotice"
+            | "releaseQuestionNotice"
+            | "createEpic"
+            | "updateEpic"
+            | "joinEpic"
+            | "leaveEpic"
+            | "putCategory"
+            | "removeCategory"
+            | "reportEpicIssues"
+            | "claimGrouping"
+            | "completeGrouping"
+            | "failGrouping" => Denied,
             other => {
                 panic!("{other} has no class here: decide what an agent device may do with it")
             }
@@ -241,6 +316,48 @@ mod tests {
             assert!(error.message.contains(call), "{}", error.message);
             assert!(error.message.contains("agent"), "{}", error.message);
             assert_eq!(check_call(DeviceKind::Person, call), Ok(()));
+        }
+    }
+
+    #[test]
+    fn should_deny_an_agent_asking_answering_and_telling_and_let_it_read() {
+        for call in [
+            "fileQuestion",
+            "moveQuestion",
+            "claimQuestionNotice",
+            "releaseQuestionNotice",
+        ] {
+            let error = check_call(DeviceKind::Agent, call).unwrap_err();
+            assert_eq!(error.code, ErrorCode::NotAllowed, "{call}");
+            assert!(error.message.contains(call), "{}", error.message);
+            assert_eq!(check_call(DeviceKind::Person, call), Ok(()));
+        }
+        for call in ["listQuestions", "readQuestion"] {
+            assert_eq!(check_call(DeviceKind::Agent, call), Ok(()), "{call}");
+        }
+    }
+
+    #[test]
+    fn should_deny_an_agent_every_change_to_the_roadmap_and_let_it_read() {
+        for call in [
+            "createEpic",
+            "updateEpic",
+            "joinEpic",
+            "leaveEpic",
+            "putCategory",
+            "removeCategory",
+            "reportEpicIssues",
+            "claimGrouping",
+            "completeGrouping",
+            "failGrouping",
+        ] {
+            let error = check_call(DeviceKind::Agent, call).unwrap_err();
+            assert_eq!(error.code, ErrorCode::NotAllowed, "{call}");
+            assert!(error.message.contains(call), "{}", error.message);
+            assert_eq!(check_call(DeviceKind::Person, call), Ok(()));
+        }
+        for call in ["readRoadmap", "readEpic"] {
+            assert_eq!(check_call(DeviceKind::Agent, call), Ok(()), "{call}");
         }
     }
 

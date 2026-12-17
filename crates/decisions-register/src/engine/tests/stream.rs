@@ -22,7 +22,10 @@ fn kinds(changes: &[Change]) -> Vec<Option<ChangeKind>> {
         .iter()
         .map(|change| match &change.event {
             ChangeEvent::Decision { change, .. } => Some(*change),
-            ChangeEvent::Inbox { .. } => None,
+            ChangeEvent::Inbox { .. }
+            | ChangeEvent::Expectation { .. }
+            | ChangeEvent::Question { .. }
+            | ChangeEvent::Roadmap { .. } => None,
         })
         .collect()
 }

@@ -4,16 +4,21 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use decisions_core::action::{Action, ActionState};
 use decisions_core::api::{
-    ChangeEvent, ChangeKind, Device, DeviceKind, GradingRecord, ListEventsQuery, LogEntry, Person,
+    ChangeEvent, ChangeKind, Device, DeviceKind, EpicImport, GradingRecord, ListEventsQuery,
+    LogEntry, Person,
 };
 use decisions_core::decision::{Actor, Decision};
 use decisions_core::event::Event;
+use decisions_core::expectation::{Expectation, Team};
 use decisions_core::grading::Grading;
 use decisions_core::ids::{
-    ActionId, DecisionId, DeviceId, DraftId, EventId, IdempotencyKey, JobId, Login, Repo, ThreadId,
+    ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, EventId, ExpectationId,
+    GroupingRunId, IdempotencyKey, JobId, Login, QuestionId, Repo, TeamName, ThreadId,
 };
 use decisions_core::inbox::{DraftState, InboxDraft};
 use decisions_core::job::{GradingJob, JobState};
+use decisions_core::question::Question;
+use decisions_core::roadmap::{Category, Epic, GroupingRun, IssueRef};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Serialize;
@@ -82,6 +87,10 @@ pub(crate) enum Numbered {
     Jobs,
     Drafts,
     Devices,
+    Expectations,
+    Questions,
+    Epics,
+    GroupingRuns,
 }
 
 /// The number the next row of a table gets. Rows are never removed from
@@ -94,6 +103,10 @@ pub(crate) fn next_number(conn: &Connection, table: Numbered) -> Run<u64> {
         Numbered::Jobs => "SELECT COALESCE(MAX(number), 0) + 1 FROM jobs",
         Numbered::Drafts => "SELECT COALESCE(MAX(number), 0) + 1 FROM drafts",
         Numbered::Devices => "SELECT COALESCE(MAX(number), 0) + 1 FROM devices",
+        Numbered::Expectations => "SELECT COALESCE(MAX(number), 0) + 1 FROM expectations",
+        Numbered::Questions => "SELECT COALESCE(MAX(number), 0) + 1 FROM questions",
+        Numbered::Epics => "SELECT COALESCE(MAX(number), 0) + 1 FROM epics",
+        Numbered::GroupingRuns => "SELECT COALESCE(MAX(number), 0) + 1 FROM grouping_runs",
     };
     let next: i64 = conn.query_row(sql, [], |row| row.get(0))?;
     Ok(uint(next))
@@ -379,6 +392,13 @@ pub(crate) struct NewEvent<'a> {
     pub(crate) at: DateTime<Utc>,
     pub(crate) decision: Option<&'a DecisionId>,
     pub(crate) draft: Option<&'a DraftId>,
+    pub(crate) expectation: Option<&'a ExpectationId>,
+    pub(crate) question: Option<&'a QuestionId>,
+    /// True for a change to the roadmap.
+    pub(crate) roadmap: bool,
+    /// The epic a change to the roadmap is about, when it is about one
+    /// epic only.
+    pub(crate) epic: Option<&'a EpicId>,
     pub(crate) only_for: Option<&'a Login>,
     pub(crate) version: Option<u64>,
     pub(crate) change: Option<ChangeKind>,
@@ -405,8 +425,8 @@ pub(crate) fn insert_event(conn: &Connection, new: &NewEvent<'_>) -> Run<()> {
     conn.prepare_cached(
         "INSERT INTO events
              (seq, at, decision, draft, only_for, version, change, id, kind, who, thread,
-              summary, detail)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+              summary, detail, expectation, question, roadmap, epic)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
     )?
     .execute(params![
         int(new.seq),
@@ -424,7 +444,18 @@ pub(crate) fn insert_event(conn: &Connection, new: &NewEvent<'_>) -> Run<()> {
             .map(ThreadId::as_str),
         new.event.map(|event| event.summary.as_str()),
         detail,
+        new.expectation.map(ExpectationId::as_str),
+        new.question.map(QuestionId::as_str),
+        new.roadmap.then_some(1_i64),
+        new.epic.map(EpicId::as_str),
     ])?;
+    Ok(())
+}
+
+/// Takes the epic off a change to the roadmap: the change turned out to
+/// be about more than that one epic.
+pub(crate) fn clear_event_epic(conn: &Connection, seq: u64) -> Run<()> {
+    conn.execute("UPDATE events SET epic = NULL WHERE seq = ?1", [int(seq)])?;
     Ok(())
 }
 
@@ -438,10 +469,15 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
         Option<String>,
         Option<i64>,
         Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        Option<String>,
     );
     let mut statement = conn.prepare_cached(
-        "SELECT seq, at, decision, draft, only_for, version, change FROM events
-         WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+        "SELECT seq, at, decision, draft, only_for, version, change, expectation, question,
+                roadmap, epic
+         FROM events WHERE seq > ?1 ORDER BY seq LIMIT ?2",
     )?;
     let rows: Vec<Raw> = statement
         .query_map(params![int(seq), i64::from(limit)], |row| {
@@ -453,35 +489,85 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
                 row.get(4)?,
                 row.get(5)?,
                 row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+                row.get(9)?,
+                row.get(10)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
     rows.into_iter()
-        .map(|(seq, at, decision, draft, only_for, version, change)| {
-            let seq = uint(seq);
-            let at = parse_ts(&at)?;
-            let only_for = only_for
-                .map(|login| parsed(Login::parse(&login)))
-                .transpose()?;
-            let event = match (decision, draft) {
-                (_, Some(draft)) => ChangeEvent::Inbox {
-                    seq,
-                    at,
-                    draft: parsed(DraftId::parse(&draft))?,
-                },
-                (Some(decision), None) => ChangeEvent::Decision {
-                    seq,
-                    at,
-                    decision: parsed(DecisionId::parse(&decision))?,
-                    version: uint(version.unwrap_or(0)),
-                    change: from_key(change.as_deref().unwrap_or(""), "kind of change")?,
-                },
-                (None, None) => {
-                    return Err(Fail::Corrupt(format!("change {seq}, which names nothing")));
+        .map(
+            |(
+                seq,
+                at,
+                decision,
+                draft,
+                only_for,
+                version,
+                change,
+                expectation,
+                question,
+                roadmap,
+                epic,
+            )| {
+                let seq = uint(seq);
+                let at = parse_ts(&at)?;
+                let only_for = only_for
+                    .map(|login| parsed(Login::parse(&login)))
+                    .transpose()?;
+                if let Some(expectation) = expectation {
+                    return Ok(Change {
+                        event: ChangeEvent::Expectation {
+                            seq,
+                            at,
+                            expectation: parsed(ExpectationId::parse(&expectation))?,
+                            version: uint(version.unwrap_or(0)),
+                        },
+                        only_for,
+                    });
                 }
-            };
-            Ok(Change { event, only_for })
-        })
+                if let Some(question) = question {
+                    return Ok(Change {
+                        event: ChangeEvent::Question {
+                            seq,
+                            at,
+                            question: parsed(QuestionId::parse(&question))?,
+                            version: uint(version.unwrap_or(0)),
+                        },
+                        only_for,
+                    });
+                }
+                if roadmap.is_some() {
+                    return Ok(Change {
+                        event: ChangeEvent::Roadmap {
+                            seq,
+                            at,
+                            epic: epic.map(|id| parsed(EpicId::parse(&id))).transpose()?,
+                        },
+                        only_for,
+                    });
+                }
+                let event = match (decision, draft) {
+                    (_, Some(draft)) => ChangeEvent::Inbox {
+                        seq,
+                        at,
+                        draft: parsed(DraftId::parse(&draft))?,
+                    },
+                    (Some(decision), None) => ChangeEvent::Decision {
+                        seq,
+                        at,
+                        decision: parsed(DecisionId::parse(&decision))?,
+                        version: uint(version.unwrap_or(0)),
+                        change: from_key(change.as_deref().unwrap_or(""), "kind of change")?,
+                    },
+                    (None, None) => {
+                        return Err(Fail::Corrupt(format!("change {seq}, which names nothing")));
+                    }
+                };
+                Ok(Change { event, only_for })
+            },
+        )
         .collect()
 }
 
@@ -715,6 +801,308 @@ pub(crate) fn all_drafts(conn: &Connection) -> Run<Vec<InboxDraft>> {
         .collect()
 }
 
+// ------------------------------------------------------------- expectations
+
+/// Every expectation, in the order they were filed.
+pub(crate) fn load_expectations(conn: &Connection) -> Run<Vec<Expectation>> {
+    let mut statement = conn.prepare_cached("SELECT record FROM expectations ORDER BY number")?;
+    let records: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    records
+        .iter()
+        .map(|record| from_json(record, "an expectation"))
+        .collect()
+}
+
+pub(crate) fn insert_expectation(
+    conn: &Connection,
+    number: u64,
+    expectation: &Expectation,
+) -> Run<()> {
+    conn.execute(
+        "INSERT INTO expectations (number, id, expected_by, answers, parent, updated_at, record)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            int(number),
+            expectation.id.as_str(),
+            expectation.expected_by.as_str(),
+            expectation.expected_of.answers().as_str(),
+            expectation.parent.as_ref().map(ExpectationId::as_str),
+            ts(expectation.updated_at),
+            to_json(expectation)?,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn update_expectation(conn: &Connection, expectation: &Expectation) -> Run<()> {
+    conn.execute(
+        "UPDATE expectations SET updated_at = ?2, record = ?3 WHERE id = ?1",
+        params![
+            expectation.id.as_str(),
+            ts(expectation.updated_at),
+            to_json(expectation)?
+        ],
+    )?;
+    Ok(())
+}
+
+/// Every team, by name.
+pub(crate) fn teams(conn: &Connection) -> Run<Vec<Team>> {
+    let mut statement = conn.prepare_cached("SELECT record FROM teams ORDER BY name")?;
+    let records: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    records
+        .iter()
+        .map(|record| from_json(record, "a team"))
+        .collect()
+}
+
+pub(crate) fn team(conn: &Connection, name: &TeamName) -> Run<Option<Team>> {
+    let record: Option<String> = conn
+        .query_row(
+            "SELECT record FROM teams WHERE name = ?1",
+            [name.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    record
+        .map(|record| from_json(&record, "a team"))
+        .transpose()
+}
+
+/// Stores a team, in place of the one of the same name when there is one.
+pub(crate) fn put_team(conn: &Connection, team: &Team) -> Run<()> {
+    conn.execute(
+        "INSERT INTO teams (name, record) VALUES (?1, ?2)
+         ON CONFLICT (name) DO UPDATE SET record = excluded.record",
+        params![team.name.as_str(), to_json(team)?],
+    )?;
+    Ok(())
+}
+
+/// Removes a team. Answers whether there was one.
+pub(crate) fn remove_team(conn: &Connection, name: &TeamName) -> Run<bool> {
+    Ok(conn.execute("DELETE FROM teams WHERE name = ?1", [name.as_str()])? > 0)
+}
+
+// ---------------------------------------------------------------- questions
+
+/// Every question, in the order they were asked.
+pub(crate) fn load_questions(conn: &Connection) -> Run<Vec<Question>> {
+    let mut statement = conn.prepare_cached("SELECT record FROM questions ORDER BY number")?;
+    let records: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    records
+        .iter()
+        .map(|record| from_json(record, "a question"))
+        .collect()
+}
+
+pub(crate) fn insert_question(conn: &Connection, number: u64, question: &Question) -> Run<()> {
+    conn.execute(
+        "INSERT INTO questions (number, id, asked_by, answers, updated_at, record)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            int(number),
+            question.id.as_str(),
+            question.asked_by.as_str(),
+            question.asked_of.answers().as_str(),
+            ts(question.updated_at),
+            to_json(question)?,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn update_question(conn: &Connection, question: &Question) -> Run<()> {
+    conn.execute(
+        "UPDATE questions SET updated_at = ?2, record = ?3 WHERE id = ?1",
+        params![
+            question.id.as_str(),
+            ts(question.updated_at),
+            to_json(question)?
+        ],
+    )?;
+    Ok(())
+}
+
+// ------------------------------------------------------------------ roadmap
+
+/// An epic's GitHub issue as the `anchor` column holds it.
+fn anchor_key(epic: &Epic) -> Option<String> {
+    epic.anchor.as_ref().map(ToString::to_string)
+}
+
+/// Every epic, in the order they were made.
+pub(crate) fn load_epics(conn: &Connection) -> Run<Vec<Epic>> {
+    let mut statement = conn.prepare_cached("SELECT record FROM epics ORDER BY number")?;
+    let records: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    records
+        .iter()
+        .map(|record| from_json(record, "an epic"))
+        .collect()
+}
+
+pub(crate) fn insert_epic(conn: &Connection, number: u64, epic: &Epic) -> Run<()> {
+    conn.execute(
+        "INSERT INTO epics (number, id, anchor, updated_at, record)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            int(number),
+            epic.id.as_str(),
+            anchor_key(epic),
+            ts(epic.updated_at),
+            to_json(epic)?,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn update_epic(conn: &Connection, epic: &Epic) -> Run<()> {
+    conn.execute(
+        "UPDATE epics SET anchor = ?2, updated_at = ?3, record = ?4 WHERE id = ?1",
+        params![
+            epic.id.as_str(),
+            anchor_key(epic),
+            ts(epic.updated_at),
+            to_json(epic)?
+        ],
+    )?;
+    Ok(())
+}
+
+/// Every category of the roadmap, by name.
+pub(crate) fn categories(conn: &Connection) -> Run<Vec<Category>> {
+    let mut statement = conn.prepare_cached("SELECT record FROM categories ORDER BY name")?;
+    let records: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    records
+        .iter()
+        .map(|record| from_json(record, "a category"))
+        .collect()
+}
+
+/// Stores a category, in place of the one of the same name when there is
+/// one.
+pub(crate) fn put_category(conn: &Connection, category: &Category) -> Run<()> {
+    conn.execute(
+        "INSERT INTO categories (name, record) VALUES (?1, ?2)
+         ON CONFLICT (name) DO UPDATE SET record = excluded.record",
+        params![category.name.as_str(), to_json(category)?],
+    )?;
+    Ok(())
+}
+
+/// Removes a category. Answers whether there was one.
+pub(crate) fn remove_category(conn: &Connection, name: &CategoryName) -> Run<bool> {
+    Ok(conn.execute("DELETE FROM categories WHERE name = ?1", [name.as_str()])? > 0)
+}
+
+/// True when an app has reported this GitHub issue before.
+pub(crate) fn imported_before(conn: &Connection, issue: &IssueRef) -> Run<bool> {
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM epic_imports WHERE anchor = ?1",
+            [issue.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
+/// Notes that an app reported this GitHub issue. The first time stays.
+pub(crate) fn remember_import(conn: &Connection, issue: &IssueRef, now: DateTime<Utc>) -> Run<()> {
+    conn.execute(
+        "INSERT INTO epic_imports (anchor, at) VALUES (?1, ?2)
+         ON CONFLICT (anchor) DO NOTHING",
+        params![issue.to_string(), ts(now)],
+    )?;
+    Ok(())
+}
+
+/// Every GitHub epic issue an app has reported, in the order of their
+/// names, with when each was first reported.
+pub(crate) fn all_epic_imports(conn: &Connection) -> Run<Vec<EpicImport>> {
+    let mut statement = conn.prepare("SELECT anchor, at FROM epic_imports ORDER BY anchor")?;
+    let rows: Vec<(String, String)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    rows.into_iter()
+        .map(|(anchor, at)| {
+            Ok(EpicImport {
+                anchor: IssueRef::parse(&anchor)
+                    .ok_or_else(|| Fail::Corrupt(format!("the imported issue \"{anchor}\"")))?,
+                at: parse_ts(&at)?,
+            })
+        })
+        .collect()
+}
+
+/// The grouping run that started last, when there has been one.
+pub(crate) fn latest_grouping_run(conn: &Connection) -> Run<Option<GroupingRun>> {
+    let record: Option<String> = conn
+        .prepare_cached("SELECT record FROM grouping_runs ORDER BY number DESC LIMIT 1")?
+        .query_row([], |row| row.get(0))
+        .optional()?;
+    record
+        .map(|record| from_json(&record, "a grouping run"))
+        .transpose()
+}
+
+/// The grouping run with this id, when there is one.
+pub(crate) fn grouping_run(conn: &Connection, id: &GroupingRunId) -> Run<Option<GroupingRun>> {
+    let record: Option<String> = conn
+        .query_row(
+            "SELECT record FROM grouping_runs WHERE id = ?1",
+            [id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    record
+        .map(|record| from_json(&record, "a grouping run"))
+        .transpose()
+}
+
+/// Every grouping run, in the order they started.
+pub(crate) fn all_grouping_runs(conn: &Connection) -> Run<Vec<GroupingRun>> {
+    let mut statement = conn.prepare("SELECT record FROM grouping_runs ORDER BY number")?;
+    let records: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    records
+        .iter()
+        .map(|record| from_json(record, "a grouping run"))
+        .collect()
+}
+
+pub(crate) fn insert_grouping_run(conn: &Connection, number: u64, run: &GroupingRun) -> Run<()> {
+    conn.execute(
+        "INSERT INTO grouping_runs (number, id, started_at, record) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            int(number),
+            run.id.as_str(),
+            ts(run.started_at),
+            to_json(run)?
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn update_grouping_run(conn: &Connection, run: &GroupingRun) -> Run<()> {
+    conn.execute(
+        "UPDATE grouping_runs SET record = ?2 WHERE id = ?1",
+        params![run.id.as_str(), to_json(run)?],
+    )?;
+    Ok(())
+}
+
 // -------------------------------------------------------------- idempotency
 
 /// What a filing key made the first time it was used.
@@ -722,6 +1110,9 @@ pub(crate) fn all_drafts(conn: &Connection) -> Run<Vec<InboxDraft>> {
 pub(crate) enum Filed {
     Decision(DecisionId),
     Draft(DraftId),
+    Expectation(ExpectationId),
+    Question(QuestionId),
+    Epic(EpicId),
 }
 
 pub(crate) fn filed_before(
@@ -738,6 +1129,9 @@ pub(crate) fn filed_before(
         .optional()?;
     row.map(|(kind, target)| match kind.as_str() {
         "decision" => Ok(Filed::Decision(parsed(DecisionId::parse(&target))?)),
+        "expectation" => Ok(Filed::Expectation(parsed(ExpectationId::parse(&target))?)),
+        "question" => Ok(Filed::Question(parsed(QuestionId::parse(&target))?)),
+        "epic" => Ok(Filed::Epic(parsed(EpicId::parse(&target))?)),
         _ => Ok(Filed::Draft(parsed(DraftId::parse(&target))?)),
     })
     .transpose()
@@ -753,6 +1147,9 @@ pub(crate) fn remember_filing(
     let (kind, target) = match filed {
         Filed::Decision(id) => ("decision", id.as_str()),
         Filed::Draft(id) => ("draft", id.as_str()),
+        Filed::Expectation(id) => ("expectation", id.as_str()),
+        Filed::Question(id) => ("question", id.as_str()),
+        Filed::Epic(id) => ("epic", id.as_str()),
     };
     conn.execute(
         "INSERT INTO idempotency (login, key, kind, target, created_at)

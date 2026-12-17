@@ -1,0 +1,11 @@
+/* A question's page: a decision page's frame (DecisionPage.css) and the
+   exchange of an expectation's page (ExpectationPage.css), with the answer. */
+.qn-answer {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+  border-radius: var(--radius-sm);
+}
+.qn-answer__text { margin: 0; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+:root[data-layout="phone"] .qn-answer { padding: 12px; }
+:root[data-layout="phone"] .qn-answer__text { font-size: 16px; }

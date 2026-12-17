@@ -1,0 +1,131 @@
+{
+  "id": "g_1",
+  "startedBy": "sam",
+  "requestedByPerson": false,
+  "startedAt": "2026-12-20T12:00:00Z",
+  "claim": {
+    "device": "mac",
+    "computer": "Sam's Mac Studio",
+    "claimedAt": "2026-12-20T12:00:00Z",
+    "expiresAt": "2026-12-20T15:00:00Z"
+  },
+  "state": {
+    "state": "done",
+    "outcome": {
+      "categoriesMade": [
+        "wallet"
+      ],
+      "epicsMade": [
+        "R-3"
+      ],
+      "joined": 4,
+      "categoriesSet": 1,
+      "leftAlone": 1,
+      "skipped": {
+        "held": 0,
+        "takenOut": 1,
+        "inAnotherEpic": 0,
+        "alreadyThere": 0,
+        "unknownCategory": 0,
+        "refused": 0
+      }
+    },
+    "notes": "Three wallet backup items made one new epic. The flaky test fits no epic.",
+    "finishedAt": "2026-12-20T12:12:00Z"
+  },
+  "thread": "thr_grouping",
+  "model": "claude-fable-5-2",
+  "input": {
+    "categories": [
+      {
+        "name": "pqai",
+        "title": "PQAI",
+        "summary": null
+      }
+    ],
+    "epics": [
+      {
+        "id": "R-1",
+        "title": "Epic: post-quantum identity keys",
+        "summary": null,
+        "category": null,
+        "project": "dashpay/platform",
+        "state": "open",
+        "items": 0,
+        "examples": []
+      },
+      {
+        "id": "R-2",
+        "title": "Segwit",
+        "summary": null,
+        "category": null,
+        "project": null,
+        "state": "open",
+        "items": 0,
+        "examples": []
+      }
+    ],
+    "candidates": [
+      {
+        "ref": "dashpay/platform#7100",
+        "kind": "issue",
+        "title": "Wallet backups: export format",
+        "labels": [
+          "wallet"
+        ],
+        "milestone": "v5.2",
+        "project": "dashpay/platform"
+      },
+      {
+        "ref": "dashpay/platform#7101",
+        "kind": "issue",
+        "title": "Wallet backups: restore flow",
+        "labels": [
+          "wallet"
+        ],
+        "milestone": "v5.2",
+        "project": "dashpay/platform"
+      },
+      {
+        "ref": "dashpay/platform#6101",
+        "kind": "pullRequest",
+        "title": "feat(wallet): encrypted backups",
+        "labels": [
+          "wallet"
+        ],
+        "milestone": "v5.2",
+        "project": "dashpay/platform"
+      },
+      {
+        "ref": "dashpay/platform#7103",
+        "kind": "issue",
+        "title": "ML-DSA key sizes for identities",
+        "labels": [
+          "wallet"
+        ],
+        "milestone": "v5.2",
+        "project": "dashpay/platform"
+      },
+      {
+        "ref": "dashpay/platform#7104",
+        "kind": "issue",
+        "title": "Identity key rotation",
+        "labels": [
+          "wallet"
+        ],
+        "milestone": "v5.2",
+        "project": "dashpay/platform"
+      },
+      {
+        "ref": "dashpay/platform#7105",
+        "kind": "issue",
+        "title": "Flaky test in drive-abci",
+        "labels": [],
+        "milestone": null,
+        "project": "dashpay/platform"
+      }
+    ],
+    "leftOutCount": 0,
+    "untrustedCount": 2
+  }
+}

@@ -17,7 +17,8 @@ use axum::routing::{MethodFilter, on};
 use chrono::{DateTime, Utc};
 use decisions_core::api::{ApiError, HealthResponse};
 use decisions_core::ids::{
-    ActionId, DecisionId, DeviceId, DraftId, JobId, LinkId, Login, OptionId,
+    ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, GroupingRunId,
+    JobId, LinkId, Login, OptionId, QuestionId, TeamName,
 };
 use decisions_core::port::{self, Carries, Endpoint, Method};
 use decisions_register::{Caller, Register};
@@ -39,7 +40,7 @@ pub struct Mounted {
 /// Which rate limit a call counts against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bucket {
-    /// Decisions filed.
+    /// Decisions, expectations and questions filed, and epics made.
     Filing,
     /// Inbox drafts filed.
     Draft,
@@ -76,7 +77,20 @@ macro_rules! from_segment {
     };
 }
 
-from_segment!(DecisionId, ActionId, JobId, DraftId, DeviceId, Login);
+from_segment!(
+    DecisionId,
+    ActionId,
+    JobId,
+    DraftId,
+    DeviceId,
+    Login,
+    ExpectationId,
+    TeamName,
+    QuestionId,
+    EpicId,
+    CategoryName,
+    GroupingRunId
+);
 
 impl FromSegments for (DecisionId, OptionId) {
     fn from_segments(segments: &[&str]) -> Result<Self, ApiError> {
@@ -281,6 +295,35 @@ serve! {
     ListDrafts => |r, c, (), q, _now| r.list_drafts(c, q);
     ConfirmDraft [Filing] => |r, c, id, q, now| r.confirm_draft(c, &id, q, now);
     DismissDraft => |r, c, id, q, now| r.dismiss_draft(c, &id, q, now);
+
+    FileExpectation [Filing] => |r, c, (), q, now| r.file_expectation(c, q, now);
+    ListExpectations => |r, c, (), q, now| r.list_expectations(c, q, now);
+    ReadExpectation => |r, c, id, _, now| r.read_expectation(c, &id, now);
+    MoveExpectation => |r, c, id, q, now| r.move_expectation(c, &id, q, now);
+    TraceExpectation => |r, c, id, _, now| r.trace_expectation(c, &id, now);
+    ListTeams => |r, c, (), _, _now| r.list_teams(c);
+    PutTeam => |r, c, name, q, _now| r.put_team(c, &name, q);
+    RemoveTeam => |r, c, name, _, _now| r.remove_team(c, &name);
+
+    FileQuestion [Filing] => |r, c, (), q, now| r.file_question(c, q, now);
+    ListQuestions => |r, c, (), q, now| r.list_questions(c, q, now);
+    ReadQuestion => |r, c, id, _, now| r.read_question(c, &id, now);
+    MoveQuestion => |r, c, id, q, now| r.move_question(c, &id, q, now);
+    ClaimQuestionNotice => |r, c, id, _, now| r.claim_question_notice(c, &id, now);
+    ReleaseQuestionNotice => |r, c, id, _, now| r.release_question_notice(c, &id, now);
+
+    ReadRoadmap => |r, c, (), q, now| r.read_roadmap(c, q, now);
+    ReadEpic => |r, c, id, _, now| r.read_epic(c, &id, now);
+    CreateEpic [Filing] => |r, c, (), q, now| r.create_epic(c, q, now);
+    UpdateEpic => |r, c, id, q, now| r.update_epic(c, &id, q, now);
+    JoinEpic => |r, c, id, q, now| r.join_epic(c, &id, q, now);
+    LeaveEpic => |r, c, id, q, now| r.leave_epic(c, &id, q, now);
+    PutCategory => |r, c, name, q, now| r.put_category(c, &name, q, now);
+    RemoveCategory => |r, c, name, _, now| r.remove_category(c, &name, now);
+    ReportEpicIssues => |r, c, (), q, now| r.report_epic_issues(c, q, now);
+    ClaimGrouping => |r, c, (), q, now| r.claim_grouping(c, q, now);
+    CompleteGrouping => |r, c, id, q, now| r.complete_grouping(c, &id, q, now);
+    FailGrouping => |r, c, id, q, now| r.fail_grouping(c, &id, q, now);
 
     ReportPullRequests => |r, c, (), q, now| r.report_pull_requests(c, q, now);
     ListEvents => |r, c, (), q, _now| r.list_events(c, q);

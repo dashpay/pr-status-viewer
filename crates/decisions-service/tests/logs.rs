@@ -129,6 +129,189 @@ async fn should_never_log_a_token_a_cookie_a_code_or_a_secret() {
         })
         .send(app)
         .await;
+    // Expectations, questions and the roadmap, each with a token: calls
+    // that work, calls the engine refuses, and a call an agent's token is
+    // refused. Their bodies hold titles and people's words, which are not
+    // secrets, but none of them may bring a token into the log.
+    let agent = service.agent_token("ana", "decide on Ana's Mac");
+    secrets.push(agent.clone());
+    let due = (chrono::Utc::now().date_naive() + chrono::TimeDelta::days(30)).to_string();
+    let expecting = post("/api/v1/expectations")
+        .bearer(&token)
+        .json(&serde_json::json!({
+            "key": "expect-logs-0001",
+            "expectation": {
+                "what": "The register runs on the new host.",
+                "expectedOf": {"kind": "person", "login": "sam"},
+                "due": due
+            }
+        }))
+        .send(app)
+        .await;
+    assert_eq!(expecting.status, StatusCode::OK, "{}", expecting.text());
+    get("/api/v1/expectations").bearer(&token).send(app).await;
+    get("/api/v1/expectations/E-1")
+        .bearer(&agent)
+        .send(app)
+        .await;
+    get("/api/v1/expectations/E-1/trace")
+        .bearer(&token)
+        .send(app)
+        .await;
+    post("/api/v1/expectations/E-1/moves")
+        .bearer(&token)
+        .json(&serde_json::json!({"version": 1, "move": "agree"}))
+        .send(app)
+        .await;
+    post("/api/v1/expectations/E-99/moves")
+        .bearer(&agent)
+        .json(&serde_json::json!({"version": 1, "move": "agree"}))
+        .send(app)
+        .await;
+    get("/api/v1/teams").bearer(&token).send(app).await;
+    call(axum::http::Method::PUT, "/api/v1/teams/mobile")
+        .bearer(&token)
+        .json(&serde_json::json!({"title": "Mobile", "lead": "ana", "members": ["ana"]}))
+        .send(app)
+        .await;
+    call(axum::http::Method::DELETE, "/api/v1/teams/mobile")
+        .bearer(&made_up)
+        .send(app)
+        .await;
+
+    let asking = post("/api/v1/questions")
+        .bearer(&token)
+        .json(&serde_json::json!({
+            "key": "ask-logs-0001",
+            "question": {
+                "question": "Is the new host ready?",
+                "askedOf": {"kind": "person", "login": "sam"},
+                "threads": ["thr_logs"]
+            }
+        }))
+        .send(app)
+        .await;
+    assert_eq!(asking.status, StatusCode::OK, "{}", asking.text());
+    get("/api/v1/questions?needsTelling=true")
+        .bearer(&token)
+        .send(app)
+        .await;
+    get("/api/v1/questions/Q-1").bearer(&agent).send(app).await;
+    post("/api/v1/questions/Q-1/moves")
+        .bearer(&token)
+        .json(&serde_json::json!({"version": 1, "move": "withdraw", "reason": null}))
+        .send(app)
+        .await;
+    post("/api/v1/questions/Q-1/notice/claim")
+        .bearer(&token)
+        .send(app)
+        .await;
+    post("/api/v1/questions/Q-1/notice/release")
+        .bearer(&agent)
+        .send(app)
+        .await;
+
+    let made = post("/api/v1/epics")
+        .bearer(&token)
+        .json(&serde_json::json!({"key": "epic-logs-0001", "epic": {"title": "Hosting"}}))
+        .send(app)
+        .await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.text());
+    get("/api/v1/roadmap").bearer(&token).send(app).await;
+    get("/api/v1/epics/R-1").bearer(&agent).send(app).await;
+    call(axum::http::Method::PATCH, "/api/v1/epics/R-1")
+        .bearer(&token)
+        .json(&serde_json::json!({
+            "version": 1,
+            "changes": [{"field": "summary", "value": "Where the register runs."}]
+        }))
+        .send(app)
+        .await;
+    post("/api/v1/epics/R-1/items")
+        .bearer(&token)
+        .json(&serde_json::json!({
+            "version": 2,
+            "item": {"kind": "issue", "repo": "dashpay/platform", "number": 7100}
+        }))
+        .send(app)
+        .await;
+    post("/api/v1/epics/R-1/items/remove")
+        .bearer(&token)
+        .json(&serde_json::json!({
+            "version": 3,
+            "item": {"kind": "issue", "repo": "dashpay/platform", "number": 7100}
+        }))
+        .send(app)
+        .await;
+    call(axum::http::Method::PUT, "/api/v1/categories/infra")
+        .bearer(&token)
+        .json(&serde_json::json!({"title": "Infrastructure"}))
+        .send(app)
+        .await;
+    call(axum::http::Method::DELETE, "/api/v1/categories/infra")
+        .bearer(&agent)
+        .send(app)
+        .await;
+    post("/api/v1/epics/observed")
+        .bearer(&token)
+        .json(&serde_json::json!({"issues": []}))
+        .send(app)
+        .await;
+    // The grouping: a claim an agent's token is refused, one that works,
+    // a report that is refused, the report handed in, and a late failure.
+    let claim = serde_json::json!({
+        "candidates": [{
+            "repo": "dashpay/platform", "number": 7101, "kind": "issue",
+            "title": "Move the register to the new host",
+            "updatedAt": "2026-12-19T12:00:00Z"
+        }],
+        "untrustedCount": 0,
+        "requestedByPerson": true
+    });
+    post("/api/v1/roadmap/grouping/claim")
+        .bearer(&agent)
+        .json(&claim)
+        .send(app)
+        .await;
+    let claimed = post("/api/v1/roadmap/grouping/claim")
+        .bearer(&token)
+        .json(&claim)
+        .send(app)
+        .await;
+    assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.text());
+    let report = |item: &str| {
+        serde_json::json!({
+            "report": {
+                "newCategories": [], "newEpics": [],
+                "joins": [{"epic": "R-1", "item": item}],
+                "categoriesSet": [], "leftAlone": 0, "notes": ""
+            },
+            "thread": "thr_grouping",
+            "model": "claude-fable-5-2"
+        })
+    };
+    post("/api/v1/roadmap/grouping/g_1/complete")
+        .bearer(&token)
+        .json(&report("dashpay/platform#9999"))
+        .send(app)
+        .await;
+    let grouped = post("/api/v1/roadmap/grouping/g_1/complete")
+        .bearer(&token)
+        .json(&report("dashpay/platform#7101"))
+        .send(app)
+        .await;
+    assert_eq!(grouped.status, StatusCode::OK, "{}", grouped.text());
+    post("/api/v1/roadmap/grouping/g_1/fail")
+        .bearer(&token)
+        .json(&serde_json::json!({"error": "Too late."}))
+        .send(app)
+        .await;
+    post("/api/v1/roadmap/grouping/g_2/fail")
+        .bearer(&made_up)
+        .json(&serde_json::json!({"error": "Nobody's."}))
+        .send(app)
+        .await;
+
     post("/auth/logout")
         .session(&session)
         .origin(ORIGIN)
@@ -152,6 +335,11 @@ async fn should_never_log_a_token_a_cookie_a_code_or_a_secret() {
         "revoking the sign-in token failed",
         "/api/v1/decisions/D-99",
         "/auth/callback",
+        "/api/v1/expectations/E-1/moves",
+        "/api/v1/questions/Q-1/notice/claim",
+        "/api/v1/epics/R-1/items",
+        "/api/v1/roadmap/grouping/claim",
+        "/api/v1/roadmap/grouping/g_1/complete",
     ] {
         assert!(
             text.contains(expected),

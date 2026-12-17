@@ -1,8 +1,11 @@
 // Small marks used across the Decisions area. Each says its state in words;
 // colour only repeats it.
 
-import type { Level, Status } from "../types";
+import type { EpicStateKind, Level, QuestionState, RoadmapSource, Standing, Status } from "../types";
 import { LEVEL_LABEL, RESTRICTED_LABEL, statusText } from "../lib/text";
+import { STANDING_LABEL } from "../lib/expectationText";
+import { QUESTION_STATE_LABEL } from "../lib/questionText";
+import { EPIC_STATE_LABEL, sourceTag } from "../lib/roadmapText";
 import "./Marks.css";
 
 /** "Critical", "High", "Medium", "Low", in the pill style. */
@@ -46,4 +49,43 @@ export function LetterBadge({ letter, label }: { letter: string; label?: string 
 /** Where the decision stands, in words. */
 export function StatusPill({ status }: { status: Status }) {
   return <span className={`dl-status ${status.state}`}>{statusText(status)}</span>;
+}
+
+/** How an expectation stands, in core's words: "On track", "At risk", "Late". */
+export function StandingPill({ standing }: { standing: Standing }) {
+  return <span className={`pill dl-standing ${standing}`}>{STANDING_LABEL[standing]}</span>;
+}
+
+/** "Answer overdue": it has waited on someone's answer for too long. */
+export function AnswerOverdueTag() {
+  return (
+    <span className="dl-tag dl-overdue" title="It has waited on an answer for two days or more">
+      Answer overdue
+    </span>
+  );
+}
+
+/** Where a question stands, in core's words: "Asked", "Asked back", "Answered", "Withdrawn". */
+export function QuestionStatePill({ state }: { state: QuestionState["state"] }) {
+  return <span className={`pill dl-qstate ${state}`}>{QUESTION_STATE_LABEL[state]}</span>;
+}
+
+/** Where an epic stands, in core's words: "Open", "Done", "Dropped". */
+export function EpicStatePill({ state }: { state: EpicStateKind }) {
+  return <span className={`pill dl-estate ${state}`}>{EPIC_STATE_LABEL[state]}</span>;
+}
+
+/** "Grouped automatically" on an epic the automatic grouping made, "From GitHub" on an imported one. Nothing on a person's. */
+export function EpicSourceTag({ source }: { source: RoadmapSource }) {
+  const tag = sourceTag(source);
+  if (!tag) return null;
+  const title =
+    source.kind === "machine"
+      ? "The automatic grouping made this epic. What a person sets by hand stays as they set it."
+      : "Made from a GitHub epic issue. Since then it is the register's own record.";
+  return (
+    <span className={`dl-tag dl-esource ${source.kind}`} title={title}>
+      {tag}
+    </span>
+  );
 }

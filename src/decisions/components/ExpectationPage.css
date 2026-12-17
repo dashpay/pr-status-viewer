@@ -1,0 +1,56 @@
+/* An expectation's page: a decision page's frame (DecisionPage.css), with
+   the exchange, the sub-expectations and the trace. */
+.ex-late { color: var(--destructive); }
+.ex-none { margin: 0; font-size: 12px; }
+.ex-plain { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; font-size: 12px; overflow-wrap: anywhere; }
+
+/* The exchange: oldest first, one sentence a step. */
+.ex-exchange { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.ex-exchange__step { padding-left: 10px; border-left: 2px solid var(--border); overflow-wrap: anywhere; }
+.ex-exchange__when { font-size: 11px; white-space: nowrap; }
+
+/* Sub-expectations sit in a framed block, as a short list of rows. */
+.ex-subs { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.ex-subs .dl-row:last-child { border-bottom: 0; }
+.ex-add { align-self: flex-start; }
+
+/* Why: the trace, each step one step further in than the one it serves. */
+.ex-why { --ex-trace-step: 20px; }
+.ex-trace { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ex-trace__step {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  min-width: 0;
+}
+/* Where it slipped first is framed in the warning colour, and says so in words. */
+.ex-trace__step.first { border-color: color-mix(in srgb, var(--warning) 50%, transparent); background: color-mix(in srgb, var(--warning) 7%, transparent); }
+.ex-trace__head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.ex-trace__arrow { color: var(--dim); }
+.ex-trace__id { font-size: 12px; font-weight: 600; }
+.ex-trace__first { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+.ex-trace__what { margin: 0; font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+.ex-trace__facts { margin: 0; font-size: 11.5px; overflow-wrap: anywhere; }
+.ex-trace__troubles { margin: 0; padding-left: 18px; }
+.ex-trace__said { margin: 0; overflow-wrap: anywhere; }
+.ex-trace__who { font-weight: 600; }
+.ex-trace__decisions { margin: 0; font-size: 12px; }
+
+:root[data-layout="phone"] .ex-body { padding-bottom: calc(20px + var(--safe-bottom)); }
+:root[data-layout="phone"] .ex-none,
+:root[data-layout="phone"] .ex-plain,
+:root[data-layout="phone"] .ex-trace__decisions { font-size: 14px; }
+:root[data-layout="phone"] .ex-plain { gap: 8px; }
+:root[data-layout="phone"] .ex-exchange { gap: 9px; font-size: 15px; }
+:root[data-layout="phone"] .ex-exchange__when { font-size: 13px; }
+:root[data-layout="phone"] .ex-subs { margin: 0 calc(-1 * var(--phone-gutter)); border-width: 1px 0; border-radius: 0; }
+:root[data-layout="phone"] .ex-add { align-self: stretch; min-height: var(--touch); font-size: 15px; }
+:root[data-layout="phone"] .ex-why { --ex-trace-step: 12px; }
+:root[data-layout="phone"] .ex-trace__step { padding: 10px 12px; font-size: 14px; }
+:root[data-layout="phone"] .ex-trace__id { font-size: 14px; }
+:root[data-layout="phone"] .ex-trace__what { font-size: 15px; }
+:root[data-layout="phone"] .ex-trace__facts { font-size: 13px; }

@@ -16,7 +16,11 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::api::{self, Empty, Page, routes};
-use crate::ids::{ActionId, DecisionId, DeviceId, DraftId, JobId, LinkId, Login, OptionId};
+use crate::expectation::Trace;
+use crate::ids::{
+    ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, GroupingRunId,
+    JobId, LinkId, Login, OptionId, QuestionId, TeamName,
+};
 use crate::inbox::InboxDraft;
 
 /// The HTTP method of a call.
@@ -111,7 +115,20 @@ macro_rules! path_arg {
 }
 
 path_arg!(
-    DecisionId, OptionId, LinkId, ActionId, JobId, DraftId, DeviceId, Login
+    DecisionId,
+    OptionId,
+    LinkId,
+    ActionId,
+    JobId,
+    DraftId,
+    DeviceId,
+    Login,
+    ExpectationId,
+    TeamName,
+    QuestionId,
+    EpicId,
+    CategoryName,
+    GroupingRunId
 );
 
 impl<A: PathArg, B: PathArg> PathArgs for (A, B) {
@@ -355,6 +372,104 @@ endpoints! {
     DismissDraft = "dismissDraft": Post routes::INBOX_DISMISS,
         (DraftId) api::DismissDraftRequest => api::DraftResponse;
 
+    /// Files an expectation of another person or of a team. Answers with
+    /// it, and whether the key had filed it before.
+    FileExpectation = "fileExpectation": Post routes::EXPECTATIONS,
+        (()) api::FileExpectationRequest => api::FileExpectationResponse;
+    /// Lists expectations, a page at a time.
+    ListExpectations = "listExpectations": Get routes::EXPECTATIONS,
+        (()) api::ListExpectationsQuery => Page<api::ExpectationView>;
+    /// Reads one expectation.
+    ReadExpectation = "readExpectation": Get routes::EXPECTATION,
+        (ExpectationId) Empty => api::ExpectationResponse;
+    /// Makes one move on an expectation: agree, decline, ask, counter and
+    /// the rest. Each move is one side's alone.
+    MoveExpectation = "moveExpectation": Post routes::EXPECTATION_MOVES,
+        (ExpectationId) api::MoveExpectationRequest => api::ExpectationResponse;
+    /// Follows an expectation down its sub-expectations to why it is late
+    /// or was not met.
+    TraceExpectation = "traceExpectation": Get routes::EXPECTATION_TRACE,
+        (ExpectationId) Empty => Trace;
+    /// Lists the teams an expectation can be of.
+    ListTeams = "listTeams": Get routes::TEAMS,
+        (()) Empty => api::TeamsResponse;
+    /// Creates a team or replaces what it holds. Admins only.
+    PutTeam = "putTeam": Put routes::TEAM,
+        (TeamName) api::PutTeamRequest => api::TeamResponse;
+    /// Removes a team. Admins only. Expectations already of it keep the
+    /// person who answers.
+    RemoveTeam = "removeTeam": Delete routes::TEAM,
+        (TeamName) Empty => Empty;
+
+    /// Asks a question of another person or of a team. Answers with it,
+    /// and whether the key had asked it before.
+    FileQuestion = "fileQuestion": Post routes::QUESTIONS,
+        (()) api::FileQuestionRequest => api::FileQuestionResponse;
+    /// Lists questions, a page at a time.
+    ListQuestions = "listQuestions": Get routes::QUESTIONS,
+        (()) api::ListQuestionsQuery => Page<api::QuestionView>;
+    /// Reads one question.
+    ReadQuestion = "readQuestion": Get routes::QUESTION,
+        (QuestionId) Empty => api::QuestionResponse;
+    /// Makes one move on a question: answer, ask back, clarify, add
+    /// context or withdraw. Each move is one side's alone.
+    MoveQuestion = "moveQuestion": Post routes::QUESTION_MOVES,
+        (QuestionId) api::MoveQuestionRequest => api::QuestionResponse;
+    /// Takes a question's answer for the calling computer, which then
+    /// tells the question's threads. Only a computer of the asker, once
+    /// per answer. Answers with the message to send.
+    ClaimQuestionNotice = "claimQuestionNotice": Post routes::QUESTION_NOTICE_CLAIM,
+        (QuestionId) Empty => api::ClaimQuestionNoticeResponse;
+    /// Gives that answer back after sending failed, so it can be tried
+    /// again.
+    ReleaseQuestionNotice = "releaseQuestionNotice": Post routes::QUESTION_NOTICE_RELEASE,
+        (QuestionId) Empty => api::QuestionResponse;
+
+    /// Reads the roadmap: every category with its epics, and what is in
+    /// each epic's way.
+    ReadRoadmap = "readRoadmap": Get routes::ROADMAP,
+        (()) api::ReadRoadmapQuery => api::RoadmapView;
+    /// Reads one epic.
+    ReadEpic = "readEpic": Get routes::EPIC,
+        (EpicId) Empty => api::EpicResponse;
+    /// Makes an epic by hand. Answers with it, and whether the key had
+    /// made it before.
+    CreateEpic = "createEpic": Post routes::EPICS,
+        (()) api::CreateEpicRequest => api::CreateEpicResponse;
+    /// Changes fields of an epic: its title, summary, category, project,
+    /// GitHub issue or state.
+    UpdateEpic = "updateEpic": Patch routes::EPIC,
+        (EpicId) api::UpdateEpicRequest => api::UpdateEpicResponse;
+    /// Joins an item to an epic: an issue, a pull request, a decision, a
+    /// question or an expectation.
+    JoinEpic = "joinEpic": Post routes::EPIC_ITEMS,
+        (EpicId) api::JoinEpicRequest => api::JoinEpicResponse;
+    /// Takes an item out of an epic.
+    LeaveEpic = "leaveEpic": Post routes::EPIC_ITEMS_REMOVE,
+        (EpicId) api::LeaveEpicRequest => api::EpicResponse;
+    /// Creates a category of the roadmap, or replaces its title and
+    /// summary.
+    PutCategory = "putCategory": Put routes::CATEGORY,
+        (CategoryName) api::PutCategoryRequest => api::CategoryResponse;
+    /// Removes a category. Its epics are then in none.
+    RemoveCategory = "removeCategory": Delete routes::CATEGORY,
+        (CategoryName) Empty => Empty;
+    /// Reports what an app saw of the epic issues on GitHub. An issue no
+    /// epic is anchored to gets one.
+    ReportEpicIssues = "reportEpicIssues": Post routes::EPICS_OBSERVED,
+        (()) api::ReportEpicIssuesRequest => api::ReportEpicIssuesResponse;
+    /// Asks to run the automatic grouping of the roadmap on the calling
+    /// computer. Answers with the run and what its thread is given.
+    ClaimGrouping = "claimGrouping": Post routes::ROADMAP_GROUPING_CLAIM,
+        (()) api::ClaimGroupingRequest => api::ClaimGroupingResponse;
+    /// Hands in the report a grouping run's thread returned. What it may
+    /// do is applied, and the rest is skipped and counted.
+    CompleteGrouping = "completeGrouping": Post routes::ROADMAP_GROUPING_COMPLETE,
+        (GroupingRunId) api::CompleteGroupingRequest => api::GroupingResponse;
+    /// Reports that a grouping run failed.
+    FailGrouping = "failGrouping": Post routes::ROADMAP_GROUPING_FAIL,
+        (GroupingRunId) api::FailGroupingRequest => api::GroupingResponse;
+
     /// Reports what an app saw of linked pull requests.
     ReportPullRequests = "reportPullRequests": Post routes::PULL_REQUESTS_OBSERVED,
         (()) api::ReportPullRequestsRequest => api::ReportPullRequestsResponse;
@@ -405,9 +520,10 @@ mod tests {
 
     use super::*;
     use crate::api::{
-        DraftFilter, FindDecisionsQuery, ListActionsQuery, ListDecisionsQuery, ListDevicesQuery,
-        ListDraftsQuery, ListEventsQuery, ListJobsQuery, ListOrder, StatusFilter, StreamQuery,
-        VersionQuery,
+        DraftFilter, EpicFilter, ExpectationFilter, FindDecisionsQuery, ListActionsQuery,
+        ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListEventsQuery,
+        ListExpectationsQuery, ListJobsQuery, ListOrder, ListQuestionsQuery, QuestionFilter,
+        ReadRoadmapQuery, StatusFilter, StreamQuery, VersionQuery,
     };
     use crate::event::EventKind;
     use crate::status::StatusKind;
@@ -432,6 +548,36 @@ mod tests {
             "/api/v1/people/QuantumExplorer"
         );
         assert_eq!(FileDecision::path(&()), "/api/v1/decisions");
+        assert_eq!(
+            MoveQuestion::path(&QuestionId::numbered(3)),
+            "/api/v1/questions/Q-3/moves"
+        );
+        assert_eq!(
+            ClaimQuestionNotice::path(&QuestionId::numbered(3)),
+            "/api/v1/questions/Q-3/notice/claim"
+        );
+        assert_eq!(
+            JoinEpic::path(&EpicId::numbered(3)),
+            "/api/v1/epics/R-3/items"
+        );
+        assert_eq!(
+            LeaveEpic::path(&EpicId::numbered(3)),
+            "/api/v1/epics/R-3/items/remove"
+        );
+        assert_eq!(
+            PutCategory::path(&CategoryName::parse("pqai").unwrap()),
+            "/api/v1/categories/pqai"
+        );
+        assert_eq!(ReportEpicIssues::path(&()), "/api/v1/epics/observed");
+        assert_eq!(ClaimGrouping::path(&()), "/api/v1/roadmap/grouping/claim");
+        assert_eq!(
+            CompleteGrouping::path(&GroupingRunId::parse("g_3").unwrap()),
+            "/api/v1/roadmap/grouping/g_3/complete"
+        );
+        assert_eq!(
+            FailGrouping::path(&GroupingRunId::parse("g_3").unwrap()),
+            "/api/v1/roadmap/grouping/g_3/fail"
+        );
         assert_eq!(
             AddComment::path(&DecisionId::service(12)),
             "/api/v1/decisions/D-12/comments"
@@ -462,7 +608,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 46);
+        assert_eq!(ENDPOINTS.len(), 72);
     }
 
     #[test]
@@ -598,6 +744,35 @@ mod tests {
                 limit: Some(20),
             },
         );
+        assert_flat(
+            "ListExpectationsQuery",
+            &ListExpectationsQuery {
+                involves: Some(login("sam")),
+                waits_on: Some(login("bruno")),
+                team: Some(TeamName::parse("mobile").unwrap()),
+                parent: Some(ExpectationId::numbered(1)),
+                show: Some(ExpectationFilter::Closed),
+                cursor: Some("abc".to_owned()),
+                limit: Some(20),
+            },
+        );
+        assert_flat(
+            "ListQuestionsQuery",
+            &ListQuestionsQuery {
+                involves: Some(login("sam")),
+                waits_on: Some(login("petra")),
+                needs_telling: Some(true),
+                show: Some(QuestionFilter::All),
+                cursor: Some("abc".to_owned()),
+                limit: Some(20),
+            },
+        );
+        assert_flat(
+            "ReadRoadmapQuery",
+            &ReadRoadmapQuery {
+                show: Some(EpicFilter::Closed),
+            },
+        );
         assert_flat("StreamQuery", &StreamQuery { after: Some(41) });
         assert_flat("ListDevicesQuery", &ListDevicesQuery { all: Some(true) });
         assert_flat("Empty", &Empty {});
@@ -625,6 +800,9 @@ mod tests {
             "ListEventsQuery",
             "StreamQuery",
             "ListDevicesQuery",
+            "ListExpectationsQuery",
+            "ListQuestionsQuery",
+            "ReadRoadmapQuery",
             "Empty",
         ];
         let query_calls = [
@@ -646,6 +824,16 @@ mod tests {
             request_of::<RevokeDevice>(),
             request_of::<Health>(),
             request_of::<Export>(),
+            request_of::<ListExpectations>(),
+            request_of::<ReadExpectation>(),
+            request_of::<TraceExpectation>(),
+            request_of::<ListTeams>(),
+            request_of::<RemoveTeam>(),
+            request_of::<ListQuestions>(),
+            request_of::<ReadQuestion>(),
+            request_of::<ReadRoadmap>(),
+            request_of::<ReadEpic>(),
+            request_of::<RemoveCategory>(),
         ];
         for request in query_calls {
             assert!(covered.contains(&request), "{request} is not checked");

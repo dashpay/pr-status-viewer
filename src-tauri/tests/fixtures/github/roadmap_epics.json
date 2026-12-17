@@ -1,0 +1,36 @@
+{
+  "data": {
+    "rateLimit": { "cost": 1 },
+    "repository": {
+      "issues": {
+        "totalCount": 18,
+        "nodes": [
+          {
+            "number": 7012,
+            "title": "Epic: post-quantum identity keys",
+            "state": "OPEN",
+            "url": "https://github.com/dashpay/platform/issues/7012",
+            "milestone": { "title": "v5.2" },
+            "subIssuesSummary": { "total": 8, "completed": 3 }
+          },
+          {
+            "number": 7005,
+            "title": "  Epic: shielded withdrawals ",
+            "state": "CLOSED",
+            "url": "https://github.com/dashpay/platform/issues/7005",
+            "milestone": null,
+            "subIssuesSummary": { "total": 4, "completed": 4 }
+          },
+          {
+            "number": 7022,
+            "title": "Epic: token pre-programmed distribution",
+            "state": "OPEN",
+            "url": "https://github.com/dashpay/platform/issues/7022",
+            "milestone": { "title": "v6.0" },
+            "subIssuesSummary": { "total": 0, "completed": 0 }
+          }
+        ]
+      }
+    }
+  }
+}

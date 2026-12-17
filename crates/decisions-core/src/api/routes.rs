@@ -70,6 +70,55 @@ pub const INBOX_CONFIRM: &str = "/api/v1/inbox/{draft}/confirm";
 /// Dismiss a draft (POST).
 pub const INBOX_DISMISS: &str = "/api/v1/inbox/{draft}/dismiss";
 
+/// All expectations: file one (POST), list them (GET).
+pub const EXPECTATIONS: &str = "/api/v1/expectations";
+/// One expectation: read it (GET).
+pub const EXPECTATION: &str = "/api/v1/expectations/{expectation}";
+/// Make a move on an expectation: agree, decline, ask, counter and the
+/// rest (POST).
+pub const EXPECTATION_MOVES: &str = "/api/v1/expectations/{expectation}/moves";
+/// Why an expectation is late or was not met (GET).
+pub const EXPECTATION_TRACE: &str = "/api/v1/expectations/{expectation}/trace";
+/// The teams an expectation can be of (GET).
+pub const TEAMS: &str = "/api/v1/teams";
+/// One team: create or replace it (PUT), remove it (DELETE).
+pub const TEAM: &str = "/api/v1/teams/{team}";
+
+/// All questions: ask one (POST), list them (GET).
+pub const QUESTIONS: &str = "/api/v1/questions";
+/// One question: read it (GET).
+pub const QUESTION: &str = "/api/v1/questions/{question}";
+/// Make a move on a question: answer, ask back, clarify, add context or
+/// withdraw (POST).
+pub const QUESTION_MOVES: &str = "/api/v1/questions/{question}/moves";
+/// Take a question's answer to tell its threads (POST).
+pub const QUESTION_NOTICE_CLAIM: &str = "/api/v1/questions/{question}/notice/claim";
+/// Give that answer back after sending failed (POST).
+pub const QUESTION_NOTICE_RELEASE: &str = "/api/v1/questions/{question}/notice/release";
+
+/// The roadmap: every category with its epics (GET).
+pub const ROADMAP: &str = "/api/v1/roadmap";
+/// All epics: make one by hand (POST).
+pub const EPICS: &str = "/api/v1/epics";
+/// One epic: read it (GET), change its fields (PATCH).
+pub const EPIC: &str = "/api/v1/epics/{epic}";
+/// An epic's items: join one (POST).
+pub const EPIC_ITEMS: &str = "/api/v1/epics/{epic}/items";
+/// Take an item out of an epic (POST).
+pub const EPIC_ITEMS_REMOVE: &str = "/api/v1/epics/{epic}/items/remove";
+/// Report what an app saw of the epic issues on GitHub (POST).
+pub const EPICS_OBSERVED: &str = "/api/v1/epics/observed";
+/// One category of the roadmap: create or replace it (PUT), remove it
+/// (DELETE).
+pub const CATEGORY: &str = "/api/v1/categories/{category}";
+/// Ask to run the automatic grouping of the roadmap on the calling
+/// computer (POST).
+pub const ROADMAP_GROUPING_CLAIM: &str = "/api/v1/roadmap/grouping/claim";
+/// Hand in the report a grouping run's thread returned (POST).
+pub const ROADMAP_GROUPING_COMPLETE: &str = "/api/v1/roadmap/grouping/{run}/complete";
+/// Report that a grouping run failed (POST).
+pub const ROADMAP_GROUPING_FAIL: &str = "/api/v1/roadmap/grouping/{run}/fail";
+
 /// Report what an app saw of linked pull requests (POST).
 pub const PULL_REQUESTS_OBSERVED: &str = "/api/v1/pull-requests/observed";
 

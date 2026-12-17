@@ -59,8 +59,117 @@ pub const MAX_NAME_CHARS: usize = 100;
 pub const MAX_SEARCH_CHARS: usize = 200;
 /// Longest comment on a decision.
 pub const MAX_COMMENT_CHARS: usize = 4_000;
+/// Longest "what is expected" of an expectation: one sentence.
+pub const MAX_EXPECTATION_CHARS: usize = 300;
+/// Longest context of an expectation, and longest text of one step in its
+/// exchange (a reason, a follow-up, an answer, a note).
+pub const MAX_EXPECTATION_TEXT_CHARS: usize = 2_000;
+/// Most things an expectation can be about (epics, issues, pull requests,
+/// decisions).
+pub const MAX_EXPECTATION_ABOUT: usize = 20;
+/// Most steps in the exchange of one expectation. Past it the two parties
+/// have to settle it or start another.
+pub const MAX_EXPECTATION_STEPS: usize = 200;
+/// Most members of one team.
+pub const MAX_TEAM_MEMBERS: usize = 200;
+/// How many days whoever an expectation waits on has to respond before it
+/// counts as overdue for a response. Shorter than a decision gets, because
+/// someone else's plan waits on the answer.
+pub const EXPECTATION_RESPONSE_DAYS: i64 = 2;
+/// An agreed expectation due within this many days is Critical for
+/// whoever it is expected of.
+pub const EXPECTATION_DUE_SOON_DAYS: i64 = 3;
+/// How deep a chain of sub-expectations is followed when tracing why one
+/// was not met. Deeper ones are left out, and the trace says so.
+pub const MAX_TRACE_DEPTH: usize = 12;
+/// Longest context of a question one person asks another, and longest
+/// text of a step in its exchange that is not an answer (a question asked
+/// back, a reply, a note, a reason).
+pub const MAX_QUESTION_TEXT_CHARS: usize = 2_000;
+/// Most short answers a question can offer to pick from.
+pub const MAX_QUESTION_CHOICES: usize = 8;
+/// Longest single answer to pick from.
+pub const MAX_QUESTION_CHOICE_CHARS: usize = 120;
+/// Longest answer in the answerer's own words, and longest note beside a
+/// picked answer.
+pub const MAX_QUESTION_ANSWER_CHARS: usize = 4_000;
+/// Most T3 Code threads one question tells when it is answered.
+pub const MAX_QUESTION_THREADS: usize = 5;
+/// Most steps in the exchange of one question. Past it the asker has to
+/// withdraw it and ask again.
+pub const MAX_QUESTION_STEPS: usize = 200;
+/// How many days whoever a question waits on has to respond before it
+/// counts as overdue for a response. The same as an expectation gets.
+pub const QUESTION_RESPONSE_DAYS: i64 = 2;
+/// Longest title of a roadmap epic: one line.
+pub const MAX_EPIC_TITLE_CHARS: usize = 120;
+/// Longest summary of a roadmap epic.
+pub const MAX_EPIC_SUMMARY_CHARS: usize = 2_000;
+/// Most items (issues, pull requests, decisions, questions and
+/// expectations) that belong to one epic.
+pub const MAX_EPIC_ITEMS: usize = 500;
+/// Most items one epic remembers a person took out of it.
+pub const MAX_EPIC_LEFT_OUT: usize = 500;
+/// Longest title of a roadmap category.
+pub const MAX_CATEGORY_TITLE_CHARS: usize = 100;
+/// Longest summary of a roadmap category.
+pub const MAX_CATEGORY_SUMMARY_CHARS: usize = 1_000;
+/// Most epic issues in one report of what an app saw on GitHub.
+pub const MAX_EPIC_ISSUE_REPORTS: usize = 500;
+/// Longest title, and longest milestone name, kept of an issue an app saw
+/// on GitHub.
+pub const MAX_OBSERVED_TEXT_CHARS: usize = 300;
 /// Most pull requests in one report of what an app saw.
 pub const MAX_PULL_REQUEST_REPORTS: usize = 500;
+/// Most categories one report of the automatic grouping may make.
+pub const MAX_GROUPING_NEW_CATEGORIES: usize = 10;
+/// Most epics one report of the automatic grouping may make.
+pub const MAX_GROUPING_NEW_EPICS: usize = 30;
+/// Most joins in one report of the automatic grouping.
+pub const MAX_GROUPING_JOINS: usize = 400;
+/// Most category settings in one report of the automatic grouping.
+pub const MAX_GROUPING_CATEGORY_SETTINGS: usize = 100;
+/// Longest notes of one report of the automatic grouping.
+pub const MAX_GROUPING_NOTES_CHARS: usize = 1_000;
+/// Longest key a grouping report gives an epic it makes.
+pub const MAX_GROUPING_KEY_CHARS: usize = 40;
+/// Most problems named when a grouping report is refused.
+pub const MAX_GROUPING_PROBLEMS: usize = 50;
+/// Most candidate items the thread of one grouping run is given.
+pub const MAX_GROUPING_CANDIDATES: usize = 300;
+/// Most issues and pull requests an app may send with one claim of a
+/// grouping run. The register keeps the newest of them as candidates.
+pub const MAX_GROUPING_CLAIM_CANDIDATES: usize = 1_000;
+/// Most epics the thread of one grouping run is shown: open ones first,
+/// then the ones that changed last.
+pub const MAX_GROUPING_EPICS: usize = 200;
+/// Most categories the thread of one grouping run is shown.
+pub const MAX_GROUPING_CATEGORIES: usize = 100;
+/// Most titles of its own items an epic shows the grouping thread as
+/// examples.
+pub const MAX_GROUPING_EXAMPLES: usize = 20;
+/// Longest example title an epic shows the grouping thread.
+pub const MAX_GROUPING_EXAMPLE_CHARS: usize = 80;
+/// Longest summary of an epic or a category shown to the grouping thread.
+pub const MAX_GROUPING_SUMMARY_CHARS: usize = 300;
+/// Longest title, or one-line text, of anything shown to the grouping
+/// thread. Longer ones are cut.
+pub const MAX_GROUPING_TITLE_CHARS: usize = 200;
+/// Most labels of one issue or pull request shown to the grouping thread.
+pub const MAX_GROUPING_LABELS: usize = 10;
+/// Longest label, and longest milestone title, shown to the grouping
+/// thread.
+pub const MAX_GROUPING_LABEL_CHARS: usize = 50;
+/// The least hours between two grouping runs that start by themselves,
+/// for the whole team.
+pub const GROUPING_EVERY_HOURS: i64 = 20;
+/// The least hours between the last grouping run and one a person asks
+/// for.
+pub const GROUPING_BY_PERSON_EVERY_HOURS: i64 = 1;
+/// How long a computer holds a grouping run. It is not renewed, so it
+/// covers the two hours a thread is given and the one request to hand the
+/// report in again.
+pub const GROUPING_LEASE_SECONDS: i64 = 3 * 3_600;
 /// Most devices one person can hold tokens for at a time, revoked ones
 /// not counted.
 pub const MAX_DEVICES_PER_PERSON: usize = 50;

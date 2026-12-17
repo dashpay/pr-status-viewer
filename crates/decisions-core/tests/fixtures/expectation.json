@@ -1,0 +1,95 @@
+{
+  "id": "E-7",
+  "what": "Post-quantum identity registration is complete on iOS.",
+  "why": "The 5.2 wallets cannot ship without it.",
+  "expectedBy": "sam",
+  "expectedOf": {
+    "kind": "team",
+    "team": "mobile",
+    "answers": "bruno"
+  },
+  "due": "2027-01-20",
+  "firstDue": "2027-01-15",
+  "parent": null,
+  "project": "dashpay/platform",
+  "about": [
+    {
+      "kind": "epic",
+      "repo": "dashpay/platform",
+      "number": 7012
+    },
+    {
+      "kind": "decision",
+      "decision": "D-5"
+    }
+  ],
+  "state": {
+    "state": "countered",
+    "due": "2027-01-27",
+    "agreed": true
+  },
+  "exchange": [
+    {
+      "kind": "proposed",
+      "by": "sam",
+      "at": "2026-12-17T12:00:00Z",
+      "due": "2027-01-15",
+      "note": null,
+      "because": null
+    },
+    {
+      "kind": "asked",
+      "by": "bruno",
+      "at": "2026-12-18T12:00:00Z",
+      "due": null,
+      "note": "Does that include the iPad layout?",
+      "because": null
+    },
+    {
+      "kind": "answered",
+      "by": "sam",
+      "at": "2026-12-18T12:00:00Z",
+      "due": null,
+      "note": "No, phones only.",
+      "because": null
+    },
+    {
+      "kind": "countered",
+      "by": "bruno",
+      "at": "2026-12-19T12:00:00Z",
+      "due": "2027-01-20",
+      "note": "The signer lands on the 16th.",
+      "because": null
+    },
+    {
+      "kind": "accepted",
+      "by": "sam",
+      "at": "2026-12-19T12:00:00Z",
+      "due": "2027-01-20",
+      "note": null,
+      "because": null
+    },
+    {
+      "kind": "explained",
+      "by": "bruno",
+      "at": "2026-12-28T12:00:00Z",
+      "due": null,
+      "note": "The key type for voting is still open.",
+      "because": {
+        "kind": "decision",
+        "decision": "D-15"
+      }
+    },
+    {
+      "kind": "countered",
+      "by": "bruno",
+      "at": "2026-12-28T12:00:00Z",
+      "due": "2027-01-27",
+      "note": null,
+      "because": null
+    }
+  ],
+  "version": 7,
+  "createdAt": "2026-12-17T12:00:00Z",
+  "updatedAt": "2026-12-28T12:00:00Z"
+}

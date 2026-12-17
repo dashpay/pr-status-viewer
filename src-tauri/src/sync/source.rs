@@ -13,6 +13,7 @@ use crate::config::{self, ConfigStore};
 use crate::error::AppResult;
 use crate::feed::{FeedClient, FeedSnapshot};
 use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
+use crate::github::roadmap::{GhCandidates, GhEpicIssues};
 use crate::github::types::{GhAccount, GhMergeCheck, GhPrAuthor, GhProject, GhSelfReviewCheck};
 use crate::github::{self, GitHubClient};
 use crate::github_auth::AppToken;
@@ -91,6 +92,18 @@ pub trait GitHubApi: Send + Sync + 'static {
         &self,
         issues: &[GhRef],
     ) -> impl Future<Output = AppResult<Vec<GhIssueTitle>>> + Send;
+    /// The open and closed issues of `repo` that carry the roadmap epic
+    /// label, in one small query (at most
+    /// `github::roadmap::MAX_EPIC_ISSUES`). Read-only.
+    fn epic_issues(&self, repo: &str) -> impl Future<Output = AppResult<GhEpicIssues>> + Send;
+    /// The open issues and open pull requests of `repo`, the ones that
+    /// changed last first, in two small queries (at most
+    /// `github::roadmap::MAX_CANDIDATES` of each). Read-only. Only for a
+    /// grouping run of the roadmap that is about to be claimed.
+    fn roadmap_candidates(
+        &self,
+        repo: &str,
+    ) -> impl Future<Output = AppResult<GhCandidates>> + Send;
     /// The node id of the issue or pull request `number` in `repo`, to
     /// comment on; `None` when there is none the viewer can see. Read-only.
     fn comment_subject(
@@ -252,6 +265,14 @@ impl GitHubApi for GitHubClient {
 
     async fn issue_titles(&self, issues: &[GhRef]) -> AppResult<Vec<GhIssueTitle>> {
         GitHubClient::issue_titles(self, issues).await
+    }
+
+    async fn epic_issues(&self, repo: &str) -> AppResult<GhEpicIssues> {
+        GitHubClient::epic_issues(self, repo).await
+    }
+
+    async fn roadmap_candidates(&self, repo: &str) -> AppResult<GhCandidates> {
+        GitHubClient::roadmap_candidates(self, repo).await
     }
 
     async fn comment_subject(&self, repo: &str, number: u64) -> AppResult<Option<String>> {

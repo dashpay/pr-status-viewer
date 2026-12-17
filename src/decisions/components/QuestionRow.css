@@ -1,0 +1,17 @@
+/* A question row: a decision row's frame (DecisionRow.css), with the answer
+   in short on the right. */
+.qn-row { grid-template-columns: minmax(0, 1fr) 220px; }
+.qn-row__waits { color: var(--foreground); }
+.qn-row__mark { color: var(--info); border-color: color-mix(in srgb, var(--info) 45%, transparent); }
+.qn-row__answer { font-size: 11.5px; }
+.qn-row__said {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+:root[data-layout="phone"] .qn-row { grid-template-columns: minmax(0, 1fr); }
+:root[data-layout="phone"] .qn-row__answer { font-size: 13px; }
+:root[data-layout="phone"] .qn-row__said { white-space: normal; }

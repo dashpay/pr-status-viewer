@@ -19,6 +19,12 @@ pub const BOT_CHECK_NAME: &str = "PastaClaw review";
 /// as CI.
 pub const HYGIENE_CONTEXT: &str = "PR Hygiene";
 
+/// The label of the issues that are the team's roadmap epics. The
+/// Decisions area reads the issues that carry it in each tracked project
+/// (`github/roadmap.rs`) and reports them to the decisions register. It is
+/// only ever read: the app never adds or removes a label.
+pub const ROADMAP_EPIC_LABEL: &str = "roadmap-epic";
+
 /// Canonical PR id used across the app and in the config file.
 pub fn pr_id(repo: &str, number: u64) -> String {
     format!("{repo}#{number}")
@@ -672,6 +678,12 @@ pub struct RunnerConfig {
     pub max_starts_per_day: u32,
     /// Grade new decisions on this computer.
     pub grade_new_decisions: bool,
+    /// "Group the roadmap on this computer". Off unless the person turns
+    /// it on, and it does nothing unless `enabled` is on too: then this
+    /// computer may start the one thread that groups the team's roadmap,
+    /// at most once every 20 hours for the whole team. Each run costs
+    /// money.
+    pub group_roadmap: bool,
     /// The T3 Code provider instance a grading thread runs on.
     pub grader_provider: String,
     /// The model a grading thread runs.
@@ -684,6 +696,7 @@ impl Default for RunnerConfig {
             enabled: false,
             max_starts_per_day: crate::config::DEFAULT_STARTS_PER_DAY,
             grade_new_decisions: true,
+            group_roadmap: false,
             grader_provider: crate::config::DEFAULT_GRADER_PROVIDER.to_owned(),
             grader_model: crate::config::DEFAULT_GRADER_MODEL.to_owned(),
         }

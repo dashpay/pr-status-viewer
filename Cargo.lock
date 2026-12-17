@@ -986,7 +986,7 @@ dependencies = [
 
 [[package]]
 name = "decide"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "decisions-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "decisions-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "pretty_assertions",
@@ -1043,7 +1043,7 @@ dependencies = [
 
 [[package]]
 name = "decisions-register"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "decisions-service"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3410,7 +3410,7 @@ dependencies = [
 
 [[package]]
 name = "pr-status-viewer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",

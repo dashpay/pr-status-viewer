@@ -45,6 +45,12 @@ fn example_path(route: &str) -> String {
         .replace("{draft}", "i_1")
         .replace("{login}", "bob")
         .replace("{device}", "dev_9")
+        .replace("{expectation}", "E-1")
+        .replace("{team}", "mobile")
+        .replace("{question}", "Q-1")
+        .replace("{epic}", "R-1")
+        .replace("{category}", "pqai")
+        .replace("{run}", "g_1")
 }
 
 fn score(value: u8) -> Score {
@@ -581,6 +587,829 @@ async fn should_carry_a_decision_through_its_life_over_http() {
 }
 
 #[tokio::test]
+async fn should_carry_an_expectation_from_asked_to_agreed_over_http() {
+    use decisions_core::api::{
+        ExpectationResponse, ExpectationView, FileExpectationResponse, TeamResponse,
+    };
+    use decisions_core::expectation::{MoveKind, Standing, State, Trace};
+
+    let service = service(Options::default());
+    let app = &service.app;
+    let sam = service.token("sam", "Sam's Mac");
+    let ana = service.token("ana", "Ana's Mac");
+    let tool = service.agent_token("sam", "decide on Sam's Mac");
+    // The service reads the real clock, so the dates are counted from it.
+    let today = chrono::Utc::now().date_naive();
+    let due = today + chrono::TimeDelta::days(30);
+    let later = today + chrono::TimeDelta::days(35);
+
+    // A team is an admin's to make: bob is none, sam is.
+    let team = serde_json::json!({"title": "Mobile", "lead": "ana"});
+    let bob = service.token("bob", "Bob's Mac");
+    let reply = call(Method::PUT, "/api/v1/teams/mobile")
+        .bearer(&bob)
+        .json(&team)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    let made: TeamResponse = call(Method::PUT, "/api/v1/teams/mobile")
+        .bearer(&sam)
+        .json(&team)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(made.team.lead, login("ana"));
+
+    let filing = serde_json::json!({
+        "key": "expect-http-0001",
+        "expectation": {
+            "what": "Post-quantum identity registration is complete on iOS.",
+            "expectedOf": {"kind": "team", "team": "mobile"},
+            "due": due,
+            "parent": null,
+            "project": "dashpay/platform",
+            "about": [{"kind": "epic", "repo": "dashpay/platform", "number": 7012}]
+        }
+    });
+    // An agent's token cannot expect something of someone in sam's name.
+    let reply = post("/api/v1/expectations")
+        .bearer(&tool)
+        .json(&filing)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert!(reply.error().message.starts_with("An agent's token cannot"));
+
+    let filed: FileExpectationResponse = post("/api/v1/expectations")
+        .bearer(&sam)
+        .json(&filing)
+        .send(app)
+        .await
+        .json();
+    let id = filed.expectation.expectation.id.clone();
+    assert_eq!(id.as_str(), "E-1");
+    assert_eq!(filed.expectation.waits_on, Some(login("ana")));
+
+    // Ana sees it wait on her, with her moves, and offers another date.
+    let waiting: Page<ExpectationView> = get("/api/v1/expectations?waitsOn=ana")
+        .bearer(&ana)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(waiting.items.len(), 1);
+    assert!(waiting.items[0].critical_for_me);
+    assert_eq!(waiting.items[0].moves[0], MoveKind::Agree);
+    let countered: ExpectationResponse = post("/api/v1/expectations/E-1/moves")
+        .bearer(&ana)
+        .json(&serde_json::json!({"version": 1, "move": "counter", "due": later}))
+        .send(app)
+        .await
+        .json();
+    assert_eq!(countered.expectation.waits_on, Some(login("sam")));
+
+    // It is not ana's to accept her own date, nor the tool's to accept it
+    // for sam.
+    let accept = serde_json::json!({"version": 2, "move": "accept"});
+    let reply = post("/api/v1/expectations/E-1/moves")
+        .bearer(&ana)
+        .json(&accept)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert_eq!(reply.error().code, ErrorCode::NotAllowed);
+    let reply = post("/api/v1/expectations/E-1/moves")
+        .bearer(&tool)
+        .json(&accept)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+
+    let agreed: ExpectationResponse = post("/api/v1/expectations/E-1/moves")
+        .bearer(&sam)
+        .json(&accept)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(agreed.expectation.expectation.state, State::Agreed);
+    assert_eq!(agreed.expectation.expectation.due, later);
+    assert_eq!(agreed.expectation.standing, Standing::OnTrack);
+
+    // The tool may read it and its trace.
+    let read: ExpectationResponse = get("/api/v1/expectations/E-1")
+        .bearer(&tool)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(read.expectation.expectation.version, 3);
+    let trace: Trace = get("/api/v1/expectations/E-1/trace")
+        .bearer(&tool)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(trace.of, id);
+    // The date moved from the one first asked: the trace shows it, and
+    // names nothing as having slipped.
+    assert_eq!(
+        trace.steps[0].troubles,
+        [decisions_core::expectation::Trouble::DateMoved]
+    );
+    assert!(trace.causes.is_empty());
+
+    let reply = get("/api/v1/expectations/E-9").bearer(&sam).send(app).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = post("/api/v1/expectations/E-1/moves")
+        .bearer(&sam)
+        .json(&serde_json::json!({"version": 1, "move": "withdraw"}))
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert_eq!(reply.error().current_version, Some(3));
+}
+
+#[tokio::test]
+async fn should_carry_a_question_from_asked_to_its_threads_told_over_http() {
+    use decisions_core::api::{
+        ClaimQuestionNoticeResponse, FileQuestionResponse, QuestionResponse, QuestionView,
+    };
+    use decisions_core::question::{MoveKind, State};
+
+    let service = service(Options::default());
+    let app = &service.app;
+    let sam = service.token("sam", "Sam's Mac");
+    let laptop = service.token("sam", "Sam's laptop");
+    let ana = service.token("ana", "Ana's Mac");
+    let tool = service.agent_token("sam", "decide on Sam's Mac");
+
+    let asking = serde_json::json!({
+        "key": "ask-http-0001",
+        "question": {
+            "question": "Are we using ML-DSA-44 for voting keys?",
+            "context": "The wallet has to know the key size.",
+            "askedOf": {"kind": "person", "login": "ana"},
+            "choices": ["Yes", "No"],
+            "project": "dashpay/platform",
+            "blocks": [{"kind": "pullRequest", "repo": "dashpay/platform", "number": 6101}],
+            "threads": ["thr_wallet"]
+        }
+    });
+    // An agent's token cannot ask in sam's name.
+    let reply = post("/api/v1/questions")
+        .bearer(&tool)
+        .json(&asking)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert!(reply.error().message.starts_with("An agent's token cannot"));
+
+    let asked: FileQuestionResponse = post("/api/v1/questions")
+        .bearer(&sam)
+        .json(&asking)
+        .send(app)
+        .await
+        .json();
+    assert!(!asked.already_existed);
+    let id = asked.question.question.id.clone();
+    assert_eq!(id.as_str(), "Q-1");
+    assert_eq!(asked.question.waits_on, Some(login("ana")));
+    // Sent again with the same key, it is the same question.
+    let again: FileQuestionResponse = post("/api/v1/questions")
+        .bearer(&sam)
+        .json(&asking)
+        .send(app)
+        .await
+        .json();
+    assert!(again.already_existed);
+
+    // Ana sees it wait on her, with her moves.
+    let waiting: Page<QuestionView> = get("/api/v1/questions?waitsOn=ana")
+        .bearer(&ana)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(waiting.items.len(), 1);
+    assert!(waiting.items[0].needs_me);
+    assert_eq!(
+        waiting.items[0].moves,
+        [MoveKind::Answer, MoveKind::AskBack]
+    );
+
+    // It is not sam's to answer, nor the tool's to answer for ana or to
+    // withdraw for sam.
+    let yes = serde_json::json!({"version": 1, "move": "answer", "choice": 0});
+    let reply = post("/api/v1/questions/Q-1/moves")
+        .bearer(&sam)
+        .json(&yes)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert_eq!(reply.error().code, ErrorCode::NotAllowed);
+    let reply = post("/api/v1/questions/Q-1/moves")
+        .bearer(&tool)
+        .json(&serde_json::json!({"version": 1, "move": "withdraw"}))
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert!(reply.error().message.starts_with("An agent's token cannot"));
+
+    // Ana asks back, sam replies, ana answers yes.
+    let back: QuestionResponse = post("/api/v1/questions/Q-1/moves")
+        .bearer(&ana)
+        .json(&serde_json::json!({
+            "version": 1, "move": "askBack", "question": "For identity keys too?"
+        }))
+        .send(app)
+        .await
+        .json();
+    assert_eq!(back.question.question.state, State::Clarifying);
+    assert_eq!(back.question.waits_on, Some(login("sam")));
+    let reply = post("/api/v1/questions/Q-1/moves")
+        .bearer(&sam)
+        .json(&serde_json::json!({"version": 1, "move": "clarify", "text": "Only voting."}))
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert_eq!(reply.error().current_version, Some(2));
+    let _: QuestionResponse = post("/api/v1/questions/Q-1/moves")
+        .bearer(&sam)
+        .json(&serde_json::json!({"version": 2, "move": "clarify", "text": "Only voting."}))
+        .send(app)
+        .await
+        .json();
+    let answered: QuestionResponse = post("/api/v1/questions/Q-1/moves")
+        .bearer(&ana)
+        .json(&serde_json::json!({"version": 3, "move": "answer", "choice": 0, "text": null}))
+        .send(app)
+        .await
+        .json();
+    let answer = answered.question.question.answer().unwrap().clone();
+    assert_eq!(answer.choice, Some(0));
+    assert_eq!(answer.by, login("ana"));
+    assert_eq!(answered.question.question.answers, 1);
+    assert_eq!(answered.question.waits_on, None);
+
+    // The open list is empty now; sam finds the answer among the closed.
+    let open: Page<QuestionView> = get("/api/v1/questions?involves=sam")
+        .bearer(&sam)
+        .send(app)
+        .await
+        .json();
+    assert!(open.items.is_empty());
+    let closed: Page<QuestionView> = get("/api/v1/questions?involves=sam&show=closed")
+        .bearer(&sam)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(closed.items.len(), 1);
+    assert!(closed.items[0].question.needs_telling());
+    // The same list, asked for by what the runner needs: the questions
+    // whose threads are still to be told.
+    let to_tell: Page<QuestionView> =
+        get("/api/v1/questions?involves=sam&show=closed&needsTelling=true")
+            .bearer(&sam)
+            .send(app)
+            .await
+            .json();
+    assert_eq!(to_tell.items.len(), 1);
+    let told: Page<QuestionView> =
+        get("/api/v1/questions?involves=sam&show=closed&needsTelling=false")
+            .bearer(&sam)
+            .send(app)
+            .await
+            .json();
+    assert!(told.items.is_empty());
+    let reply = get("/api/v1/questions?needsTelling=perhaps")
+        .bearer(&sam)
+        .send(app)
+        .await;
+    assert_eq!(reply.error().code, ErrorCode::InvalidInput);
+
+    // Telling the thread: not the tool's, not ana's computer's; one of
+    // sam's computers takes it, and the other is then refused.
+    for (token, status) in [
+        (&tool, StatusCode::FORBIDDEN),
+        (&ana, StatusCode::FORBIDDEN),
+    ] {
+        let reply = post("/api/v1/questions/Q-1/notice/claim")
+            .bearer(token)
+            .send(app)
+            .await;
+        assert_eq!(reply.status, status);
+    }
+    let claimed: ClaimQuestionNoticeResponse = post("/api/v1/questions/Q-1/notice/claim")
+        .bearer(&sam)
+        .send(app)
+        .await
+        .json();
+    assert!(
+        claimed
+            .message
+            .starts_with("Question Q-1 has been answered by ana.")
+    );
+    assert!(claimed.message.contains("Answer: Yes"));
+    assert_eq!(claimed.question.question.told.as_ref().unwrap().answer, 1);
+    let reply = post("/api/v1/questions/Q-1/notice/claim")
+        .bearer(&laptop)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert_eq!(reply.error().code, ErrorCode::InvalidTransition);
+    // The laptop cannot give back what the Mac took; the Mac can.
+    let reply = post("/api/v1/questions/Q-1/notice/release")
+        .bearer(&laptop)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    let reply = post("/api/v1/questions/Q-1/notice/release")
+        .bearer(&tool)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    let back: QuestionResponse = post("/api/v1/questions/Q-1/notice/release")
+        .bearer(&sam)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(back.question.question.told, None);
+
+    // The tool may read it.
+    let read: QuestionResponse = get("/api/v1/questions/Q-1")
+        .bearer(&tool)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(read.question.question.version, 4);
+    assert!(read.question.moves.is_empty());
+    let reply = get("/api/v1/questions/Q-9").bearer(&sam).send(app).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = get("/api/v1/questions/E-1").bearer(&sam).send(app).await;
+    assert_eq!(reply.error().code, ErrorCode::InvalidInput);
+}
+
+#[tokio::test]
+async fn should_carry_the_roadmap_from_an_imported_issue_to_a_done_epic_over_http() {
+    use decisions_core::api::{
+        CategoryResponse, CreateEpicResponse, EpicResponse, JoinEpicResponse,
+        ReportEpicIssuesResponse, RoadmapView, UpdateEpicResponse,
+    };
+    use decisions_core::roadmap::{EpicState, Source};
+
+    let service = service(Options::default());
+    let app = &service.app;
+    let sam = service.token("sam", "Sam's Mac");
+    let ana = service.token("ana", "Ana's Mac");
+    let tool = service.agent_token("sam", "decide on Sam's Mac");
+
+    // Sam's app saw one epic issue on GitHub and reports it. The service
+    // read nothing from GitHub itself. An agent's token cannot report.
+    let seen = serde_json::json!({
+        "issues": [{
+            "repo": "dashpay/platform",
+            "number": 7012,
+            "title": "Epic: post-quantum identity keys",
+            "open": true,
+            "milestone": "v5.2",
+            "subIssues": {"total": 8, "done": 3},
+            "url": "https://github.com/dashpay/platform/issues/7012",
+            "observedAt": "2026-12-17T12:00:00Z"
+        }]
+    });
+    let reply = post("/api/v1/epics/observed")
+        .bearer(&tool)
+        .json(&seen)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert!(reply.error().message.starts_with("An agent's token cannot"));
+    let imported: ReportEpicIssuesResponse = post("/api/v1/epics/observed")
+        .bearer(&sam)
+        .json(&seen)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(imported.created.len(), 1);
+    assert_eq!(imported.created[0].as_str(), "R-1");
+    // Reported again, nothing is made.
+    let again: ReportEpicIssuesResponse = post("/api/v1/epics/observed")
+        .bearer(&ana)
+        .json(&seen)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(again, ReportEpicIssuesResponse::default());
+
+    // Ana makes a category, and an epic of her own in it. Any person on
+    // the list may; an agent's token may not.
+    let pqai = serde_json::json!({"title": "PQAI", "summary": "Post-quantum and AI work."});
+    let reply = call(Method::PUT, "/api/v1/categories/pqai")
+        .bearer(&tool)
+        .json(&pqai)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    let made: CategoryResponse = call(Method::PUT, "/api/v1/categories/pqai")
+        .bearer(&ana)
+        .json(&pqai)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(made.category.title, "PQAI");
+    let segwit = serde_json::json!({
+        "key": "epic-http-0001",
+        "epic": {"title": "Segwit", "category": "pqai"}
+    });
+    let reply = post("/api/v1/epics")
+        .bearer(&tool)
+        .json(&segwit)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    let created: CreateEpicResponse = post("/api/v1/epics")
+        .bearer(&ana)
+        .json(&segwit)
+        .send(app)
+        .await
+        .json();
+    assert!(!created.already_existed);
+    assert_eq!(created.epic.epic.id.as_str(), "R-2");
+    assert_eq!(
+        created.epic.epic.made_by,
+        Source::Person {
+            login: login("ana")
+        }
+    );
+    let twice: CreateEpicResponse = post("/api/v1/epics")
+        .bearer(&ana)
+        .json(&segwit)
+        .send(app)
+        .await
+        .json();
+    assert!(twice.already_existed);
+
+    // Sam puts the imported epic in the category and gives it his title.
+    let updated: UpdateEpicResponse = call(Method::PATCH, "/api/v1/epics/R-1")
+        .bearer(&sam)
+        .json(&serde_json::json!({
+            "version": 1,
+            "changes": [
+                {"field": "category", "value": "pqai"},
+                {"field": "title", "value": "Post-quantum identity keys"}
+            ]
+        }))
+        .send(app)
+        .await
+        .json();
+    assert!(updated.skipped.is_empty());
+    assert!(updated.epic.epic.held.title && updated.epic.epic.held.category);
+    let reply = call(Method::PATCH, "/api/v1/epics/R-1")
+        .bearer(&ana)
+        .json(&serde_json::json!({
+            "version": 1,
+            "changes": [{"field": "title", "value": "Later"}]
+        }))
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert_eq!(reply.error().code, ErrorCode::VersionConflict);
+    assert_eq!(reply.error().current_version, Some(2));
+
+    // A decision that blocks the epic's issue is in its way. An issue
+    // joins one epic; moving it to the other takes a word.
+    let mut blocking = filing();
+    blocking.links = vec![NewLink::blocks(LinkTarget::Epic {
+        repo: "dashpay/platform".parse().unwrap(),
+        number: 7012,
+        release: false,
+        next_step: true,
+    })];
+    let filed: FileDecisionResponse = post("/api/v1/decisions")
+        .bearer(&ana)
+        .json(&file_request("keys", blocking))
+        .send(app)
+        .await
+        .json();
+    let issue = serde_json::json!({"kind": "issue", "repo": "dashpay/platform", "number": 7100});
+    let joined: JoinEpicResponse = post("/api/v1/epics/R-1/items")
+        .bearer(&sam)
+        .json(&serde_json::json!({"version": 2, "item": issue}))
+        .send(app)
+        .await
+        .json();
+    assert_eq!(joined.epic.counts.issues, 1);
+    assert_eq!(
+        joined.epic.in_the_way.decisions,
+        vec![filed.decision.decision.id.clone()]
+    );
+    let reply = post("/api/v1/epics/R-2/items")
+        .bearer(&tool)
+        .json(&serde_json::json!({"version": 1, "item": issue}))
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    let reply = post("/api/v1/epics/R-2/items")
+        .bearer(&ana)
+        .json(&serde_json::json!({"version": 1, "item": issue}))
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    let refusal = reply.error();
+    assert_eq!(refusal.code, ErrorCode::InvalidTransition);
+    assert_eq!(refusal.problems[0].field, "move");
+    assert!(refusal.message.contains("already in epic R-1"));
+    let moved: JoinEpicResponse = post("/api/v1/epics/R-2/items")
+        .bearer(&ana)
+        .json(&serde_json::json!({"version": 1, "item": issue, "move": true}))
+        .send(app)
+        .await
+        .json();
+    assert_eq!(moved.moved_from.as_ref().map(|id| id.as_str()), Some("R-1"));
+    let left: EpicResponse = post("/api/v1/epics/R-2/items/remove")
+        .bearer(&ana)
+        .json(&serde_json::json!({"version": 2, "item": issue}))
+        .send(app)
+        .await
+        .json();
+    assert!(left.epic.epic.items.is_empty());
+    assert_eq!(left.epic.epic.left_out.len(), 1);
+    let reply = post("/api/v1/epics/R-2/items/remove")
+        .bearer(&tool)
+        .json(&serde_json::json!({"version": 3, "item": issue}))
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+
+    // The roadmap: one category with both epics, open ones by title. The
+    // tool may read it, and one epic.
+    let roadmap: RoadmapView = get("/api/v1/roadmap").bearer(&tool).send(app).await.json();
+    assert_eq!(roadmap.categories.len(), 1);
+    let titles: Vec<&str> = roadmap.categories[0]
+        .epics
+        .iter()
+        .map(|view| view.epic.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Post-quantum identity keys", "Segwit"]);
+    assert!(roadmap.uncategorized.is_empty());
+    let read: EpicResponse = get("/api/v1/epics/R-1")
+        .bearer(&tool)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(
+        read.epic
+            .epic
+            .observed
+            .as_ref()
+            .unwrap()
+            .milestone
+            .as_deref(),
+        Some("v5.2")
+    );
+    assert_eq!(read.epic.in_the_way.decisions.len(), 1);
+
+    // Ana marks hers done: it leaves the open roadmap for the closed one.
+    let done: UpdateEpicResponse = call(Method::PATCH, "/api/v1/epics/R-2")
+        .bearer(&ana)
+        .json(&serde_json::json!({
+            "version": 3,
+            "changes": [{"field": "state", "value": "done"}]
+        }))
+        .send(app)
+        .await
+        .json();
+    assert!(matches!(done.epic.epic.state, EpicState::Done { .. }));
+    let closed: RoadmapView = get("/api/v1/roadmap?show=closed")
+        .bearer(&sam)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(closed.categories[0].epics.len(), 1);
+    assert_eq!(closed.categories[0].epics[0].epic.id.as_str(), "R-2");
+
+    // Removing the category refuses nothing: both epics are in none.
+    let reply = call(Method::DELETE, "/api/v1/categories/pqai")
+        .bearer(&tool)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    let reply = call(Method::DELETE, "/api/v1/categories/pqai")
+        .bearer(&sam)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let all: RoadmapView = get("/api/v1/roadmap?show=all")
+        .bearer(&sam)
+        .send(app)
+        .await
+        .json();
+    assert!(all.categories.is_empty());
+    assert_eq!(all.uncategorized.len(), 2);
+
+    let reply = get("/api/v1/epics/R-9").bearer(&sam).send(app).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = get("/api/v1/epics/E-1").bearer(&sam).send(app).await;
+    assert_eq!(reply.error().code, ErrorCode::InvalidInput);
+    let reply = call(Method::PUT, "/api/v1/categories/PQAI")
+        .bearer(&sam)
+        .json(&pqai)
+        .send(app)
+        .await;
+    assert_eq!(reply.error().code, ErrorCode::InvalidInput);
+}
+
+#[tokio::test]
+async fn should_group_the_roadmap_over_http_and_refuse_an_agents_token() {
+    use decisions_core::api::{
+        ClaimGroupingResponse, CreateEpicResponse, EpicResponse, GroupingResponse, RoadmapView,
+    };
+    use decisions_core::roadmap::{GroupingState, Source};
+
+    let service = service(Options::default());
+    let app = &service.app;
+    let sam = service.token("sam", "Sam's Mac");
+    let ana = service.token("ana", "Ana's Mac");
+    let tool = service.agent_token("sam", "decide on Sam's Mac");
+
+    // Ana made one epic by hand. Nothing was grouped yet.
+    let created: CreateEpicResponse = post("/api/v1/epics")
+        .bearer(&ana)
+        .json(&serde_json::json!({"key": "epic-http-0002", "epic": {"title": "Segwit"}}))
+        .send(app)
+        .await
+        .json();
+    assert_eq!(created.epic.epic.id.as_str(), "R-1");
+    let before: RoadmapView = get("/api/v1/roadmap").bearer(&sam).send(app).await.json();
+    assert_eq!(before.last_grouping, None);
+
+    // Sam's app read two issues by people of the project and left one
+    // stranger's out. The service reads nothing from GitHub: this is all
+    // it knows of them.
+    let claim = serde_json::json!({
+        "candidates": [
+            {"repo": "dashpay/platform", "number": 7100, "kind": "issue",
+             "title": "Segwit: witness `commitment`", "labels": ["consensus"],
+             "milestone": "v5.2", "updatedAt": "2026-12-19T12:00:00Z"},
+            {"repo": "dashpay/platform", "number": 6101, "kind": "pullRequest",
+             "title": "feat(wallet): backups", "updatedAt": "2026-12-18T12:00:00Z"}
+        ],
+        "untrustedCount": 1,
+        "requestedByPerson": false
+    });
+    // An agent's token can take no run, whoever it belongs to.
+    let reply = post("/api/v1/roadmap/grouping/claim")
+        .bearer(&tool)
+        .json(&claim)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert!(reply.error().message.contains("claimGrouping"));
+    let claimed: ClaimGroupingResponse = post("/api/v1/roadmap/grouping/claim")
+        .bearer(&sam)
+        .json(&claim)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(claimed.run.as_str(), "g_1");
+    assert_eq!(claimed.input.untrusted_count, 1);
+    assert_eq!(claimed.input.epics.len(), 1);
+    let refs: Vec<&str> = claimed
+        .input
+        .candidates
+        .iter()
+        .map(|candidate| candidate.reference.as_str())
+        .collect();
+    assert_eq!(refs, ["dashpay/platform#7100", "dashpay/platform#6101"]);
+    // Titles reach the thread on one line with no backtick.
+    assert_eq!(
+        claimed.input.candidates[0].title,
+        "Segwit: witness commitment"
+    );
+
+    // One at a time: Ana's computer is told who runs it, and until when.
+    let reply = post("/api/v1/roadmap/grouping/claim")
+        .bearer(&ana)
+        .json(&claim)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    let refusal = reply.error();
+    assert_eq!(refusal.code, ErrorCode::InvalidTransition);
+    assert!(
+        refusal
+            .message
+            .starts_with("Sam's Mac is grouping the roadmap now, and holds that until "),
+        "{}",
+        refusal.message
+    );
+    let running: RoadmapView = get("/api/v1/roadmap").bearer(&ana).send(app).await.json();
+    assert_eq!(
+        running.last_grouping.as_ref().unwrap().state,
+        GroupingState::Running
+    );
+
+    // The report: one join. Not from the tool, not from Ana's computer,
+    // and not a report that names something that was never offered.
+    let report = serde_json::json!({
+        "report": {
+            "newCategories": [],
+            "newEpics": [],
+            "joins": [{"epic": "R-1", "item": "dashpay/platform#7100"}],
+            "categoriesSet": [],
+            "leftAlone": 1,
+            "notes": "The pull request fits no epic."
+        },
+        "thread": "thr_grouping",
+        "model": "claude-fable-5-2"
+    });
+    for (token, status) in [
+        (&tool, StatusCode::FORBIDDEN),
+        (&ana, StatusCode::FORBIDDEN),
+    ] {
+        let reply = post("/api/v1/roadmap/grouping/g_1/complete")
+            .bearer(token)
+            .json(&report)
+            .send(app)
+            .await;
+        assert_eq!(reply.status, status);
+        let reply = post("/api/v1/roadmap/grouping/g_1/fail")
+            .bearer(token)
+            .json(&serde_json::json!({"error": "Not mine."}))
+            .send(app)
+            .await;
+        assert_eq!(reply.status, status);
+    }
+    let mut odd = report.clone();
+    odd["report"]["joins"][0]["item"] = serde_json::json!("dashpay/platform#9999");
+    let reply = post("/api/v1/roadmap/grouping/g_1/complete")
+        .bearer(&sam)
+        .json(&odd)
+        .send(app)
+        .await;
+    assert_eq!(reply.error().code, ErrorCode::InvalidInput);
+    // A report with a field the schema does not have cannot be read.
+    let mut more = report.clone();
+    more["report"]["removals"] = serde_json::json!(["R-1"]);
+    let reply = post("/api/v1/roadmap/grouping/g_1/complete")
+        .bearer(&sam)
+        .json(&more)
+        .send(app)
+        .await;
+    assert_eq!(reply.error().code, ErrorCode::InvalidInput);
+    let untouched: EpicResponse = get("/api/v1/epics/R-1").bearer(&sam).send(app).await.json();
+    assert!(untouched.epic.epic.items.is_empty());
+
+    let done: GroupingResponse = post("/api/v1/roadmap/grouping/g_1/complete")
+        .bearer(&sam)
+        .json(&report)
+        .send(app)
+        .await
+        .json();
+    let GroupingState::Done { outcome, notes, .. } = &done.grouping.state else {
+        panic!("the run is not done: {:?}", done.grouping.state);
+    };
+    assert_eq!((outcome.joined, outcome.left_alone), (1, 1));
+    assert_eq!(notes, "The pull request fits no epic.");
+    let joined: EpicResponse = get("/api/v1/epics/R-1")
+        .bearer(&tool)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(joined.epic.epic.items.len(), 1);
+    assert_eq!(joined.epic.epic.items[0].by, Source::Machine);
+    assert_eq!(joined.epic.epic.title, "Segwit");
+
+    // Everyone reads what it did, the tool too. The next one by itself is
+    // twenty hours away.
+    let after: RoadmapView = get("/api/v1/roadmap").bearer(&tool).send(app).await.json();
+    let last = after.last_grouping.unwrap();
+    assert_eq!(last.started_by.as_str(), "sam");
+    assert_eq!(last.computer, "Sam's Mac");
+    assert!(last.next_allowed_at.is_some() && last.next_by_person_at.is_some());
+    let reply = post("/api/v1/roadmap/grouping/claim")
+        .bearer(&sam)
+        .json(&claim)
+        .send(app)
+        .await;
+    assert_eq!(reply.error().code, ErrorCode::InvalidTransition);
+    let reply = post("/api/v1/roadmap/grouping/g_1/fail")
+        .bearer(&sam)
+        .json(&serde_json::json!({"error": "Too late."}))
+        .send(app)
+        .await;
+    assert_eq!(reply.error().code, ErrorCode::InvalidTransition);
+    let reply = post("/api/v1/roadmap/grouping/g_9/fail")
+        .bearer(&sam)
+        .json(&serde_json::json!({"error": "No such run."}))
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    // The run and the issues an app reported are in the export.
+    let export: decisions_core::api::ExportResponse =
+        get("/api/v1/export").bearer(&sam).send(app).await.json();
+    assert_eq!(export.grouping_runs.len(), 1);
+    assert_eq!(export.grouping_runs[0].input, claimed.input);
+    assert!(export.epic_imports.is_empty());
+}
+
+#[tokio::test]
 async fn should_limit_how_fast_one_caller_files() {
     let service = service(Options {
         rates: Rates {
@@ -631,6 +1460,19 @@ async fn should_limit_how_fast_one_caller_files() {
         .send(app)
         .await;
     assert_eq!(reply.status, StatusCode::OK);
+
+    // An epic made by hand is a filing too: it counts against the same
+    // limit, and a refused one makes nothing.
+    let reply = post("/api/v1/epics")
+        .bearer(&ana)
+        .json(&serde_json::json!({"key": "epic-limit-0001", "epic": {"title": "Segwit"}}))
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(reply.error().code, ErrorCode::RateLimited);
+    let roadmap: decisions_core::api::RoadmapView =
+        get("/api/v1/roadmap").bearer(&ana).send(app).await.json();
+    assert!(roadmap.uncategorized.is_empty());
 
     // Drafts have a limit of their own.
     let draft = |name: &str| {

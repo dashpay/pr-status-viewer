@@ -17,6 +17,13 @@
 //! - [`action`], [`job`], [`claim`]: what runs after an answer, grading
 //!   jobs, and how a computer takes either.
 //! - [`event`], [`inbox`]: the history, and drafts found by a sweeper.
+//! - [`expectation`]: what one person expects of another person or team by
+//!   a date, the moves between the two, and the trace of one that was not
+//!   met.
+//! - [`question`]: a plain question one person asks another, the moves
+//!   between the two, and telling the threads that wait on the answer.
+//! - [`roadmap`]: the team's epics and the categories they are in, what
+//!   belongs to each epic, and what is in its way.
 //! - [`api`], [`port`]: the body of every call, the paths, the error body,
 //!   and each call described as a type.
 //! - [`agent`]: what a token that a tool for agents keeps in a file may do.
@@ -35,6 +42,7 @@ pub mod claim;
 pub mod decision;
 pub mod edit;
 pub mod event;
+pub mod expectation;
 pub mod filing;
 pub mod grading;
 pub mod ids;
@@ -45,6 +53,8 @@ pub mod limits;
 pub mod link;
 pub mod outcome;
 pub mod port;
+pub mod question;
+pub mod roadmap;
 pub mod schema;
 pub mod status;
 pub mod validate;
@@ -58,17 +68,21 @@ pub use action::{Action, ActionKind, ActionPlan, ActionResult, ActionState, plan
 pub use decision::{Actor, Decision, DecisionOption, Importance, Level, Pick, ReadAt, Visibility};
 pub use edit::{FieldChange, RuleError};
 pub use event::{CommentKind, Event, EventKind};
+pub use expectation::{Expectation, NewExpectation, Team};
 pub use filing::NewDecision;
 pub use grading::{Grading, GradingEffort, GradingReport, Letter, Scores};
 pub use ids::{
-    ActionId, CardId, CommitSha, DecisionId, DeviceId, DraftId, EventId, IdempotencyKey, JobId,
-    LinkId, Login, OptionId, Repo, StoreKind, ThreadId,
+    ActionId, CardId, CategoryName, CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId,
+    ExpectationId, GroupingRunId, IdempotencyKey, JobId, LinkId, Login, OptionId, QuestionId, Repo,
+    StoreKind, TeamName, ThreadId,
 };
 pub use importance::{Frees, Register};
 pub use inbox::InboxDraft;
 pub use job::GradingJob;
 pub use link::{Direction, Link, LinkTarget, NewLink};
 pub use outcome::{Answer, Outcome};
+pub use question::{NewQuestion, Question};
+pub use roadmap::{Category, Epic, NewEpic};
 pub use status::{Status, StatusKind, TransitionError, check_transition};
 pub use validate::{Problem, validate_filing};
 

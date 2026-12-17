@@ -308,6 +308,394 @@ async fn should_keep_a_restricted_decision_on_this_computer_and_send_a_team_one_
 }
 
 #[tokio::test]
+async fn should_ask_and_answer_a_question_in_the_teams_service_only() {
+    use decisions_core::api::{
+        FileQuestionRequest, ListQuestionsQuery, MoveQuestionRequest, QuestionFilter,
+    };
+    use decisions_core::expectation::NewParty;
+    use decisions_core::question::{Move, NewQuestion};
+
+    let service = TestService::new(&["sam", "ana"]);
+    let sam = hub_of(&service, "sam", DeviceKind::Person);
+    let ana = hub_of(&service, "ana", DeviceKind::Person);
+    let asking = || FileQuestionRequest {
+        key: key("question"),
+        question: NewQuestion {
+            question: "Are we using ML-DSA-44 for voting keys?".to_owned(),
+            context: String::new(),
+            asked_of: NewParty::Person {
+                login: login("ana"),
+            },
+            choices: vec!["Yes".to_owned(), "No".to_owned()],
+            project: None,
+            blocks: Vec::new(),
+            threads: vec![thread("thr_wallet")],
+        },
+    };
+    let asked = sam.file_question(asking()).await.unwrap().question;
+    let id = asked.question.id.clone();
+    assert_eq!(id.as_str(), "Q-1");
+    assert_eq!(asked.waits_on, Some(login("ana")));
+    assert_eq!(
+        ana.questions(ListQuestionsQuery {
+            waits_on: Some(login("ana")),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .items
+        .len(),
+        1
+    );
+    let answered = ana
+        .move_question(
+            &id,
+            MoveQuestionRequest {
+                version: 1,
+                movement: Move::Answer {
+                    choice: Some(0),
+                    text: None,
+                },
+            },
+        )
+        .await
+        .unwrap()
+        .question;
+    assert_eq!(answered.question.answers, 1);
+    assert_eq!(sam.question(&id).await.unwrap().question, {
+        let mut for_sam = answered.clone();
+        for_sam.moves = Vec::new();
+        for_sam
+    });
+
+    // Sam's computer takes the answer to tell the thread, and gives it
+    // back; ana's is refused.
+    let error = api(ana.claim_question_notice(&id).await.unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotAllowed);
+    let claimed = sam.claim_question_notice(&id).await.unwrap();
+    assert!(claimed.message.contains("Answer: Yes"));
+    assert_eq!(claimed.question.question.told.as_ref().unwrap().answer, 1);
+    let back = sam.release_question_notice(&id).await.unwrap();
+    assert_eq!(back.question.question.told, None);
+
+    // Every one of these went to the service, and none to this computer.
+    let calls = service.calls();
+    for call in [
+        "fileQuestion",
+        "listQuestions",
+        "moveQuestion",
+        "readQuestion",
+        "claimQuestionNotice",
+        "releaseQuestionNotice",
+    ] {
+        assert!(calls.contains(&call), "{call} did not reach the service");
+    }
+
+    // A tool for agents reads a question and can neither ask nor answer.
+    let tool = hub_of(&service, "ana", DeviceKind::Agent);
+    assert_eq!(
+        tool.questions(ListQuestionsQuery {
+            show: Some(QuestionFilter::All),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .items
+        .len(),
+        1
+    );
+    let error = api(tool.file_question(asking()).await.unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotAllowed);
+    assert!(error.message.starts_with("An agent's token cannot"));
+    let error = api(tool
+        .move_question(
+            &id,
+            MoveQuestionRequest {
+                version: 2,
+                movement: Move::Answer {
+                    choice: Some(1),
+                    text: None,
+                },
+            },
+        )
+        .await
+        .unwrap_err());
+    assert!(error.message.starts_with("An agent's token cannot"));
+
+    // Without the service there is no question at all: nothing of one is
+    // kept on this computer or waits in the outbox.
+    service.set_reachable(false);
+    unavailable(sam.question(&id).await.unwrap_err());
+    unavailable(sam.file_question(asking()).await.unwrap_err());
+    assert_eq!(sam.outbox().count().await.unwrap(), 0);
+    let alone = Hub::new(
+        Service::NotSetUp,
+        Some(LocalRegister::in_memory(login("sam"), DeviceKind::Person).unwrap()),
+        Outbox::in_memory().unwrap(),
+        login("sam"),
+    );
+    unavailable(
+        alone
+            .questions(ListQuestionsQuery::default())
+            .await
+            .unwrap_err(),
+    );
+}
+
+#[tokio::test]
+async fn should_keep_the_roadmap_in_the_teams_service_only() {
+    use decisions_core::api::{
+        CreateEpicRequest, EpicFilter, EpicIssueReport, JoinEpicRequest, LeaveEpicRequest,
+        PutCategoryRequest, ReadRoadmapQuery, ReportEpicIssuesRequest, UpdateEpicRequest,
+    };
+    use decisions_core::ids::CategoryName;
+    use decisions_core::roadmap::{EpicChange, Item, NewEpic, Source};
+
+    let service = TestService::new(&["sam", "ana"]);
+    let sam = hub_of(&service, "sam", DeviceKind::Person);
+    let ana = hub_of(&service, "ana", DeviceKind::Person);
+    let pqai = CategoryName::parse("pqai").unwrap();
+    let making = || CreateEpicRequest {
+        key: key("epic"),
+        epic: NewEpic {
+            title: "Segwit".to_owned(),
+            summary: None,
+            category: Some(pqai.clone()),
+            project: None,
+            anchor: None,
+        },
+    };
+    let seen = || ReportEpicIssuesRequest {
+        issues: vec![EpicIssueReport {
+            repo: "dashpay/platform".parse().unwrap(),
+            number: 7012,
+            title: "Epic: post-quantum identity keys".to_owned(),
+            open: true,
+            milestone: None,
+            sub_issues: None,
+            url: "https://github.com/dashpay/platform/issues/7012".to_owned(),
+            observed_at: at(0),
+        }],
+    };
+
+    let category = sam
+        .put_category(
+            &pqai,
+            PutCategoryRequest {
+                title: "PQAI".to_owned(),
+                summary: None,
+            },
+        )
+        .await
+        .unwrap()
+        .category;
+    assert_eq!(category.title, "PQAI");
+    let made = sam.create_epic(making()).await.unwrap().epic;
+    let id = made.epic.id.clone();
+    assert_eq!(id.as_str(), "R-1");
+    // Ana's app reports an epic issue, and it is imported.
+    let imported = ana.report_epic_issues(seen()).await.unwrap();
+    assert_eq!(imported.created.len(), 1);
+
+    // Ana changes Sam's epic: the roadmap is the team's.
+    let renamed = ana
+        .update_epic(
+            &id,
+            UpdateEpicRequest {
+                version: 1,
+                changes: vec![EpicChange::Title("Segregated witness".to_owned())],
+            },
+        )
+        .await
+        .unwrap();
+    assert!(renamed.skipped.is_empty());
+    let issue = Item::Issue {
+        repo: "dashpay/platform".parse().unwrap(),
+        number: 7100,
+    };
+    let joined = ana
+        .join_epic(
+            &id,
+            JoinEpicRequest {
+                version: 2,
+                item: issue.clone(),
+                move_here: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(joined.epic.counts.issues, 1);
+    assert_eq!(
+        joined.epic.epic.items[0].by,
+        Source::Person {
+            login: login("ana")
+        }
+    );
+    let left = sam
+        .leave_epic(
+            &id,
+            LeaveEpicRequest {
+                version: 3,
+                item: issue,
+            },
+        )
+        .await
+        .unwrap()
+        .epic;
+    assert!(left.epic.items.is_empty());
+    assert_eq!(sam.epic(&id).await.unwrap().epic, left);
+
+    let roadmap = sam
+        .roadmap(ReadRoadmapQuery {
+            show: Some(EpicFilter::All),
+        })
+        .await
+        .unwrap();
+    assert_eq!(roadmap.categories[0].epics.len(), 1);
+    assert_eq!(roadmap.uncategorized.len(), 1);
+    sam.remove_category(&pqai).await.unwrap();
+    assert!(
+        sam.roadmap(ReadRoadmapQuery::default())
+            .await
+            .unwrap()
+            .categories
+            .is_empty()
+    );
+
+    // Every one of these went to the service, and none to this computer.
+    let calls = service.calls();
+    for call in [
+        "putCategory",
+        "createEpic",
+        "reportEpicIssues",
+        "updateEpic",
+        "joinEpic",
+        "leaveEpic",
+        "readEpic",
+        "readRoadmap",
+        "removeCategory",
+    ] {
+        assert!(calls.contains(&call), "{call} did not reach the service");
+    }
+
+    // A tool for agents reads the roadmap and can change nothing of it.
+    let tool = hub_of(&service, "ana", DeviceKind::Agent);
+    assert_eq!(
+        tool.roadmap(ReadRoadmapQuery::default())
+            .await
+            .unwrap()
+            .uncategorized
+            .len(),
+        2
+    );
+    assert_eq!(tool.epic(&id).await.unwrap().epic.epic.id, id);
+    let error = api(tool.create_epic(making()).await.unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotAllowed);
+    assert!(error.message.starts_with("An agent's token cannot"));
+    let error = api(tool.report_epic_issues(seen()).await.unwrap_err());
+    assert!(error.message.starts_with("An agent's token cannot"));
+    let error = api(tool.remove_category(&pqai).await.unwrap_err());
+    assert!(error.message.starts_with("An agent's token cannot"));
+
+    // The automatic grouping goes to the team's service too: a run is
+    // claimed with what the app read from GitHub, and handed in.
+    use decisions_core::api::{ClaimGroupingRequest, CompleteGroupingRequest, FailGroupingRequest};
+    use decisions_core::roadmap::grouping::{GithubCandidate, GithubKind, JoinEntry};
+    use decisions_core::roadmap::{GroupingReport, GroupingState};
+    let claiming = || ClaimGroupingRequest {
+        candidates: vec![GithubCandidate {
+            repo: "dashpay/platform".parse().unwrap(),
+            number: 7200,
+            kind: GithubKind::Issue,
+            title: "Segwit: witness commitment".to_owned(),
+            labels: Vec::new(),
+            milestone: None,
+            updated_at: at(0),
+        }],
+        untrusted_count: 0,
+        left_out_count: 0,
+        requested_by_person: true,
+    };
+    let handing_in = |item: &str| CompleteGroupingRequest {
+        report: GroupingReport {
+            new_categories: Vec::new(),
+            new_epics: Vec::new(),
+            joins: vec![JoinEntry {
+                epic: "R-1".to_owned(),
+                item: item.to_owned(),
+            }],
+            categories_set: Vec::new(),
+            left_alone: 0,
+            notes: String::new(),
+        },
+        thread: "thr_grouping".parse().unwrap(),
+        model: "claude-fable-5-2".to_owned(),
+    };
+    // A tool for agents can take no run and hand none in.
+    let error = api(tool.claim_grouping(claiming()).await.unwrap_err());
+    assert!(error.message.starts_with("An agent's token cannot"));
+    let claimed = sam.claim_grouping(claiming()).await.unwrap();
+    assert_eq!(claimed.input.candidates.len(), 1);
+    let error = api(tool
+        .complete_grouping(&claimed.run, handing_in("dashpay/platform#7200"))
+        .await
+        .unwrap_err());
+    assert!(error.message.starts_with("An agent's token cannot"));
+    let error = api(tool
+        .fail_grouping(
+            &claimed.run,
+            FailGroupingRequest {
+                error: "No.".to_owned(),
+                thread: None,
+            },
+        )
+        .await
+        .unwrap_err());
+    assert!(error.message.starts_with("An agent's token cannot"));
+    // Ana's computer does not hold it.
+    let error = api(ana
+        .complete_grouping(&claimed.run, handing_in("dashpay/platform#7200"))
+        .await
+        .unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotAllowed);
+    let done = sam
+        .complete_grouping(&claimed.run, handing_in("dashpay/platform#7200"))
+        .await
+        .unwrap();
+    assert!(matches!(done.grouping.state, GroupingState::Done { .. }));
+    let grouped = sam.epic(&id).await.unwrap().epic.epic;
+    assert_eq!(grouped.items.last().unwrap().by, Source::Machine);
+    assert!(
+        sam.roadmap(ReadRoadmapQuery::default())
+            .await
+            .unwrap()
+            .last_grouping
+            .is_some()
+    );
+
+    // Without the service there is no roadmap at all: nothing of it is
+    // kept on this computer or waits in the outbox.
+    service.set_reachable(false);
+    unavailable(sam.claim_grouping(claiming()).await.unwrap_err());
+    unavailable(sam.epic(&id).await.unwrap_err());
+    unavailable(sam.create_epic(making()).await.unwrap_err());
+    unavailable(sam.report_epic_issues(seen()).await.unwrap_err());
+    assert_eq!(sam.outbox().count().await.unwrap(), 0);
+    let alone = Hub::new(
+        Service::NotSetUp,
+        Some(LocalRegister::in_memory(login("sam"), DeviceKind::Person).unwrap()),
+        Outbox::in_memory().unwrap(),
+        login("sam"),
+    );
+    unavailable(
+        alone
+            .roadmap(ReadRoadmapQuery::default())
+            .await
+            .unwrap_err(),
+    );
+}
+
+#[tokio::test]
 async fn should_refuse_a_restricted_decision_where_there_is_no_register_for_it() {
     let service = TestService::new(&["sam"]);
     let token = service.token("sam", "phone", DeviceKind::Person);

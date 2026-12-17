@@ -95,6 +95,24 @@ impl Register {
                         "This key has already filed a draft. Use a new key for a decision.",
                     ));
                 }
+                Some(Filed::Expectation(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already filed an expectation. Use a new key for a decision.",
+                    ));
+                }
+                Some(Filed::Question(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already asked a question. Use a new key for a decision.",
+                    ));
+                }
+                Some(Filed::Epic(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already made an epic. Use a new key for a decision.",
+                    ));
+                }
                 None => {}
             }
             let filed_by = Actor {

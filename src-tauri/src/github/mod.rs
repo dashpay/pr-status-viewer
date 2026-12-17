@@ -9,6 +9,7 @@ mod finding;
 mod finding_cache;
 mod findings_query;
 mod parse;
+pub mod roadmap;
 mod rounds;
 mod search;
 mod token;
