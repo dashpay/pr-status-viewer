@@ -59,6 +59,9 @@ mod grouping;
 #[derive(Default)]
 struct T3World {
     starts: Mutex<Vec<StartRequest>>,
+    /// While this is set, a start waits for a permit of it before it
+    /// answers: T3 Code is still at work on it.
+    hold_starts: Mutex<Option<Arc<Semaphore>>>,
     sends: Mutex<Vec<(String, String)>>,
     /// How each thread is doing. A thread not named here is running.
     states: Mutex<HashMap<String, Result<ThreadState, String>>>,
@@ -119,6 +122,14 @@ impl T3World {
             .insert(thread.to_owned(), answer);
     }
 
+    /// From now on a start does not answer until the gate this returns is
+    /// given a permit.
+    fn hold_starts(&self) -> Arc<Semaphore> {
+        let gate = Arc::new(Semaphore::new(0));
+        *self.hold_starts.lock().unwrap() = Some(Arc::clone(&gate));
+        gate
+    }
+
     /// From now on a request for data does not answer until the gate this
     /// returns is given a permit.
     fn hold_outputs(&self) -> Arc<Semaphore> {
@@ -136,11 +147,17 @@ impl T3Actions for FakeT3 {
         _permit: &ActPermit,
         request: StartRequest,
     ) -> Result<String, ActFailure> {
-        let mut starts = self.0.starts.lock().unwrap();
-        starts.push(request);
+        let (number, gate) = {
+            let mut starts = self.0.starts.lock().unwrap();
+            starts.push(request);
+            (starts.len(), self.0.hold_starts.lock().unwrap().clone())
+        };
+        if let Some(gate) = gate {
+            gate.acquire().await.unwrap().forget();
+        }
         match self.0.start_fails.lock().unwrap().clone() {
             Some(failure) => Err(failure),
-            None => Ok(format!("thr_{}", starts.len())),
+            None => Ok(format!("thr_{number}")),
         }
     }
 
@@ -821,6 +838,84 @@ async fn should_hand_in_a_report_the_register_refuses_as_a_failure() {
     );
     assert!(bench.read(&id).await.decision.grading.is_none());
     assert!(bench.state_file().gradings.is_empty());
+}
+
+#[tokio::test]
+async fn should_keep_a_grading_and_its_report_while_the_register_cannot_answer() {
+    let bench = Bench::new();
+    let filed = bench.world.file("grade", World::filing()).await;
+    let id = filed.decision.id.clone();
+    bench.runner.pass().await;
+    let report = report_for(&bench.read(&id).await.decision);
+    bench.t3.set(
+        "thr_1",
+        ThreadState::Finished {
+            output: Some(serde_json::to_value(&report).unwrap()),
+        },
+    );
+    // The register answers "cannot answer right now" to the report, as it
+    // does when its database is busy. That is no word on the job: the
+    // grading is kept, and the report with it.
+    bench.world.service.set_busy(&["completeJob"]);
+    bench.runner.pass().await;
+    bench.runner.pass().await;
+    assert_eq!(bench.state_file().gradings.len(), 1);
+    assert_eq!(bench.status(&id).await, StatusKind::Grading);
+    assert!(matches!(bench.job(&id).await, JobState::Claimed { .. }));
+
+    // It answers again: the same report is handed in. The thread was not
+    // asked for it a second time, and no second thread was started.
+    bench.world.service.set_busy(&[]);
+    bench.runner.pass().await;
+    let graded = bench.read(&id).await;
+    assert_eq!(graded.decision.status.kind(), StatusKind::NeedsYou);
+    assert_eq!(graded.decision.grading.expect("a grading").report, report);
+    assert!(bench.state_file().gradings.is_empty());
+    assert!(bench.requests(0).await.is_empty());
+    assert_eq!(bench.t3.starts().len(), 1);
+}
+
+#[tokio::test]
+async fn should_not_give_a_grading_up_because_the_register_cannot_answer() {
+    // A failure the register cannot be told of yet stays this computer's
+    // to tell.
+    let bench = Bench::new();
+    let filed = bench.world.file("grade", World::filing()).await;
+    let id = filed.decision.id.clone();
+    bench.runner.pass().await;
+    bench.t3.set("thr_1", ThreadState::Failed { reason: None });
+    bench.world.service.set_busy(&["failJob"]);
+    bench.runner.pass().await;
+    assert_eq!(bench.state_file().gradings.len(), 1);
+    assert!(matches!(bench.job(&id).await, JobState::Claimed { .. }));
+    bench.world.service.set_busy(&[]);
+    bench.runner.pass().await;
+    assert_eq!(
+        Bench::job_error(&bench.job(&id).await),
+        "The grading thread failed or was stopped."
+    );
+    assert!(bench.state_file().gradings.is_empty());
+
+    // A hold that cannot be renewed just now is not a job lost: the
+    // thread is still followed.
+    let bench = Bench::new();
+    let filed = bench.world.file("grade", World::filing()).await;
+    let id = filed.decision.id.clone();
+    bench.runner.pass().await;
+    bench.pass_time(TimeDelta::minutes(50));
+    bench.world.service.set_busy(&["claimJob"]);
+    bench.runner.pass().await;
+    assert_eq!(bench.state_file().gradings.len(), 1);
+    bench.world.service.set_busy(&[]);
+    let report = report_for(&bench.read(&id).await.decision);
+    bench.t3.set(
+        "thr_1",
+        ThreadState::Finished {
+            output: Some(serde_json::to_value(&report).unwrap()),
+        },
+    );
+    bench.runner.pass().await;
+    assert_eq!(bench.status(&id).await, StatusKind::NeedsYou);
 }
 
 // ----------------------------------------------------------------------
@@ -1722,6 +1817,134 @@ async fn should_hold_starts_back_once_todays_allowance_is_used_up() {
     assert_eq!(bench.state_file().starts.count, 1);
 }
 
+/// Lets two things that each start a thread run side by side: T3 Code
+/// answers no start until the first has reached it and the other has had
+/// time to get as far as it will.
+async fn side_by_side<A, B>(bench: &Bench, first: A, second: B) -> (A::Output, B::Output)
+where
+    A: Future,
+    B: Future,
+{
+    let gate = bench.t3.hold_starts();
+    let release = async {
+        for _ in 0..100_000 {
+            if !bench.t3.starts().is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        gate.add_permits(10);
+    };
+    let (first, second, ()) = tokio::join!(first, second, release);
+    *bench.t3.hold_starts.lock().unwrap() = None;
+    (first, second)
+}
+
+fn question_to_prepare() -> PrepareQuestionRequest {
+    PrepareQuestionRequest {
+        question: "Are we using ML-DSA-44 for voting keys?".to_owned(),
+        context: String::new(),
+        asked_of: "ana".parse().unwrap(),
+        project: repo(),
+        blocks: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn should_never_go_over_the_days_allowance_when_starts_run_side_by_side() {
+    const REACHED: &str = "Today's limit of 1 started threads is reached.";
+
+    // The person asks twice, quickly, for a question to be prepared. A
+    // start takes T3 Code a while, and one start is left today.
+    let bench = Bench::new();
+    bench.set_runner(|runner| runner.max_starts_per_day = 1);
+    let (first, second) = side_by_side(
+        &bench,
+        bench.world.area.prepare_question(question_to_prepare()),
+        bench.world.area.prepare_question(question_to_prepare()),
+    )
+    .await;
+    assert_eq!(bench.t3.starts().len(), 1);
+    assert_eq!(bench.state_file().starts.count, 1);
+    let refused: Vec<ApiError> = [first, second]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].code, ErrorCode::RateLimited);
+    assert_eq!(refused[0].message, REACHED);
+
+    // A pass starts prepared work while the person asks for a question to
+    // be prepared.
+    let bench = Bench::new();
+    bench.set_runner(|runner| runner.max_starts_per_day = 1);
+    let decision = bench
+        .world
+        .waiting(
+            "work",
+            with_links(
+                asking(World::filing(), "Which fetch call should the SDK keep?"),
+                vec![work(PROJECT_ROOT)],
+            ),
+        )
+        .await;
+    bench.decide(&decision).await;
+    let ((), asked) = side_by_side(
+        &bench,
+        bench.runner.pass(),
+        bench.world.area.prepare_question(question_to_prepare()),
+    )
+    .await;
+    assert_eq!(bench.t3.starts().len(), 1);
+    assert_eq!(bench.state_file().starts.count, 1);
+    // Whichever took the day's one start, the other waits or is refused,
+    // with the sentence every start gets.
+    let waits = bench.actions(&decision.decision.id).await.remove(0).2;
+    match asked {
+        Ok(_) => assert_eq!(waits.as_deref(), Some(REACHED)),
+        Err(refused) => {
+            assert_eq!(refused.message, REACHED);
+            assert_eq!(waits, None);
+        }
+    }
+
+    // A start that certainly did not happen gives its place back, so the
+    // next one of the day can have it. One that may have happened keeps
+    // it.
+    let bench = Bench::new();
+    bench.set_runner(|runner| runner.max_starts_per_day = 1);
+    *bench.t3.start_fails.lock().unwrap() = Some(ActFailure::not_done(
+        "T3 Code could not start the thread: it is not running.",
+    ));
+    bench
+        .world
+        .area
+        .prepare_question(question_to_prepare())
+        .await
+        .unwrap_err();
+    assert_eq!(bench.state_file().starts.count, 0);
+    *bench.t3.start_fails.lock().unwrap() = Some(ActFailure::unclear(
+        "T3 Code gave no answer within 180 seconds.",
+    ));
+    bench
+        .world
+        .area
+        .prepare_question(question_to_prepare())
+        .await
+        .unwrap_err();
+    assert_eq!(bench.state_file().starts.count, 1);
+    *bench.t3.start_fails.lock().unwrap() = None;
+    let refused = bench
+        .world
+        .area
+        .prepare_question(question_to_prepare())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.message, REACHED);
+    assert_eq!(bench.t3.starts().len(), 2);
+}
+
 #[tokio::test]
 async fn should_try_a_failed_action_three_times_then_stop_until_the_person_asks_again() {
     let bench = Bench::new();
@@ -1908,6 +2131,46 @@ async fn should_report_an_action_that_ran_instead_of_running_it_again() {
 
     // Back: the result is reported, and the message is not sent twice.
     bench.world.service.set_reachable(true);
+    bench.runner.pass().await;
+    assert_eq!(bench.t3.sends().len(), 1);
+    assert_eq!(
+        bench.actions(&id).await,
+        vec![("messageThread".to_owned(), "done".to_owned(), None)]
+    );
+    assert!(
+        bench
+            .state_file()
+            .actions
+            .values()
+            .all(|note| note.ran.is_none())
+    );
+}
+
+#[tokio::test]
+async fn should_not_run_an_action_again_because_the_busy_register_could_not_take_its_result() {
+    let bench = Bench::new();
+    let decision = bench
+        .world
+        .waiting("act", with_links(World::filing(), vec![waits("thr_waits")]))
+        .await;
+    let id = decision.decision.id.clone();
+    bench.decide(&decision).await;
+
+    // The message goes out, and the register answers "cannot answer right
+    // now" to its result, as it does when its database is busy. That is
+    // no word on the action: what it did stays noted.
+    bench.world.service.set_busy(&["completeAction"]);
+    bench.runner.pass().await;
+    assert_eq!(bench.t3.sends().len(), 1);
+    assert_eq!(
+        bench.state_file().actions.values().next().unwrap().ran,
+        Some(ActionResult::Sent)
+    );
+    bench.runner.pass().await;
+    assert_eq!(bench.t3.sends().len(), 1);
+
+    // It answers again: the result is reported, and nothing is sent twice.
+    bench.world.service.set_busy(&[]);
     bench.runner.pass().await;
     assert_eq!(bench.t3.sends().len(), 1);
     assert_eq!(
@@ -2913,6 +3176,87 @@ mod questions {
         bench.runner.pass().await;
         assert!(bench.t3.sends().is_empty());
         assert_eq!(read(&bench, &id).await.told, None);
+        assert!(!note(&bench, &id).claiming);
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 1);
+        assert!(note(&bench, &id).done);
+    }
+
+    #[tokio::test]
+    async fn should_keep_holding_an_answer_the_busy_register_could_not_take_back() {
+        let bench = Bench::new();
+        *bench.t3.send_fails.lock().unwrap() = Some(clearly_not_sent());
+        let id = asked_and_answered(&bench, &["thr_wallet"]).await;
+        // Nothing went out, so the answer is given back. The register
+        // answers "cannot answer right now", which is no word on it: the
+        // register still holds the answer for this computer, and this
+        // computer goes on knowing that it does.
+        bench.world.service.set_busy(&["releaseQuestionNotice"]);
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 1);
+        let told = read(&bench, &id).await.told.expect("still held");
+        let held = note(&bench, &id);
+        assert_eq!(held.held_as, Some(told.by));
+        assert_eq!(held.attempts, 1);
+        assert!(!held.done);
+
+        // T3 Code is back. This computer holds the answer, so it tells the
+        // thread itself: nobody else can.
+        bench.world.service.set_busy(&[]);
+        *bench.t3.send_fails.lock().unwrap() = None;
+        bench.pass_time(ACTION_RETRY_AFTER);
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 2);
+        let done = note(&bench, &id);
+        assert!(done.done);
+        assert_eq!(done.sent, vec![thread("thr_wallet")]);
+    }
+
+    #[tokio::test]
+    async fn should_go_on_asking_whether_an_answer_was_taken_while_the_register_is_busy() {
+        // The register cannot answer the claim: the note that it was
+        // asked stays, so that a later pass finds out what became of it.
+        let bench = Bench::new();
+        let id = asked_and_answered(&bench, &["thr_wallet"]).await;
+        bench.world.service.set_busy(&["claimQuestionNotice"]);
+        bench.runner.pass().await;
+        assert!(bench.t3.sends().is_empty());
+        assert!(note(&bench, &id).claiming);
+        bench.world.service.set_busy(&[]);
+        bench.runner.pass().await;
+        assert_eq!(bench.t3.sends().len(), 1);
+        assert!(note(&bench, &id).done);
+
+        // The register took a claim and this computer never heard. It
+        // gives back what it holds without knowing, and the register
+        // cannot answer that either: the note stays until it can.
+        let mut bench = Bench::new();
+        let id = asked_and_answered(&bench, &["thr_wallet"]).await;
+        this_device(&bench, &id).await;
+        let mut state = bench.state_file();
+        state.notices.insert(
+            id.as_str().to_owned(),
+            NoticeNote {
+                answer: 1,
+                claiming: true,
+                at: Some(*bench.clock.lock().unwrap()),
+                ..NoticeNote::default()
+            },
+        );
+        StateFile::new(bench.dir.path().join("data").join(STATE_FILE))
+            .save(&state)
+            .unwrap();
+        bench.restart();
+        bench.world.service.set_busy(&["releaseQuestionNotice"]);
+        bench.runner.pass().await;
+        bench.runner.pass().await;
+        assert!(note(&bench, &id).claiming);
+        assert!(read(&bench, &id).await.told.is_some());
+        assert!(bench.t3.sends().is_empty());
+        // Once it answers, the answer is given back, taken afresh and
+        // told.
+        bench.world.service.set_busy(&[]);
+        bench.runner.pass().await;
         assert!(!note(&bench, &id).claiming);
         bench.runner.pass().await;
         assert_eq!(bench.t3.sends().len(), 1);

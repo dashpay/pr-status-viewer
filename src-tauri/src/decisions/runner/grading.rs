@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use decisions_client::{Hub, HubError};
+use decisions_client::{Hub, HubError, can_wait};
 use decisions_core::api::{
     ClaimJobResponse, ClaimRequest, CompleteJobRequest, ErrorCode, FailRequest,
 };
@@ -173,6 +173,8 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 .problems(&read.decision.decision)
                 .is_empty()
                 .then_some(report)),
+            // The register gave no answer, or could not answer right now.
+            Err(error) if can_wait(&error) => Err(Later),
             // The register will not show the decision, so there is nothing
             // to check the report against here. Handing it in gets the
             // register's own word on the report and on the job.
@@ -227,6 +229,9 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 );
                 Next::Keep(run)
             }
+            // The register gave no answer, or could not answer right now:
+            // try again on the next pass.
+            Err(error) if can_wait(&error) => Next::Keep(run),
             Err(HubError::Api(refused)) => {
                 log::info!(
                     "decisions runner: grading job {} of {} is no longer this computer's ({}); thread {} is left as it is",
@@ -237,7 +242,6 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 );
                 Next::Forget
             }
-            // The register could not be reached: try again on the next pass.
             Err(_) => Next::Keep(run),
         }
     }
@@ -258,6 +262,17 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 );
                 Next::Forget
             }
+            // The register gave no answer, or could not answer right now,
+            // which says nothing about the job. The report is still there
+            // for a later pass: in the thread's last message, or, when it
+            // was handed in again, in what the runner keeps of that answer.
+            Err(error) if can_wait(&error) => {
+                log::debug!(
+                    "decisions runner: the grading of {} could not be handed in yet: {error}",
+                    run.decision
+                );
+                Next::Keep(run)
+            }
             Err(HubError::Api(refused)) if refused.code == ErrorCode::InvalidInput => {
                 let why = format!(
                     "The register did not accept the grading report: {}",
@@ -274,9 +289,6 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 );
                 Next::Forget
             }
-            // The register could not be reached. The report is still there
-            // for a later pass: in the thread's last message, or, when it
-            // was handed in again, in what the runner keeps of that answer.
             Err(_) => Next::Keep(run),
         }
     }
@@ -302,6 +314,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 );
                 Next::Forget
             }
+            // The register gave no answer, or could not answer right now:
+            // it still holds the job for this computer, so the next pass
+            // looks at the thread again and reports then.
+            Err(error) if can_wait(&error) => Next::Keep(run),
             Err(HubError::Api(_)) => Next::Forget,
             Err(_) => Next::Keep(run),
         }

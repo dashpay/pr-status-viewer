@@ -640,15 +640,23 @@ export function holdsAt(run: GroupingRun, now: number): boolean {
   return run.state.state === "running" && now < Date.parse(run.claim.expiresAt);
 }
 
+/** Core's `GroupingRun::grouped_nothing`: it failed with no thread ever started for it, as its computer said. */
+export function groupedNothing(run: GroupingRun): boolean {
+  return run.noThread && run.state.state === "failed";
+}
+
 /**
  * Core's `allowed_at`: when the next run may start after `latest`. Every
- * start counts, whoever asked for it and however it ended: one that starts
- * by itself waits 20 hours after it, one a person asks for waits 1 hour.
- * While `latest` runs, no other starts before its hold ends.
+ * start that had, or may have had, a thread counts, whoever asked for it and
+ * however it ended: one that starts by itself waits 20 hours after it, one a
+ * person asks for waits 1 hour. After a run that failed with no thread ever
+ * started, the next one waits that 1 hour too, whoever asks. While `latest`
+ * runs, no other starts before its hold ends.
  */
 export function allowedAt(latest: GroupingRun | null, byPerson: boolean): number | null {
   if (!latest) return null;
-  const afterGap = Date.parse(latest.startedAt) + (byPerson ? GROUPING_BY_PERSON_EVERY_HOURS : GROUPING_EVERY_HOURS) * HOUR;
+  const short = byPerson || groupedNothing(latest);
+  const afterGap = Date.parse(latest.startedAt) + (short ? GROUPING_BY_PERSON_EVERY_HOURS : GROUPING_EVERY_HOURS) * HOUR;
   return latest.state.state === "running" ? Math.max(afterGap, Date.parse(latest.claim.expiresAt)) : afterGap;
 }
 

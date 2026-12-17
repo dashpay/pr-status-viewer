@@ -113,6 +113,12 @@ impl Register {
                         "This key has already made an epic. Use a new key for a decision.",
                     ));
                 }
+                Some(Filed::Grouping(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already claimed a grouping run. Use a new key for a decision.",
+                    ));
+                }
                 None => {}
             }
             let filed_by = Actor {

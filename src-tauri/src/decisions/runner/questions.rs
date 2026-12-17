@@ -7,7 +7,8 @@
 //! thread is started in the T3 project of the repository, with the brief
 //! in `question_brief.md`, and it files a decision for whoever is asked.
 //! The start counts against the day's allowance of started threads, as a
-//! prepared-work start does.
+//! prepared-work start does: its place is taken before T3 Code is asked,
+//! and given back only when the thread certainly was not started.
 //!
 //! Telling threads the answer. A question can name threads that wait on
 //! its answer. When one of the viewer's own questions is answered, and
@@ -30,7 +31,7 @@
 //! - Sending is tried [`MAX_ATTEMPTS`] times in all, with
 //!   [`ACTION_RETRY_AFTER`] between.
 
-use decisions_client::{Hub, HubError};
+use decisions_client::{Hub, HubError, can_wait};
 use decisions_core::api::{ApiError, ErrorCode, ListQuestionsQuery, QuestionFilter};
 use decisions_core::expectation::NewParty;
 use decisions_core::ids::{QuestionId, ThreadId};
@@ -122,15 +123,6 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             ));
         };
 
-        // The day's allowance, as for a prepared-work start.
-        let cap = config::starts_per_day(&settings);
-        let today = self.clock.today();
-        if self.state().starts_on(today) >= cap {
-            return Err(refusal(
-                ErrorCode::RateLimited,
-                format!("Today's limit of {cap} started threads is reached."),
-            ));
-        }
         let message = brief::render_question(&brief::QuestionBrief {
             question: &request.question,
             context: &request.context,
@@ -152,32 +144,42 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             output_schema: None,
             message,
         };
+        // The day's allowance, as for a prepared-work start. A place in it
+        // is taken here, in one step, before T3 Code is asked: a start
+        // can take minutes, and another one may be asked for meanwhile.
+        let cap = config::starts_per_day(&settings);
+        let today = self.clock.today();
+        if !self.change(|state| state.take_start(today, cap)) {
+            return Err(refusal(
+                ErrorCode::RateLimited,
+                format!("Today's limit of {cap} started threads is reached."),
+            ));
+        }
         let Some(permit) = self.permit() else {
+            self.change(|state| state.give_back_start(today));
             return Err(refusal(
                 ErrorCode::NotAllowed,
                 "\"This computer carries out decisions\" was turned off.",
             ));
         };
         match self.t3.start_thread(&permit, start).await {
-            Ok(thread) => {
-                self.change(|state| state.count_start(today));
-                match ThreadId::parse(&thread) {
-                    Ok(thread) => {
-                        log::info!(
-                            "decisions runner: started thread {thread} to prepare a question as a decision"
-                        );
-                        Ok(thread)
-                    }
-                    Err(_) => Err(refusal(
-                        ErrorCode::Unavailable,
-                        "T3 Code started a thread but gave it an id that cannot be kept. Look in T3 Code before trying again.",
-                    )),
+            Ok(thread) => match ThreadId::parse(&thread) {
+                Ok(thread) => {
+                    log::info!(
+                        "decisions runner: started thread {thread} to prepare a question as a decision"
+                    );
+                    Ok(thread)
                 }
-            }
+                Err(_) => Err(refusal(
+                    ErrorCode::Unavailable,
+                    "T3 Code started a thread but gave it an id that cannot be kept. Look in T3 Code before trying again.",
+                )),
+            },
             Err(failure) => {
-                if failure.may_have_happened {
-                    // It counts against today's allowance: a thread may run.
-                    self.change(|state| state.count_start(today));
+                if !failure.may_have_happened {
+                    // Certainly no thread: its place is given back. One
+                    // that may run keeps it.
+                    self.change(|state| state.give_back_start(today));
                 }
                 log::info!(
                     "decisions runner: the thread to prepare a question as a decision was not started{}",
@@ -353,6 +355,15 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                     log::info!("decisions runner: took the answer to {id} to tell its threads");
                     claimed.message
                 }
+                // No answer, or a failure that passes: the register may or
+                // may not have taken the claim. The note that it was asked
+                // stays, and a later pass finds out.
+                Err(error) if can_wait(&error) => {
+                    log::debug!(
+                        "decisions runner: the register could not be asked for the answer to {id} yet: {error}"
+                    );
+                    return;
+                }
                 Err(HubError::Api(refused)) => {
                     // Another computer took it, or it is not ours to tell.
                     note.claiming = false;
@@ -376,6 +387,9 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 // lost. If it holds the answer for this computer, give it
                 // back, and the next pass takes it afresh.
                 match hub.release_question_notice(id).await {
+                    // Not given back for certain: asked again on a later
+                    // pass.
+                    Err(error) if can_wait(&error) => {}
                     Ok(_) | Err(HubError::Api(_)) => {
                         note.claiming = false;
                         self.keep_note(question, &note);
@@ -443,6 +457,11 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             // Nothing went out: give the answer back, so that it can be
             // tried again, here or on another computer of the asker's.
             match hub.release_question_notice(id).await {
+                // The register still holds the answer for this computer,
+                // which goes on trying to tell the threads itself.
+                Err(error) if can_wait(&error) => log::debug!(
+                    "decisions runner: the answer to {id} could not be given back yet: {error}"
+                ),
                 Ok(_) | Err(HubError::Api(_)) => {
                     note.held_as = None;
                     log::info!("decisions runner: gave the answer to {id} back to be tried again");

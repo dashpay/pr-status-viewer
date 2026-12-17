@@ -1,7 +1,9 @@
 // The mock backend's copy of core's rules for the automatic grouping of the
 // roadmap (`crates/decisions-core/src/roadmap/grouping.rs`): when a run may
 // start, what makes a report unusable, the four things a report may do, and
-// what is skipped because a person holds it or took it out. Only the mock
+// what is skipped: because a person holds it or took it out, because the epic
+// is closed, because the report joined the candidate before, or because a new
+// epic names a repository the thread was not given. Only the mock
 // uses this; the UI shows what the backend's `lastGrouping` says and never
 // works a rule out itself. Every refusal carries core's code and core's
 // sentence.
@@ -39,9 +41,11 @@ import {
   applyEpicChanges,
   epicFromNew,
   allowedAt,
+  groupedNothing,
   hasItem,
   holdsAt,
   isCategoryName,
+  isOpenEpic,
   joinAmong,
   lastGroupingOf,
   putCategory,
@@ -69,15 +73,35 @@ export const GROUPING_LEASE_SECONDS = 3 * 3600;
 
 // The run as a screen shows it, and when the next may start, are read with
 // every roadmap, so they live with the roadmap's other views.
-export { GROUPING_BY_PERSON_EVERY_HOURS, GROUPING_EVERY_HOURS, HOLD_RAN_OUT, allowedAt, holdsAt, lastGroupingOf };
+export { GROUPING_BY_PERSON_EVERY_HOURS, GROUPING_EVERY_HOURS, HOLD_RAN_OUT, allowedAt, groupedNothing, holdsAt, lastGroupingOf };
 
 /** Core's `SkipKind::ALL`: every reason, in the order they are listed to people. */
-export const SKIP_KINDS: readonly GroupingSkipKind[] = ["held", "takenOut", "inAnotherEpic", "alreadyThere", "unknownCategory", "refused"];
+export const SKIP_KINDS: readonly GroupingSkipKind[] = [
+  "held",
+  "takenOut",
+  "inAnotherEpic",
+  "alreadyThere",
+  "closedEpic",
+  "joinedTwice",
+  "unknownCategory",
+  "unknownProject",
+  "refused",
+];
 
 const MACHINE: RoadmapSource = { kind: "machine" };
 const iso = (ms: number) => new Date(ms).toISOString();
 const chars = (text: string) => [...text].length;
-const noSkips = (): GroupingSkipCounts => ({ held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, unknownCategory: 0, refused: 0 });
+const noSkips = (): GroupingSkipCounts => ({
+  held: 0,
+  takenOut: 0,
+  inAnotherEpic: 0,
+  alreadyThere: 0,
+  closedEpic: 0,
+  joinedTwice: 0,
+  unknownCategory: 0,
+  unknownProject: 0,
+  refused: 0,
+});
 
 /** A time as core's sentences write it: `2026-12-17 12:00:00 UTC`. */
 function utcText(ms: number): string {
@@ -223,7 +247,9 @@ export function checkStart(latest: GroupingRun | null, byPerson: boolean, now: n
   if (allowed != null && now < allowed) {
     const why = byPerson
       ? "A person may ask for a grouping once the last one is an hour old."
-      : "It is grouped by itself at most once every 20 hours for the whole team.";
+      : groupedNothing(latest)
+        ? "That run failed before a thread was started for it, so the next one may start once it is an hour old."
+        : "It is grouped by itself at most once every 20 hours for the whole team.";
     throw refuse(
       "invalid_transition",
       `The roadmap was last grouped at ${utcText(Date.parse(latest.startedAt))}. ${why} The next run may start at ${utcText(allowed)}.`,
@@ -255,6 +281,7 @@ export function startRun(
     state: { state: "running" },
     thread: null,
     model: null,
+    noThread: false,
     input,
   };
 }
@@ -294,13 +321,28 @@ export function failRun(run: GroupingRun, device: string, error: string, thread:
   };
 }
 
+/** Core's `GroupingRun::fail_unstarted`: it failed before any thread was started for it, and its computer is sure of that. */
+export function failUnstarted(run: GroupingRun, device: string, error: string, now: number): GroupingRun {
+  return { ...failRun(run, device, error, null, now), noThread: true };
+}
+
 // ---------------------------------------------------------------------------
 // The report.
 
 /** One thing a checked report asks for. These four are everything the automatic grouping can do. */
 export type GroupingStep =
   | { do: "makeCategory"; name: CategoryName; title: string; summary: string | null }
-  | { do: "makeEpic"; key: string; title: string; summary: string | null; category: CategoryName | null; project: Repo | null }
+  | {
+      do: "makeEpic";
+      key: string;
+      title: string;
+      summary: string | null;
+      category: CategoryName | null;
+      /** Always a repository the input names. */
+      project: Repo | null;
+      /** The report named a repository the input does not name: the epic is made with no project, and that is counted. */
+      unknownProject: boolean;
+    }
   | { do: "setCategory"; epic: EpicId; category: CategoryName }
   | { do: "join"; epic: { existing: EpicId } | { made: string }; item: EpicItem };
 
@@ -350,6 +392,11 @@ function read(report: GroupingReport, input: GroupingInput): { steps: GroupingSt
     }
   });
 
+  // The repositories the run was given, by their lower-case form: a new epic can be about one of these and no other.
+  const projects = new Map<string, Repo>();
+  for (const given of [...input.candidates, ...input.epics]) {
+    if (given.project != null && !projects.has(given.project.toLowerCase())) projects.set(given.project.toLowerCase(), given.project);
+  }
   const keys: string[] = [];
   report.newEpics.forEach((fresh, index) => {
     const field = `newEpics[${index}]`;
@@ -373,12 +420,14 @@ function read(report: GroupingReport, input: GroupingInput): { steps: GroupingSt
       add(`${field}.category`, `"${shown(category)}" is not a category name.`);
       fits = false;
     }
-    const project = fresh.project.trim() || null;
-    if (project != null && !isRepo(project)) {
-      add(`${field}.project`, `"${shown(project)}" is not a repository as owner/name.`);
+    const named = fresh.project.trim() || null;
+    if (named != null && !isRepo(named)) {
+      add(`${field}.project`, `"${shown(named)}" is not a repository as owner/name.`);
       fits = false;
     }
-    if (fits) steps.push({ do: "makeEpic", key, title, summary, category, project });
+    // As the input spells it, or not at all.
+    const project = named != null ? (projects.get(named.toLowerCase()) ?? null) : null;
+    if (fits) steps.push({ do: "makeEpic", key, title, summary, category, project, unknownProject: named != null && project == null });
   });
 
   const known = new Set(input.epics.map((epic) => epic.id));
@@ -463,7 +512,10 @@ export function skippedTotal(skipped: GroupingSkipCounts): number {
  * change goes through. A step that is not allowed is skipped and counted, and
  * the rest go on. A category that exists is never changed; an epic's category
  * a person holds stays; an item a person took out of an epic is not joined to
- * it again; an issue or a pull request in another epic stays there.
+ * it again; an issue or a pull request in another epic stays there; nothing is
+ * joined to an epic that is done or dropped; and a candidate the report has
+ * joined once is not joined again. A new epic whose repository the input did
+ * not name is made with no project, and that is counted too.
  */
 export function applySteps(
   steps: readonly GroupingStep[],
@@ -478,6 +530,8 @@ export function applySteps(
   const outcome: GroupingOutcome = { categoriesMade: [], epicsMade: [], joined: 0, categoriesSet: 0, leftAlone, skipped: noSkips() };
   const changed: EpicId[] = [];
   const made = new Map<string, EpicId>();
+  // The candidates this report has joined to an epic, as a report names them.
+  const joined = new Set<string>();
   let number = Math.max(1, firstNumber);
   const skip = (kind: GroupingSkipKind) => {
     outcome.skipped[kind] += 1;
@@ -498,6 +552,8 @@ export function applySteps(
         skip("refused");
       }
     } else if (step.do === "makeEpic") {
+      // The epic is still made, with no project.
+      if (step.unknownProject) skip("unknownProject");
       let category = step.category;
       if (category != null && !categories.some((held) => held.name === category)) {
         // The epic is still made, in no category.
@@ -540,6 +596,12 @@ export function applySteps(
         skip("refused");
       }
     } else {
+      const named = itemRef(step.item).toLowerCase();
+      if (joined.has(named)) {
+        // One report joins a candidate once.
+        skip("joinedTwice");
+        continue;
+      }
       const id = "existing" in step.epic ? step.epic.existing : made.get(step.epic.made);
       const target = id ? epics.find((epic) => epic.id === id) : undefined;
       if (!id || !target) {
@@ -547,17 +609,22 @@ export function applySteps(
         skip("refused");
         continue;
       }
+      if (!isOpenEpic(target)) {
+        skip("closedEpic");
+        continue;
+      }
       if (hasItem(target, step.item)) {
         skip("alreadyThere");
         continue;
       }
       try {
-        const joined = joinAmong(epics, id, step.item, MACHINE, target.version, false, now);
-        if (joined.skipped) {
+        const result = joinAmong(epics, id, step.item, MACHINE, target.version, false, now);
+        if (result.skipped) {
           skip("takenOut");
           continue;
         }
-        epics = joined.epics;
+        epics = result.epics;
+        joined.add(named);
         outcome.joined += 1;
         touch(id);
       } catch (e) {

@@ -192,7 +192,10 @@ export const GROUPING_SKIP_LABEL: Record<GroupingSkipKind, string> = {
   takenOut: "A person took it out of that epic",
   inAnotherEpic: "It is in another epic already",
   alreadyThere: "It was there already",
+  closedEpic: "The epic is done or dropped",
+  joinedTwice: "The report joined it more than once",
   unknownCategory: "The category does not exist",
+  unknownProject: "The repository was not in what the thread was given",
   refused: "Another rule refused it",
 };
 

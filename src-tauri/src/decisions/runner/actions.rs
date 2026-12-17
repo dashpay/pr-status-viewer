@@ -30,7 +30,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use decisions_client::{Hub, HubError};
+use decisions_client::{Hub, HubError, can_wait};
 use decisions_core::Action;
 use decisions_core::action::{ActionKind, ActionResult};
 use decisions_core::api::{
@@ -324,6 +324,16 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         }
         match told {
             Ok(_) => {}
+            // The register could not answer just now (a busy database,
+            // say). That is no word on the action: what it did stays
+            // noted, so it is reported later and never run a second time.
+            Err(error) if can_wait(&error) => {
+                log::warn!(
+                    "decisions runner: action {} ran, and the register could not be told yet: {error}",
+                    action.id
+                );
+                return;
+            }
             Err(HubError::Api(refused)) => log::warn!(
                 "decisions runner: the register did not take the result of action {} ({}): {}",
                 action.id,
@@ -366,17 +376,24 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 return Some(format!("Waiting for a free pull request slot in {repo}."));
             }
         }
+        // A place in the day's allowance is taken here, in one step,
+        // before anything is awaited: taking the action and starting the
+        // thread both take time, and another start may be asked for
+        // meanwhile. It is given back when no thread was started for
+        // certain.
         let cap = config::starts_per_day(&self.settings());
         let today = self.clock.today();
-        if self.state().starts_on(today) >= cap {
+        if !self.change(|state| state.take_start(today, cap)) {
             return Some(format!(
                 "Today's limit of {cap} started threads is reached."
             ));
         }
         if !self.take(hub, action).await {
+            self.change(|state| state.give_back_start(today));
             return None;
         }
         let Some(permit) = self.permit() else {
+            self.change(|state| state.give_back_start(today));
             self.settle(hub, action, Err(Failed::sure(SWITCHED_OFF)))
                 .await;
             return None;
@@ -397,7 +414,6 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 Ok(thread) => {
                     let now = self.clock.now();
                     self.change(|state| {
-                        state.count_start(today);
                         state.started.push(StartedWork {
                             decision: action.decision.clone(),
                             thread: thread.clone(),
@@ -412,18 +428,17 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                     );
                     Ok(ActionResult::ThreadStarted { thread })
                 }
-                Err(_) => {
-                    self.change(|state| state.count_start(today));
-                    Err(Failed {
-                        why: "T3 Code started a thread but gave it an id the register cannot keep. Look in T3 Code before trying again.".to_owned(),
-                        unclear: true,
-                    })
-                }
+                // A thread runs: its place in the allowance stays taken.
+                Err(_) => Err(Failed {
+                    why: "T3 Code started a thread but gave it an id the register cannot keep. Look in T3 Code before trying again.".to_owned(),
+                    unclear: true,
+                }),
             },
             Err(failure) => {
-                if failure.may_have_happened {
-                    // It counts against today's allowance: a thread may run.
-                    self.change(|state| state.count_start(today));
+                if !failure.may_have_happened {
+                    // Certainly no thread: its place is given back. One
+                    // that may run keeps it.
+                    self.change(|state| state.give_back_start(today));
                 }
                 Err(Failed::from(failure))
             }
@@ -460,6 +475,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         }
         let decision = match hub.read(&action.decision).await {
             Ok(read) => read.decision.decision,
+            Err(error) if can_wait(&error) => return Where::Later,
             Err(HubError::Api(refused)) => {
                 return Where::Nowhere(format!(
                     "The decision could not be read to find its repository: {}",
@@ -533,6 +549,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         };
         let held = match hub.read(decision).await {
             Ok(read) => read.decision.decision,
+            Err(error) if can_wait(&error) => return false,
             Err(HubError::Api(_)) => return true,
             Err(_) => return false,
         };
@@ -554,6 +571,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             }
             // Someone edited the decision meanwhile: try again next pass.
             Err(HubError::Api(refused)) if refused.code == ErrorCode::VersionConflict => false,
+            Err(error) if can_wait(&error) => false,
             Err(HubError::Api(refused)) => {
                 log::debug!(
                     "decisions runner: {repo}#{number} was not attached to {decision}: {}",

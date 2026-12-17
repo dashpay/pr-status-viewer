@@ -8,7 +8,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{GroupingRunId, Login, ThreadId};
+use crate::ids::{GroupingRunId, IdempotencyKey, Login, ThreadId};
 use crate::roadmap::grouping::{
     GithubCandidate, GroupingInput, GroupingReport, GroupingRun, GroupingState, HOLD_RAN_OUT,
     allowed_at,
@@ -20,6 +20,12 @@ use crate::roadmap::grouping::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaimGroupingRequest {
+    /// A key the computer makes up once per claim, writes down before it
+    /// asks, and sends with every retry of it. A claim whose answer was
+    /// lost is asked again with the same key: the register then answers
+    /// with the run it already handed that computer and what its thread
+    /// is given, and starts no second run.
+    pub key: IdempotencyKey,
     /// The open issues and pull requests the app read from GitHub, of
     /// authors the project trusts only (its owner, members and
     /// collaborators). Titles, labels, milestones and numbers: never a
@@ -76,6 +82,12 @@ pub struct FailGroupingRequest {
     /// The thread that was started for the run, when one was.
     #[serde(default)]
     pub thread: Option<ThreadId>,
+    /// True when the computer is sure that no thread was ever started for
+    /// the run. Such a run grouped nothing, and the next one does not
+    /// wait 20 hours for it. False when a thread ran or may have run:
+    /// when in doubt, false. `thread` is not looked at when this is true.
+    #[serde(default)]
+    pub no_thread: bool,
 }
 
 /// The answer to handing a run in, or failing it: the run as a screen
@@ -246,7 +258,11 @@ mod tests {
 
     #[test]
     fn should_read_a_claim_with_what_it_leaves_out() {
-        let bare: ClaimGroupingRequest = serde_json::from_str("{}").unwrap();
+        // Everything but the key may be left out. A claim without a key
+        // could not be asked again, so there is none.
+        assert!(serde_json::from_str::<ClaimGroupingRequest>("{}").is_err());
+        let bare: ClaimGroupingRequest =
+            serde_json::from_str(r#"{"key":"grouping-2026-12-17-000"}"#).unwrap();
         assert!(bare.candidates.is_empty());
         assert!(!bare.requested_by_person);
         assert_eq!((bare.untrusted_count, bare.left_out_count), (0, 0));
@@ -256,9 +272,11 @@ mod tests {
                 "title": "feat: backups", "updatedAt": "2026-12-17T12:00:00Z"
             }],
             "untrustedCount": 3,
-            "requestedByPerson": true
+            "requestedByPerson": true,
+            "key": "grouping-2026-12-17-001"
         }))
         .unwrap();
+        assert_eq!(claim.key.as_str(), "grouping-2026-12-17-001");
         assert_eq!(claim.untrusted_count, 3);
         assert!(claim.requested_by_person);
         assert!(claim.candidates[0].labels.is_empty());
@@ -266,5 +284,10 @@ mod tests {
         let fail: FailGroupingRequest =
             serde_json::from_str(r#"{"error":"The thread failed."}"#).unwrap();
         assert_eq!(fail.thread, None);
+        // Left out, a thread may have run: the safe reading.
+        assert!(!fail.no_thread);
+        let fail: FailGroupingRequest =
+            serde_json::from_str(r#"{"error":"T3 Code is not running.","noThread":true}"#).unwrap();
+        assert!(fail.no_thread);
     }
 }

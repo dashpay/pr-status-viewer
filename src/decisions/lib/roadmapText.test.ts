@@ -161,7 +161,7 @@ describe("words for the automatic grouping", () => {
     joined: 14,
     categoriesSet: 1,
     leftAlone: 5,
-    skipped: { held: 1, takenOut: 2, inAnotherEpic: 0, alreadyThere: 0, unknownCategory: 0, refused: 0 },
+    skipped: { held: 1, takenOut: 2, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 0, joinedTwice: 0, unknownCategory: 0, unknownProject: 0, refused: 0 },
     ...extra,
   });
   const last = (extra: Partial<LastGrouping> = {}): LastGrouping => ({
@@ -191,7 +191,7 @@ describe("words for the automatic grouping", () => {
     for (const m of coreGrouping.matchAll(/SkipKind::(\w+) => "([^"]*)"/g)) labels.push([m[1].charAt(0).toLowerCase() + m[1].slice(1), m[2]]);
     expect(Object.fromEntries(labels)).toEqual(GROUPING_SKIP_LABEL);
     expect(labels.map(([kind]) => kind)).toEqual(GROUPING_SKIP_KINDS);
-    expect(GROUPING_SKIP_KINDS).toHaveLength(6);
+    expect(GROUPING_SKIP_KINDS).toHaveLength(9);
   });
 
   it("should say in one line what the last run did, who ran it and when", () => {
@@ -217,7 +217,13 @@ describe("words for the automatic grouping", () => {
 
   it("should list the skip reasons that happened with their counts, and what was left out and why", () => {
     expect(groupingSkipLines(outcome().skipped)).toEqual(["A person set the category by hand: 1", "A person took it out of that epic: 2"]);
-    expect(groupingSkipLines({ held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, unknownCategory: 0, refused: 0 })).toEqual([]);
+    expect(
+      groupingSkipLines({ held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 0, joinedTwice: 0, unknownCategory: 0, unknownProject: 0, refused: 0 }),
+    ).toEqual([]);
+    // The reasons a report itself gives cause for are said in words too.
+    expect(
+      groupingSkipLines({ held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 2, joinedTwice: 3, unknownCategory: 0, unknownProject: 1, refused: 0 }),
+    ).toEqual(["The epic is done or dropped: 2", "The report joined it more than once: 3", "The repository was not in what the thread was given: 1"]);
     expect(groupingLeftOutLines(last())).toEqual([
       "22 candidates were given to the thread.",
       "3 issues or pull requests were left out because someone outside the project wrote them.",

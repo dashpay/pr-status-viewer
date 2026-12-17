@@ -26,7 +26,10 @@
         "takenOut": 1,
         "inAnotherEpic": 0,
         "alreadyThere": 0,
+        "closedEpic": 0,
+        "joinedTwice": 0,
         "unknownCategory": 0,
+        "unknownProject": 0,
         "refused": 0
       }
     },
@@ -35,6 +38,7 @@
   },
   "thread": "thr_grouping",
   "model": "claude-fable-5-2",
+  "noThread": false,
   "input": {
     "categories": [
       {

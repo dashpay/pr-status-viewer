@@ -13,7 +13,8 @@ use axum::http::{Request, header};
 use chrono::{DateTime, Utc};
 use decisions_core::Decision;
 use decisions_core::api::{
-    ClaimRequest, CompleteJobRequest, DecisionView, DeviceKind, DeviceToken, ListJobsQuery,
+    ApiError, ClaimRequest, CompleteJobRequest, DecisionView, DeviceKind, DeviceToken, ErrorCode,
+    ListJobsQuery,
 };
 use decisions_core::ids::{DecisionId, DeviceId, Login, StoreKind};
 use decisions_core::port::{ENDPOINTS, Method};
@@ -54,9 +55,23 @@ pub struct RouterTransport {
     router: Router,
     reachable: Arc<AtomicBool>,
     seen: Mutex<Vec<(Method, String)>>,
+    /// The calls the service answers "cannot answer right now" to.
+    busy: Mutex<Vec<&'static str>>,
+    /// The calls whose answer is lost on the way back.
+    losing: Mutex<Vec<&'static str>>,
 }
 
 impl RouterTransport {
+    /// True when `request` is one of the calls `named` holds.
+    fn is_among(named: &Mutex<Vec<&'static str>>, request: &HttpRequest) -> bool {
+        call_name(request.method, &request.path()).is_some_and(|call| {
+            named
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&call)
+        })
+    }
+
     /// Notes the request and turns it into one the router takes, or
     /// refuses it when the test has cut the network.
     fn accept(&self, request: &HttpRequest) -> Result<Request<Body>, TransportError> {
@@ -135,7 +150,24 @@ impl Chunks for BodyChunks {
 impl Transport for RouterTransport {
     fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
         Box::pin(async move {
+            if Self::is_among(&self.busy, &request) {
+                // It reached the service, which carried nothing out: what
+                // the real one answers when its database fails or is busy.
+                self.accept(&request)?;
+                let busy = ApiError::new(
+                    ErrorCode::Unavailable,
+                    "The register cannot answer right now.",
+                );
+                return Ok(HttpResponse::new(
+                    503,
+                    serde_json::to_string(&busy).unwrap_or_else(|error| panic!("{error}")),
+                ));
+            }
             let response = self.ask(&request).await?;
+            if Self::is_among(&self.losing, &request) {
+                // The service carried the call out. Its answer never came.
+                return Err(TransportError::Unreachable("connection lost".to_owned()));
+            }
             let status = response.status().as_u16();
             let bytes = response
                 .into_body()
@@ -193,6 +225,8 @@ impl TestService {
             router: app::router(state.clone()),
             reachable: Arc::new(AtomicBool::new(true)),
             seen: Mutex::new(Vec::new()),
+            busy: Mutex::new(Vec::new()),
+            losing: Mutex::new(Vec::new()),
         });
         Self { state, transport }
     }
@@ -226,6 +260,29 @@ impl TestService {
     /// refused as a connection would be, and open streams break.
     pub fn set_reachable(&self, reachable: bool) {
         self.transport.reachable.store(reachable, Ordering::SeqCst);
+    }
+
+    /// From now on the service answers each of `calls` (the names of
+    /// `decisions_core::port`) as it does when its database fails or is
+    /// busy: 503 with the `unavailable` error body, and nothing carried
+    /// out. Every other call goes on as before. An empty list ends it.
+    pub fn set_busy(&self, calls: &[&'static str]) {
+        *self
+            .transport
+            .busy
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = calls.to_vec();
+    }
+
+    /// From now on each of `calls` is carried out by the service and its
+    /// answer is lost on the way back, as when the connection drops after
+    /// the request arrived. An empty list ends it.
+    pub fn lose_answers_of(&self, calls: &[&'static str]) {
+        *self
+            .transport
+            .losing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = calls.to_vec();
     }
 
     /// The register behind the service, to look at or to act on directly.

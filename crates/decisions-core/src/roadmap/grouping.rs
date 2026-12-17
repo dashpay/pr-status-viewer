@@ -690,8 +690,12 @@ pub enum GroupingStep {
         summary: Option<String>,
         /// The category to put it in.
         category: Option<CategoryName>,
-        /// The repository it is mostly about.
+        /// The repository it is mostly about: always one the input names.
         project: Option<Repo>,
+        /// True when the report named a repository the input does not
+        /// name. The epic is then made with no project, and that is
+        /// counted.
+        unknown_project: bool,
     },
     /// Put an existing epic in a category.
     SetCategory {
@@ -811,6 +815,14 @@ impl GroupingReport {
             }
         }
 
+        // The repositories the run was given: a new epic can be about one
+        // of these and no other.
+        let projects: HashSet<&Repo> = input
+            .candidates
+            .iter()
+            .filter_map(|candidate| candidate.project.as_ref())
+            .chain(input.epics.iter().filter_map(|epic| epic.project.as_ref()))
+            .collect();
         let mut keys: Vec<&str> = Vec::new();
         for (index, new) in self.new_epics.iter().enumerate() {
             let field = format!("newEpics[{index}]");
@@ -875,12 +887,17 @@ impl GroupingReport {
                     }
                 },
             };
-            if let (true, Some(category), Some(project)) = (key_fits, category, project) {
+            if let (true, Some(category), Some(named)) = (key_fits, category, project) {
+                // As the input spells it, or not at all.
+                let project = named
+                    .as_ref()
+                    .and_then(|repo| projects.get(repo).copied().cloned());
                 steps.push(GroupingStep::MakeEpic {
                     key: key.to_owned(),
                     title,
                     summary,
                     category,
+                    unknown_project: named.is_some() && project.is_none(),
                     project,
                 });
             }
@@ -1037,20 +1054,33 @@ pub enum SkipKind {
     /// It was there already: the item in the epic, the epic in the
     /// category, or a category of that name.
     AlreadyThere,
+    /// The epic to join to is done or dropped. Only an open epic takes
+    /// what the machine joins.
+    ClosedEpic,
+    /// The same report joined the candidate to an epic already. One
+    /// report joins a candidate once, so that it cannot put one thing in
+    /// many epics.
+    JoinedTwice,
     /// The category named does not exist.
     UnknownCategory,
+    /// The repository named for a new epic is not one the thread was
+    /// given. The epic is made with no project.
+    UnknownProject,
     /// Another rule refused it, such as an epic that is full.
     Refused,
 }
 
 impl SkipKind {
     /// Every kind, in the order they are listed to people.
-    pub const ALL: [SkipKind; 6] = [
+    pub const ALL: [SkipKind; 9] = [
         SkipKind::Held,
         SkipKind::TakenOut,
         SkipKind::InAnotherEpic,
         SkipKind::AlreadyThere,
+        SkipKind::ClosedEpic,
+        SkipKind::JoinedTwice,
         SkipKind::UnknownCategory,
+        SkipKind::UnknownProject,
         SkipKind::Refused,
     ];
 
@@ -1061,7 +1091,10 @@ impl SkipKind {
             SkipKind::TakenOut => "A person took it out of that epic",
             SkipKind::InAnotherEpic => "It is in another epic already",
             SkipKind::AlreadyThere => "It was there already",
+            SkipKind::ClosedEpic => "The epic is done or dropped",
+            SkipKind::JoinedTwice => "The report joined it more than once",
             SkipKind::UnknownCategory => "The category does not exist",
+            SkipKind::UnknownProject => "The repository was not in what the thread was given",
             SkipKind::Refused => "Another rule refused it",
         }
     }
@@ -1079,8 +1112,20 @@ pub struct SkipCounts {
     pub in_another_epic: u32,
     /// See [`SkipKind::AlreadyThere`].
     pub already_there: u32,
+    /// See [`SkipKind::ClosedEpic`]. A run stored before this was counted
+    /// has none.
+    #[serde(default)]
+    pub closed_epic: u32,
+    /// See [`SkipKind::JoinedTwice`]. A run stored before this was counted
+    /// has none.
+    #[serde(default)]
+    pub joined_twice: u32,
     /// See [`SkipKind::UnknownCategory`].
     pub unknown_category: u32,
+    /// See [`SkipKind::UnknownProject`]. A run stored before this was
+    /// counted has none.
+    #[serde(default)]
+    pub unknown_project: u32,
     /// See [`SkipKind::Refused`].
     pub refused: u32,
 }
@@ -1093,7 +1138,10 @@ impl SkipCounts {
             SkipKind::TakenOut => self.taken_out,
             SkipKind::InAnotherEpic => self.in_another_epic,
             SkipKind::AlreadyThere => self.already_there,
+            SkipKind::ClosedEpic => self.closed_epic,
+            SkipKind::JoinedTwice => self.joined_twice,
             SkipKind::UnknownCategory => self.unknown_category,
+            SkipKind::UnknownProject => self.unknown_project,
             SkipKind::Refused => self.refused,
         }
     }
@@ -1111,7 +1159,10 @@ impl SkipCounts {
             SkipKind::TakenOut => &mut self.taken_out,
             SkipKind::InAnotherEpic => &mut self.in_another_epic,
             SkipKind::AlreadyThere => &mut self.already_there,
+            SkipKind::ClosedEpic => &mut self.closed_epic,
+            SkipKind::JoinedTwice => &mut self.joined_twice,
             SkipKind::UnknownCategory => &mut self.unknown_category,
+            SkipKind::UnknownProject => &mut self.unknown_project,
             SkipKind::Refused => &mut self.refused,
         };
         *slot = slot.saturating_add(1);
@@ -1155,7 +1206,11 @@ pub struct Applied {
 /// a category that exists already is never changed; an epic's category
 /// that a person holds stays; an item a person took out of an epic is not
 /// joined to it again; an issue or a pull request that is in another epic
-/// stays there. A new epic gets the next number from `first_number`, the
+/// stays there; nothing is joined to an epic that is done or dropped; and
+/// a candidate the report has joined once is not joined again, so no
+/// report puts one thing in many epics. A new epic whose repository the
+/// input did not name is made with no project, and that is counted too.
+/// A new epic gets the next number from `first_number`, the
 /// number a store would give its next epic. `left_alone` is the report's
 /// own count, kept in the outcome.
 pub fn apply(
@@ -1173,6 +1228,8 @@ pub fn apply(
     };
     let mut changed: Vec<EpicId> = Vec::new();
     let mut made: HashMap<&str, EpicId> = HashMap::new();
+    // The candidates this report has joined to an epic.
+    let mut joined: HashSet<&Item> = HashSet::new();
     let mut number = first_number.max(1);
     for step in steps {
         match step {
@@ -1199,7 +1256,12 @@ pub fn apply(
                 summary,
                 category,
                 project,
+                unknown_project,
             } => {
+                if *unknown_project {
+                    // The epic is still made, with no project.
+                    outcome.skipped.add(SkipKind::UnknownProject);
+                }
                 let category = match category {
                     Some(name) if categories.iter().any(|held| &held.name == name) => {
                         Some(name.clone())
@@ -1256,26 +1318,36 @@ pub fn apply(
                 }
             }
             GroupingStep::Join { epic, item } => {
+                if joined.contains(item) {
+                    // One report joins a candidate once.
+                    outcome.skipped.add(SkipKind::JoinedTwice);
+                    continue;
+                }
                 let id = match epic {
                     EpicRef::Existing(id) => Some(id.clone()),
                     EpicRef::New(key) => made.get(key.as_str()).cloned(),
                 };
-                let version = id.as_ref().and_then(|id| {
+                let found = id.as_ref().and_then(|id| {
                     epics
                         .iter()
                         .find(|held| &held.id == id)
-                        .map(|held| held.version)
+                        .map(|held| (held.version, held.is_open()))
                 });
-                let (Some(id), Some(version)) = (id, version) else {
+                let (Some(id), Some((version, open))) = (id, found) else {
                     // The epic was not made, so there is nothing to join to.
                     outcome.skipped.add(SkipKind::Refused);
                     continue;
                 };
+                if !open {
+                    outcome.skipped.add(SkipKind::ClosedEpic);
+                    continue;
+                }
                 match join_among(epics, &id, item.clone(), &machine, version, false, now) {
                     Ok(Joined {
                         skipped: Some(_), ..
                     }) => outcome.skipped.add(SkipKind::TakenOut),
                     Ok(_) => {
+                        joined.insert(item);
                         outcome.joined = outcome.joined.saturating_add(1);
                         if !outcome.epics_made.contains(&id) && !changed.contains(&id) {
                             changed.push(id);
@@ -1348,6 +1420,14 @@ pub struct GroupingRun {
     pub thread: Option<ThreadId>,
     /// The model that thread ran, once it is known.
     pub model: Option<String>,
+    /// True when the run failed and the computer that held it said that
+    /// no thread was ever started for it ([`GroupingRun::fail_unstarted`]).
+    /// Such a run grouped nothing and cost nothing, so the next one does
+    /// not wait as long ([`allowed_at`]). False for every other run: a
+    /// thread ran, or may have run, or the computer went away and nobody
+    /// can say. A run stored before this was noted reads as false.
+    #[serde(default)]
+    pub no_thread: bool,
     /// What the thread was given. Its report is checked against this.
     pub input: GroupingInput,
 }
@@ -1368,6 +1448,8 @@ pub enum GroupingError {
         "the roadmap was last grouped at {started_at}. {} The next run may start at {allowed_at}",
         if *.by_person {
             "A person may ask for a grouping once the last one is an hour old."
+        } else if *.no_thread {
+            "That run failed before a thread was started for it, so the next one may start once it is an hour old."
         } else {
             "It is grouped by itself at most once every 20 hours for the whole team."
         }
@@ -1379,6 +1461,9 @@ pub enum GroupingError {
         allowed_at: DateTime<Utc>,
         /// True when a person asked.
         by_person: bool,
+        /// True when the last run failed with no thread ever started for
+        /// it: the short gap applies whoever asks.
+        no_thread: bool,
     },
     /// There is no candidate: everything that was sent, and everything
     /// open in the register, is in an epic already.
@@ -1416,13 +1501,20 @@ pub fn grouping_lease() -> TimeDelta {
 /// itself. `None` when there has been no run.
 ///
 /// One run at a time: while `latest` runs and its hold has not run out,
-/// no other starts. Every start counts, whoever asked for it and however
-/// it ended, because every start costs money: a run that starts by itself
-/// waits [`GROUPING_EVERY_HOURS`] after it, and one a person asks for
-/// waits [`GROUPING_BY_PERSON_EVERY_HOURS`].
+/// no other starts. Every start that had, or may have had, a thread
+/// counts, whoever asked for it and however it ended, because a thread
+/// costs money: a run that starts by itself waits
+/// [`GROUPING_EVERY_HOURS`] after it, and one a person asks for waits
+/// [`GROUPING_BY_PERSON_EVERY_HOURS`].
+///
+/// The one exception is a run that failed with no thread ever started
+/// for it ([`GroupingRun::grouped_nothing`]). Nothing was grouped and
+/// nothing was spent, so the team does not wait the long gap for it: the
+/// next run may start by itself once the short gap a person's asking gets
+/// has passed.
 pub fn allowed_at(latest: Option<&GroupingRun>, by_person: bool) -> Option<DateTime<Utc>> {
     let latest = latest?;
-    let gap = hours(if by_person {
+    let gap = hours(if by_person || latest.grouped_nothing() {
         GROUPING_BY_PERSON_EVERY_HOURS
     } else {
         GROUPING_EVERY_HOURS
@@ -1459,6 +1551,7 @@ pub fn check_start(
             started_at: latest.started_at,
             allowed_at,
             by_person,
+            no_thread: latest.grouped_nothing(),
         }),
         _ => Ok(()),
     }
@@ -1498,8 +1591,16 @@ impl GroupingRun {
             state: GroupingState::Running,
             thread: None,
             model: None,
+            no_thread: false,
             input,
         })
+    }
+
+    /// True for a run that failed with no thread ever started for it, as
+    /// the computer that held it said. Such a run grouped nothing and
+    /// cost nothing.
+    pub fn grouped_nothing(&self) -> bool {
+        self.no_thread && matches!(self.state, GroupingState::Failed { .. })
     }
 
     /// True while the run is in flight and its computer's hold has not
@@ -1536,6 +1637,24 @@ impl GroupingRun {
                 computer: self.claim.computer.clone(),
             })
         }
+    }
+
+    /// Checks a claim that is made a second time with the key this run
+    /// was claimed with, by the computer `device`: the first answer was
+    /// lost on the way. The computer that holds the run gets the same run
+    /// again, for as long as its hold lasts. Refused when the run is over
+    /// or is another computer's, and once the hold has run out: another
+    /// run may start then, so no thread is started for this one any more.
+    pub fn check_claimed_again(
+        &self,
+        device: &DeviceId,
+        now: DateTime<Utc>,
+    ) -> Result<(), GroupingError> {
+        self.check_holder(device)?;
+        if self.claim.is_expired(now) {
+            return Err(GroupingError::Finished);
+        }
+        Ok(())
     }
 
     /// Checks what comes with a report: the model's name.
@@ -1618,6 +1737,22 @@ impl GroupingRun {
         if thread.is_some() {
             self.thread = thread;
         }
+        Ok(())
+    }
+
+    /// Records that the run failed before any thread was started for it.
+    /// Only the computer that holds it may say so, and only when it is
+    /// sure: a start that got no clear answer may have started a thread,
+    /// and is failed with [`GroupingRun::fail`]. Such a run does not make
+    /// the next one wait the long gap ([`allowed_at`]).
+    pub fn fail_unstarted(
+        &mut self,
+        device: &DeviceId,
+        error: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), GroupingError> {
+        self.fail(device, error, None, now)?;
+        self.no_thread = true;
         Ok(())
     }
 }
@@ -2007,6 +2142,7 @@ mod tests {
                     summary: None,
                     category: Some(category("wallet")),
                     project: Some(repo("dashpay/platform")),
+                    unknown_project: false,
                 },
                 GroupingStep::SetCategory {
                     epic: id(1),
@@ -2198,6 +2334,7 @@ mod tests {
                     summary: Some("[31m".to_owned()),
                     category: Some(category("wallet")),
                     project: None,
+                    unknown_project: false,
                 },
             ]
         );
@@ -2385,14 +2522,15 @@ mod tests {
             new_categories: vec![new_category("pqai", "Something else")],
             new_epics: vec![new_epic("keys", "Key rotation", "gone")],
             joins: vec![
-                // Held, taken out, elsewhere, there already (twice in one
-                // report), and one that is fine.
+                // Taken out, elsewhere, one that is fine, and the same one
+                // a second time in one report.
                 join_entry("R-1", "dashpay/platform#7101"),
                 join_entry("R-1", "dashpay/platform#7100"),
                 join_entry("R-1", "dashpay/platform#7102"),
                 join_entry("R-1", "dashpay/platform#7102"),
                 join_entry("keys", "dashpay/platform#7103"),
-                // In `keys` by now, so not in R-2 too.
+                // Joined to `keys` by this report already, so not to R-2
+                // too.
                 join_entry("R-2", "dashpay/platform#7103"),
             ],
             categories_set: vec![
@@ -2414,9 +2552,12 @@ mod tests {
             SkipCounts {
                 held: 1,
                 taken_out: 1,
-                in_another_epic: 2,
-                already_there: 3,
+                in_another_epic: 1,
+                already_there: 2,
+                closed_epic: 0,
+                joined_twice: 2,
                 unknown_category: 1,
+                unknown_project: 0,
                 refused: 0,
             }
         );
@@ -2438,8 +2579,255 @@ mod tests {
         // The new epic was made, in no category.
         assert_eq!(epics[2].category, None);
         assert!(epics[2].has(&issue(7103)));
-        assert_eq!(SkipKind::ALL.len(), 6);
-        assert_eq!(done.outcome.skipped.of(SkipKind::AlreadyThere), 3);
+        assert_eq!(SkipKind::ALL.len(), 9);
+        assert_eq!(done.outcome.skipped.of(SkipKind::AlreadyThere), 2);
+        assert_eq!(done.outcome.skipped.of(SkipKind::JoinedTwice), 2);
+    }
+
+    #[test]
+    fn should_join_nothing_to_an_epic_that_is_done_or_dropped() {
+        for closed in [StateKind::Done, StateKind::Dropped] {
+            let (mut categories, mut epics) = roadmap();
+            epics[1]
+                .apply(
+                    vec![EpicChange::State(closed)],
+                    &person("sam"),
+                    1,
+                    noon(2026, 12, 17),
+                )
+                .unwrap();
+            // The closed epic is still shown to the thread, as context.
+            let input = input_of(&categories, &epics, &issues(7100..=7101));
+            let shown = input.epics.iter().find(|epic| epic.id == id(2)).unwrap();
+            assert_eq!(shown.state, closed);
+            let before = epics[1].clone();
+
+            let report = GroupingReport {
+                joins: vec![
+                    join_entry("R-2", "dashpay/platform#7100"),
+                    join_entry("R-1", "dashpay/platform#7101"),
+                ],
+                ..empty_report()
+            };
+            // Naming a closed epic is no problem of the report's shape.
+            assert!(report.problems(&input).is_empty());
+            let done = applied(&report, &input, &mut categories, &mut epics);
+            assert_eq!(
+                done.outcome.skipped,
+                SkipCounts {
+                    closed_epic: 1,
+                    ..SkipCounts::default()
+                }
+            );
+            assert_eq!(done.outcome.joined, 1);
+            assert_eq!(epics[1], before);
+            assert!(epics[0].has(&issue(7101)));
+            assert_eq!(done.changed, vec![id(1)]);
+        }
+        assert_eq!(SkipKind::ClosedEpic.label(), "The epic is done or dropped");
+    }
+
+    #[test]
+    fn should_join_a_candidate_once_however_often_a_report_names_it() {
+        let (mut categories, mut epics) = roadmap();
+        epics.push(epic(3, "sam"));
+        // A decision, a question and an expectation may each be in many
+        // epics when a person says so. One report puts each in one only.
+        let decisions = [waiting(1, None)];
+        let questions = [asked(1, None)];
+        let expectations = [expected(1, None, day(2027, 1, 15))];
+        let input = build_input(
+            &GroupingWorld {
+                categories: &categories,
+                epics: &epics,
+                decisions: &decisions,
+                questions: &questions,
+                expectations: &expectations,
+            },
+            &[],
+            0,
+            0,
+        );
+        let report = GroupingReport {
+            joins: vec![
+                join_entry("R-1", "D-1"),
+                join_entry("R-2", "D-1"),
+                join_entry("R-3", "D-1"),
+                join_entry("R-2", "Q-1"),
+                join_entry("R-3", "Q-1"),
+                join_entry("R-3", "E-1"),
+                join_entry("R-1", "E-1"),
+            ],
+            ..empty_report()
+        };
+        assert!(report.problems(&input).is_empty());
+        let done = applied(&report, &input, &mut categories, &mut epics);
+        assert_eq!(done.outcome.joined, 3);
+        assert_eq!(
+            done.outcome.skipped,
+            SkipCounts {
+                joined_twice: 4,
+                ..SkipCounts::default()
+            }
+        );
+        // The first join of each is the one that was made.
+        let holds = |epic: &Epic| -> Vec<String> {
+            epic.items.iter().map(|join| item_ref(&join.item)).collect()
+        };
+        assert_eq!(holds(&epics[0]), ["D-1"]);
+        assert_eq!(holds(&epics[1]), ["Q-1"]);
+        assert_eq!(holds(&epics[2]), ["E-1"]);
+        assert_eq!(
+            SkipKind::JoinedTwice.label(),
+            "The report joined it more than once"
+        );
+
+        // A join that was skipped joined nothing: the candidate may still
+        // go to another epic, once.
+        let (mut categories, mut epics) = roadmap();
+        epics.push(epic(3, "sam"));
+        epics[0]
+            .apply(
+                vec![EpicChange::State(StateKind::Done)],
+                &person("sam"),
+                1,
+                noon(2026, 12, 17),
+            )
+            .unwrap();
+        let input = build_input(
+            &GroupingWorld {
+                categories: &categories,
+                epics: &epics,
+                decisions: &decisions,
+                questions: &[],
+                expectations: &[],
+            },
+            &[],
+            0,
+            0,
+        );
+        let report = GroupingReport {
+            joins: vec![
+                join_entry("R-1", "D-1"),
+                join_entry("R-2", "D-1"),
+                join_entry("R-3", "D-1"),
+            ],
+            ..empty_report()
+        };
+        let done = applied(&report, &input, &mut categories, &mut epics);
+        assert_eq!(done.outcome.joined, 1);
+        assert_eq!(
+            (
+                done.outcome.skipped.closed_epic,
+                done.outcome.skipped.joined_twice
+            ),
+            (1, 1)
+        );
+        assert!(holds(&epics[0]).is_empty() && holds(&epics[2]).is_empty());
+        assert_eq!(holds(&epics[1]), ["D-1"]);
+    }
+
+    #[test]
+    fn should_make_a_new_epic_only_about_a_repository_the_run_was_given() {
+        let (mut categories, mut epics) = roadmap();
+        // The input names dashpay/platform (the candidates, and R-1) and
+        // dashpay/grovedb (R-2, set by a person).
+        epics[1]
+            .apply(
+                vec![EpicChange::Project(Some(repo("dashpay/grovedb")))],
+                &person("sam"),
+                1,
+                noon(2026, 12, 17),
+            )
+            .unwrap();
+        let input = input_of(&categories, &epics, &issues(7100..=7102));
+        let about = |key: &str, project: &str| NewEpicEntry {
+            project: project.to_owned(),
+            ..new_epic(key, "Wallet backups", "")
+        };
+        let report = GroupingReport {
+            new_epics: vec![
+                about("a", "Dashpay/Platform"),
+                about("b", "dashpay/grovedb"),
+                about("c", "someone/else"),
+                about("d", ""),
+            ],
+            joins: vec![join_entry("c", "dashpay/platform#7100")],
+            ..empty_report()
+        };
+        // A repository that reads as one is no problem of the report's
+        // shape, wherever it is.
+        assert!(report.problems(&input).is_empty());
+        let unknown: Vec<(Option<Repo>, bool)> = report
+            .steps(&input)
+            .unwrap()
+            .into_iter()
+            .filter_map(|step| match step {
+                GroupingStep::MakeEpic {
+                    project,
+                    unknown_project,
+                    ..
+                } => Some((project, unknown_project)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            unknown,
+            vec![
+                (Some(repo("dashpay/platform")), false),
+                (Some(repo("dashpay/grovedb")), false),
+                (None, true),
+                (None, false),
+            ]
+        );
+        let done = applied(&report, &input, &mut categories, &mut epics);
+        // All four are made. The one about a repository nobody gave the
+        // thread has no project, and that is counted.
+        assert_eq!(done.outcome.epics_made, vec![id(3), id(4), id(5), id(6)]);
+        assert_eq!(
+            done.outcome.skipped,
+            SkipCounts {
+                unknown_project: 1,
+                ..SkipCounts::default()
+            }
+        );
+        let projects: Vec<Option<&str>> = epics[2..]
+            .iter()
+            .map(|epic| epic.project.as_ref().map(Repo::as_str))
+            .collect();
+        // Written as the input writes it.
+        assert_eq!(
+            projects,
+            [
+                Some("dashpay/platform"),
+                Some("dashpay/grovedb"),
+                None,
+                None
+            ]
+        );
+        assert!(epics[4].has(&issue(7100)));
+        assert_eq!(
+            SkipKind::UnknownProject.label(),
+            "The repository was not in what the thread was given"
+        );
+    }
+
+    #[test]
+    fn should_read_the_skips_of_a_run_stored_before_the_newer_reasons_were_counted() {
+        let stored: SkipCounts = serde_json::from_value(serde_json::json!({
+            "held": 1, "takenOut": 2, "inAnotherEpic": 0, "alreadyThere": 3,
+            "unknownCategory": 0, "refused": 4
+        }))
+        .unwrap();
+        assert_eq!(stored.total(), 10);
+        assert_eq!(
+            (
+                stored.closed_epic,
+                stored.joined_twice,
+                stored.unknown_project
+            ),
+            (0, 0, 0)
+        );
     }
 
     #[test]
@@ -2601,6 +2989,7 @@ mod tests {
                 started_at: start,
                 allowed_at: start + TimeDelta::hours(20),
                 by_person: false,
+                no_thread: false,
             }
         );
         assert_eq!(
@@ -2617,6 +3006,114 @@ mod tests {
             allowed_at(Some(&run), false),
             Some(start + TimeDelta::hours(20))
         );
+    }
+
+    #[test]
+    fn should_not_make_the_team_wait_twenty_hours_for_a_run_that_never_had_a_thread() {
+        let start = noon(2026, 12, 17);
+        // The computer is sure no thread was started: T3 Code refused the
+        // start, say.
+        let mut run = run_at(start, false);
+        assert!(!run.grouped_nothing());
+        run.fail_unstarted(
+            &device("mac"),
+            "T3 Code could not start the thread: it is not running.",
+            start + TimeDelta::minutes(2),
+        )
+        .unwrap();
+        assert!(run.no_thread && run.grouped_nothing());
+        assert_eq!(run.thread, None);
+        assert_eq!(
+            run.state,
+            GroupingState::Failed {
+                error: "T3 Code could not start the thread: it is not running.".to_owned(),
+                at: start + TimeDelta::minutes(2),
+            }
+        );
+        // The next run may start by itself once the short gap has passed,
+        // the one a person's asking gets. Not sooner.
+        assert_eq!(
+            allowed_at(Some(&run), false),
+            Some(start + TimeDelta::hours(1))
+        );
+        assert_eq!(allowed_at(Some(&run), true), allowed_at(Some(&run), false));
+        let too_soon = check_start(Some(&run), false, start + TimeDelta::minutes(59)).unwrap_err();
+        assert_eq!(
+            too_soon,
+            GroupingError::TooSoon {
+                started_at: start,
+                allowed_at: start + TimeDelta::hours(1),
+                by_person: false,
+                no_thread: true,
+            }
+        );
+        assert_eq!(
+            too_soon.to_string(),
+            "the roadmap was last grouped at 2026-12-17 12:00:00 UTC. That run failed before a \
+             thread was started for it, so the next one may start once it is an hour old. The \
+             next run may start at 2026-12-17 13:00:00 UTC"
+        );
+        assert_eq!(
+            check_start(Some(&run), false, start + TimeDelta::hours(1)),
+            Ok(())
+        );
+
+        // A run that failed after its thread was started keeps the twenty
+        // hours, and so does one whose thread may run.
+        for thread in [Some(crate::testing::thread("thr_1")), None] {
+            let mut run = run_at(start, false);
+            run.fail(
+                &device("mac"),
+                "The grouping thread failed or was stopped.",
+                thread,
+                start + TimeDelta::minutes(2),
+            )
+            .unwrap();
+            assert!(!run.grouped_nothing());
+            assert_eq!(
+                allowed_at(Some(&run), false),
+                Some(start + TimeDelta::hours(20))
+            );
+        }
+        // So does a run whose computer went away: nobody can say whether
+        // it had a thread.
+        let mut gone = run_at(start, false);
+        assert!(gone.give_up_if_expired(start + TimeDelta::hours(3)));
+        assert!(!gone.grouped_nothing());
+        assert_eq!(
+            allowed_at(Some(&gone), false),
+            Some(start + TimeDelta::hours(20))
+        );
+        // And a run that is done, or still running.
+        let running = run_at(start, false);
+        assert!(!running.grouped_nothing());
+        assert_eq!(
+            allowed_at(Some(&running), false),
+            Some(start + TimeDelta::hours(20))
+        );
+
+        // Only the computer that holds the run may say so, and only while
+        // it runs.
+        let mut other = run_at(start, false);
+        assert_eq!(
+            other.fail_unstarted(&device("laptop"), "Not mine.", start),
+            Err(GroupingError::NotTheHolder {
+                computer: "Sam's Mac".to_owned()
+            })
+        );
+        assert!(!other.no_thread);
+        assert_eq!(other.state, GroupingState::Running);
+        assert_eq!(
+            run.fail_unstarted(&device("mac"), "Again.", start),
+            Err(GroupingError::Finished)
+        );
+
+        // A run stored before this was noted waits the twenty hours.
+        let mut stored = serde_json::to_value(&run).unwrap();
+        assert_eq!(stored["noThread"], true);
+        stored.as_object_mut().unwrap().remove("noThread");
+        let read: GroupingRun = serde_json::from_value(stored).unwrap();
+        assert!(!read.grouped_nothing());
     }
 
     #[test]
@@ -2689,6 +3186,38 @@ mod tests {
         );
         assert_eq!(
             run.fail(&device("mac"), "Late.", None, late),
+            Err(GroupingError::Finished)
+        );
+    }
+
+    #[test]
+    fn should_hand_a_run_again_only_to_the_computer_that_holds_it_while_its_hold_lasts() {
+        let start = noon(2026, 12, 17);
+        let mut run = run_at(start, false);
+        let late = start + TimeDelta::hours(3);
+        assert_eq!(run.check_claimed_again(&device("mac"), start), Ok(()));
+        assert_eq!(
+            run.check_claimed_again(&device("mac"), late - TimeDelta::seconds(1)),
+            Ok(())
+        );
+        assert_eq!(
+            run.check_claimed_again(&device("laptop"), start),
+            Err(GroupingError::NotTheHolder {
+                computer: "Sam's Mac".to_owned()
+            })
+        );
+        // Once the hold has run out another run may start, so no thread is
+        // started for this one, though its computer could still report.
+        assert_eq!(
+            run.check_claimed_again(&device("mac"), late),
+            Err(GroupingError::Finished)
+        );
+        assert_eq!(run.check_holder(&device("mac")), Ok(()));
+        // Nor once it is over.
+        run.fail(&device("mac"), "The thread failed.", None, start)
+            .unwrap();
+        assert_eq!(
+            run.check_claimed_again(&device("mac"), start),
             Err(GroupingError::Finished)
         );
     }
@@ -2934,12 +3463,16 @@ mod tests {
                     "takenOut": 1,
                     "inAnotherEpic": 0,
                     "alreadyThere": 0,
+                    "closedEpic": 0,
+                    "joinedTwice": 0,
                     "unknownCategory": 0,
+                    "unknownProject": 0,
                     "refused": 0
                 }
             })
         );
         assert_eq!(json["thread"], "thr_grouping");
+        assert_eq!(json["noThread"], false);
         assert_eq!(json["model"], "claude-fable-5-2");
         assert_eq!(json["input"]["untrustedCount"], 2);
         assert_eq!(json["input"]["candidates"].as_array().unwrap().len(), 6);

@@ -260,6 +260,7 @@ async fn should_never_log_a_token_a_cookie_a_code_or_a_secret() {
     // The grouping: a claim an agent's token is refused, one that works,
     // a report that is refused, the report handed in, and a late failure.
     let claim = serde_json::json!({
+        "key": "grouping-claim-0001",
         "candidates": [{
             "repo": "dashpay/platform", "number": 7101, "kind": "issue",
             "title": "Move the register to the new host",

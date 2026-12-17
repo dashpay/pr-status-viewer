@@ -1243,6 +1243,7 @@ async fn should_group_the_roadmap_over_http_and_refuse_an_agents_token() {
     // stranger's out. The service reads nothing from GitHub: this is all
     // it knows of them.
     let claim = serde_json::json!({
+        "key": "grouping-claim-0001",
         "candidates": [
             {"repo": "dashpay/platform", "number": 7100, "kind": "issue",
              "title": "Segwit: witness `commitment`", "labels": ["consensus"],
@@ -1383,12 +1384,23 @@ async fn should_group_the_roadmap_over_http_and_refuse_an_agents_token() {
     assert_eq!(last.started_by.as_str(), "sam");
     assert_eq!(last.computer, "Sam's Mac");
     assert!(last.next_allowed_at.is_some() && last.next_by_person_at.is_some());
+    // A new claim, so with a key of its own.
+    let mut next_claim = claim.clone();
+    next_claim["key"] = "grouping-claim-0002".into();
     let reply = post("/api/v1/roadmap/grouping/claim")
         .bearer(&sam)
-        .json(&claim)
+        .json(&next_claim)
         .send(app)
         .await;
-    assert_eq!(reply.error().code, ErrorCode::InvalidTransition);
+    let refusal = reply.error();
+    assert_eq!(refusal.code, ErrorCode::InvalidTransition);
+    assert!(
+        refusal
+            .message
+            .starts_with("The roadmap was last grouped at "),
+        "{}",
+        refusal.message
+    );
     let reply = post("/api/v1/roadmap/grouping/g_1/fail")
         .bearer(&sam)
         .json(&serde_json::json!({"error": "Too late."}))

@@ -539,6 +539,7 @@ fn attempt(
             .claim_grouping(
                 caller,
                 decisions_core::api::ClaimGroupingRequest {
+                    key: key("grouping-claim"),
                     candidates: Vec::new(),
                     untrusted_count: 0,
                     left_out_count: 0,
@@ -566,6 +567,7 @@ fn attempt(
                 decisions_core::api::FailGroupingRequest {
                     error: "The thread failed.".to_owned(),
                     thread: None,
+                    no_thread: false,
                 },
                 now,
             )

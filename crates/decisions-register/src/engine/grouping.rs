@@ -28,8 +28,8 @@ use decisions_core::roadmap::{GroupingError, GroupingRun};
 
 use super::roadmap::Book;
 use super::{Caller, Ctx, Register};
-use crate::fail::Run;
-use crate::rows::{self, Numbered};
+use crate::fail::{Fail, Run};
+use crate::rows::{self, Filed, Numbered};
 
 fn held_run(ctx: &Ctx<'_>, id: &GroupingRunId) -> Run<GroupingRun> {
     rows::grouping_run(ctx.conn, id)?.ok_or_else(|| GroupingError::NoSuchRun(id.clone()).into())
@@ -45,6 +45,13 @@ impl Register {
     /// roadmap as it stands, and what is in no epic, built from what the
     /// app sent and from this register's own open decisions, questions
     /// and expectations.
+    ///
+    /// A claim made again with the key of an earlier one is answered with
+    /// the run that claim got and what its thread is given, while core
+    /// says the caller's computer still holds that run
+    /// (`check_claimed_again`). Nothing new is recorded for it. So a
+    /// computer that lost the answer to its claim asks again instead of
+    /// leaving the run with no thread.
     pub fn claim_grouping(
         &self,
         caller: &Caller,
@@ -55,6 +62,25 @@ impl Register {
         self.roadmap_is_the_teams()?;
         self.write(now, |ctx| {
             let (device, computer) = caller.computer()?;
+            match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
+                Some(Filed::Grouping(id)) => {
+                    let run = held_run(ctx, &id)?;
+                    run.check_claimed_again(device, now)?;
+                    return Ok(ClaimGroupingResponse {
+                        run: run.id,
+                        lease_until: run.claim.expires_at,
+                        input: run.input,
+                    });
+                }
+                Some(_) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already filed something else. Use a new key for a \
+                         grouping run.",
+                    ));
+                }
+                None => {}
+            }
             let problems = sent_problems(&request.candidates);
             if !problems.is_empty() {
                 return Err(ApiError::invalid(problems).into());
@@ -92,6 +118,13 @@ impl Register {
                 rows::update_grouping_run(ctx.conn, gone)?;
             }
             rows::insert_grouping_run(ctx.conn, number, &run)?;
+            rows::remember_filing(
+                ctx.conn,
+                &caller.login,
+                &request.key,
+                &Filed::Grouping(run.id.clone()),
+                now,
+            )?;
             ctx.notify_roadmap(None)?;
             Ok(ClaimGroupingResponse {
                 run: run.id,
@@ -162,7 +195,9 @@ impl Register {
     }
 
     /// Records that a run was tried and did not work. Only the computer
-    /// that holds the run may. Nothing of the roadmap changes.
+    /// that holds the run may. Nothing of the roadmap changes. Whether
+    /// the run counts as one that never had a thread is core's to say,
+    /// from what the computer reports.
     pub fn fail_grouping(
         &self,
         caller: &Caller,
@@ -175,7 +210,11 @@ impl Register {
         self.write(now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut held = held_run(ctx, run)?;
-            held.fail(device, &request.error, request.thread, now)?;
+            if request.no_thread {
+                held.fail_unstarted(device, &request.error, now)?;
+            } else {
+                held.fail(device, &request.error, request.thread, now)?;
+            }
             rows::update_grouping_run(ctx.conn, &held)?;
             ctx.notify_roadmap(None)?;
             Ok(GroupingResponse {

@@ -1113,6 +1113,8 @@ pub(crate) enum Filed {
     Expectation(ExpectationId),
     Question(QuestionId),
     Epic(EpicId),
+    /// A run of the roadmap's automatic grouping a computer claimed.
+    Grouping(GroupingRunId),
 }
 
 pub(crate) fn filed_before(
@@ -1132,6 +1134,7 @@ pub(crate) fn filed_before(
         "expectation" => Ok(Filed::Expectation(parsed(ExpectationId::parse(&target))?)),
         "question" => Ok(Filed::Question(parsed(QuestionId::parse(&target))?)),
         "epic" => Ok(Filed::Epic(parsed(EpicId::parse(&target))?)),
+        "grouping" => Ok(Filed::Grouping(parsed(GroupingRunId::parse(&target))?)),
         _ => Ok(Filed::Draft(parsed(DraftId::parse(&target))?)),
     })
     .transpose()
@@ -1150,6 +1153,7 @@ pub(crate) fn remember_filing(
         Filed::Expectation(id) => ("expectation", id.as_str()),
         Filed::Question(id) => ("question", id.as_str()),
         Filed::Epic(id) => ("epic", id.as_str()),
+        Filed::Grouping(id) => ("grouping", id.as_str()),
     };
     conn.execute(
         "INSERT INTO idempotency (login, key, kind, target, created_at)

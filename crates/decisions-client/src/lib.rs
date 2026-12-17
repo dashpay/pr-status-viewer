@@ -55,7 +55,7 @@ pub use address::{AddressError, ServiceAddress};
 pub use client::{ClientError, ServiceClient};
 pub use hub::{
     ChangeFeed, Connection, ConnectionState, Filed, Hub, HubChange, HubError, HubSetup, Merged,
-    OpenError, Service, Unavailable,
+    OpenError, Service, Unavailable, can_wait,
 };
 pub use local::LocalRegister;
 pub use outbox::{FlushReport, Outbox, OutboxError, Queued, QueuedRequest, Refused, Sent};

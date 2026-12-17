@@ -289,13 +289,33 @@ impl fmt::Debug for Hub {
     }
 }
 
-/// True for a failure that keeps a filing for later instead of losing it:
-/// the service gave no answer, or said it cannot answer right now.
-fn can_wait(error: &HubError) -> bool {
+/// True for a failure that passes by itself: the service gave no answer,
+/// said it cannot answer right now (`unavailable`, which it answers for
+/// any failure of its database, a busy one included), or asked for a pause
+/// (`rate_limited`). Nothing was decided about what was asked, so the same
+/// call may be made again later.
+///
+/// This is the one place that knows. A runner tries its call again on a
+/// later pass after such a failure instead of reading it as the register's
+/// "no". What a filing is queued for is narrower: see [`can_queue`].
+pub fn can_wait(error: &HubError) -> bool {
     match error {
         HubError::Unavailable(unavailable) => unavailable.state == ConnectionState::Unreachable,
-        HubError::Api(error) => error.code == ErrorCode::Unavailable,
+        HubError::Api(error) => {
+            matches!(error.code, ErrorCode::Unavailable | ErrorCode::RateLimited)
+        }
         HubError::Failed(_) => false,
+    }
+}
+
+/// True for a failure a filing is kept in the outbox for: the service gave
+/// no answer, or said it cannot answer right now. Narrower than
+/// [`can_wait`] on purpose: a filing the service asks to wait with
+/// (`rate_limited`) is not queued. Whoever filed is told, and files again.
+fn can_queue(error: &HubError) -> bool {
+    match error {
+        HubError::Api(error) => error.code == ErrorCode::Unavailable,
+        other => can_wait(other),
     }
 }
 
@@ -870,7 +890,7 @@ impl Hub {
             )),
             Visibility::Team => match self.team::<port::FileDecision>(&(), &request).await {
                 Ok(filed) => Ok(Filed::Done(filed)),
-                Err(error) if can_wait(&error) => {
+                Err(error) if can_queue(&error) => {
                     self.queue(QueuedRequest::Decision(request)).await
                 }
                 Err(error) => Err(error),
@@ -891,7 +911,7 @@ impl Hub {
             )),
             Visibility::Team => match self.team::<port::FileDraft>(&(), &request).await {
                 Ok(filed) => Ok(Filed::Done(filed)),
-                Err(error) if can_wait(&error) => self.queue(QueuedRequest::Draft(request)).await,
+                Err(error) if can_queue(&error) => self.queue(QueuedRequest::Draft(request)).await,
                 Err(error) => Err(error),
             },
         }

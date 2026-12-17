@@ -310,7 +310,9 @@ owns:
   (`Question::apply`: answer, ask back, clarify, add context, withdraw; a
   changed answer keeps the earlier one in the exchange and raises
   `answers`). `notice.rs` is telling the threads a question names: the
-  wording of the message (`answer_message`), and `claim_notice` and
+  wording of the message (`answer_message`, which puts what the answerer
+  typed in a fenced block it calls data, written so the text cannot end
+  the block), and `claim_notice` and
   `release_notice`, by which one computer of the asker takes an answer in
   `told` so that two never both send. Taking and giving back are not moves:
   they leave the version alone. A question is never restricted and never
@@ -356,10 +358,15 @@ owns:
   for, join an item. There is no step for anything else, so the machine
   can only add. Do not add a step that removes, renames, closes or moves.
   What is not allowed is skipped and counted (`SkipCounts`), never an
-  error that stops the rest. `GroupingRun` is one run and its lease;
-  `check_start` is when one may start (one at a time, every 20 hours by
-  itself, once an hour when a person asks; every start counts, however it
-  ended). The limits are in `limits.rs` (`MAX_GROUPING_*`). Its JSON is
+  error that stops the rest: a join to an epic that is not open, a second
+  join of one candidate in the same report, and a new epic's project that
+  the run's input does not hold are skipped too. `GroupingRun` is one run
+  and its lease; `check_start` is when one may start (one at a time, every
+  20 hours by itself, once an hour when a person asks). A run that failed
+  before any thread was started (`no_thread`) grouped nothing, so the next
+  one waits only the hour. A claim carries a key: the same key from the
+  same device gets the same run back while its hold lasts
+  (`check_claimed_again`), so a lost answer does not block the team. The limits are in `limits.rs` (`MAX_GROUPING_*`). Its JSON is
   pinned by `tests/fixtures/grouping-run.json`.
 - **Agent devices** (`agent.rs`): a device is a person's own or an agent's
   (`DeviceKind`). `AGENT_ACCESS` is the one table of what a token of an
@@ -449,6 +456,7 @@ Rules that must not be broken:
   the app sent and the register's own open records, `GroupingRun::start`),
   `complete_grouping` (core's `GroupingRun::accept` and `apply`, everything
   stored in one transaction, as `Source::Machine`) and `fail_grouping`.
+  A claim's key is remembered with the filing keys (`Filed::Grouping`).
   All three need a caller with a device, are `Denied` to an agent's device
   and refused on a local register. The engine never applies part of a
   report core refused, and adds no way for the machine to change the
@@ -758,6 +766,16 @@ call and merges the two registers.
   the state file before it is sent so that a restart never asks twice).
   When that gives no report either, the job fails with a sentence saying
   so.
+  A register that could not answer just now is not a "no":
+  `decisions_client::can_wait` is the one place that says which failures
+  pass by themselves (no answer, `unavailable`, `rate_limited`), and after
+  one the runner keeps what it holds (a report, the note that an action
+  ran, a claim) and tries on a later pass. Only another refusal means the
+  job, action or run is no longer this computer's.
+  A place in the day's cap is taken before a thread is started
+  (`RunnerState::take_start`, one step under the state's lock) and given
+  back only when the start certainly did not happen, so starts that run
+  side by side cannot go over it.
   `questions.rs` is the two things the runner does for questions.
   Preparing one as a decision (`RunnerSide::prepare_question`, when the
   person asks): core's own checks of the question, the T3 project of the

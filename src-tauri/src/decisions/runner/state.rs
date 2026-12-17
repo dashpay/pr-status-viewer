@@ -5,10 +5,11 @@
 //! the threads it started for decisions, which threads it has told the
 //! answer to a question, and the grouping run of the roadmap it holds.
 //!
-//! The file holds ids, times and counts, and the plain sentence a grouping
-//! run failed with when the register has not been told yet. It never
-//! holds a token, a message, a title, a report or anything a decision
-//! says.
+//! The file holds ids, times and counts, the key of a grouping claim that
+//! has no answer yet (random text of this computer's own making), and the
+//! plain sentence a grouping run failed with when the register has not
+//! been told yet. It never holds a token, a message, a title, a report or
+//! anything a decision says.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use decisions_core::action::ActionResult;
 use decisions_core::decision::ReadAt;
-use decisions_core::ids::{DecisionId, DeviceId, GroupingRunId, JobId, ThreadId};
+use decisions_core::ids::{DecisionId, DeviceId, GroupingRunId, IdempotencyKey, JobId, ThreadId};
 use serde::{Deserialize, Serialize};
 
 /// The file's name in the app's data folder.
@@ -166,6 +167,13 @@ pub struct GroupingNote {
     /// for a run, by this computer's clock. It does not ask again within
     /// the hour, whatever came of asking.
     pub asked_at: Option<DateTime<Utc>>,
+    /// The key of a claim this computer sent and has no answer to yet.
+    /// Written before the register is asked, and cleared once it has said
+    /// yes (the run is then in `run`) or no. Still set on a later pass,
+    /// the register may hold a run for this computer without it knowing:
+    /// the claim is then made again with this key, which answers with
+    /// that same run.
+    pub claim_key: Option<IdempotencyKey>,
     /// The run this computer holds, until it has ended.
     pub run: Option<GroupingThread>,
 }
@@ -207,6 +215,28 @@ impl RunnerState {
             date: Some(today),
             count: self.starts_on(today).saturating_add(1),
         };
+    }
+
+    /// Takes one of `today`'s `cap` starts for a thread that is about to
+    /// be started: counts it when the day's count is under the cap, and
+    /// says whether it did. Counting before the start, in this one step,
+    /// is what keeps two starts that run side by side from both reading
+    /// the same count and going over the cap.
+    pub fn take_start(&mut self, today: NaiveDate, cap: u32) -> bool {
+        if self.starts_on(today) >= cap {
+            return false;
+        }
+        self.count_start(today);
+        true
+    }
+
+    /// Gives back a start taken with [`Self::take_start`] on `today`, for
+    /// a thread that certainly was not started. A start whose outcome is
+    /// not clear keeps its place: a thread may run.
+    pub fn give_back_start(&mut self, today: NaiveDate) {
+        if self.starts.date == Some(today) {
+            self.starts.count = self.starts.count.saturating_sub(1);
+        }
     }
 
     /// Drops what is too old to matter.
@@ -361,6 +391,7 @@ mod tests {
         );
         state.grouping = GroupingNote {
             asked_at: Some(at(16, 10)),
+            claim_key: Some(IdempotencyKey::parse("grouping-claim-1").unwrap()),
             run: Some(GroupingThread {
                 run: GroupingRunId::parse("g_4").unwrap(),
                 thread: Some(ThreadId::parse("thr_grouping").unwrap()),
@@ -441,6 +472,39 @@ mod tests {
         state.count_start(tomorrow);
         assert_eq!(state.starts_on(tomorrow), 1);
         assert_eq!(state.starts_on(today), 0);
+    }
+
+    #[test]
+    fn should_take_a_start_only_while_the_day_has_room_and_give_one_back() {
+        let mut state = RunnerState::default();
+        let today = at(16, 12).date_naive();
+        let tomorrow = at(17, 1).date_naive();
+        // Two starts a day: the third is not taken, and nothing is counted
+        // for it.
+        assert!(state.take_start(today, 2));
+        assert!(state.take_start(today, 2));
+        assert!(!state.take_start(today, 2));
+        assert_eq!(state.starts_on(today), 2);
+        // A start that certainly did not happen gives its place back.
+        state.give_back_start(today);
+        assert_eq!(state.starts_on(today), 1);
+        assert!(state.take_start(today, 2));
+        assert!(!state.take_start(today, 2));
+        // No cap at all takes nothing.
+        assert!(!RunnerState::default().take_start(today, 0));
+        // A new day has room again, and a place of yesterday's is not
+        // given back to it.
+        assert!(state.take_start(tomorrow, 2));
+        state.give_back_start(today);
+        assert_eq!(state.starts_on(tomorrow), 1);
+        // Never below nothing.
+        let mut empty = RunnerState::default();
+        empty.give_back_start(today);
+        assert_eq!(empty.starts_on(today), 0);
+        empty.count_start(today);
+        empty.give_back_start(today);
+        empty.give_back_start(today);
+        assert_eq!(empty.starts_on(today), 0);
     }
 
     #[test]

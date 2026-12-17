@@ -1349,8 +1349,14 @@ export interface GroupingSkipCounts {
   inAnotherEpic: number;
   /** It was there already. */
   alreadyThere: number;
+  /** The epic to join to is done or dropped. */
+  closedEpic: number;
+  /** The same report joined the candidate to an epic already. */
+  joinedTwice: number;
   /** The category named does not exist. */
   unknownCategory: number;
+  /** The repository named for a new epic is not one the thread was given. The epic is made with no project. */
+  unknownProject: number;
   /** Another rule refused it, such as an epic that is full. */
   refused: number;
 }
@@ -1446,6 +1452,8 @@ export interface GroupingRun {
   state: GroupingState;
   thread: string | null;
   model: string | null;
+  /** True when the run failed and its computer said no thread was ever started for it. The next run then waits the short gap only. */
+  noThread: boolean;
   input: GroupingInput;
 }
 

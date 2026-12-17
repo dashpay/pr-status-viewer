@@ -14,8 +14,8 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::decisions::runner::grouping::{
-    GROUPING_ASK_EVERY, MSG_GROUP_IN_FLIGHT, MSG_GROUP_NOT_YET, MSG_GROUP_RUNNER_OFF,
-    MSG_GROUP_SWITCH_OFF,
+    GROUPING_ASK_EVERY, MSG_GROUP_IN_FLIGHT, MSG_GROUP_NOT_YET, MSG_GROUP_OFF_BEFORE_ASKING_AGAIN,
+    MSG_GROUP_RUNNER_OFF, MSG_GROUP_SWITCH_OFF,
 };
 use crate::decisions::runner::state::GroupingThread;
 use crate::decisions::testing::candidate;
@@ -173,6 +173,7 @@ fn hub_of(bench: &Bench, who: &str, computer: &str) -> Hub {
 async fn claimed_elsewhere(bench: &Bench, who: &str) -> decisions_core::ids::GroupingRunId {
     hub_of(bench, who, &format!("{who}'s mac"))
         .claim_grouping(ClaimGroupingRequest {
+            key: decisions_client::fixtures::key("by-hand"),
             candidates: vec![GithubCandidate {
                 repo: repo(),
                 number: 7300,
@@ -525,6 +526,7 @@ async fn should_start_no_thread_when_the_register_refuses_the_claim() {
                 .build()
                 .unwrap()
                 .block_on(hub.claim_grouping(ClaimGroupingRequest {
+                    key: decisions_client::fixtures::key("by-hand"),
                     candidates: vec![GithubCandidate {
                         repo: repo(),
                         number: 7300,
@@ -1014,6 +1016,7 @@ async fn should_fail_a_run_cleanly_when_the_app_stopped_while_its_thread_was_bei
         let hub = bench.world.area.hub().await.unwrap();
         let claimed = hub
             .claim_grouping(ClaimGroupingRequest {
+                key: decisions_client::fixtures::key("by-hand"),
                 candidates: vec![GithubCandidate {
                     repo: repo(),
                     number: 7100,
@@ -1030,6 +1033,11 @@ async fn should_fail_a_run_cleanly_when_the_app_stopped_while_its_thread_was_bei
             .await
             .unwrap();
         let mut state = bench.state_file();
+        if starting {
+            // The thread's place in the day's allowance is taken in the
+            // same step that notes the start.
+            state.count_start(bench.clock.lock().unwrap().date_naive());
+        }
         state.grouping.run = Some(GroupingThread {
             run: claimed.run.clone(),
             thread: None,
@@ -1059,8 +1067,13 @@ async fn should_fail_a_run_cleanly_when_the_app_stopped_while_its_thread_was_bei
             }
         );
         assert_eq!(held(&bench), None);
-        // A thread that may run counts against today's allowance.
+        // A thread that may run counts against today's allowance: once,
+        // as it was counted when the start was noted.
         assert_eq!(bench.state_file().starts.count, u32::from(starting));
+        // The register is told which it was. A run that certainly never
+        // had a thread does not make the team wait twenty hours.
+        let wait = failed.next_allowed_at.expect("the register says when") - failed.started_at;
+        assert_eq!(wait, TimeDelta::hours(if starting { 20 } else { 1 }));
         for _ in 0..3 {
             bench.pass_time(GROUPING_ASK_EVERY);
             bench.runner.pass().await;
@@ -1253,4 +1266,332 @@ async fn should_follow_a_run_to_its_end_after_the_grouping_switch_is_turned_off(
     assert_eq!(bench.t3.reads.load(Ordering::SeqCst), reads);
     assert!(bench.requests(0).await.is_empty());
     assert!(held(&bench).is_some());
+}
+
+// ----------------------------------------------------------------------
+// A register that cannot answer right now.
+
+#[tokio::test]
+async fn should_keep_a_finished_report_while_the_register_cannot_answer_and_hand_it_in_later() {
+    let bench = bench();
+    let backups = epic(&bench, "Wallet backups").await;
+    bench.runner.pass().await;
+    bench.t3.set(
+        "thr_1",
+        finished_with(&report(&[(backups.as_str(), "dashpay/platform#7100")])),
+    );
+    // The register answers "cannot answer right now" to the report, as it
+    // does when its database is busy. That is no word on the run: this
+    // computer keeps it, and the report with it.
+    bench.world.service.set_busy(&["completeGrouping"]);
+    bench.runner.pass().await;
+    bench.runner.pass().await;
+    assert!(held(&bench).is_some());
+    assert_eq!(last(&bench).await.unwrap().state, GroupingState::Running);
+    assert!(read_epic(&bench, &backups).await.items.is_empty());
+
+    // It answers again: the report is handed in. The thread was asked
+    // nothing, and no second one was started.
+    bench.world.service.set_busy(&[]);
+    bench.runner.pass().await;
+    assert!(read_epic(&bench, &backups).await.has(&issue(7100)));
+    assert!(matches!(
+        last(&bench).await.unwrap().state,
+        GroupingState::Done { .. }
+    ));
+    assert_eq!(held(&bench), None);
+    assert!(bench.requests(0).await.is_empty());
+    assert_eq!(bench.t3.starts().len(), 1);
+}
+
+#[tokio::test]
+async fn should_tell_a_busy_register_of_a_failure_once_it_answers_again() {
+    let bench = bench();
+    epic(&bench, "Wallet backups").await;
+    bench.runner.pass().await;
+    bench.t3.set("thr_1", ThreadState::Failed { reason: None });
+    bench.world.service.set_busy(&["failGrouping"]);
+    bench.runner.pass().await;
+    // The register still holds the run as running, so this computer
+    // keeps it, with why it failed.
+    let waiting = held(&bench).expect("the run is kept until the register knows");
+    assert_eq!(
+        waiting.failing.as_deref(),
+        Some("The grouping thread failed or was stopped.")
+    );
+    assert_eq!(last(&bench).await.unwrap().state, GroupingState::Running);
+
+    bench.world.service.set_busy(&[]);
+    bench.runner.pass().await;
+    let failed = last(&bench).await.unwrap();
+    assert_eq!(
+        failure(&failed.state),
+        "The grouping thread failed or was stopped."
+    );
+    assert_eq!(held(&bench), None);
+    // Its thread ran, so the next run by itself waits the twenty hours.
+    assert_eq!(
+        failed.next_allowed_at.unwrap() - failed.started_at,
+        TimeDelta::hours(20)
+    );
+}
+
+// ----------------------------------------------------------------------
+// Asking for the report again needs both switches.
+
+#[tokio::test]
+async fn should_not_ask_the_thread_again_once_the_grouping_switch_is_off() {
+    let bench = bench();
+    let backups = epic(&bench, "Wallet backups").await;
+    bench.runner.pass().await;
+    // The thread finishes with no report in its last message, and the
+    // person has turned "Group the roadmap on this computer" off.
+    bench.set_runner(|runner| runner.group_roadmap = false);
+    bench
+        .t3
+        .set("thr_1", ThreadState::Finished { output: None });
+    bench.t3.hands_in(
+        "thr_1",
+        Ok(serde_json::to_value(report(&[(backups.as_str(), "dashpay/platform#7100")])).unwrap()),
+    );
+    bench.pass_until_answered().await;
+    // Nothing was sent to the thread, and the run is failed with one
+    // sentence that says why.
+    assert!(bench.requests(0).await.is_empty());
+    assert!(bench.t3.sends().is_empty());
+    assert_eq!(
+        failure(&last(&bench).await.unwrap().state),
+        MSG_GROUP_OFF_BEFORE_ASKING_AGAIN
+    );
+    assert_eq!(
+        MSG_GROUP_OFF_BEFORE_ASKING_AGAIN,
+        "\"Group the roadmap on this computer\" was turned off before the grouping thread could be asked to hand its report in again."
+    );
+    assert_eq!(held(&bench), None);
+    assert!(read_epic(&bench, &backups).await.items.is_empty());
+    assert!(
+        bench
+            .state_file()
+            .grouping
+            .run
+            .is_none_or(|run| run.resubmission_asked_at.is_none())
+    );
+    bench.runner.pass().await;
+    assert!(bench.requests(0).await.is_empty());
+    assert_eq!(bench.t3.starts().len(), 1);
+}
+
+// ----------------------------------------------------------------------
+// A claim whose answer is lost.
+
+/// How many runs the register holds.
+fn runs(bench: &Bench) -> usize {
+    bench
+        .world
+        .service
+        .register()
+        .operator_export(Utc::now())
+        .unwrap()
+        .grouping_runs
+        .len()
+}
+
+#[tokio::test]
+async fn should_ask_again_with_the_same_key_when_the_answer_to_a_claim_is_lost() {
+    let mut bench = bench();
+    let backups = epic(&bench, "Wallet backups").await;
+    // The register takes the claim, and its answer never arrives.
+    bench.world.service.lose_answers_of(&["claimGrouping"]);
+    bench.runner.pass().await;
+    let taken = last(&bench).await.expect("the register holds a run");
+    assert_eq!(taken.state, GroupingState::Running);
+    // This computer knows of no run and has started no thread. It kept
+    // the key of the claim, written before it asked.
+    assert_eq!(held(&bench), None);
+    assert!(bench.t3.starts().is_empty());
+    assert_eq!(bench.state_file().starts.count, 0);
+    let key = bench
+        .state_file()
+        .grouping
+        .claim_key
+        .expect("the key of the claim is noted");
+    assert!(key.as_str().starts_with("grouping-"));
+
+    // Not at once again, and not without the key after a restart.
+    bench.world.service.lose_answers_of(&[]);
+    bench.world.service.forget_seen();
+    bench.runner.pass().await;
+    assert_eq!(calls(&bench, "claimGrouping"), 0);
+    bench.restart();
+    assert_eq!(bench.state_file().grouping.claim_key, Some(key));
+
+    // A few minutes later it asks again with the key, although the
+    // register shows a run in flight. It gets that same run, and carries
+    // on from there: one thread, for the one run.
+    bench.pass_time(ACTION_RETRY_AFTER);
+    bench.runner.pass().await;
+    assert_eq!(calls(&bench, "claimGrouping"), 1);
+    assert_eq!(runs(&bench), 1);
+    let run = held(&bench).expect("the run is noted");
+    assert_eq!(run.run, taken.id);
+    assert_eq!(run.thread.as_ref().map(ThreadId::as_str), Some("thr_1"));
+    assert_eq!(bench.t3.starts().len(), 1);
+    assert_eq!(bench.state_file().starts.count, 1);
+    assert_eq!(bench.state_file().grouping.claim_key, None);
+    // The thread is given what the register built for that run.
+    assert!(bench.t3.starts()[0].message.contains(BACKUPS));
+
+    // And the run ends as any other does.
+    bench.runner.pass().await;
+    bench.pass_time(ACTION_RETRY_AFTER);
+    bench.runner.pass().await;
+    assert_eq!(bench.t3.starts().len(), 1);
+    bench.t3.set(
+        "thr_1",
+        finished_with(&report(&[(backups.as_str(), "dashpay/platform#7100")])),
+    );
+    bench.runner.pass().await;
+    assert!(read_epic(&bench, &backups).await.has(&issue(7100)));
+    assert_eq!(held(&bench), None);
+    assert_eq!(runs(&bench), 1);
+}
+
+#[tokio::test]
+async fn should_claim_once_when_the_register_could_not_answer_the_first_claim() {
+    let bench = bench();
+    epic(&bench, "Wallet backups").await;
+    // The register cannot answer the claim: nothing was claimed. The key
+    // stays noted, because this computer cannot tell that from an answer
+    // that was lost.
+    bench.world.service.set_busy(&["claimGrouping"]);
+    let refused = bench.world.area.group_roadmap_now().await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Unavailable);
+    assert_eq!(last(&bench).await, None);
+    assert_eq!(held(&bench), None);
+    assert!(bench.t3.starts().is_empty());
+    let key = bench.state_file().grouping.claim_key;
+    assert!(key.is_some());
+
+    // The person asks again: the same claim, with the same key.
+    bench.world.service.set_busy(&[]);
+    bench.world.area.group_roadmap_now().await.unwrap();
+    assert_eq!(runs(&bench), 1);
+    assert_eq!(bench.t3.starts().len(), 1);
+    assert_eq!(bench.state_file().grouping.claim_key, None);
+    assert!(last(&bench).await.unwrap().requested_by_person);
+}
+
+#[tokio::test]
+async fn should_forget_the_key_of_a_claim_the_register_refused() {
+    let bench = bench();
+    epic(&bench, "Wallet backups").await;
+    // Nothing to group: the register's own no.
+    bench.world.app.set_candidates(
+        PLATFORM,
+        GhCandidates {
+            issues: vec![candidate(7101, STRANGER, "NONE", 1)],
+            pull_requests: Vec::new(),
+            not_read: 0,
+        },
+    );
+    let refused = bench.world.area.group_roadmap_now().await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidTransition);
+    assert_eq!(bench.state_file().grouping.claim_key, None);
+    // The next claim is a new one.
+    offer(&bench);
+    bench.world.area.group_roadmap_now().await.unwrap();
+    assert_eq!(runs(&bench), 1);
+    assert_eq!(bench.t3.starts().len(), 1);
+}
+
+// ----------------------------------------------------------------------
+// A run that never had a thread.
+
+#[tokio::test]
+async fn should_tell_the_register_whether_a_failed_run_ever_had_a_thread() {
+    // T3 Code clearly refuses the start: no thread, for certain. The next
+    // run may start by itself after the hour a person waits.
+    let bench = bench();
+    epic(&bench, "Wallet backups").await;
+    *bench.t3.start_fails.lock().unwrap() = Some(ActFailure::not_done(
+        "T3 Code could not start the thread: it is not running.",
+    ));
+    bench.runner.pass().await;
+    let failed = last(&bench).await.unwrap();
+    assert_eq!(
+        failure(&failed.state),
+        "T3 Code could not start the thread: it is not running."
+    );
+    assert_eq!(
+        failed.next_allowed_at.unwrap() - failed.started_at,
+        TimeDelta::hours(1)
+    );
+    assert_eq!(bench.state_file().starts.count, 0);
+
+    // No clear answer to the start: a thread may run, so it is a start
+    // like any other. Twenty hours.
+    let bench = self::bench();
+    epic(&bench, "Wallet backups").await;
+    *bench.t3.start_fails.lock().unwrap() = Some(ActFailure::unclear(
+        "T3 Code gave no answer within 180 seconds.",
+    ));
+    bench.runner.pass().await;
+    let failed = last(&bench).await.unwrap();
+    assert_eq!(
+        failed.next_allowed_at.unwrap() - failed.started_at,
+        TimeDelta::hours(20)
+    );
+    assert_eq!(bench.state_file().starts.count, 1);
+
+    // A switch turned off before the start: no thread, for certain.
+    let bench = self::bench();
+    epic(&bench, "Wallet backups").await;
+    let app = Arc::clone(&bench.world.app);
+    *bench.world.app.during_candidates.lock().unwrap() = Some(Box::new(move || {
+        app.settings.lock().unwrap().runner.group_roadmap = false;
+    }));
+    bench.world.area.group_roadmap_now().await.unwrap_err();
+    let failed = last(&bench).await.unwrap();
+    assert_eq!(
+        failed.next_allowed_at.unwrap() - failed.started_at,
+        TimeDelta::hours(1)
+    );
+}
+
+#[tokio::test]
+async fn should_not_start_a_grouping_thread_beside_another_start_that_takes_the_days_last_place() {
+    let bench = bench();
+    bench.set_runner(|runner| runner.max_starts_per_day = 1);
+    epic(&bench, "Wallet backups").await;
+    // "Group now" and a question to prepare, pressed one after the other
+    // while T3 Code takes its time over a start. One start is left today.
+    let (grouped, asked) = side_by_side(
+        &bench,
+        bench.world.area.group_roadmap_now(),
+        bench.world.area.prepare_question(question_to_prepare()),
+    )
+    .await;
+    assert_eq!(bench.t3.starts().len(), 1);
+    assert_eq!(bench.state_file().starts.count, 1);
+    match (grouped, asked) {
+        (Ok(_), Err(refused)) => {
+            assert_eq!(
+                refused.message,
+                "Today's limit of 1 started threads is reached."
+            );
+        }
+        (Err(refused), Ok(_)) => {
+            assert_eq!(refused.code, ErrorCode::RateLimited);
+            assert!(
+                refused
+                    .message
+                    .starts_with("Today's limit of 1 started threads"),
+                "{}",
+                refused.message
+            );
+            // A run it had claimed by then is failed, and holds no thread.
+            assert_eq!(held(&bench), None);
+        }
+        other => panic!("exactly one of the two starts: {other:?}"),
+    }
 }

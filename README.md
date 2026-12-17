@@ -686,8 +686,10 @@ every run costs money, so it is off until you turn it on.
 - **How often.** The register lets one run start every 20 hours for the
   whole team, and one at a time. "Group now", on the Roadmap in the desktop
   app, asks for one by hand: it is allowed once the last run is an hour
-  old. Every run counts against the daily cap of new threads, and none
-  starts when the cap is reached. A run is given up after two hours.
+  old. A run that failed before its thread was started grouped nothing, so
+  the next one may start by itself an hour after it too. Every run counts
+  against the daily cap of new threads, and none starts when the cap is
+  reached. A run is given up after two hours.
 - **What you see.** A line on the Roadmap says what the last run did:
   "Grouped automatically 3 h ago by sam: 2 epics made, 14 items joined, 5
   left alone, 3 skipped". "Details" shows the thread's note, why things

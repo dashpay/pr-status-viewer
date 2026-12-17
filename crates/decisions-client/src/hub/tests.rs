@@ -603,6 +603,7 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
     use decisions_core::roadmap::grouping::{GithubCandidate, GithubKind, JoinEntry};
     use decisions_core::roadmap::{GroupingReport, GroupingState};
     let claiming = || ClaimGroupingRequest {
+        key: key("grouping"),
         candidates: vec![GithubCandidate {
             repo: "dashpay/platform".parse().unwrap(),
             number: 7200,
@@ -647,6 +648,7 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
             FailGroupingRequest {
                 error: "No.".to_owned(),
                 thread: None,
+                no_thread: false,
             },
         )
         .await
@@ -1704,6 +1706,63 @@ async fn should_say_connected_once_the_service_answers_again() {
 }
 
 // ----------------------------------------------------------------------
+// Failures that pass by themselves.
+
+#[test]
+fn should_say_which_failures_pass_by_themselves() {
+    // The service gave no answer.
+    assert!(can_wait(&HubError::Unavailable(Unavailable::unreachable())));
+    // It answered that it cannot answer right now, or asked for a pause.
+    assert!(can_wait(&HubError::Api(ApiError::new(
+        ErrorCode::Unavailable,
+        "The register cannot answer right now.",
+    ))));
+    assert!(can_wait(&HubError::Api(ApiError::rate_limited(30))));
+    // Every other answer is the register's word on what was asked.
+    for code in [
+        ErrorCode::NotFound,
+        ErrorCode::VersionConflict,
+        ErrorCode::NotAllowed,
+        ErrorCode::NotTheDecider,
+        ErrorCode::InvalidTransition,
+        ErrorCode::InvalidInput,
+        ErrorCode::Unauthorized,
+    ] {
+        assert!(
+            !can_wait(&HubError::Api(ApiError::new(code, "No."))),
+            "{code}"
+        );
+    }
+    // Not signed in and not set up do not pass by waiting, and neither
+    // does a failure nobody can name.
+    for missing in [
+        Unavailable::not_set_up(),
+        Unavailable::no_token(),
+        Unavailable::token_refused(),
+    ] {
+        assert!(!can_wait(&HubError::Unavailable(missing)));
+    }
+    assert!(!can_wait(&HubError::Failed("broken".to_owned())));
+}
+
+#[tokio::test]
+async fn should_read_a_busy_service_as_a_failure_that_passes() {
+    let service = TestService::new(&["sam"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Person);
+    // The service answers 503 with its own error body, as it does when
+    // its database is busy.
+    service.set_busy(&["listPeople"]);
+    let busy = hub.people().await.unwrap_err();
+    assert_eq!(api(busy.clone()).code, ErrorCode::Unavailable);
+    assert!(can_wait(&busy));
+    // A plain refusal does not pass.
+    let refused = hub.read(&DecisionId::service(99)).await.unwrap_err();
+    assert!(!can_wait(&refused));
+    service.set_busy(&[]);
+    hub.people().await.unwrap();
+}
+
+// ----------------------------------------------------------------------
 // The outbox, through the hub.
 
 #[tokio::test(start_paused = true)]
@@ -1761,6 +1820,30 @@ async fn should_queue_a_filing_the_service_cannot_be_reached_for_and_send_it_lat
     assert_eq!(held[0].filed_by.thread, Some(thread("t-filer")));
     let drafts = hub.inbox(ListDraftsQuery::default()).await.unwrap().value;
     assert_eq!(drafts.items.len(), 1);
+}
+
+#[tokio::test]
+async fn should_refuse_a_filing_the_service_asks_to_wait_with_and_queue_nothing() {
+    // One filing an hour, for this test.
+    let mut options = testing::roomy();
+    options.rates.filings.max = 1;
+    let service = TestService::with_options(&["sam"], options);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    file(&hub, "first", filing_for("sam")).await;
+    // The second is one too many. Whoever filed is told so, as before:
+    // it is not kept to be sent later behind their back.
+    let second = hub
+        .file(file_request(
+            "second",
+            asking(filing_for("sam"), "Which region?"),
+        ))
+        .await;
+    match second {
+        Err(HubError::Api(refused)) => assert_eq!(refused.code, ErrorCode::RateLimited),
+        other => panic!("expected the service's refusal, got {other:?}"),
+    }
+    assert_eq!(hub.outbox().count().await.unwrap(), 0);
+    assert_eq!(service.decisions().len(), 1);
 }
 
 #[tokio::test]

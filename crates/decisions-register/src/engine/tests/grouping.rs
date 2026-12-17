@@ -1,6 +1,8 @@
 //! The automatic grouping of the roadmap: a computer takes a run, hands in
 //! what its thread returned, or says that the run failed.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use chrono::{DateTime, TimeDelta, Utc};
 use decisions_core::api::{
     ChangeEvent, ClaimGroupingRequest, ClaimGroupingResponse, CompleteGroupingRequest, EpicFilter,
@@ -46,8 +48,14 @@ fn issues(numbers: std::ops::RangeInclusive<u64>) -> Vec<GithubCandidate> {
         .collect()
 }
 
+/// A claim with a key of its own: no two of these are the same claim.
 fn claiming(candidates: Vec<GithubCandidate>, by_person: bool) -> ClaimGroupingRequest {
+    static CLAIMS: AtomicU64 = AtomicU64::new(1);
     ClaimGroupingRequest {
+        key: key(&format!(
+            "grouping-claim-{}",
+            CLAIMS.fetch_add(1, Ordering::Relaxed)
+        )),
         candidates,
         untrusted_count: 2,
         left_out_count: 0,
@@ -108,6 +116,7 @@ fn failing(error: &str) -> FailGroupingRequest {
     FailGroupingRequest {
         error: error.to_owned(),
         thread: Some(thread("thr_grouping")),
+        no_thread: false,
     }
 }
 
@@ -640,6 +649,7 @@ fn should_never_touch_what_a_person_holds_or_took_out_and_never_move_an_item() {
             // Taken out of R-1 only: it may be in another epic.
             joining("keys", "dashpay/platform#7101"),
             joining("R-2", "dashpay/platform#7102"),
+            // A second time in the same report: joined once.
             joining("R-2", "dashpay/platform#7102"),
         ],
         categories_set: vec![CategorySetting {
@@ -665,8 +675,11 @@ fn should_never_touch_what_a_person_holds_or_took_out_and_never_move_an_item() {
             held: 1,
             taken_out: 1,
             in_another_epic: 1,
-            already_there: 2,
+            already_there: 1,
+            closed_epic: 0,
+            joined_twice: 1,
             unknown_category: 1,
+            unknown_project: 0,
             refused: 0,
         }
     );
@@ -911,32 +924,283 @@ fn should_make_an_epic_with_the_project_a_report_names_and_no_issue() {
     let sam = mac("sam");
     let start = noon(2026, 12, 20);
     let claimed = claim(&register, &sam, issues(7100..=7102), start);
+    // The run was given issues of dashpay/platform, and no epic names a
+    // repository: that is the one repository a new epic can be about.
+    let about = |key: &str, project: &str| NewEpicEntry {
+        key: key.to_owned(),
+        title: "Proofs".to_owned(),
+        summary: "Smaller proofs.".to_owned(),
+        category: String::new(),
+        project: project.to_owned(),
+    };
     let report = GroupingReport {
-        new_epics: vec![NewEpicEntry {
-            key: "a".to_owned(),
-            title: "Proofs".to_owned(),
-            summary: "Smaller proofs.".to_owned(),
-            category: String::new(),
-            project: "dashpay/grovedb".to_owned(),
-        }],
+        new_epics: vec![
+            about("a", "dashpay/platform"),
+            about("b", "dashpay/grovedb"),
+        ],
         ..empty_report()
     };
-    complete(&register, &sam, &claimed.run, report, start);
-    let made = read(&register, &rid(3)).epic;
-    assert_eq!(
-        made,
+    let done = complete(&register, &sam, &claimed.run, report, start);
+    let proofs = |project: Option<&str>, number: u64| {
         decisions_core::Epic::from_new(
             NewEpic {
                 title: "Proofs".to_owned(),
                 summary: Some("Smaller proofs.".to_owned()),
                 category: None,
-                project: Some(repo("dashpay/grovedb")),
+                project: project.map(repo),
                 anchor: None,
             },
-            rid(3),
+            rid(number),
             Source::Machine,
             start,
         )
         .unwrap()
+    };
+    assert_eq!(
+        read(&register, &rid(3)).epic,
+        proofs(Some("dashpay/platform"), 3)
+    );
+    // A repository the thread was never given is not kept: the epic is
+    // made with no project, and that is counted.
+    assert_eq!(read(&register, &rid(4)).epic, proofs(None, 4));
+    let GroupingState::Done { outcome, .. } = done.grouping.state else {
+        panic!("the run is not done");
+    };
+    assert_eq!(outcome.epics_made, vec![rid(3), rid(4)]);
+    assert_eq!(
+        outcome.skipped,
+        SkipCounts {
+            unknown_project: 1,
+            ..SkipCounts::default()
+        }
+    );
+}
+
+#[test]
+fn should_join_nothing_to_a_closed_epic_and_a_candidate_to_one_epic_only() {
+    let register = planned();
+    let sam = mac("sam");
+    let start = noon(2026, 12, 20);
+    // R-2 is done by the time the report comes back. A decision waits.
+    filed_and_graded(&register, "host", filing());
+    let claimed = claim(&register, &sam, issues(7100..=7101), start);
+    assert!(
+        claimed
+            .input
+            .candidates
+            .iter()
+            .any(|candidate| candidate.reference == "D-1")
+    );
+    register
+        .update_epic(
+            &person("ana"),
+            &rid(2),
+            UpdateEpicRequest {
+                version: 1,
+                changes: vec![EpicChange::State(decisions_core::roadmap::StateKind::Done)],
+            },
+            start,
+        )
+        .unwrap();
+    create(&register, &person("sam"), "wallet", new_epic("Wallet"));
+    let before = read(&register, &rid(2)).epic;
+
+    let report = GroupingReport {
+        joins: vec![
+            // To a closed epic: not made.
+            joining("R-2", "dashpay/platform#7100"),
+            // A decision could be in many epics. One report puts it in
+            // one: the second join is not made.
+            joining("R-1", "D-1"),
+            joining("R-2", "D-1"),
+            joining("R-1", "dashpay/platform#7101"),
+        ],
+        ..empty_report()
+    };
+    let done = complete(&register, &sam, &claimed.run, report, start);
+    let GroupingState::Done { outcome, .. } = done.grouping.state else {
+        panic!("the run is not done");
+    };
+    assert_eq!(outcome.joined, 2);
+    assert_eq!(
+        outcome.skipped,
+        SkipCounts {
+            closed_epic: 1,
+            joined_twice: 1,
+            ..SkipCounts::default()
+        }
+    );
+    assert_eq!(read(&register, &rid(2)).epic, before);
+    let first = read(&register, &rid(1)).epic;
+    assert_eq!(first.items.len(), 2);
+    assert!(first.has(&issue(7101)));
+}
+
+#[test]
+fn should_answer_a_claim_asked_again_with_the_same_run_and_record_nothing_new() {
+    let register = planned();
+    let sam = mac("sam");
+    let start = noon(2026, 12, 20);
+    let asked = ClaimGroupingRequest {
+        key: key("grouping-lost-answer"),
+        ..claiming(issues(7100..=7102), false)
+    };
+    let first = register.claim_grouping(&sam, asked.clone(), start).unwrap();
+    let changes = register.subscribe();
+
+    // The answer was lost, so Sam's computer asks again with the key. It
+    // gets the same run, the same input and the same hold, although a run
+    // is in flight and whatever it sends as candidates this time.
+    let later = start + TimeDelta::minutes(7);
+    let again = register
+        .claim_grouping(
+            &sam,
+            ClaimGroupingRequest {
+                candidates: Vec::new(),
+                requested_by_person: true,
+                ..asked.clone()
+            },
+            later,
+        )
+        .unwrap();
+    assert_eq!(again, first);
+    assert_eq!(again.lease_until, start + TimeDelta::hours(3));
+    // Nothing new is recorded: one run, started when it started, and not
+    // one more change.
+    let export = register.operator_export(later).unwrap();
+    assert_eq!(export.grouping_runs.len(), 1);
+    assert_eq!(export.grouping_runs[0].started_at, start);
+    assert!(!export.grouping_runs[0].requested_by_person);
+    assert_eq!(changes.try_iter().count(), 0);
+
+    // Only the computer that holds the run gets it again: not another
+    // computer of Sam's, and the key is Sam's alone.
+    let error = refused(
+        register.claim_grouping(&on("sam", "laptop"), asked.clone(), later),
+        ErrorCode::NotAllowed,
+    );
+    assert_eq!(
+        error.message,
+        "Sam's mac-sam holds this grouping run, not the computer that is reporting."
+    );
+    refused(
+        register.claim_grouping(&mac("ana"), asked.clone(), later),
+        ErrorCode::InvalidTransition,
+    );
+    // Another key is another claim, refused while the run is in flight.
+    refused(
+        register.claim_grouping(&sam, claiming(issues(7100..=7102), false), later),
+        ErrorCode::InvalidTransition,
+    );
+    // The key of something else is no key for a grouping run.
+    create(&register, &person("sam"), "wallet", new_epic("Wallet"));
+    let error = refused(
+        register.claim_grouping(
+            &sam,
+            ClaimGroupingRequest {
+                key: key("epic-wallet-0000"),
+                ..asked.clone()
+            },
+            later,
+        ),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(error.problems[0].field, "key");
+
+    // Once the hold has run out the key hands the run out no more:
+    // another run may start then, and no thread is to start for this one.
+    let error = refused(
+        register.claim_grouping(&sam, asked.clone(), start + TimeDelta::hours(3)),
+        ErrorCode::InvalidTransition,
+    );
+    assert_eq!(error.message, "This grouping run is already over.");
+    // Nor once the run is over, and it starts nothing.
+    register
+        .fail_grouping(&sam, &first.run, failing("The thread failed."), later)
+        .unwrap();
+    let error = refused(
+        register.claim_grouping(&sam, asked, start + TimeDelta::hours(30)),
+        ErrorCode::InvalidTransition,
+    );
+    assert_eq!(error.message, "This grouping run is already over.");
+    assert_eq!(
+        register.operator_export(later).unwrap().grouping_runs.len(),
+        1
+    );
+}
+
+#[test]
+fn should_not_make_the_team_wait_twenty_hours_after_a_run_that_never_had_a_thread() {
+    let register = planned();
+    let sam = mac("sam");
+    let start = noon(2026, 12, 20);
+    let first = claim(&register, &sam, issues(7100..=7102), start);
+    // Sam's computer could not start the thread, and is sure of it.
+    let failed = register
+        .fail_grouping(
+            &sam,
+            &first.run,
+            FailGroupingRequest {
+                error: "T3 Code could not start the thread: it is not running.".to_owned(),
+                thread: None,
+                no_thread: true,
+            },
+            start + TimeDelta::minutes(1),
+        )
+        .unwrap();
+    assert_eq!(
+        failed.grouping.next_allowed_at,
+        Some(start + TimeDelta::hours(1))
+    );
+    assert!(register.operator_export(start).unwrap().grouping_runs[0].no_thread);
+    // The next run may start by itself once the hour a person waits has
+    // passed, on anyone's computer. Not sooner.
+    let error = refused(
+        register.claim_grouping(
+            &mac("ana"),
+            claiming(issues(7100..=7102), false),
+            start + TimeDelta::minutes(59),
+        ),
+        ErrorCode::InvalidTransition,
+    );
+    assert_eq!(
+        error.message,
+        "The roadmap was last grouped at 2026-12-20 12:00:00 UTC. That run failed before a \
+         thread was started for it, so the next one may start once it is an hour old. The next \
+         run may start at 2026-12-20 13:00:00 UTC."
+    );
+    let second = claim(
+        &register,
+        &mac("ana"),
+        issues(7100..=7102),
+        start + TimeDelta::hours(1),
+    );
+    assert_eq!(second.run.as_str(), "g_2");
+
+    // A run that fails with nothing said about its thread keeps the twenty
+    // hours: a thread may have run.
+    let failed = register
+        .fail_grouping(
+            &mac("ana"),
+            &second.run,
+            FailGroupingRequest {
+                error: "T3 Code gave no answer within 180 seconds.".to_owned(),
+                thread: None,
+                no_thread: false,
+            },
+            start + TimeDelta::hours(1) + TimeDelta::minutes(1),
+        )
+        .unwrap();
+    assert_eq!(
+        failed.grouping.next_allowed_at,
+        Some(start + TimeDelta::hours(21))
+    );
+    refused(
+        register.claim_grouping(
+            &sam,
+            claiming(issues(7100..=7102), false),
+            start + TimeDelta::hours(20),
+        ),
+        ErrorCode::InvalidTransition,
     );
 }

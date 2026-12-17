@@ -31,8 +31,10 @@ import {
   checkStart,
   cleanTitle,
   failRun,
+  failUnstarted,
   finishRun,
   giveUpIfExpired,
+  groupedNothing,
   holdsAt,
   inputOf,
   isTrustedAuthor,
@@ -188,6 +190,34 @@ describe("when a run may start", () => {
     expect(allowedAt(run, false)).toBe(start + 20 * HOUR);
   });
 
+  it("should not make the team wait twenty hours for a run that never had a thread", () => {
+    const start = dec(17);
+    // The computer is sure no thread was started: T3 Code refused the start, say.
+    const unstarted = failUnstarted(runAt(start), "mac", "T3 Code could not start the thread: it is not running.", start + 2 * 60_000);
+    expect(unstarted).toMatchObject({ noThread: true, thread: null, state: { state: "failed" } });
+    expect(groupedNothing(unstarted)).toBe(true);
+    // The next run may start by itself once the short gap has passed, the one a person's asking gets. Not sooner.
+    expect(allowedAt(unstarted, false)).toBe(start + HOUR);
+    expect(allowedAt(unstarted, true)).toBe(start + HOUR);
+    expect(refusal(() => checkStart(unstarted, false, start + 59 * 60_000)).message).toBe(
+      "The roadmap was last grouped at 2026-12-17 12:00:00 UTC. That run failed before a thread was started for it, so the next one may start once it is an hour old. The next run may start at 2026-12-17 13:00:00 UTC.",
+    );
+    expect(() => checkStart(unstarted, false, start + HOUR)).not.toThrow();
+    expect(lastGroupingOf(unstarted, start + 30 * 60_000).nextAllowedAt).toBe(new Date(start + HOUR).toISOString());
+    // A run that failed after its thread was started keeps the twenty hours, and so does one whose thread may run.
+    for (const thread of ["thr_1", null]) {
+      const failed = failRun(runAt(start), "mac", "The grouping thread failed or was stopped.", thread, start + 2 * 60_000);
+      expect(groupedNothing(failed)).toBe(false);
+      expect(allowedAt(failed, false)).toBe(start + 20 * HOUR);
+    }
+    // So does a run whose computer went away, and one that still runs.
+    expect(allowedAt(giveUpIfExpired(runAt(start), start + 3 * HOUR), false)).toBe(start + 20 * HOUR);
+    expect(groupedNothing(runAt(start))).toBe(false);
+    expect(allowedAt(runAt(start), false)).toBe(start + 20 * HOUR);
+    // Only the computer that holds the run may say so.
+    expect(refusal(() => failUnstarted(runAt(start), "laptop", "Not mine.", start)).code).toBe("not_allowed");
+  });
+
   it("should let a person ask once the last run is an hour old", () => {
     const start = dec(17);
     const run = finishRun(runAt(start, true), "mac", { categoriesMade: [], epicsMade: [], joined: 0, categoriesSet: 0, leftAlone: 0, skipped: applySteps([], [], [], 1, 0, start).outcome.skipped }, "", "thr_1", "claude-fable-5-2", start + 10 * 60_000);
@@ -263,7 +293,7 @@ describe("a report's shape", () => {
     expect(reportProblems(report, input)).toEqual([]);
     expect(reportSteps(report, input)).toEqual([
       { do: "makeCategory", name: "wallet", title: "Wallet", summary: "Wallet work." },
-      { do: "makeEpic", key: "backups", title: "Wallet backups", summary: null, category: "wallet", project: REPO },
+      { do: "makeEpic", key: "backups", title: "Wallet backups", summary: null, category: "wallet", project: REPO, unknownProject: false },
       { do: "setCategory", epic: "R-1", category: "pqai" },
       { do: "join", epic: { made: "backups" }, item: issue(7100) },
       { do: "join", epic: { existing: "R-1" }, item: issue(7101) },
@@ -355,7 +385,7 @@ describe("a report's shape", () => {
     };
     expect(reportSteps(report, input)).toEqual([
       { do: "makeCategory", name: "wallet", title: "Wallet apps", summary: "What people do in the wallets.\nOn every device." },
-      { do: "makeEpic", key: "backups", title: "Wallet backups", summary: "[31m", category: "wallet", project: null },
+      { do: "makeEpic", key: "backups", title: "Wallet backups", summary: "[31m", category: "wallet", project: null, unknownProject: false },
     ]);
     expect(plainText(" Fine.\u0000\nDone. ", 1000)).toBe("Fine.\nDone.");
     expect(reportProblems({ ...empty(), newEpics: [newEpic("a", "`\u200B`\n")] }, input)[0].message).toBe("The title is empty.");
@@ -414,7 +444,7 @@ describe("applying a report", () => {
       joined: 4,
       categoriesSet: 1,
       leftAlone: 1,
-      skipped: { held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, unknownCategory: 0, refused: 0 },
+      skipped: { held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 0, joinedTwice: 0, unknownCategory: 0, unknownProject: 0, refused: 0 },
     });
     expect(skippedTotal(done.outcome.skipped)).toBe(0);
     expect(done.changed).toEqual(["R-1"]);
@@ -452,7 +482,18 @@ describe("applying a report", () => {
       notes: "",
     };
     const done = apply(report, input, categories, epics);
-    expect(done.outcome.skipped).toEqual({ held: 1, takenOut: 1, inAnotherEpic: 2, alreadyThere: 3, unknownCategory: 1, refused: 0 });
+    // 7102 a second time, and 7103 after `keys` got it: one report joins a candidate once.
+    expect(done.outcome.skipped).toEqual({
+      held: 1,
+      takenOut: 1,
+      inAnotherEpic: 1,
+      alreadyThere: 2,
+      closedEpic: 0,
+      joinedTwice: 2,
+      unknownCategory: 1,
+      unknownProject: 0,
+      refused: 0,
+    });
     expect(skippedTotal(done.outcome.skipped)).toBe(8);
     expect(done.outcome).toMatchObject({ joined: 2, categoriesSet: 0, categoriesMade: [], epicsMade: ["R-3"] });
     expect(done.changed).toEqual(["R-1"]);
@@ -465,7 +506,90 @@ describe("applying a report", () => {
     // The new epic was made, in no category.
     expect(done.epics[2]).toMatchObject({ category: null });
     expect(hasItem(done.epics[2], issue(7103))).toBe(true);
-    expect(SKIP_KINDS).toHaveLength(6);
+    expect(SKIP_KINDS).toHaveLength(9);
+    // Core's `SkipKind::ALL`, in its order.
+    const all = coreGrouping.slice(coreGrouping.indexOf("pub const ALL: [SkipKind;"));
+    const kinds = [...all.slice(0, all.indexOf("];")).matchAll(/SkipKind::(\w+),/g)].map((m) => m[1].charAt(0).toLowerCase() + m[1].slice(1));
+    expect(kinds).toEqual(SKIP_KINDS);
+  });
+
+  it("should join nothing to an epic that is done or dropped", () => {
+    for (const closed of ["done", "dropped"] as const) {
+      const { categories, epics: start } = roadmap();
+      const second = applyEpicChanges(start[1], [{ field: "state", value: closed }], sam, 1, dec(17)).epic;
+      const epics = [start[0], second];
+      // The closed epic is still shown to the thread, as context.
+      const input = inputOf(categories, epics, issues(7100, 7101));
+      expect(input.epics[1]).toMatchObject({ id: "R-2", state: closed });
+      const report = { ...empty(), joins: [joining("R-2", 7100), joining("R-1", 7101)] };
+      expect(reportProblems(report, input)).toEqual([]);
+      const done = apply(report, input, categories, epics);
+      expect(done.outcome.skipped).toMatchObject({ closedEpic: 1 });
+      expect(skippedTotal(done.outcome.skipped)).toBe(1);
+      expect(done.outcome.joined).toBe(1);
+      expect(done.epics[1]).toBe(second);
+      expect(hasItem(done.epics[0], issue(7101))).toBe(true);
+    }
+  });
+
+  it("should join a candidate once however often a report names it", () => {
+    const { categories, epics: start } = roadmap();
+    const epics = [...start, epicFromNew({ title: "Wallet" }, "R-3", sam, dec(17))];
+    // A decision may be in many epics when a person says so. One report puts it in one only.
+    const decision: GroupingCandidate = { ref: "D-1", kind: "decision", title: "Which host?", labels: [], milestone: null, project: REPO };
+    const input = inputOf(categories, epics, [decision, offered(7100)]);
+    const report = {
+      ...empty(),
+      joins: [
+        { epic: "R-1", item: "D-1" },
+        { epic: "R-2", item: "D-1" },
+        { epic: "R-3", item: "D-1" },
+        joining("R-2", 7100),
+      ],
+    };
+    expect(reportProblems(report, input)).toEqual([]);
+    const done = apply(report, input, categories, epics);
+    expect(done.outcome.joined).toBe(2);
+    expect(done.outcome.skipped).toMatchObject({ joinedTwice: 2 });
+    expect(skippedTotal(done.outcome.skipped)).toBe(2);
+    const item: EpicItem = { kind: "decision", decision: "D-1" };
+    expect(done.epics.map((epic) => hasItem(epic, item))).toEqual([true, false, false]);
+
+    // A join that was skipped joined nothing: the candidate may still go to another epic, once.
+    const closed = applyEpicChanges(epics[0], [{ field: "state", value: "done" }], sam, 1, dec(17)).epic;
+    const later = apply(report, input, categories, [closed, epics[1], epics[2]]);
+    expect(later.outcome.skipped).toMatchObject({ closedEpic: 1, joinedTwice: 1 });
+    expect(later.epics.map((epic) => hasItem(epic, item))).toEqual([false, true, false]);
+  });
+
+  it("should make a new epic only about a repository the run was given", () => {
+    const { categories, epics: start } = roadmap();
+    // The input names dashpay/platform (the candidates, and R-1) and dashpay/grovedb (R-2, set by a person).
+    const second = applyEpicChanges(start[1], [{ field: "project", value: "dashpay/grovedb" }], sam, 1, dec(17)).epic;
+    const epics = [start[0], second];
+    const input = inputOf(categories, epics, issues(7100, 7102));
+    const about = (key: string, project: string) => ({ ...newEpic(key, "Wallet backups"), project });
+    const report = {
+      ...empty(),
+      newEpics: [about("a", "Dashpay/Platform"), about("b", "dashpay/grovedb"), about("c", "someone/else"), about("d", "")],
+      joins: [joining("c", 7100)],
+    };
+    // A repository that reads as one is no problem of the report's shape, wherever it is.
+    expect(reportProblems(report, input)).toEqual([]);
+    const made = reportSteps(report, input).flatMap((step) => (step.do === "makeEpic" ? [[step.project, step.unknownProject]] : []));
+    expect(made).toEqual([
+      [REPO, false],
+      ["dashpay/grovedb", false],
+      [null, true],
+      [null, false],
+    ]);
+    const done = apply(report, input, categories, epics);
+    // All four are made. The one about a repository nobody gave the thread has no project, and that is counted.
+    expect(done.outcome.epicsMade).toEqual(["R-3", "R-4", "R-5", "R-6"]);
+    expect(done.outcome.skipped).toMatchObject({ unknownProject: 1 });
+    expect(skippedTotal(done.outcome.skipped)).toBe(1);
+    expect(done.epics.slice(2).map((epic) => epic.project)).toEqual([REPO, "dashpay/grovedb", null, null]);
+    expect(hasItem(done.epics[4], issue(7100))).toBe(true);
   });
 
   it("should only ever add", () => {
