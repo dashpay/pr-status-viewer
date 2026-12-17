@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::event::{Event, EventKind};
+use crate::event::{CommentKind, Event, EventKind};
 use crate::ids::{CommitSha, DecisionId, DraftId, Login, Repo};
 use crate::link::{PullRequestObserved, PullRequestState};
 
@@ -132,15 +132,21 @@ pub enum ChangeKind {
 }
 
 /// Comments on a decision. Anyone who is signed in may.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddCommentRequest {
     /// The comment, in plain words.
     pub text: String,
+    /// What the comment is: a note (when left out), a question to the
+    /// grader, or the grader's reply. Only a person asks a question: a
+    /// register refuses one from an agent's tool.
+    #[serde(default, skip_serializing_if = "CommentKind::is_note")]
+    pub kind: CommentKind,
 }
 
 /// The answer to commenting: the comment, as the history event it became
-/// (kind `commented`, with the whole comment as `detail.text`).
+/// (kind `commented`, with the whole comment as `detail.text`, and
+/// `detail.kind` when it is a question or a reply).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommentResponse {

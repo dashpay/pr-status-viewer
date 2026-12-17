@@ -1,0 +1,28 @@
+.dl-questions__about { margin: 0; font-size: 12px; }
+.dl-questions__none { margin: 0; font-size: 12px; }
+.dl-questions__list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.dl-questions__item { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.dl-questions__q,
+.dl-questions__a { display: flex; flex-direction: column; gap: 1px; }
+.dl-questions__meta { font-size: 11px; }
+.dl-questions__who { font-weight: 600; }
+.dl-questions__text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.dl-questions__q .dl-questions__text { font-weight: 600; }
+/* A reply reads as quoted text under its question. */
+.dl-questions__a { margin-left: 12px; }
+.dl-questions__a .dl-questions__text {
+  padding: 4px 8px;
+  border-left: 2px solid var(--border);
+  background: var(--hover);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.dl-questions__waiting { margin: 0 0 0 12px; }
+
+.dl-questions__form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; margin-top: 2px; }
+.dl-questions__input { flex: 1 1 240px; min-height: 52px; resize: vertical; font-family: inherit; }
+.dl-questions__hint,
+.dl-questions__error { flex-basis: 100%; margin: 0; }
+.dl-questions__hint { font-size: 12px; }
+
+:root[data-layout="phone"] .dl-questions__item { font-size: 14px; }
+:root[data-layout="phone"] .dl-questions__meta { font-size: 13px; }

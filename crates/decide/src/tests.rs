@@ -895,6 +895,17 @@ async fn should_comment_draft_and_ask_for_a_regrade() {
         assert_eq!(comment.text, format!("Commented on {id}."));
         assert_eq!(comment.json["event"]["detail"]["text"], "Measured: 40 ms.");
         assert_eq!(comment.json["event"]["kind"], "commented");
+        assert!(comment.json["event"]["detail"].get("kind").is_none());
+        // A reply to the decider's question, read from standard input so
+        // that quotes, backticks and new lines arrive as written.
+        let written = "Two callers:\n`wallet::send` and \"sdk::broadcast\".";
+        let reply = world
+            .run_with(&["comment", id, "--reply", "-"], written)
+            .await
+            .unwrap_or_else(|failure| panic!("{failure:?}"));
+        assert_eq!(reply.text, format!("Replied on {id}."));
+        assert_eq!(reply.json["event"]["detail"]["text"], written);
+        assert_eq!(reply.json["event"]["detail"]["kind"], "reply");
     }
     world
         .service

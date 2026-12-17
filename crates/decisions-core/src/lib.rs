@@ -57,7 +57,7 @@ mod wire;
 pub use action::{Action, ActionKind, ActionPlan, ActionResult, ActionState, plan_actions};
 pub use decision::{Actor, Decision, DecisionOption, Importance, Level, Pick, ReadAt, Visibility};
 pub use edit::{FieldChange, RuleError};
-pub use event::{Event, EventKind};
+pub use event::{CommentKind, Event, EventKind};
 pub use filing::NewDecision;
 pub use grading::{Grading, GradingEffort, GradingReport, Letter, Scores};
 pub use ids::{

@@ -68,6 +68,7 @@ fn should_send_every_change_in_order_and_replay_the_same_from_the_file() {
             &person("bob"),
             &id,
             AddCommentRequest {
+                kind: Default::default(),
                 text: "Looks right to me.".to_owned(),
             },
             at(1),

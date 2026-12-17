@@ -21,6 +21,7 @@ use decisions_core::api::{
 };
 use decisions_core::decision::{DecisionOption, OptionSource, Visibility};
 use decisions_core::edit::FieldChange;
+use decisions_core::event::CommentKind;
 use decisions_core::filing::NewDecision;
 use decisions_core::ids::{DecisionId, IdempotencyKey, LinkId, Login, OptionId, Repo, ThreadId};
 use decisions_core::link::{Direction, LinkTarget, NewLink, WorkBrief};
@@ -273,7 +274,15 @@ impl App {
             }
             Command::Option { action } => self.option(action).await,
             Command::Link { action } => self.link(action).await,
-            Command::Comment { id, text } => self.comment(&id, &text.join(" ")).await,
+            Command::Comment { id, reply, text } => {
+                // A single `-` is the comment on standard input.
+                let text = if text.len() == 1 && text[0] == "-" {
+                    self.read_input(None)?
+                } else {
+                    text.join(" ")
+                };
+                self.comment(&id, &text, comment_kind(reply)).await
+            }
             Command::Draft {
                 thread,
                 quote,
@@ -1111,21 +1120,25 @@ impl App {
         Ok(self.changed(format!("Removed link {link}."), &removed.decision))
     }
 
-    /// `decide comment`: adds a comment to a decision's history.
-    pub async fn comment(&self, id: &DecisionId, text: &str) -> Outcome {
+    /// `decide comment`: adds a comment to a decision's history. With
+    /// [`CommentKind::Reply`] it is the grader's reply to a question the
+    /// decider asked.
+    pub async fn comment(&self, id: &DecisionId, text: &str, kind: CommentKind) -> Outcome {
         let hub = self.hub().await?;
         let comment = hub
             .comment(
                 id,
                 AddCommentRequest {
+                    kind,
                     text: text.to_owned(),
                 },
             )
             .await?;
-        Ok(Output::new(
-            format!("Commented on {id}."),
-            json!({ "event": comment.event }),
-        ))
+        let said = match kind {
+            CommentKind::Reply => format!("Replied on {id}."),
+            CommentKind::Note | CommentKind::Question => format!("Commented on {id}."),
+        };
+        Ok(Output::new(said, json!({ "event": comment.event })))
     }
 
     /// `decide regrade`: asks for a decision to be graded again.
@@ -1139,6 +1152,17 @@ impl App {
             ),
             json!({ "decision": regrade.decision, "job": regrade.job }),
         ))
+    }
+}
+
+/// What `decide comment` posts: a reply to the decider's question with
+/// `--reply`, a plain comment without. There is no way to post a question
+/// here: that is the person's, from the app.
+pub fn comment_kind(reply: bool) -> CommentKind {
+    if reply {
+        CommentKind::Reply
+    } else {
+        CommentKind::Note
     }
 }
 

@@ -44,8 +44,10 @@ use std::time::Duration;
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use decisions_client::Hub;
 use decisions_core::Action;
-use decisions_core::api::{ApiError, ErrorCode};
+use decisions_core::api::{AddCommentRequest, ApiError, ErrorCode};
+use decisions_core::event::CommentKind;
 use decisions_core::ids::{ActionId, DecisionId};
+use decisions_core::limits::MAX_COMMENT_CHARS;
 use serde_json::Value;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -54,7 +56,7 @@ pub use permit::ActPermit;
 pub use projects::{ProjectSource, T3Projects};
 pub use state::{RunnerState, STATE_FILE, StateFile};
 
-use super::service::{Decisions, api, refusal};
+use super::service::{Decisions, api, invalid, refusal};
 use super::source::{AppSide, Boxed, HubBuilder, RunnerSide};
 use crate::model::RunnerConfig;
 use crate::t3::actions::{ActFailure, T3Actions};
@@ -270,8 +272,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
     }
 
     /// Sends the person's question to the thread that graded `decision`,
-    /// with how to answer so that the answer lands on the decision's
-    /// history.
+    /// with how to reply so that the reply lands on the decision, and puts
+    /// the question itself on the decision's history, where the page shows
+    /// it with the reply under it. The message goes first: a question that
+    /// could not be sent is not recorded as asked.
     async fn follow_up(
         &self,
         hub: &Hub,
@@ -291,6 +295,15 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 "There is no grading to ask about yet.",
             ));
         };
+        let length = text.chars().count();
+        if length > MAX_COMMENT_CHARS {
+            return Err(invalid(
+                "text",
+                format!(
+                    "The question is {length} characters long; the most is {MAX_COMMENT_CHARS}."
+                ),
+            ));
+        }
         let Some(permit) = self.permit() else {
             return Err(refusal(
                 ErrorCode::NotAllowed,
@@ -306,14 +319,36 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             "decisions runner: sent a follow-up question about {decision} to thread {}",
             grading.thread
         );
+        hub.comment(
+            decision,
+            AddCommentRequest {
+                kind: CommentKind::Question,
+                text: text.to_owned(),
+            },
+        )
+        .await
+        .map_err(|error| {
+            let error = api(error);
+            refusal(
+                error.code,
+                format!(
+                    "The question was sent to the grader, but it could not be put on the decision: {}",
+                    error.message
+                ),
+            )
+        })?;
         Ok(())
     }
 }
 
-/// The person's question, and how the grader is to answer it.
+/// How long a reply the grader is asked for: under the register's limit
+/// for a comment, with room to spare for a count that is a little off.
+const REPLY_CHARS: usize = 3_500;
+
+/// The person's question, and how the grader is to reply to it.
 pub(crate) fn follow_up_message(decision: &DecisionId, question: &str) -> String {
     format!(
-        "{}\n\nThis is a follow-up question from the person who has to take decision {decision}, which you graded. Stay read-only, as before. When you have the answer, put it on the decision's history by running `decide comment {decision} \"<your answer>\"`, with your answer in plain words in place of `<your answer>`. That comment is the one thing you may write. Do not change the decision or your grading.",
+        "{}\n\nThis is a question from the person who has to take decision {decision}, which you graded. They want to work the answer out themselves, so help them think: say what you know, what you checked and what you are not sure of, and do not just repeat your pick. Stay read-only, as before. Reply in plain words, in at most {REPLY_CHARS} characters, by running `decide comment {decision} --reply -` with your reply on standard input. It shows under the question on the decision. That reply is the one thing you may write. Do not change the decision or your grading.",
         question.trim()
     )
 }

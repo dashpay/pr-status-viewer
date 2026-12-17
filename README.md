@@ -474,7 +474,7 @@ With it on, PR Status looks for work every 20 seconds and:
 
 - **Grades new decisions** (unless you turn off "Grade new decisions on this computer"). It starts a T3 Code thread in the project that is a clone of the decision's repository, in a new worktree at the commit the decision was read at, or at the default branch. The thread gets the question, the options and the links, but not the author's pick. It is told to change nothing: no pushes, pull requests, comments or messages. Its report becomes the decision's grading. At most two gradings run at a time.
 - **Carries out the answers you confirmed.** It messages the threads that were waiting, starts the prepared threads, and posts the comment on the issue or pull request as you. An answer to a T3 Code question card is sent to its thread as a message, because T3 Code's command cannot answer a card: the card stays open until the thread moves on.
-- **Sends a follow-up** you ask from a decision's page to the thread that graded it, and asks it to answer with a comment on the decision.
+- **Sends your questions to the grader.** Under "Ask the grader" on a decision's page you can ask the thread that graded it anything you want to know before you decide. The question is sent to that thread and shown on the page; the grader's reply appears under it when it arrives, usually within a few minutes. The grader is told to help you work the answer out, not to repeat its pick, and it can only reply: the decision stays yours. Questions and replies are kept in the decision's history, so teammates see them too.
 - **Attaches the pull request** of a thread it started to the decision.
 
 What it does not do: it never answers a decision, never runs what an answer starts before you confirmed it, never acts in T3 Code on another computer, and never changes T3 Code's settings or files. It uses only `t3 thread start`, `t3 thread send` and `t3 thread show`.
@@ -738,7 +738,7 @@ document, also for an error (`{"error": {...}}`).
 | `option remove` | Removes an option | `decide option remove D-12 C` |
 | `link add` | Links what waits on the decision, or what it waits on | `decide link add D-12 dashpay/platform#7044 --on A=run --on B=skip` |
 | `link remove` | Removes a link | `decide link remove D-12 2` |
-| `comment` | Adds a comment to the history | `decide comment D-12 "Measured: 40 ms on the plain server."` |
+| `comment` | Adds a comment to the history. `--reply` posts it as the grader's reply to a question the decider asked. A text of `-` reads the comment from standard input | `decide comment D-12 "Measured: 40 ms on the plain server."` |
 | `draft` | Puts a decision found in prose into the inbox, to confirm or dismiss | `decide draft --thread thr_9 --quote "Should we ship it as it is?" --file draft.json` |
 | `regrade` | Asks for the decision to be graded again | `decide regrade D-12 --reason "The pull request has new commits."` |
 | `flush` | Sends what waits in the outbox, and shows what the service refused | `decide flush` |

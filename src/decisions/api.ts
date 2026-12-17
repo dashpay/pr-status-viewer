@@ -276,7 +276,7 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_ask_follow_up: {
     method: "askFollowUp",
-    when: "Desktop only. \"Ask a follow-up\": sends the text to the grading's T3 thread (`grading.thread`) through `t3 thread send`, only while \"This computer carries out decisions\" is on. The answer arrives later as a new grading. Nothing comes back.",
+    when: "Desktop only. \"Ask the grader\" on a decision's page: sends the question to the grading's T3 thread (`grading.thread`) through `t3 thread send`, only while \"This computer carries out decisions\" is on, then puts the question on the decision's history as a comment of kind `question`. The grader's reply arrives later as a comment of kind `reply`. Nothing comes back.",
     errors: ["not_found", "not_allowed", "invalid_input", "unavailable"],
     definedBy: "ui",
   },
@@ -392,7 +392,7 @@ export const TAURI_EVENT = "decisions-changed";
 export interface DecisionsFeatures {
   /** Restricted ("Only on this Mac") decisions, and moving one to the team register. */
   restricted: boolean;
-  /** "Ask a follow-up" to the grading's thread. */
+  /** "Ask the grader": a question to the grading's thread. */
   followUp: boolean;
   /** The Goals view. */
   goals: boolean;

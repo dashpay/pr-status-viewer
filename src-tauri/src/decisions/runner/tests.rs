@@ -13,9 +13,11 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use decisions_client::fixtures::{asking, report_for, restricted};
 use decisions_core::action::{ActionKind, ActionResult, ActionState};
 use decisions_core::api::{
-    ApiError, ConfirmPlanRequest, DecisionView, ErrorCode, RecordOutcomeRequest,
+    ApiError, ConfirmPlanRequest, DecisionView, ErrorCode, ListEventsQuery, LogEntry,
+    RecordOutcomeRequest,
 };
 use decisions_core::decision::ReadAt;
+use decisions_core::event::EventKind;
 use decisions_core::filing::NewDecision;
 use decisions_core::ids::{DecisionId, Repo, ThreadId};
 use decisions_core::job::JobState;
@@ -35,7 +37,7 @@ use super::{
 use crate::decisions::testing::{
     CommentFails, FakeApp, FakeHubs, Start, VIEWER, World, pr, snapshot, with_thread,
 };
-use crate::decisions::types::FollowUpRequest;
+use crate::decisions::types::{EventsQuery, FollowUpRequest};
 use crate::error::AppResult;
 use crate::t3::T3Project;
 use crate::t3::actions::{
@@ -354,6 +356,20 @@ impl Bench {
 
     async fn read(&self, id: &DecisionId) -> DecisionView {
         self.world.area.read(id.clone()).await.unwrap().decision
+    }
+
+    /// The history of `id`, oldest first.
+    async fn history(&self, id: &DecisionId) -> Vec<LogEntry> {
+        let query = EventsQuery {
+            query: ListEventsQuery {
+                decision: Some(id.clone()),
+                ..ListEventsQuery::default()
+            },
+            area: None,
+        };
+        let mut items = self.world.area.events(query).await.unwrap().items;
+        items.reverse();
+        items
     }
 
     async fn status(&self, id: &DecisionId) -> StatusKind {
@@ -2063,12 +2079,33 @@ async fn should_send_a_follow_up_to_the_thread_that_graded_and_say_how_to_answer
     assert_eq!(sends[0].0, "thr_1");
     assert_eq!(sends[0].1, follow_up_message(&id, "Why B and not A?"));
     assert!(sends[0].1.starts_with("Why B and not A?\n\n"));
-    assert!(
-        sends[0]
-            .1
-            .contains("`decide comment D-1 \"<your answer>\"`")
-    );
+    assert!(sends[0].1.contains("`decide comment D-1 --reply -`"));
     assert!(sends[0].1.contains("Stay read-only"));
+    assert!(sends[0].1.contains("do not just repeat your pick"));
+    // The question is on the decision, as the person's, marked as one.
+    let questions = |history: Vec<LogEntry>| -> Vec<(String, Option<String>)> {
+        history
+            .into_iter()
+            .filter(|entry| entry.event.kind == EventKind::Commented)
+            .map(|entry| {
+                let detail = entry.event.detail.unwrap();
+                (
+                    detail["text"].as_str().unwrap().to_owned(),
+                    detail["kind"].as_str().map(str::to_owned),
+                )
+            })
+            .collect()
+    };
+    let asked = vec![("Why B and not A?".to_owned(), Some("question".to_owned()))];
+    assert_eq!(questions(bench.history(&id).await), asked);
+
+    // Too long to keep as a comment: refused before anything is sent.
+    let long = "x".repeat(4_001);
+    assert_eq!(
+        code(bench.world.area.ask_follow_up(id.clone(), ask(&long)).await),
+        ErrorCode::InvalidInput
+    );
+    assert_eq!(bench.t3.sends().len(), 1);
 
     // T3 Code cannot be reached: the person is told, in its words.
     *bench.t3.send_fails.lock().unwrap() = Some(ActFailure::not_done(
@@ -2077,7 +2114,7 @@ async fn should_send_a_follow_up_to_the_thread_that_graded_and_say_how_to_answer
     let refused = bench
         .world
         .area
-        .ask_follow_up(id, ask("And C?"))
+        .ask_follow_up(id.clone(), ask("And C?"))
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::Unavailable);
@@ -2085,6 +2122,8 @@ async fn should_send_a_follow_up_to_the_thread_that_graded_and_say_how_to_answer
         refused.message,
         "T3 Code could not send the message: it is not running."
     );
+    // A question that was not sent is not recorded as asked.
+    assert_eq!(questions(bench.history(&id).await), asked);
 }
 
 // ----------------------------------------------------------------------

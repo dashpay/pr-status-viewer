@@ -160,6 +160,7 @@ impl Hub {
                 .team::<port::AddComment>(
                     &team_id,
                     &AddCommentRequest {
+kind: Default::default(),
                         text: format!(
                             "Moved here from a restricted decision on {}'s computer ({id}), first filed on {}.",
                             held.decider,

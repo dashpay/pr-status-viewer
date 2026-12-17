@@ -13,6 +13,7 @@ use decisions_core::api::{
     UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
 use decisions_core::edit::FieldChange;
+use decisions_core::event::CommentKind;
 use decisions_core::grading::GradingEffort;
 use decisions_core::link::{LinkTarget, NewLink};
 use decisions_core::outcome::Answer;
@@ -264,6 +265,7 @@ fn attempt(
                 caller,
                 id,
                 AddCommentRequest {
+                    kind: Default::default(),
                     text: "Measured: 40 ms.".to_owned(),
                 },
                 now,
@@ -517,11 +519,37 @@ fn should_let_an_agents_token_file_and_describe_a_decision() {
             &agent,
             &id,
             AddCommentRequest {
+                kind: Default::default(),
                 text: "Measured: 40 ms.".to_owned(),
             },
             at(3),
         )
         .unwrap();
+    // A reply to a question is the grader's to give; the question is not.
+    let reply = register
+        .add_comment(
+            &agent,
+            &id,
+            AddCommentRequest {
+                kind: CommentKind::Reply,
+                text: "Two callers, both in the wallet.".to_owned(),
+            },
+            at(3),
+        )
+        .unwrap();
+    assert_eq!(reply.event.detail.unwrap()["kind"], "reply");
+    refused(
+        register.add_comment(
+            &agent,
+            &id,
+            AddCommentRequest {
+                kind: CommentKind::Question,
+                text: "How many callers are there?".to_owned(),
+            },
+            at(3),
+        ),
+        ErrorCode::NotAllowed,
+    );
     register
         .request_regrade(&agent, &id, RegradeRequest::default(), at(4))
         .unwrap();

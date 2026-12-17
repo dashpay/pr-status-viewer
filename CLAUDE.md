@@ -593,7 +593,8 @@ Rules that must not be broken:
 - Navigation is `decisionScreen` in the app store (`nav.ts`); the web page mirrors it into the hash (`#/needs-me`, `#/d/D-12`, `#/log`, `#/inbox`).
 - Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
 - `L-` ids and `visibility: "restricted"` are "Only on this Mac": never offered for sharing, except "Move to the team register" on the desktop.
-- On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, follow-up, "Only on this Mac", moving to the team.
+- On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team.
+- "Ask the grader" (`components/Questions.tsx`) is read from the history: a comment whose `detail.kind` is `question` or `reply` (core's `CommentKind`). The runner sends the question to the grading's thread and then records it; the grader replies with `decide comment <id> --reply -`. A register refuses a `question` from an agent's tool, and `decide` has no way to post one. The history shows one line for each and keeps their text in the panel.
 - The screens and dialogs are loaded lazily from `App.tsx`; keep the main chunk under 500 kB.
 - Same UI rules as the rest: tokens only, one `.css` per component, every state in words, sentence case, tests beside the code.
 

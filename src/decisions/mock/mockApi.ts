@@ -613,6 +613,22 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       const d = find(id);
       if (!d.grading) throw fail("invalid_transition", "There is no grading to ask about yet.");
       if (!request.text.trim()) throw fail("invalid_input", "The question is empty.", { problems: [{ field: "text", message: "The question is empty." }] });
+      if (!runner.enabled) {
+        throw fail("not_allowed", "Turn on \"This computer carries out decisions\" in the Decisions settings to ask the grader a follow-up.");
+      }
+      const text = request.text.trim();
+      record(id, "commented", text, { text, kind: "question" });
+      changed(d, "commented");
+      if (simulateRunner) {
+        // The grader's reply, a little later, from the thread that graded.
+        const thread = d.grading.thread;
+        setTimeout(() => {
+          const reply = "Two callers use the old name, both in the wallet. Neither is released yet, so either option is safe to take now.";
+          const e = record(id, "commented", reply, { text: reply, kind: "reply" });
+          events = events.map((x) => (x.id === e.id ? { ...x, who: { login: MOCK_VIEWER, thread } } : x));
+          changed(find(id), "commented");
+        }, 3000);
+      }
     },
     async comment(id, request) {
       await wait();

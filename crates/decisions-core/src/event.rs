@@ -77,6 +77,28 @@ pub enum EventKind {
     Commented,
 }
 
+/// What a comment is. Most are notes. The other two are the two halves of
+/// asking the grader: the decider's question, and the grader's reply to it.
+/// Neither is an answer to the decision, which only its decider gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommentKind {
+    /// A comment for whoever reads the history.
+    #[default]
+    Note,
+    /// A question a person put to the thread that graded the decision.
+    Question,
+    /// The grading thread's reply to such a question.
+    Reply,
+}
+
+impl CommentKind {
+    /// True for a plain comment. Used to leave the field out of JSON.
+    pub fn is_note(&self) -> bool {
+        *self == CommentKind::Note
+    }
+}
+
 impl Event {
     /// An event with the given summary and no detail. The summary is cut
     /// to its size limit.
@@ -109,13 +131,16 @@ impl Event {
     /// A comment on a decision. The whole comment is kept as
     /// `detail.text`, which is a contract for this kind; the summary is
     /// the comment itself, cut to the size of a history line (with "..."
-    /// at the end when it was cut).
+    /// at the end when it was cut). A question to the grader and a reply
+    /// to one also carry `detail.kind` (`question` or `reply`), which is a
+    /// contract too; a plain comment has no `detail.kind`.
     pub fn commented(
         id: EventId,
         decision: &DecisionId,
         who: Actor,
         at: DateTime<Utc>,
         text: &str,
+        kind: CommentKind,
     ) -> Self {
         let text = text.trim();
         let summary: String = if crate::limits::chars(text) > MAX_EVENT_SUMMARY_CHARS {
@@ -124,8 +149,13 @@ impl Event {
         } else {
             text.to_owned()
         };
-        Self::new(id, decision.clone(), who, at, EventKind::Commented, summary)
-            .with_detail(serde_json::json!({ "text": text }))
+        let detail = match kind {
+            CommentKind::Note => serde_json::json!({ "text": text }),
+            CommentKind::Question | CommentKind::Reply => {
+                serde_json::json!({ "text": text, "kind": kind })
+            }
+        };
+        Self::new(id, decision.clone(), who, at, EventKind::Commented, summary).with_detail(detail)
     }
 
     /// "Filed the decision." The actor and time are the decision's own.
@@ -538,6 +568,7 @@ mod tests {
             Actor::person(login("ana")),
             at(4),
             "  I would wait for the release.  ",
+            CommentKind::Note,
         );
         assert_eq!(short.kind, EventKind::Commented);
         assert_eq!(short.summary, "I would wait for the release.");
@@ -557,6 +588,7 @@ mod tests {
             Actor::person(login("ana")),
             at(5),
             &long_text,
+            CommentKind::Note,
         );
         assert_eq!(long.summary.chars().count(), MAX_EVENT_SUMMARY_CHARS);
         assert!(long.summary.starts_with("word word "));
@@ -565,6 +597,28 @@ mod tests {
             long.detail.unwrap()["text"].as_str().unwrap(),
             long_text.trim()
         );
+    }
+
+    #[test]
+    fn should_mark_a_question_and_a_reply_in_the_detail_and_leave_a_note_unmarked() {
+        let comment = |kind| {
+            Event::commented(
+                id("e1"),
+                &DecisionId::service(1),
+                Actor::person(login("ana")),
+                at(4),
+                "How many callers are there?",
+                kind,
+            )
+            .detail
+            .unwrap()
+        };
+        assert_eq!(
+            comment(CommentKind::Question),
+            serde_json::json!({ "text": "How many callers are there?", "kind": "question" })
+        );
+        assert_eq!(comment(CommentKind::Reply)["kind"], "reply");
+        assert!(comment(CommentKind::Note).get("kind").is_none());
     }
 
     #[test]

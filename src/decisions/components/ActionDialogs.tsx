@@ -1,5 +1,5 @@
 // The decision page's smaller dialogs: defer, hand to a teammate, withdraw,
-// "Not a decision", replace, ask a follow-up, move to the team register, add
+// "Not a decision", replace, move to the team register, add
 // an option, add a link. Each says what it does, sends one call, and shows
 // the backend's answer when it refuses.
 
@@ -19,7 +19,6 @@ export type PageDialog =
   | "withdraw"
   | "notADecision"
   | "replace"
-  | "followUp"
   | "moveToTeam"
   | "addOption"
   | "addLink";
@@ -306,47 +305,6 @@ export function ReplaceDialog({ view, onClose }: DialogProps) {
         Replaced by
       </label>
       <input id={id} className="input mono" autoComplete="off" spellCheck={false} placeholder="D-24" value={by} onChange={(e) => setBy(e.target.value)} />
-    </Frame>
-  );
-}
-
-export function FollowUpDialog({ view, onClose }: DialogProps) {
-  const ask = useDecisions((s) => s.askFollowUp);
-  const [sent, setSent] = useState(false);
-  const { busy, error, run } = useRun(() => setSent(true));
-  const [text, setText] = useState("");
-  const id = useId();
-  const d = view.decision;
-  if (sent) {
-    return (
-      <Dialog title="Question sent" description="The grader answers in its thread; the card updates when it does." onClose={onClose} size="sm">
-        <div className="dialog-actions">
-          <button type="button" className="btn primary" onClick={onClose}>
-            Done
-          </button>
-        </div>
-      </Dialog>
-    );
-  }
-  return (
-    <Frame
-      title="Ask the grader a follow-up"
-      description={
-        <>
-          Sent to the grading's thread in T3 Code, <span className="mono">{d.grading?.thread}</span>, from this computer.
-        </>
-      }
-      onClose={onClose}
-      onSubmit={() => void run(() => ask(d.id, text.trim()))}
-      submit="Send to the grader"
-      busy={busy}
-      error={error}
-      disabled={!text.trim()}
-    >
-      <label className="dialog-label" htmlFor={id}>
-        Your question
-      </label>
-      <textarea id={id} className="input dl-dialog__area" rows={3} value={text} onChange={(e) => setText(e.target.value)} />
     </Frame>
   );
 }
