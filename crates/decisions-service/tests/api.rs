@@ -451,6 +451,7 @@ async fn should_carry_a_decision_through_its_life_over_http() {
     let comment: CommentResponse = post("/api/v1/decisions/D-1/comments")
         .bearer(&bob)
         .json(&AddCommentRequest {
+            kind: Default::default(),
             text: "I would pick B too.".to_owned(),
         })
         .send(app)

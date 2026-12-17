@@ -269,6 +269,7 @@ async fn should_keep_a_restricted_decision_on_this_computer_and_send_a_team_one_
             .comment(
                 id,
                 AddCommentRequest {
+                    kind: Default::default(),
                     text: "Measured: 40 ms.".to_owned(),
                 },
             )
@@ -1520,6 +1521,7 @@ async fn should_see_changes_another_program_makes_to_this_computers_register() {
     app.comment(
         &DecisionId::local(1),
         AddCommentRequest {
+            kind: Default::default(),
             text: "Seen.".to_owned(),
         },
     )

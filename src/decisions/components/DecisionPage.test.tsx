@@ -92,7 +92,7 @@ describe("the decision page", () => {
     await user.click(screen.getByRole("button", { name: "More…" }));
     const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
     expect(items).not.toContain("Move to the team register…");
-    expect(items).not.toContain("Ask the grader a follow-up…");
+    expect(screen.queryByRole("textbox", { name: "Your question for the grader" })).toBeNull();
   });
 
   it("should draw a blocked pull request the app knows as the list's row, and other links as words", async () => {

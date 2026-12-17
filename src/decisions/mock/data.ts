@@ -719,6 +719,10 @@ export function mockData(now: number): MockData {
   events.push(event("D-6", MOCK_VIEWER, 24 * 2, "replaced", "Replaced by D-14."));
   const comment = "The rename also touches the JS SDK's wrapper, one line there too.";
   events.push(event("D-12", "lklimek", 3, "commented", comment, { text: comment }));
+  const asked = "How many callers outside the SDK use the old name today?";
+  events.push(event("D-12", MOCK_VIEWER, 2, "commented", asked, { text: asked, kind: "question" }));
+  const replied = "Three: two in the wallet and one in the example app. None is in a released version.";
+  events.push(event("D-12", MOCK_VIEWER, 1.5, "commented", replied, { text: replied, kind: "reply" }, "thr_grade_12"));
   events.push(event("D-21", MOCK_VIEWER, 19, "planConfirmed", "Confirmed the answer. 4 actions run."));
   events.push(event("D-21", MOCK_VIEWER, 10, "actionDone", "Done: start a new thread."));
   events.push(event("D-21", MOCK_VIEWER, 2, "actionFailed", "Could not post a comment: GitHub answered 502 Bad Gateway."));

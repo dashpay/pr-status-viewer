@@ -14,7 +14,7 @@ use decisions_core::api::{
 };
 use decisions_core::decision::{Actor, Decision};
 use decisions_core::edit::{FieldChange, RuleError};
-use decisions_core::event::{Event, EventKind};
+use decisions_core::event::{CommentKind, Event, EventKind};
 use decisions_core::ids::{DecisionId, LinkId, OptionId};
 use decisions_core::limits::{
     DEFAULT_FIND_LIMIT, MAX_COMMENT_CHARS, MAX_PAGE_SIZE, MAX_SEARCH_CHARS, MAX_SHORT_REASON_CHARS,
@@ -490,9 +490,17 @@ impl Register {
                     ),
                 ));
             }
+            // The question is the person's own: a thread does not put
+            // questions to the grader in their name.
+            if request.kind == CommentKind::Question && caller.is_agent() {
+                return Err(Fail::refused(
+                    ErrorCode::NotAllowed,
+                    "Only a person asks the grader a question. An agent's tool can comment or reply.",
+                ));
+            }
             let actor = caller.actor();
             let event = ctx.history(decision, ChangeKind::Commented, |event| {
-                Event::commented(event, decision, actor, now, text)
+                Event::commented(event, decision, actor, now, text, request.kind)
             })?;
             Ok(CommentResponse { event })
         })

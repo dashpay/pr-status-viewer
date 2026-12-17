@@ -160,7 +160,12 @@ pub enum Command {
     Comment {
         /// The decision's id
         id: DecisionId,
-        /// The comment
+        /// Post it as the reply to a question the decider asked the grader.
+        /// It shows under that question on the decision
+        #[arg(long)]
+        reply: bool,
+        /// The comment. A single `-` reads it from standard input, which
+        /// keeps quotes, backticks and new lines as they are
         #[arg(required = true, value_name = "TEXT")]
         text: Vec<String>,
     },
@@ -548,15 +553,21 @@ mod tests {
             Command::Update { ref id, ref input }
                 if id.as_str() == "L-3" && input.file == Some(PathBuf::from("changes.json"))
         ));
-        let Command::Comment { id, text } = parse(&["comment", "D-12", "Measured:", "40", "ms."])
-            .unwrap()
-            .command
+        let Command::Comment { id, reply, text } =
+            parse(&["comment", "D-12", "Measured:", "40", "ms."])
+                .unwrap()
+                .command
         else {
             panic!("comment");
         };
         assert_eq!(id.as_str(), "D-12");
+        assert!(!reply);
         assert_eq!(text.join(" "), "Measured: 40 ms.");
         assert!(parse(&["comment", "D-12"]).is_err());
+        assert!(matches!(
+            parse(&["comment", "D-12", "--reply", "-"]).unwrap().command,
+            Command::Comment { reply: true, ref text, .. } if text == &["-".to_owned()]
+        ));
         assert!(matches!(
             parse(&["regrade", "D-12", "--reason", "The head moved."]).unwrap().command,
             Command::Regrade { reason: Some(ref reason), .. } if reason == "The head moved."

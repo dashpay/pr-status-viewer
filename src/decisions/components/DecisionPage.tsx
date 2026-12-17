@@ -34,13 +34,13 @@ import { GradingDetails, Picks } from "./Grading";
 import { LinksPanel } from "./LinksPanel";
 import { ActionsPanel } from "./ActionsPanel";
 import { History } from "./History";
+import { Questions } from "./Questions";
 import { DecideSheet, type DecideStart } from "./DecideSheet";
 import { PhoneScreen } from "./PhoneScreen";
 import {
   AddLinkDialog,
   AddOptionDialog,
   DeferDialog,
-  FollowUpDialog,
   HandDialog,
   MoveToTeamDialog,
   NotADecisionDialog,
@@ -151,7 +151,6 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   };
 
   const more: { key: string; label: string; run(): void; danger?: boolean }[] = [];
-  if (features.followUp && !isPhone && grading && open) more.push({ key: "followUp", label: "Ask the grader a follow-up…", run: () => setDialog("followUp") });
   if (canRegrade) more.push({ key: "regrade", label: "Grade again", run: () => void act(() => regrade(d.id, null)) });
   if (open) more.push({ key: "addOption", label: "Add an option…", run: () => setDialog("addOption") });
   if (isOwner && next.length > 0) more.push({ key: "addLink", label: "Add a link…", run: () => setDialog("addLink") });
@@ -354,6 +353,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
         </div>
       </section>
 
+      <Questions view={view} entries={history ?? []} now={now} canAsk={features.followUp && !isPhone && open} />
       <GradingDetails view={view} now={now} onOpenDecision={onOpenDecision} />
       <LinksPanel decision={d} onOpenDecision={onOpenDecision} canEdit={isOwner && next.length > 0} />
       <History id={d.id} entries={history ?? []} now={now} canComment={!d.status.state.match(/^(withdrawn|replaced|notADecision)$/)} />
@@ -366,7 +366,6 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
       {dialog === "withdraw" && <WithdrawDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "notADecision" && <NotADecisionDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "replace" && <ReplaceDialog view={view} onClose={() => setDialog(null)} />}
-      {dialog === "followUp" && <FollowUpDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "moveToTeam" && <MoveToTeamDialog view={view} onClose={() => setDialog(null)} onMoved={onOpenDecision} />}
       {dialog === "addOption" && <AddOptionDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "addLink" && <AddLinkDialog view={view} onClose={() => setDialog(null)} />}

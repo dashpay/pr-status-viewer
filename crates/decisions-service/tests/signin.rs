@@ -276,6 +276,7 @@ async fn should_take_changes_from_a_browser_only_from_its_own_page() {
 
     let comment = || {
         post("/api/v1/decisions/D-1/comments").json(&AddCommentRequest {
+            kind: Default::default(),
             text: "From the page.".to_owned(),
         })
     };

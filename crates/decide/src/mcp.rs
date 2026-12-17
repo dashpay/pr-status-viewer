@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::app::{App, ListArgs, Outcome, guide_output, parse_filing};
+use crate::app::{App, ListArgs, Outcome, comment_kind, guide_output, parse_filing};
 use crate::links::{EpicFlags, parse_on, parse_target};
 use crate::output::Failure;
 
@@ -271,6 +271,12 @@ pub fn tools() -> Vec<Tool> {
                 vec![
                     ("id", id_property()),
                     ("text", text("The comment, in plain words.")),
+                    (
+                        "reply",
+                        flag(
+                            "True only when you graded this decision and the comment is your reply to a question its decider asked you. It then shows under that question.",
+                        ),
+                    ),
                 ],
                 &["id", "text"],
                 vec![],
@@ -376,6 +382,8 @@ struct LinkArgs {
 struct CommentArgs {
     id: DecisionId,
     text: String,
+    #[serde(default)]
+    reply: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -464,7 +472,10 @@ pub async fn call_tool(app: &App, name: &str, arguments: Value) -> Option<Outcom
             Err(failure) => Err(failure),
         },
         "decisions_comment" => match read_arguments::<CommentArgs>(name, arguments) {
-            Ok(args) => app.comment(&args.id, &args.text).await,
+            Ok(args) => {
+                app.comment(&args.id, &args.text, comment_kind(args.reply))
+                    .await
+            }
             Err(failure) => Err(failure),
         },
         "decisions_draft" => match read_arguments::<DraftArgs>(name, arguments) {

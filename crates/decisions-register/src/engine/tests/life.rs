@@ -11,7 +11,7 @@ use decisions_core::api::{
 };
 use decisions_core::decision::{ReadAt, Visibility};
 use decisions_core::edit::FieldChange;
-use decisions_core::event::EventKind;
+use decisions_core::event::{CommentKind, EventKind};
 use decisions_core::grading::{GradingEffort, PickAgreement};
 use decisions_core::ids::{DecisionId, LinkId};
 use decisions_core::job::JobState;
@@ -933,6 +933,7 @@ fn should_let_anyone_signed_in_comment() {
             &person("bob"),
             &id,
             AddCommentRequest {
+                kind: Default::default(),
                 text: "   ".to_owned(),
             },
             at(1),
@@ -944,6 +945,7 @@ fn should_let_anyone_signed_in_comment() {
             &person("bob"),
             &did("D-9"),
             AddCommentRequest {
+                kind: Default::default(),
                 text: "Hello".to_owned(),
             },
             at(1),
@@ -955,6 +957,7 @@ fn should_let_anyone_signed_in_comment() {
             &person("bob"),
             &id,
             AddCommentRequest {
+                kind: Default::default(),
                 text: " I would wait for the release. ".to_owned(),
             },
             at(2),
@@ -963,6 +966,19 @@ fn should_let_anyone_signed_in_comment() {
     assert_eq!(comment.event.kind, EventKind::Commented);
     assert_eq!(comment.event.who.login, login("bob"));
     assert_eq!(comment.event.summary, "I would wait for the release.");
+    assert!(comment.event.detail.as_ref().unwrap().get("kind").is_none());
+    let question = register
+        .add_comment(
+            &person("bob"),
+            &id,
+            AddCommentRequest {
+                kind: CommentKind::Question,
+                text: "How many callers are there?".to_owned(),
+            },
+            at(3),
+        )
+        .unwrap();
+    assert_eq!(question.event.detail.unwrap()["kind"], "question");
     // It is in the history, and the decision's version did not move.
     let history = register
         .list_events(
@@ -974,9 +990,10 @@ fn should_let_anyone_signed_in_comment() {
             },
         )
         .unwrap();
-    assert_eq!(history.items.len(), 1);
-    assert_eq!(history.items[0].event, comment.event);
-    assert_eq!(history.items[0].question, filed.decision.question);
+    // Newest first: the question, then the comment before it.
+    assert_eq!(history.items.len(), 2);
+    assert_eq!(history.items[1].event, comment.event);
+    assert_eq!(history.items[1].question, filed.decision.question);
     let after = register.read_decision(&person("sam"), &id, at(3)).unwrap();
     assert_eq!(after.decision.decision.version, filed.decision.version);
 }

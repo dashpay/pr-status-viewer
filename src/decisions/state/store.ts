@@ -462,7 +462,11 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         accept(await edit(id, () => api.removeLink(id, link, { expectedVersion: version })));
         void loadHistory(id);
       },
-      askFollowUp: (id, text) => api.askFollowUp(id, { text }),
+      async askFollowUp(id, text) {
+        await api.askFollowUp(id, { text });
+        // The question is on the decision's history now.
+        void loadHistory(id);
+      },
       async comment(id, text) {
         const event = await api.comment(id, { text });
         const view = get().views[id];

@@ -1,8 +1,9 @@
 // A decision's history, oldest first and newest last, with comments among
-// the changes, and the box to add a comment.
+// the changes, and the box to add a comment. A question to the grader and
+// its reply are one line each here: their text is under "Ask the grader".
 
 import { useId, useState, type FormEvent } from "react";
-import type { Event, LogEntry } from "../types";
+import type { CommentKind, Event, LogEntry } from "../types";
 import { exactLocal, relativeAgo } from "../../lib/format";
 import { useDecisions } from "../state/store";
 import "./History.css";
@@ -11,6 +12,13 @@ import "./History.css";
 export function commentText(event: Event): string {
   const detail = event.detail as { text?: unknown } | null;
   return detail && typeof detail.text === "string" ? detail.text : event.summary;
+}
+
+/** What a comment is: core keeps `detail.kind` for a question and a reply, and nothing for a note. */
+export function commentKind(event: Event): CommentKind | null {
+  if (event.kind !== "commented") return null;
+  const detail = event.detail as { kind?: unknown } | null;
+  return detail?.kind === "question" || detail?.kind === "reply" ? detail.kind : "note";
 }
 
 export function History({ id, entries, now, canComment }: { id: string; entries: LogEntry[]; now: number; canComment: boolean }) {
@@ -44,20 +52,31 @@ export function History({ id, entries, now, canComment }: { id: string; entries:
         <p className="dim dl-history__none">Nothing yet.</p>
       ) : (
         <ol className="dl-history__list">
-          {entries.map(({ event }) => (
-            <li key={event.id} className={`dl-history__item${event.kind === "commented" ? " comment" : ""}`}>
-              <span className="dl-history__meta">
-                <span className="dl-history__who">{event.who.login}</span>
-                {event.who.thread && <span className="dim"> through thread <span className="mono">{event.who.thread}</span></span>}
-                <span className="dim" title={exactLocal(event.at) ?? undefined}>
-                  {" "}
-                  · {event.kind === "commented" ? "commented " : ""}
-                  {relativeAgo(event.at, now)}
+          {entries.map(({ event }) => {
+            const kind = commentKind(event);
+            return (
+              <li key={event.id} className={`dl-history__item${kind === "note" ? " comment" : ""}`}>
+                <span className="dl-history__meta">
+                  <span className="dl-history__who">{event.who.login}</span>
+                  {event.who.thread && <span className="dim"> through thread <span className="mono">{event.who.thread}</span></span>}
+                  <span className="dim" title={exactLocal(event.at) ?? undefined}>
+                    {" "}
+                    · {kind === "note" ? "commented " : ""}
+                    {relativeAgo(event.at, now)}
+                  </span>
                 </span>
-              </span>
-              <span className="dl-history__text selectable">{event.kind === "commented" ? commentText(event) : event.summary}</span>
-            </li>
-          ))}
+                <span className="dl-history__text selectable">
+                  {kind === "note"
+                    ? commentText(event)
+                    : kind === "question"
+                      ? "Asked the grader a question."
+                      : kind === "reply"
+                        ? "Replied to a question, as the grader."
+                        : event.summary}
+                </span>
+              </li>
+            );
+          })}
         </ol>
       )}
       {canComment && (

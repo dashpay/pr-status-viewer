@@ -124,6 +124,7 @@ async fn should_never_log_a_token_a_cookie_a_code_or_a_secret() {
         .session(&session)
         .origin("https://evil.example.org")
         .json(&AddCommentRequest {
+            kind: Default::default(),
             text: "From elsewhere.".to_owned(),
         })
         .send(app)

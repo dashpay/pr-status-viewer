@@ -264,6 +264,7 @@ async fn should_keep_a_restricted_decision_on_this_computer_and_route_by_id() {
             .comment(
                 id.clone(),
                 AddCommentRequest {
+                    kind: Default::default(),
                     text: "Measured: 40 ms.".into(),
                 },
             )
@@ -1250,6 +1251,7 @@ async fn should_emit_every_change_of_both_registers_and_end_the_feed_of_a_hub_re
         .comment(
             DecisionId::local(1),
             AddCommentRequest {
+                kind: Default::default(),
                 text: "Still here.".into(),
             },
         )

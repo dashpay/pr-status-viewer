@@ -394,7 +394,11 @@ export interface Event {
   detail: unknown;
 }
 
-/** Core's `EventKind`, in its order. A `commented` event carries the whole comment as `detail.text`. */
+/**
+ * Core's `EventKind`, in its order. A `commented` event carries the whole
+ * comment as `detail.text`, and `detail.kind` (`question` or `reply`) when it
+ * is part of asking the grader.
+ */
 export type EventKind =
   | "filed"
   | "updated"
@@ -678,11 +682,19 @@ export interface DraftResponse {
   draft: InboxDraft;
 }
 
+/** Core's `CommentKind`: a note, a question to the grader, or the grader's reply to one. */
+export type CommentKind = "note" | "question" | "reply";
+
 export interface AddCommentRequest {
   text: string;
+  /** Left out for a note. */
+  kind?: CommentKind;
 }
 
-/** The comment, as the history event it became: kind `commented`, the whole text as `detail.text`. */
+/**
+ * The comment, as the history event it became: kind `commented`, the whole
+ * text as `detail.text`, and `detail.kind` when it is a question or a reply.
+ */
 export interface CommentResponse {
   event: Event;
 }
