@@ -501,6 +501,11 @@ mod tests {
         assert!(!agent_may_set(&back));
         assert!(agent_may_set(&question));
         assert!(agent_may_set(&FieldChange::DueAt(None)));
+        // How much thought grading needs is a plain field, as the mark is.
+        assert!(agent_may_set(&FieldChange::CannotBeUndone(true)));
+        assert!(agent_may_set(&FieldChange::GradingDepth(
+            crate::grading::GradingDepth::Simple
+        )));
 
         assert_eq!(
             check_changes(DeviceKind::Agent, std::slice::from_ref(&question)),

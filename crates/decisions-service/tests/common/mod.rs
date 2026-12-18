@@ -249,6 +249,7 @@ pub fn filing() -> NewDecision {
         project: Some(Repo::parse("dashpay/platform").unwrap()),
         area: None,
         cannot_be_undone: false,
+        grading_depth: Default::default(),
         options: vec![option("A"), option("B")],
         author_pick: Some(Pick {
             option: OptionId::parse("A").unwrap(),

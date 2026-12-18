@@ -129,6 +129,15 @@
         }
       ]
     },
+    "GradingDepth": {
+      "description": "How much thought grading a decision needs, as whoever filed it said. A person can change it later. `full` is the default: the grader and the effort follow the decision's level. `simple`: the facts are few and the options are clear-cut. `trivial`: no thought is needed. It only changes how the grading is run, never whether the decision is graded.",
+      "enum": [
+        "full",
+        "simple",
+        "trivial"
+      ],
+      "type": "string"
+    },
     "LinkTarget": {
       "description": "The thing a link points at. In JSON it is an object tagged by `kind`.",
       "oneOf": [
@@ -676,6 +685,11 @@
         "string",
         "null"
       ]
+    },
+    "gradingDepth": {
+      "$ref": "#/$defs/GradingDepth",
+      "default": "full",
+      "description": "How much thought grading needs. Leave it out for `full`. `simple` when the facts are few and the options are clear-cut. `trivial` when no thought is needed."
     },
     "linkedDecisions": {
       "default": [],

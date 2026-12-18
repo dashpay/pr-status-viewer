@@ -64,6 +64,7 @@ fn filing() -> NewDecision {
         project: None,
         area: None,
         cannot_be_undone: false,
+        grading_depth: Default::default(),
         options: vec![option("A"), option("B")],
         author_pick: None,
         links: Vec::new(),

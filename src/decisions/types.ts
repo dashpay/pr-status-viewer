@@ -67,6 +67,8 @@ export interface Decision {
   area: string | null;
   importance: Importance;
   cannotBeUndone: boolean;
+  /** How much thought grading needs. `full` when whoever filed it said nothing. */
+  gradingDepth: GradingDepth;
   options: DecisionOption[];
   authorPick: Pick | null;
   links: Link[];
@@ -280,7 +282,11 @@ export interface PickConflict {
 }
 
 export type Confidence = "low" | "medium" | "high";
-export type GradingEffort = "high" | "xhigh";
+export type GradingEffort = "medium" | "high" | "xhigh";
+/** How much thought grading a decision needs, as whoever filed it said. */
+export type GradingDepth = "full" | "simple" | "trivial";
+/** Which of a computer's two grading models grades a decision. */
+export type GraderTier = "top" | "standard";
 export type Letter = "A" | "B" | "C" | "D" | "F";
 
 export type StaleReason =
@@ -318,6 +324,8 @@ export interface NewDecision {
   project: Repo | null;
   area: string | null;
   cannotBeUndone: boolean;
+  /** How much thought grading needs. `full` unless the filer says otherwise. */
+  gradingDepth: GradingDepth;
   options: DecisionOption[];
   authorPick: Pick | null;
   links: NewLink[];
@@ -382,6 +390,8 @@ export interface ActionPlan {
 export interface GradingJob {
   id: JobId;
   decision: DecisionId;
+  /** Which grading model grades it. A job stored before there were two reads as `top`. */
+  grader: GraderTier;
   effort: GradingEffort;
   runBy: Login;
   state: JobState;
@@ -1160,6 +1170,7 @@ export type FieldChange =
   | { field: "project"; value: Repo | null }
   | { field: "area"; value: string | null }
   | { field: "cannotBeUndone"; value: boolean }
+  | { field: "gradingDepth"; value: GradingDepth }
   | { field: "authorPick"; value: Pick | null }
   | { field: "linkedDecisions"; value: DecisionId[] }
   | { field: "readAt"; value: ReadAt[] }

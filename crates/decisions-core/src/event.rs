@@ -416,6 +416,18 @@ mod tests {
                 grading.report.pick_letter().unwrap()
             )
         );
+        // The line names the model and the effort that really ran.
+        let mut light = grading.clone();
+        light.model = "claude-opus-5-5".to_owned();
+        light.effort = crate::grading::GradingEffort::Medium;
+        let event = Event::graded(id("e3"), &record.id, sam(), &light);
+        assert!(
+            event
+                .summary
+                .starts_with("Graded by claude-opus-5-5 at medium effort."),
+            "{}",
+            event.summary
+        );
     }
 
     #[test]

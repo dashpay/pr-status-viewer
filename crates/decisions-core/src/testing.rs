@@ -8,7 +8,8 @@ use crate::decision::{
 };
 use crate::filing::NewDecision;
 use crate::grading::{
-    Confidence, Grading, GradingEffort, GradingReport, OptionGrade, Score, Scores, VerifiedFact,
+    Confidence, Grading, GradingDepth, GradingEffort, GradingReport, OptionGrade, Score, Scores,
+    VerifiedFact,
 };
 use crate::ids::{
     CardId, CommitSha, DecisionId, DeviceId, LinkId, Login, OptionId, Repo, ThreadId,
@@ -90,6 +91,7 @@ pub(crate) fn filing() -> NewDecision {
         project: Some(repo("dashpay/pr-status-viewer")),
         area: None,
         cannot_be_undone: false,
+        grading_depth: GradingDepth::Full,
         options: vec![option("A"), option("B")],
         author_pick: Some(Pick {
             option: option_id("A"),
@@ -117,6 +119,7 @@ pub(crate) fn decision(number: u64) -> Decision {
         area: None,
         importance: Importance::computed(Level::Low),
         cannot_be_undone: false,
+        grading_depth: GradingDepth::Full,
         options: vec![option("A"), option("B")],
         author_pick: Some(Pick {
             option: option_id("A"),

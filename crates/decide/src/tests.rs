@@ -600,6 +600,56 @@ async fn should_update_fields_and_pass_a_refusal_through() {
 }
 
 #[tokio::test]
+async fn should_take_and_show_how_much_thought_grading_needs() {
+    let world = world();
+    // Nothing said: `full`, and the text says nothing about it.
+    world.file(&["--team"], &team_filing("Which host?")).await;
+    let plain = world.ok(&["read", "D-1"]).await;
+    assert_eq!(plain.json["decision"]["decision"]["gradingDepth"], "full");
+    assert!(!plain.text.contains("Grading:"), "{}", plain.text);
+
+    // As an agent writes it in a filing.
+    let mut filing = serde_json::to_value(team_filing("Which region?")).unwrap();
+    filing["gradingDepth"] = serde_json::json!("simple");
+    world
+        .run_with(&["file", "--team"], &filing.to_string())
+        .await
+        .unwrap();
+    let read = world.ok(&["read", "D-2"]).await;
+    assert_eq!(read.json["decision"]["decision"]["gradingDepth"], "simple");
+    assert!(read.text.contains("Grading: simple."), "{}", read.text);
+
+    // It is a plain field: the tool may change it afterwards.
+    let updated = world
+        .run_with(
+            &["update", "D-2"],
+            r#"[{"field": "gradingDepth", "value": "trivial"}]"#,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        updated.json["decision"]["decision"]["gradingDepth"],
+        "trivial"
+    );
+    assert!(
+        updated
+            .text
+            .starts_with("Changed how much thought grading needs."),
+        "{}",
+        updated.text
+    );
+    // A word that is not one of the three is bad input.
+    let failure = world
+        .run_with(
+            &["update", "D-2"],
+            r#"[{"field": "gradingDepth", "value": "none"}]"#,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(failure.exit, Exit::BadInput);
+}
+
+#[tokio::test]
 async fn should_try_an_edit_once_more_when_the_decision_changed_meanwhile() {
     let world = world();
     world.file(&["--team"], &team_filing("Which host?")).await;

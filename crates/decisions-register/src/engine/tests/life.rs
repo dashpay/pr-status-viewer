@@ -12,7 +12,7 @@ use decisions_core::api::{
 use decisions_core::decision::{ReadAt, Visibility};
 use decisions_core::edit::FieldChange;
 use decisions_core::event::{CommentKind, EventKind};
-use decisions_core::grading::{GradingEffort, PickAgreement};
+use decisions_core::grading::{GraderTier, GradingEffort, PickAgreement};
 use decisions_core::ids::{DecisionId, LinkId};
 use decisions_core::job::JobState;
 use decisions_core::link::{
@@ -132,6 +132,8 @@ fn should_carry_a_decision_from_filing_to_done() {
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].id.as_str(), "j_1");
     assert_eq!(jobs[0].run_by, login("ana"));
+    // High, and it can be undone: the top model, at high.
+    assert_eq!(jobs[0].grader, GraderTier::Top);
     assert_eq!(jobs[0].effort, GradingEffort::High);
     assert_eq!(jobs[0].state, JobState::Queued);
     // Nobody else's computer is offered it.

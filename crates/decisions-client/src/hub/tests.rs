@@ -14,6 +14,7 @@ use decisions_core::api::{
 use decisions_core::decision::Visibility;
 use decisions_core::edit::FieldChange;
 use decisions_core::filing::NewDecision;
+use decisions_core::grading::GradingDepth;
 use decisions_core::ids::{DecisionId, StoreKind};
 use decisions_core::link::{LinkTarget, NewLink, PullRequestState};
 use decisions_core::outcome::Answer;
@@ -1552,6 +1553,7 @@ async fn restricted_with_everything(service: &TestService, hub: &Hub) -> Decisio
         commit: "a".repeat(40).parse().unwrap(),
     }];
     filing.cannot_be_undone = true;
+    filing.grading_depth = GradingDepth::Simple;
     waiting(service, hub, "fee", filing).await
 }
 
@@ -1574,6 +1576,7 @@ async fn should_move_a_restricted_decision_to_the_team_register() {
     assert_eq!(moved.question, local.decision.question);
     assert_eq!(moved.decider, login("sam"));
     assert!(moved.cannot_be_undone);
+    assert_eq!(moved.grading_depth, GradingDepth::Simple);
     // Its options, picks and "read at" references went with it.
     assert_eq!(moved.options, local.decision.options);
     assert_eq!(moved.author_pick, local.decision.author_pick);

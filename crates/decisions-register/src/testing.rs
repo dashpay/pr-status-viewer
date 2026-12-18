@@ -116,6 +116,7 @@ pub(crate) fn filing() -> NewDecision {
         project: Some(repo("dashpay/platform")),
         area: None,
         cannot_be_undone: false,
+        grading_depth: Default::default(),
         options: vec![option("A"), option("B")],
         author_pick: Some(Pick {
             option: option_id("A"),

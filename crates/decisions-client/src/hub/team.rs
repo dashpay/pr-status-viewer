@@ -63,6 +63,7 @@ pub(crate) fn team_filing(decision: &Decision) -> NewDecision {
         project: decision.project.clone(),
         area: decision.area.clone(),
         cannot_be_undone: decision.cannot_be_undone,
+        grading_depth: decision.grading_depth,
         options: decision.options.clone(),
         author_pick: decision.author_pick.clone(),
         links: decision

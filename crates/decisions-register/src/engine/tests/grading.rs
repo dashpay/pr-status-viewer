@@ -1,13 +1,18 @@
 //! Grading: jobs, what the grader sees, reports that are refused, and the
 //! events that send a decision to be graded again.
 
+use decisions_core::Level;
 use decisions_core::api::{
     ClaimRequest, CompleteJobRequest, ErrorCode, FailRequest, FileDecisionRequest, ListJobsQuery,
     PullRequestReport, RegradeRequest, ReportPullRequestsRequest, SubmitGradingRequest,
+    UpdateDecisionRequest,
 };
 use decisions_core::decision::{OptionEffort, OptionSource, ReadAt};
+use decisions_core::edit::FieldChange;
 use decisions_core::event::EventKind;
-use decisions_core::grading::{GradingEffort, OptionGrade, ProposedOption, StaleReason};
+use decisions_core::grading::{
+    GraderTier, GradingDepth, GradingEffort, OptionGrade, ProposedOption, StaleReason,
+};
 use decisions_core::ids::DecisionId;
 use decisions_core::job::{GradingJob, JobState};
 use decisions_core::link::{LinkTarget, NewLink, PullRequestState};
@@ -445,13 +450,157 @@ fn should_keep_one_unfinished_job_however_often_a_regrade_is_asked_for() {
     assert_eq!(unfinished(&register), 0);
 }
 
-#[test]
-fn should_ask_for_the_most_effort_for_what_cannot_be_undone() {
-    let register = team();
+/// A filing that holds up two pull requests, so its level is High.
+fn high_filing() -> decisions_core::NewDecision {
     let mut filing = filing();
-    filing.cannot_be_undone = true;
-    file(&register, &mac("ana"), "fees", filing, 0);
-    assert_eq!(jobs(&register)[0].effort, GradingEffort::Xhigh);
+    filing.links = [5, 6]
+        .map(|number| NewLink::blocks(LinkTarget::pull_request(repo("dashpay/platform"), number)))
+        .to_vec();
+    filing
+}
+
+/// The grader and the effort of the decision's one unfinished job.
+fn planned(register: &Register, decision: &DecisionId) -> (GraderTier, GradingEffort) {
+    let all = jobs(register);
+    let job = all
+        .iter()
+        .find(|job| &job.decision == decision && !job.is_finished())
+        .expect("the decision has a grading job waiting");
+    (job.grader, job.effort)
+}
+
+#[test]
+fn should_queue_each_job_with_the_grader_and_effort_its_decision_calls_for() {
+    let register = team();
+    let ana = mac("ana");
+    // It holds up nothing, so it is Low: the standard model, at xhigh.
+    let low = file(&register, &ana, "low", filing(), 0);
+    assert_eq!(low.level, Level::Low);
+    assert_eq!(
+        planned(&register, &low.decision.id),
+        (GraderTier::Standard, GradingEffort::Xhigh)
+    );
+    // The mark changes nothing below High.
+    let mut marked = filing();
+    marked.cannot_be_undone = true;
+    let marked = file(&register, &ana, "marked", marked, 0);
+    assert_eq!(
+        planned(&register, &marked.decision.id),
+        (GraderTier::Standard, GradingEffort::Xhigh)
+    );
+    // High: the top model, at high.
+    let high = file(&register, &ana, "high", high_filing(), 0);
+    assert_eq!(high.level, Level::High);
+    assert_eq!(
+        planned(&register, &high.decision.id),
+        (GraderTier::Top, GradingEffort::High)
+    );
+    // High and it cannot be undone: the top model, at xhigh.
+    let mut fees = high_filing();
+    fees.cannot_be_undone = true;
+    let fees = file(&register, &ana, "fees", fees, 0);
+    assert_eq!(
+        planned(&register, &fees.decision.id),
+        (GraderTier::Top, GradingEffort::Xhigh)
+    );
+    // What the filer said about the grading wins over the level.
+    let mut simple = high_filing();
+    simple.cannot_be_undone = true;
+    simple.grading_depth = GradingDepth::Simple;
+    let simple = file(&register, &ana, "simple", simple, 0);
+    assert_eq!(simple.level, Level::High);
+    assert_eq!(simple.decision.grading_depth, GradingDepth::Simple);
+    assert_eq!(
+        planned(&register, &simple.decision.id),
+        (GraderTier::Standard, GradingEffort::High)
+    );
+    let mut trivial = high_filing();
+    trivial.grading_depth = GradingDepth::Trivial;
+    let trivial = file(&register, &ana, "trivial", trivial, 0);
+    assert_eq!(
+        planned(&register, &trivial.decision.id),
+        (GraderTier::Standard, GradingEffort::Medium)
+    );
+}
+
+#[test]
+fn should_plan_the_grading_again_when_a_computer_takes_the_job() {
+    let register = team();
+    let ana = mac("ana");
+    let filed = file(&register, &ana, "host", high_filing(), 0);
+    let id = filed.decision.id.clone();
+    assert_eq!(
+        planned(&register, &id),
+        (GraderTier::Top, GradingEffort::High)
+    );
+    // A person says afterwards that it is simple to grade.
+    let changed = register
+        .update_decision(
+            &ana,
+            &id,
+            UpdateDecisionRequest {
+                expected_version: filed.decision.version,
+                changes: vec![FieldChange::GradingDepth(GradingDepth::Simple)],
+            },
+            at(1),
+        )
+        .unwrap()
+        .decision;
+    assert_eq!(changed.decision.grading_depth, GradingDepth::Simple);
+    let job = jobs(&register)
+        .into_iter()
+        .find(|job| job.decision == id && !job.is_finished())
+        .unwrap();
+    let claimed = register
+        .claim_job(&ana, &job.id, ClaimRequest::default(), at(2))
+        .unwrap();
+    assert_eq!(claimed.job.grader, GraderTier::Standard);
+    assert_eq!(claimed.job.effort, GradingEffort::High);
+    assert_eq!(
+        planned(&register, &id),
+        (GraderTier::Standard, GradingEffort::High)
+    );
+    // The thread is running by now: renewing the lease keeps what it was
+    // started with, whatever the decision says since.
+    register
+        .update_decision(
+            &ana,
+            &id,
+            UpdateDecisionRequest {
+                expected_version: changed.decision.version,
+                changes: vec![FieldChange::GradingDepth(GradingDepth::Trivial)],
+            },
+            at(3),
+        )
+        .unwrap();
+    let renewed = register
+        .claim_job(&ana, &job.id, ClaimRequest::default(), at(4))
+        .unwrap();
+    assert_eq!(renewed.job.attempts, 1);
+    assert_eq!(renewed.job.grader, GraderTier::Standard);
+    assert_eq!(renewed.job.effort, GradingEffort::High);
+    // The grading is kept at the effort it ran at.
+    let held = register
+        .read_decision(&ana, &id, at(5))
+        .unwrap()
+        .decision
+        .decision;
+    let done = register
+        .complete_job(
+            &ana,
+            &job.id,
+            CompleteJobRequest {
+                report: report_for(&held),
+                model: "claude-opus-5-5".to_owned(),
+                read_at: claimed.input.read_at,
+                thread: thread("t-grader"),
+            },
+            at(5),
+        )
+        .unwrap();
+    let grading = done.decision.decision.grading.unwrap();
+    assert_eq!(grading.model, "claude-opus-5-5");
+    assert_eq!(grading.effort, GradingEffort::High);
 }
 
 #[test]

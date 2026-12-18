@@ -666,8 +666,8 @@ pub struct DecisionsSettings {
 }
 
 /// The runner's settings as the config file holds them. The first three have
-/// a place in Settings; the grader's provider and model are changed in the
-/// file.
+/// a place in Settings; the grader's provider and its two models are changed
+/// in the file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunnerConfig {
@@ -695,8 +695,12 @@ pub struct RunnerConfig {
     pub google_reading: GoogleReadingConfig,
     /// The T3 Code provider instance a grading thread runs on.
     pub grader_provider: String,
-    /// The model a grading thread runs.
+    /// The top grading model: it grades the High and Critical decisions,
+    /// and runs the threads that prepare a question and group the roadmap.
     pub grader_model: String,
+    /// The standard grading model: it grades everything else (Low and
+    /// Medium decisions, and the ones filed as simple or trivial to grade).
+    pub grader_standard_model: String,
 }
 
 impl Default for RunnerConfig {
@@ -710,6 +714,7 @@ impl Default for RunnerConfig {
             google_reading: GoogleReadingConfig::default(),
             grader_provider: crate::config::DEFAULT_GRADER_PROVIDER.to_owned(),
             grader_model: crate::config::DEFAULT_GRADER_MODEL.to_owned(),
+            grader_standard_model: crate::config::DEFAULT_GRADER_STANDARD_MODEL.to_owned(),
         }
     }
 }

@@ -11,8 +11,8 @@ use crate::decision::{
     Visibility,
 };
 use crate::grading::{
-    Confidence, Grading, GradingEffort, GradingReport, OptionGrade, PickConflict, ProposedOption,
-    VerifiedFact,
+    Confidence, Grading, GradingDepth, GradingEffort, GradingReport, OptionGrade, PickConflict,
+    ProposedOption, VerifiedFact,
 };
 use crate::ids::DecisionId;
 use crate::link::{
@@ -139,6 +139,7 @@ fn example_decision() -> Decision {
         area: Some("sdk".to_owned()),
         importance: Importance::computed(Level::High),
         cannot_be_undone: false,
+        grading_depth: GradingDepth::Full,
         options: vec![keep, rename, later],
         author_pick: Some(Pick {
             option: option_id("A"),
@@ -249,6 +250,16 @@ fn should_write_a_decision_exactly_as_the_fixture_shows() {
 #[test]
 fn should_read_the_decision_fixture_back_unchanged() {
     let read: Decision = serde_json::from_str(DECISION_JSON).unwrap();
+    assert_eq!(read, example_decision());
+}
+
+#[test]
+fn should_read_a_decision_stored_before_it_said_how_much_thought_grading_needs() {
+    let mut json: serde_json::Value = serde_json::from_str(DECISION_JSON).unwrap();
+    assert_eq!(json["gradingDepth"], "full");
+    json.as_object_mut().unwrap().remove("gradingDepth");
+    let read: Decision = serde_json::from_value(json).unwrap();
+    assert_eq!(read.grading_depth, GradingDepth::Full);
     assert_eq!(read, example_decision());
 }
 

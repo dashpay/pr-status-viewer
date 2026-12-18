@@ -491,12 +491,28 @@ If something fails, the decision's page shows the reason. A failed action is tri
 
 It remembers the grading threads in flight, today's count, which threads it told the answer to a question, the grouping run it holds, which Google Meet conferences it has read (by id only), and what it must not repeat in `decisions-runner.json`, in the app's data folder: `~/Library/Application Support/org.dash.prstatus/` on macOS, `~/.local/share/org.dash.prstatus/` on Linux. If the file is lost, a grading that was running is taken again once this computer's hold on it has run out, and today's count starts at zero. Every step is one line in the app's log, with ids only.
 
-Grading threads run on the T3 Code provider `claudeAgent` with the model `claude-fable-5-2`, at effort `high`, or `xhigh` for a decision that cannot be undone or is critical. To use another provider instance or model, close PR Status and set `graderProvider` and `graderModel` under `decisions.runner` in `config.json`:
+Grading threads run on the T3 Code provider `claudeAgent`, on one of two models: the top model (`claude-fable-5-2`) or the standard model (`claude-opus-5-5`). Which one, and at what effort, follows from the decision:
+
+| The decision | Grader | Effort |
+| --- | --- | --- |
+| Filed as `trivial` to grade, whatever its level | standard model | `medium` |
+| Filed as `simple` to grade, whatever its level | standard model | `high` |
+| Medium or Low | standard model | `xhigh` |
+| High | top model | `xhigh` if it cannot be undone, else `high` |
+| Critical | top model | `xhigh` |
+
+The level is the one the decision shows: a level set by hand wins over the rules. How much thought grading needs is the filing's `gradingDepth` (`full` unless whoever files it says `simple` or `trivial`), and the decider or whoever filed the decision can change it later with `decide update`. The plan is worked out again when a computer takes the grading job, and each grading records the model and the effort that ran. An older PR Status or `decide` cannot read a grading whose effort is `medium`; that is accepted.
+
+To use another provider instance or other models, close PR Status and set `graderProvider`, `graderModel` (the top model) and `graderStandardModel` under `decisions.runner` in `config.json`. One that is left out or empty keeps its default:
 
 ```json
 "decisions": {
   "address": "https://decisions.example.org",
-  "runner": { "graderProvider": "claudeAgent", "graderModel": "claude-fable-5-2" }
+  "runner": {
+    "graderProvider": "claudeAgent",
+    "graderModel": "claude-fable-5-2",
+    "graderStandardModel": "claude-opus-5-5"
+  }
 }
 ```
 
@@ -601,8 +617,8 @@ and cons and its own pick. It does not answer the decision, open a pull
 request or change code. The form says that a thread is preparing it, and it
 arrives as a decision for that person. The switch can be used only while
 "This computer carries out decisions" is on, the thread counts against the
-daily cap of new threads, and it runs on the grader's provider and model at
-effort `high`.
+daily cap of new threads, and it runs on the grader's provider and top
+model at effort `high`.
 
 **Telling a thread.** A question can name up to five T3 Code threads that
 wait on its answer. When it is answered, and again when the answer changes,

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::decision::{
     Actor, Decision, DecisionOption, Importance, Level, OptionSource, Pick, ReadAt, Visibility,
 };
+use crate::grading::GradingDepth;
 use crate::ids::{DecisionId, LinkId, Login, Repo};
 use crate::importance::Register;
 use crate::link::{Link, NewLink};
@@ -33,6 +34,11 @@ pub struct NewDecision {
     /// selects, public interfaces, cryptography and fees.
     #[serde(default)]
     pub cannot_be_undone: bool,
+    /// How much thought grading needs. Leave it out for `full`. `simple`
+    /// when the facts are few and the options are clear-cut. `trivial`
+    /// when no thought is needed.
+    #[serde(default)]
+    pub grading_depth: GradingDepth,
     /// The options, at least two. "Do nothing" and "decide later" are
     /// always worth considering.
     pub options: Vec<DecisionOption>,
@@ -102,6 +108,7 @@ impl Decision {
             area: filing.area.map(|area| area.trim().to_owned()),
             importance: Importance::computed(Level::Low),
             cannot_be_undone: filing.cannot_be_undone,
+            grading_depth: filing.grading_depth,
             options,
             author_pick: filing.author_pick,
             links,
@@ -226,8 +233,27 @@ mod tests {
         .unwrap();
         assert_eq!(new.visibility, Visibility::Restricted);
         assert!(!new.cannot_be_undone);
+        assert_eq!(new.grading_depth, GradingDepth::Full);
         assert!(new.links.is_empty());
         assert_eq!(validate_filing(&new), Vec::new());
+    }
+
+    #[test]
+    fn should_carry_how_much_thought_grading_needs_into_the_decision() {
+        let record =
+            Decision::from_filing(filing(), DecisionId::service(1), filer(), at(0)).unwrap();
+        assert_eq!(record.grading_depth, GradingDepth::Full);
+
+        let mut new = filing();
+        new.grading_depth = GradingDepth::Trivial;
+        let record = Decision::from_filing(new, DecisionId::service(2), filer(), at(0)).unwrap();
+        assert_eq!(record.grading_depth, GradingDepth::Trivial);
+
+        // As an agent writes it.
+        let mut json = serde_json::to_value(filing()).unwrap();
+        json["gradingDepth"] = serde_json::json!("simple");
+        let new: NewDecision = serde_json::from_value(json).unwrap();
+        assert_eq!(new.grading_depth, GradingDepth::Simple);
     }
 
     #[test]

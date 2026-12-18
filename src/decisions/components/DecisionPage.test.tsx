@@ -22,6 +22,18 @@ describe("the decision page", () => {
     expect(screen.getByText("1 pull request, 1 thread, 1 new thread, 1 epic")).toBeInTheDocument();
   });
 
+  it("should say in words how much thought grading needs when it is not the usual", async () => {
+    // Filed as simple to grade: said beside the marks, and the grading names the model that ran.
+    await open("D-23");
+    expect(screen.getByText("Grading: simple").closest(".dl-head__marks")).not.toBeNull();
+    expect(screen.getByText(/Graded by claude-opus-5-5 at high effort/, { selector: ".dl-grading__by" })).toBeInTheDocument();
+  });
+
+  it("should say nothing about the grading's depth when nothing was said", async () => {
+    await open("D-12");
+    expect(screen.queryByText(/^Grading: /)).toBeNull();
+  });
+
   it("should say plainly when the author and the grader disagree", async () => {
     await open("D-12");
     const picks = screen.getByRole("region", { name: "Picks" });

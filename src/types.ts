@@ -542,8 +542,10 @@ export interface DecisionsSettings {
     gradeNewDecisions: boolean;
     /** The T3 Code provider instance a grading thread runs on. Changed in the file. */
     graderProvider: string;
-    /** The model a grading thread runs. Changed in the file. */
+    /** The top grading model, for High and Critical decisions. Changed in the file. */
     graderModel: string;
+    /** The standard grading model, for everything else. Changed in the file. */
+    graderStandardModel: string;
   };
 }
 

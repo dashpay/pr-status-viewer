@@ -285,17 +285,31 @@
       ],
       "type": "object"
     },
+    "GradingDepth": {
+      "description": "How much thought grading a decision needs, as whoever filed it said. A person can change it later. `full` is the default: the grader and the effort follow the decision's level. `simple`: the facts are few and the options are clear-cut. `trivial`: no thought is needed. It only changes how the grading is run, never whether the decision is graded.",
+      "enum": [
+        "full",
+        "simple",
+        "trivial"
+      ],
+      "type": "string"
+    },
     "GradingEffort": {
-      "description": "How hard the grading model works. High by default, xhigh for the decisions that matter most. There is no higher level, on purpose.",
+      "description": "How hard the grading model works: medium, high or xhigh. There is no higher level, on purpose, and no lower one.",
       "oneOf": [
         {
+          "const": "medium",
+          "description": "For a decision that needs no thought to grade.",
+          "type": "string"
+        },
+        {
           "const": "high",
-          "description": "The default.",
+          "description": "For a decision that is simple to grade, and for a High one that can be undone.",
           "type": "string"
         },
         {
           "const": "xhigh",
-          "description": "For a decision that cannot be undone, or is Critical.",
+          "description": "For every other decision.",
           "type": "string"
         }
       ]
@@ -1367,6 +1381,11 @@
         }
       ],
       "description": "The latest grading, once there is one. Earlier gradings are kept by the store, not here."
+    },
+    "gradingDepth": {
+      "$ref": "#/$defs/GradingDepth",
+      "default": "full",
+      "description": "How much thought grading it needs, as whoever filed it said or a person set later. `full` when nothing was said."
     },
     "id": {
       "$ref": "#/$defs/DecisionId",

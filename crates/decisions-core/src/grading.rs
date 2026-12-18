@@ -519,35 +519,118 @@ impl GradingReport {
     }
 }
 
-/// How hard the grading model works. High by default, xhigh for the
-/// decisions that matter most. There is no higher level, on purpose.
+/// How hard the grading model works: medium, high or xhigh. There is no
+/// higher level, on purpose, and no lower one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum GradingEffort {
-    /// The default.
+    /// For a decision that needs no thought to grade.
+    Medium,
+    /// For a decision that is simple to grade, and for a High one that
+    /// can be undone.
     High,
-    /// For a decision that cannot be undone, or is Critical.
+    /// For every other decision.
     Xhigh,
 }
 
 impl GradingEffort {
-    /// The value T3 Code's `effort` option takes: `high` or `xhigh`.
+    /// The value T3 Code's `effort` option takes: `medium`, `high` or
+    /// `xhigh`.
     pub fn as_str(self) -> &'static str {
         match self {
+            GradingEffort::Medium => "medium",
             GradingEffort::High => "high",
             GradingEffort::Xhigh => "xhigh",
         }
     }
 }
 
-/// The effort a grading needs: xhigh when the decision cannot be undone or
-/// its level is Critical, high otherwise.
-pub fn needed_effort(cannot_be_undone: bool, level: Level) -> GradingEffort {
-    if cannot_be_undone || level == Level::Critical {
-        GradingEffort::Xhigh
-    } else {
-        GradingEffort::High
+/// How much thought grading a decision needs, as whoever filed it said. A
+/// person can change it later. `full` is the default: the grader and the
+/// effort follow the decision's level. `simple`: the facts are few and the
+/// options are clear-cut. `trivial`: no thought is needed. It only changes
+/// how the grading is run, never whether the decision is graded.
+// No doc comments on the variants: see `Level`.
+#[allow(missing_docs)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum GradingDepth {
+    #[default]
+    Full,
+    Simple,
+    Trivial,
+}
+
+impl GradingDepth {
+    /// True for `full`, the default.
+    pub fn is_full(self) -> bool {
+        self == GradingDepth::Full
     }
+
+    /// The word a filing and a screen use: `full`, `simple` or `trivial`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GradingDepth::Full => "full",
+            GradingDepth::Simple => "simple",
+            GradingDepth::Trivial => "trivial",
+        }
+    }
+}
+
+/// Which of a computer's two grading models grades a decision. Each
+/// computer says which model each one is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum GraderTier {
+    /// The top model, for a High or Critical decision. A job stored before
+    /// there were two graders says nothing, and means this one.
+    #[default]
+    Top,
+    /// The standard model, for everything else.
+    Standard,
+}
+
+impl GraderTier {
+    /// The word for the log: `top` or `standard`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GraderTier::Top => "top",
+            GraderTier::Standard => "standard",
+        }
+    }
+}
+
+/// How one grading is run: which grader, and how hard it works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GradingPlan {
+    /// Which model grades.
+    pub grader: GraderTier,
+    /// How hard it works.
+    pub effort: GradingEffort,
+}
+
+/// How a grading is run, from the decision's "cannot be undone" mark, its
+/// level and how much thought whoever filed it said grading needs.
+///
+/// A `trivial` decision goes to the standard model at medium and a `simple`
+/// one to the standard model at high, whatever the level. Otherwise the
+/// level says: Low and Medium go to the standard model at xhigh, High to
+/// the top model at high (xhigh when it cannot be undone), and Critical to
+/// the top model at xhigh.
+pub fn needed_grading(cannot_be_undone: bool, level: Level, depth: GradingDepth) -> GradingPlan {
+    let (grader, effort) = match (depth, level) {
+        (GradingDepth::Trivial, _) => (GraderTier::Standard, GradingEffort::Medium),
+        (GradingDepth::Simple, _) => (GraderTier::Standard, GradingEffort::High),
+        (GradingDepth::Full, Level::Low | Level::Medium) => {
+            (GraderTier::Standard, GradingEffort::Xhigh)
+        }
+        (GradingDepth::Full, Level::High) if cannot_be_undone => {
+            (GraderTier::Top, GradingEffort::Xhigh)
+        }
+        (GradingDepth::Full, Level::High) => (GraderTier::Top, GradingEffort::High),
+        (GradingDepth::Full, Level::Critical) => (GraderTier::Top, GradingEffort::Xhigh),
+    };
+    GradingPlan { grader, effort }
 }
 
 /// A grading as it is kept: the grader's report, and what only the computer
@@ -733,10 +816,15 @@ impl Decision {
         !self.grading_stale_reasons().is_empty()
     }
 
-    /// The effort a grading of this decision needs, from its "cannot be
-    /// undone" mark and its level as last stored (the override wins).
-    pub fn grading_effort(&self) -> GradingEffort {
-        needed_effort(self.cannot_be_undone, self.importance.effective())
+    /// How a grading of this decision is run: the grader and the effort,
+    /// from its "cannot be undone" mark, its level as last stored (the
+    /// override wins) and how much thought grading it needs.
+    pub fn grading_plan(&self) -> GradingPlan {
+        needed_grading(
+            self.cannot_be_undone,
+            self.importance.effective(),
+            self.grading_depth,
+        )
     }
 
     /// How the author's pick and the grader's pick compare.
@@ -1085,38 +1173,131 @@ mod tests {
         );
     }
 
-    #[test]
-    fn should_grade_at_high_unless_it_cannot_be_undone_or_is_critical() {
-        assert_eq!(needed_effort(false, Level::Low), GradingEffort::High);
-        assert_eq!(needed_effort(false, Level::Medium), GradingEffort::High);
-        assert_eq!(needed_effort(false, Level::High), GradingEffort::High);
-        assert_eq!(needed_effort(false, Level::Critical), GradingEffort::Xhigh);
-        assert_eq!(needed_effort(true, Level::Low), GradingEffort::Xhigh);
+    fn plan(grader: GraderTier, effort: GradingEffort) -> GradingPlan {
+        GradingPlan { grader, effort }
     }
 
     #[test]
-    fn should_have_no_effort_above_xhigh() {
+    fn should_follow_the_table_of_graders_and_efforts() {
+        use GraderTier::{Standard, Top};
+        use GradingDepth::{Full, Simple, Trivial};
+        use GradingEffort::{High, Medium, Xhigh};
+
+        let levels = [Level::Low, Level::Medium, Level::High, Level::Critical];
+        // Trivial and simple do not look at the level or the mark.
+        for level in levels {
+            for cannot_be_undone in [false, true] {
+                assert_eq!(
+                    needed_grading(cannot_be_undone, level, Trivial),
+                    plan(Standard, Medium),
+                    "trivial, {level:?}, {cannot_be_undone}"
+                );
+                assert_eq!(
+                    needed_grading(cannot_be_undone, level, Simple),
+                    plan(Standard, High),
+                    "simple, {level:?}, {cannot_be_undone}"
+                );
+            }
+        }
+        // Full: the level says, and the mark only matters at High.
+        let full = [
+            (Level::Low, false, plan(Standard, Xhigh)),
+            (Level::Low, true, plan(Standard, Xhigh)),
+            (Level::Medium, false, plan(Standard, Xhigh)),
+            (Level::Medium, true, plan(Standard, Xhigh)),
+            (Level::High, false, plan(Top, High)),
+            (Level::High, true, plan(Top, Xhigh)),
+            (Level::Critical, false, plan(Top, Xhigh)),
+            (Level::Critical, true, plan(Top, Xhigh)),
+        ];
+        for (level, cannot_be_undone, expected) in full {
+            assert_eq!(
+                needed_grading(cannot_be_undone, level, Full),
+                expected,
+                "full, {level:?}, {cannot_be_undone}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_have_no_effort_above_xhigh_and_none_below_medium() {
+        assert_eq!(GradingEffort::Medium.as_str(), "medium");
         assert_eq!(GradingEffort::High.as_str(), "high");
         assert_eq!(GradingEffort::Xhigh.as_str(), "xhigh");
+        for effort in [
+            GradingEffort::Medium,
+            GradingEffort::High,
+            GradingEffort::Xhigh,
+        ] {
+            // The wire value is the one T3 Code takes.
+            assert_eq!(
+                serde_json::to_value(effort).unwrap(),
+                serde_json::json!(effort.as_str())
+            );
+        }
         assert!(serde_json::from_str::<GradingEffort>("\"max\"").is_err());
-        assert!(serde_json::from_str::<GradingEffort>("\"medium\"").is_err());
+        assert!(serde_json::from_str::<GradingEffort>("\"low\"").is_err());
     }
 
     #[test]
-    fn should_read_the_effort_from_the_decision_with_the_override_winning() {
+    fn should_write_the_depth_and_the_grader_as_one_word() {
+        for (depth, word) in [
+            (GradingDepth::Full, "full"),
+            (GradingDepth::Simple, "simple"),
+            (GradingDepth::Trivial, "trivial"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(depth).unwrap(),
+                serde_json::json!(word)
+            );
+            assert_eq!(depth.as_str(), word);
+            assert_eq!(depth.is_full(), word == "full");
+        }
+        assert_eq!(GradingDepth::default(), GradingDepth::Full);
+        assert!(serde_json::from_str::<GradingDepth>("\"none\"").is_err());
+        for (grader, word) in [(GraderTier::Top, "top"), (GraderTier::Standard, "standard")] {
+            assert_eq!(
+                serde_json::to_value(grader).unwrap(),
+                serde_json::json!(word)
+            );
+            assert_eq!(grader.as_str(), word);
+        }
+        // A job stored before there were two graders means the top one.
+        assert_eq!(GraderTier::default(), GraderTier::Top);
+    }
+
+    #[test]
+    fn should_read_the_plan_from_the_decision_with_the_override_winning() {
+        use GraderTier::{Standard, Top};
+
         let mut record = decision(1);
-        assert_eq!(record.grading_effort(), GradingEffort::High);
+        // Low, and nothing said about the depth.
+        assert_eq!(record.grading_plan(), plan(Standard, GradingEffort::Xhigh));
+        record.importance.level = Level::High;
+        assert_eq!(record.grading_plan(), plan(Top, GradingEffort::High));
         record.cannot_be_undone = true;
-        assert_eq!(record.grading_effort(), GradingEffort::Xhigh);
+        assert_eq!(record.grading_plan(), plan(Top, GradingEffort::Xhigh));
         record.cannot_be_undone = false;
         record.importance.level = Level::Critical;
-        assert_eq!(record.grading_effort(), GradingEffort::Xhigh);
+        assert_eq!(record.grading_plan(), plan(Top, GradingEffort::Xhigh));
         record.importance.overridden = Some(LevelOverride {
             level: Level::Medium,
             by: login("sam"),
             at: at(0),
         });
-        assert_eq!(record.grading_effort(), GradingEffort::High);
+        assert_eq!(record.grading_plan(), plan(Standard, GradingEffort::Xhigh));
+        // The override wins upwards too.
+        record.importance.level = Level::Low;
+        record.importance.overridden = Some(LevelOverride {
+            level: Level::High,
+            by: login("sam"),
+            at: at(0),
+        });
+        assert_eq!(record.grading_plan(), plan(Top, GradingEffort::High));
+        record.grading_depth = GradingDepth::Simple;
+        assert_eq!(record.grading_plan(), plan(Standard, GradingEffort::High));
+        record.grading_depth = GradingDepth::Trivial;
+        assert_eq!(record.grading_plan(), plan(Standard, GradingEffort::Medium));
     }
 
     fn with_pull_request(mut record: Decision, head: char) -> Decision {

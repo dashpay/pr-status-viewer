@@ -182,7 +182,7 @@ describe("the web page", () => {
     const user = userEvent.setup();
     await web();
     await user.click(screen.getByRole("button", { name: "Settings" }));
-    const dialog = screen.getByRole("dialog", { name: "Decisions settings" });
+    const dialog = await screen.findByRole("dialog", { name: "Decisions settings" });
     expect(within(dialog).getByRole("region", { name: "Your devices" })).toBeInTheDocument();
     expect(within(dialog).getByRole("region", { name: "People who may sign in" })).toBeInTheDocument();
     // Slack nudges are the team service's, so the page offers them too.

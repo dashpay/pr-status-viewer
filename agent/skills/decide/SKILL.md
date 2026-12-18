@@ -117,6 +117,10 @@ prints the exact shape; `decide example filing` a complete one to copy.
 - `readAt`: the commits and pull request heads you read.
 - `cannotBeUndone`: true for consensus rules, anything a shipped protocol version
   selects, public interfaces, cryptography and fees.
+- `gradingDepth`: how much thought grading needs. Leave it out for `full`.
+  `simple` when the facts are few and the options are clear-cut. `trivial` when
+  no thought is needed. It only changes how the grading is run, never whether to
+  file.
 - `decider`: leave it out when the call belongs to the person you work for; the
   tool fills in their login. Name another GitHub login only when it is theirs.
 

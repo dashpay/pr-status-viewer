@@ -57,6 +57,7 @@ const FILING: NewDecision = {
   project: null,
   area: null,
   cannotBeUndone: false,
+  gradingDepth: "full",
   options: [OPTION, { ...OPTION, id: "D" }],
   authorPick: null,
   links: [],

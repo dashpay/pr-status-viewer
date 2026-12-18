@@ -292,9 +292,22 @@ owns:
   counted through the decisions that wait on it; the level that follows; and
   the order of "Needs me".
 - **Grading** (`grading.rs`): the report a grading agent returns, the letter
-  (always worked out from the six scores, never stored), the effort (high or
-  xhigh, nothing above), when a grading is out of date, and the grader's
-  view of a decision, which leaves out the author's pick.
+  (always worked out from the six scores, never stored), when a grading is
+  out of date, and the grader's view of a decision, which leaves out the
+  author's pick. `needed_grading` is the one table of which grader grades
+  a decision (`GraderTier`: the top model or the standard one) and at what
+  effort (`GradingEffort`: medium, high or xhigh, nothing above), from how
+  much thought whoever filed it said grading needs
+  (`Decision::grading_depth`, a `GradingDepth`; a person can change it
+  with `FieldChange::GradingDepth`), its effective level and its "cannot
+  be undone" mark: `trivial` is standard at medium and `simple` standard
+  at high, whatever the level; otherwise Low and Medium are standard at
+  xhigh, High is top at high (xhigh when it cannot be undone) and Critical
+  is top at xhigh. A job carries both (`GradingJob::grader`, `effort`),
+  set when it is queued and again when a computer takes it. Which model a
+  tier is, is each computer's own setting (`RunnerConfig::grader_model`,
+  the top one, and `grader_standard_model`; `config::grader`). A reader
+  built before `medium` cannot read a grading at that effort: accepted.
 - **What runs after an answer** (`action.rs`, `job.rs`, `claim.rs`): the
   plan with its one-line preview, the wording of every message, and how a
   computer takes an action or a grading job and gives it up.
@@ -994,7 +1007,9 @@ call and merges the two registers.
 - `runner/` (desktop only, off by default): takes grading jobs and the
   actions of confirmed answers and carries them out. `grading.rs` starts a
   grading thread with the brief in `grader_brief.md` and the grading schema,
-  follows it and hands in its report; `actions.rs` sends messages, starts
+  on the model of the tier the claimed job names (`config::grader`) and at
+  the job's effort, follows it and hands in its report with the model that
+  ran; `actions.rs` sends messages, starts
   prepared threads (after the five-slot rule and the daily cap) and posts
   comments; `state.rs` is its state file (`decisions-runner.json` in the
   app's data folder). `grader_brief.md` is the instruction a model follows:
@@ -1025,7 +1040,7 @@ call and merges the two registers.
   person asks): core's own checks of the question, the T3 project of the
   repository (none: refused with one sentence), its default base, the
   daily cap of started threads as a prepared-work start counts it, then
-  ONE `start_thread` with the grader's provider and model at effort `high`,
+  ONE `start_thread` with the grader's provider and top model at effort `high`,
   no output schema, and the brief in `question_brief.md`. That brief is an
   instruction a model follows: what the person typed goes into it as JSON
   in one fenced block the brief calls data (`brief::render_question`
@@ -1051,7 +1066,7 @@ call and merges the two registers.
   register whether a run may start (one read), and only then reads the
   candidates from GitHub and claims the run. "Group now"
   (`RunnerSide::group_roadmap_now`) does the same at once, asked by the
-  person. Then ONE `start_thread`: the grader's provider and model, effort
+  person. Then ONE `start_thread`: the grader's provider and top model, effort
   `high`, the grouping schema as output schema, and the brief in
   `grouping_brief.md` with core's `GroupingInput` as JSON in one fenced
   block (`brief::render_grouping` writes it so that nothing in a title can
@@ -1146,7 +1161,7 @@ Rules that must not be broken:
 - `L-` ids and `visibility: "restricted"` are "Only on this Mac": never offered for sharing, except "Move to the team register" on the desktop.
 - On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, a question's threads to tell, "Group now", and bringing a meeting in, the meetings on this computer and Google Meet.
 - "Ask the grader" (`components/Questions.tsx`) is read from the history: a comment whose `detail.kind` is `question` or `reply` (core's `CommentKind`). The runner sends the question to the grading's thread and then records it; the grader replies with `decide comment <id> --reply -`. A register refuses a `question` from an agent's tool, and `decide` has no way to post one. The history shows one line for each and keeps their text in the panel.
-- The screens and dialogs are loaded lazily from `App.tsx`; keep the main chunk under 500 kB. The mock is loaded lazily too: `backend.ts` hands the app a stand-in that loads `mock/mockApi.ts` on its first call (`createLazyMockDecisionsApi`), so nothing in the app's own code may import `mock/` directly. Tests build the mock themselves.
+- The screens and dialogs are loaded lazily from `App.tsx`; keep the main chunk under 500 kB. The web page loads its dialogs the same way (`web/WebApp.tsx`: `DecisionsDialogs` is a chunk of its own, fetched as the page opens, which keeps the page's main chunk under 500 kB); when that chunk cannot be fetched, a dialog that is asked for says so in one line and the rest of the page stays (`WebApp.notLoaded.test.tsx`). The mock is loaded lazily too: `backend.ts` hands the app a stand-in that loads `mock/mockApi.ts` on its first call (`createLazyMockDecisionsApi`), so nothing in the app's own code may import `mock/` directly. Tests build the mock themselves.
 - Same UI rules as the rest: tokens only, one `.css` per component, every state in words, sentence case, tests beside the code.
 
 ## Commands
