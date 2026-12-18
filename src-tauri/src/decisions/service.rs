@@ -51,6 +51,7 @@ const MSG_TOKEN_REFUSED: &str =
     "The decisions service did not accept this device's token. Sign in again.";
 const MSG_UNREACHABLE: &str =
     "The decisions service could not be reached. Check your connection and try again.";
+const MSG_FEED_TOKEN: &str = "That token belongs to a tool that reads the feed, and can do nothing else. PR Status must hold a person's token: make one for this computer on the service's page.";
 
 /// An error body with a code and one sentence.
 pub(crate) fn refusal(code: ErrorCode, message: impl Into<String>) -> ApiError {
@@ -571,6 +572,10 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
                     ErrorCode::Unauthorized,
                     "The service did not accept that token. Make a new one and try again.",
                 ),
+                // Only a feed token is refused `whoAmI` itself.
+                ClientError::Api(error) if error.code == ErrorCode::NotAllowed => {
+                    invalid("token", MSG_FEED_TOKEN)
+                }
                 ClientError::Api(error) => error,
                 ClientError::Unreachable(_) => refusal(ErrorCode::Unavailable, MSG_UNREACHABLE),
                 ClientError::Failed(detail) => {
@@ -589,12 +594,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
                     "That token belongs to an agent's device, which can file decisions but never answer one. PR Status must hold a person's token: make one for this computer on the service's page.",
                 ));
             }
-            Some(DeviceKind::Feed) => {
-                return Err(invalid(
-                    "token",
-                    "That token belongs to a tool that reads the feed, and can do nothing else. PR Status must hold a person's token: make one for this computer on the service's page.",
-                ));
-            }
+            Some(DeviceKind::Feed) => return Err(invalid("token", MSG_FEED_TOKEN)),
         }
         if let Some(viewer) = self.viewer()
             && viewer != me.login

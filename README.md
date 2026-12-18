@@ -894,6 +894,12 @@ else. Only an admin makes one, and it is theirs:
 Revoke it like any device. Taking the admin off the list revokes it too.
 A person's own token and an agent's can read the feed as well.
 
+A release older than the one that added the feed does not know this kind
+of token. It never takes one for a person's, but it cannot read the row
+either: on such a release the owner's device list and `export` fail, and
+an older PR Status cannot show that admin's devices. Do not go back past
+this release once a feed token has been made, revoked or not.
+
 [`docs/feed.md`](docs/feed.md) is what a tool calls and what it gets
 back, field by field, with a reader to copy. `schemas/feed.schema.json`
 describes a page.

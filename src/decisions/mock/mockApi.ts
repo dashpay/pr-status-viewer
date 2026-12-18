@@ -873,7 +873,12 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       guardService();
       const name = request.name.trim();
       if (!name) throw fail("invalid_input", "Give the device a name.", { problems: [{ field: "name", message: "Give the device a name." }] });
-      const device: Device = { id: `dev-${devices.length + 1}`, name, owner: MOCK_VIEWER, kind: request.kind ?? "person", createdAt: iso(), lastSeenAt: null, revokedAt: null };
+      const kind = request.kind ?? "person";
+      // As core's register: only an admin's token may read the feed.
+      if (kind === "feed" && !people.some((p) => same(p.login, MOCK_VIEWER) && p.admin)) {
+        throw fail("not_allowed", `Only an admin may make a feed token, and ${MOCK_VIEWER} is not one.`);
+      }
+      const device: Device = { id: `dev-${devices.length + 1}`, name, owner: MOCK_VIEWER, kind, createdAt: iso(), lastSeenAt: null, revokedAt: null };
       devices = [...devices, device];
       return { device, token: `dt_live_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 12)}` };
     },

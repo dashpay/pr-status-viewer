@@ -29,6 +29,7 @@ use crate::api::{ApiError, ReadFeedQuery, RoadmapWorld};
 use crate::decision::{Decision, Level};
 use crate::expectation::{self, About, Expectation, Standing};
 use crate::ids::{DecisionId, EpicId, ExpectationId, Login, QuestionId, Repo, StoreKind, TeamName};
+use crate::importance;
 use crate::limits::{FEED_CLOSED_DAYS, MAX_FEED_CLOSED_DAYS};
 use crate::link::{Direction, LinkTarget};
 use crate::outcome::Answer;
@@ -299,18 +300,20 @@ pub struct FeedItem {
     /// Since when it has waited on `waitsOn`, for a question or an
     /// expectation. `null` for a decision and when it waits on nobody.
     pub waiting_since: Option<DateTime<Utc>>,
-    /// The day it is due, in UTC: a decision's due date, or the date of an
-    /// expectation (the one asked for until the two agree, then the one
-    /// they agreed on). `null` when it has none; a question never has one.
+    /// The day it is due: the date, in UTC, of a decision's due time, or
+    /// the date of an expectation (the one asked for until the two agree,
+    /// then the one they agreed on). `null` when it has none; a question
+    /// never has one.
     pub due_on: Option<NaiveDate>,
     /// True when it is past its date and not done: an open decision past
-    /// its due date, or an expectation whose standing is `late`.
+    /// its due time, or an expectation whose standing is `late` (from the
+    /// day after its date).
     pub late: bool,
     /// True when it has waited on `waitsOn` for longer than the register
     /// allows (two days for a question or an expectation).
     pub answer_overdue: bool,
-    /// How important an open decision is: `critical`, `high`, `medium` or
-    /// `low`, from what it holds up and its date, or as a person set it.
+    /// How important an open decision is now: `critical`, `high`, `medium`
+    /// or `low`, from what it holds up and its date, or as a person set it.
     /// `null` for a closed decision and for the other kinds.
     pub level: Option<Level>,
     /// How an expectation is doing today, its sub-expectations taken into
@@ -340,7 +343,10 @@ pub struct FeedItem {
     /// When its record last changed.
     pub updated_at: DateTime<Utc>,
     /// When it stopped being open: when it was answered, met, withdrawn
-    /// and so on. `null` while it is open.
+    /// and so on. It stays put when a closed record changes again later
+    /// (an answer changed, a reason given for a missed date); for a
+    /// decision closed without an answer it is the time of its last
+    /// change. `null` while it is open.
     pub closed_at: Option<DateTime<Utc>>,
 }
 
@@ -601,6 +607,7 @@ pub fn items(
     filter: &FeedFilter,
     now: DateTime<Utc>,
 ) -> Vec<FeedItem> {
+    let ranking = importance::Register::new(world.decisions);
     let decisions = world
         .decisions
         .iter()
@@ -608,7 +615,7 @@ pub fn items(
             decision.store() == StoreKind::Service
                 && decision.visibility.store() == StoreKind::Service
         })
-        .map(|decision| of_decision(decision, epics, now));
+        .map(|decision| of_decision(decision, &ranking, epics, now));
     let questions = world
         .questions
         .iter()
@@ -662,7 +669,12 @@ fn project(repo: Option<&Repo>) -> Option<String> {
     repo.map(|repo| repo.as_str().to_ascii_lowercase())
 }
 
-fn of_decision(decision: &Decision, epics: &[Epic], now: DateTime<Utc>) -> FeedItem {
+fn of_decision(
+    decision: &Decision,
+    ranking: &importance::Register<'_>,
+    epics: &[Epic],
+    now: DateTime<Utc>,
+) -> FeedItem {
     let open = decision.is_open();
     let links = |direction: Direction| -> Vec<FeedTarget> {
         decision
@@ -709,7 +721,9 @@ fn of_decision(decision: &Decision, epics: &[Epic], now: DateTime<Utc>) -> FeedI
         due_on: decision.due_at.map(|due| due.date_naive()),
         late: open && decision.due_at.is_some_and(|due| due < now),
         answer_overdue: false,
-        level: open.then(|| decision.importance.effective()),
+        level: open
+            .then(|| ranking.rank(&decision.id, now).map(|ranked| ranked.level))
+            .flatten(),
         standing: None,
         project: project(decision.project.as_ref()),
         blocks: links(Direction::Blocks),
@@ -770,13 +784,7 @@ fn of_question(question: &Question, epics: &[Epic], now: DateTime<Utc>) -> FeedI
             .filter(|epic| question_is_tied(epic, question))
             .map(FeedEpic::of)
             .collect(),
-        closed_at: (!open).then(|| match &answer {
-            Some(answer) => answer.at,
-            None => question
-                .exchange
-                .last()
-                .map_or(question.updated_at, |step| step.at),
-        }),
+        closed_at: question.closed_at(),
         answer,
         created_at: question.created_at,
         updated_at: question.updated_at,
@@ -835,12 +843,7 @@ fn of_expectation(
         answer: None,
         created_at: expectation.created_at,
         updated_at: expectation.updated_at,
-        closed_at: (!open).then(|| {
-            expectation
-                .exchange
-                .last()
-                .map_or(expectation.updated_at, |step| step.at)
-        }),
+        closed_at: expectation.closed_at(),
     }
 }
 
@@ -1278,5 +1281,100 @@ mod tests {
         }
         assert!(serde_json::from_str::<RecordId>("\"R-3\"").is_err());
         assert_eq!(FeedKind::Question.key(), "question");
+    }
+
+    #[test]
+    fn should_keep_the_time_a_record_closed_when_it_changes_later() {
+        use crate::expectation::{Move as ExpectationMove, MoveContext};
+        use crate::question::Move as QuestionMove;
+        use crate::roadmap::testing::noon;
+
+        // E-7 is closed as not met on the 20th, and bruno says why on the
+        // 21st.
+        let mut missed = late_expectation();
+        let version = missed.version;
+        missed
+            .apply(
+                ExpectationMove::Miss { note: None },
+                &login("ana"),
+                version,
+                &MoveContext::default(),
+                noon(2026, 12, 20),
+            )
+            .unwrap();
+        let version = missed.version;
+        missed
+            .apply(
+                ExpectationMove::Explain {
+                    note: "The keys were waiting on D-36.".to_owned(),
+                    because: None,
+                },
+                &login("bruno"),
+                version,
+                &MoveContext::default(),
+                noon(2026, 12, 21),
+            )
+            .unwrap();
+        // Q-4 was answered on the 18th; bruno changes the answer on the
+        // 19th.
+        let mut changed = answered_question();
+        let version = changed.version;
+        changed
+            .apply(
+                QuestionMove::Answer {
+                    choice: Some(1),
+                    text: None,
+                },
+                &login("bruno"),
+                version,
+                noon(2026, 12, 19),
+            )
+            .unwrap();
+
+        let world = RoadmapWorld::new(
+            &[],
+            std::slice::from_ref(&changed),
+            std::slice::from_ref(&missed),
+        );
+        let found = items(
+            &world,
+            &[],
+            &filter(ReadFeedQuery::default()),
+            noon(2026, 12, 21),
+        );
+        let [q4, e7] = found.as_slice() else {
+            panic!("{found:?}");
+        };
+        assert_eq!(e7.closed_at, Some(noon(2026, 12, 20)));
+        assert_eq!(q4.closed_at, Some(noon(2026, 12, 18)));
+        assert_eq!(
+            q4.answer.as_ref().map(|answer| answer.at),
+            Some(noon(2026, 12, 19))
+        );
+
+        // Fifteen days after it closed, E-7 is out of the default window
+        // although it changed since.
+        let later = items(
+            &world,
+            &[],
+            &filter(ReadFeedQuery::default()),
+            noon(2027, 1, 4),
+        );
+        assert_eq!(ids(&later), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn should_give_a_decisions_level_as_the_rules_have_it_now() {
+        use crate::status::Status;
+
+        // D-40 was stored as critical, but nothing waits on it and it has
+        // no date: the rules give it low now.
+        let mut stale = crate::testing::decision(40);
+        stale.status = Status::NeedsYou;
+        stale.importance = crate::decision::Importance::computed(Level::Critical);
+        let decisions = [stale];
+        let world = RoadmapWorld::new(&decisions, &[], &[]);
+        let found = items(&world, &[], &filter(ReadFeedQuery::default()), today());
+        assert_eq!(found[0].level, Some(Level::Low));
     }
 }

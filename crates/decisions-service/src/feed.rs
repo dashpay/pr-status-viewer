@@ -43,9 +43,11 @@ pub async fn feed(State(state): State<Arc<AppState>>, request: Request) -> Respo
         Some(signin) => page.with_web(&signin.config.origin),
         None => page,
     };
-    let tag = entity_tag(&page);
-    let Ok(value) = HeaderValue::from_str(&tag) else {
-        // The tag is made of base64 letters and quotes only.
+    // Without a tag the page is sent in full, with none: a reader is never
+    // told "not modified" on a tag that might not say what changed.
+    let Some((tag, value)) = entity_tag(&page)
+        .and_then(|tag| HeaderValue::from_str(&tag).ok().map(|value| (tag, value)))
+    else {
         return Json(page).into_response();
     };
     let mut response = if held.iter().any(|held| matches(held, &tag)) {
@@ -58,15 +60,14 @@ pub async fn feed(State(state): State<Arc<AppState>>, request: Request) -> Respo
 }
 
 /// The weak entity tag of a page: what it says, without when it was read.
-pub fn entity_tag(page: &FeedPage) -> String {
+/// `None` if the page could not be written, which a page of plain strings
+/// and numbers never is.
+pub fn entity_tag(page: &FeedPage) -> Option<String> {
     let mut same = page.clone();
     same.generated_at = DateTime::UNIX_EPOCH;
-    // A page is plain strings and numbers: writing it cannot fail. Were it
-    // to, every page would get the same tag and simply never match a
-    // different one's.
-    let bytes = serde_json::to_vec(&same).unwrap_or_default();
+    let bytes = serde_json::to_vec(&same).ok()?;
     let digest = Sha256::digest(&bytes);
-    format!("W/\"{}\"", URL_SAFE_NO_PAD.encode(&digest[..18]))
+    Some(format!("W/\"{}\"", URL_SAFE_NO_PAD.encode(&digest[..18])))
 }
 
 /// The tags of `If-None-Match`, from every such header, each as sent.
@@ -106,13 +107,13 @@ mod tests {
 
     #[test]
     fn should_give_two_reads_that_say_the_same_the_same_weak_tag() {
-        let tag = entity_tag(&page(1));
-        assert_eq!(tag, entity_tag(&page(2)));
+        let tag = entity_tag(&page(1)).unwrap();
+        assert_eq!(Some(tag.clone()), entity_tag(&page(2)));
         assert!(tag.starts_with("W/\"") && tag.ends_with('"'), "{tag}");
         assert_eq!(tag.len(), 4 + 24);
         let mut next = page(1);
         next.next_cursor = Some("abc".to_owned());
-        assert_ne!(entity_tag(&next), tag);
+        assert_ne!(entity_tag(&next), Some(tag));
     }
 
     #[test]

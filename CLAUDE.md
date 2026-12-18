@@ -401,14 +401,18 @@ owns:
   other tools (`readFeed`, `GET /api/v1/feed`). `items` builds one
   `FeedItem` per decision, question and expectation from the records by
   core's own rules (`Decision::waits_on`, `Question::waits_on`,
-  `Expectation::waits_on`, `Tree::standing`, and `roadmap::way`'s
-  `*_is_tied`, which `in_the_way` also uses): open ones, and closed ones
+  `Expectation::waits_on`, `Tree::standing`, `importance::Register::rank`
+  for the level as of now, the `closed_at` of a question and of an
+  expectation, and `roadmap::way`'s `*_is_tied`, which `in_the_way`
+  also uses): open ones, and closed ones
   for `closedWithinDays` (14, at most 90). A restricted decision is never
   in it, whatever store it is built from. GitHub things are keyed
   `owner/name#number` in lower case, to join with the roadmap tool and PR
   Hygiene. It carries no option, grading, note on an answer, history,
   comment or thread. `FEED_VERSION` is its own version: a field may be
-  added within it, never renamed, removed or given another meaning. Its
+  added within it, never renamed, removed or given another meaning, and
+  its lists of values are closed within it (the schema requires every
+  field: the feed writes `null`, never leaves one out). Its
   JSON is pinned by `tests/fixtures/feed.json` (`feed/wire.rs`), and
   `docs/feed.md` is what a tool's author reads: change it with the
   types.
@@ -517,7 +521,9 @@ Rules that must not be broken:
   the admin's: taking them off the list revokes it. The engine loads the
   records and pages core's items; every rule about what is in it is
   core's. No table holds it: a device's `kind` column says `feed`, and an
-  older build refuses such a row rather than read it as a person's.
+  older build refuses such a row rather than read it as a person's (so
+  on one, that admin's device list and `export` fail: the README says
+  not to go back past this release).
 - **Every call begins with `caller.gate(<the endpoint's name>)`.** That is
   where a caller on an agent's device or a feed token (`Caller::kind`) is
   refused what core's `agent::check_call` refuses. `update_decision` also calls

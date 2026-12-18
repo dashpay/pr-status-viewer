@@ -42,6 +42,7 @@
       "required": [
         "at",
         "by",
+        "option",
         "text"
       ],
       "type": "object"
@@ -82,8 +83,10 @@
       },
       "required": [
         "id",
+        "issue",
         "open",
-        "title"
+        "title",
+        "url"
       ],
       "type": "object"
     },
@@ -120,7 +123,7 @@
           "type": "array"
         },
         "closedAt": {
-          "description": "When it stopped being open: when it was answered, met, withdrawn and so on. `null` while it is open.",
+          "description": "When it stopped being open: when it was answered, met, withdrawn and so on. It stays put when a closed record changes again later (an answer changed, a reason given for a missed date); for a decision closed without an answer it is the time of its last change. `null` while it is open.",
           "format": "date-time",
           "type": [
             "string",
@@ -133,7 +136,7 @@
           "type": "string"
         },
         "dueOn": {
-          "description": "The day it is due, in UTC: a decision's due date, or the date of an expectation (the one asked for until the two agree, then the one they agreed on). `null` when it has none; a question never has one.",
+          "description": "The day it is due: the date, in UTC, of a decision's due time, or the date of an expectation (the one asked for until the two agree, then the one they agreed on). `null` when it has none; a question never has one.",
           "format": "date",
           "type": [
             "string",
@@ -160,7 +163,7 @@
           "description": "Which kind of record it is."
         },
         "late": {
-          "description": "True when it is past its date and not done: an open decision past its due date, or an expectation whose standing is `late`.",
+          "description": "True when it is past its date and not done: an open decision past its due time, or an expectation whose standing is `late` (from the day after its date).",
           "type": "boolean"
         },
         "level": {
@@ -172,7 +175,7 @@
               "type": "null"
             }
           ],
-          "description": "How important an open decision is: `critical`, `high`, `medium` or `low`, from what it holds up and its date, or as a person set it. `null` for a closed decision and for the other kinds."
+          "description": "How important an open decision is now: `critical`, `high`, `medium` or `low`, from what it holds up and its date, or as a person set it. `null` for a closed decision and for the other kinds."
         },
         "open": {
           "description": "True while someone still has to act on it: a decision not yet answered, a question not yet answered, an expectation still between the two people.",
@@ -256,21 +259,31 @@
         }
       },
       "required": [
+        "answer",
         "answerOverdue",
         "blockedBy",
         "blocks",
+        "closedAt",
         "createdAt",
+        "dueOn",
         "epics",
         "from",
         "id",
         "kind",
         "late",
+        "level",
         "open",
+        "project",
+        "standing",
         "status",
         "statusLabel",
+        "team",
         "title",
         "to",
-        "updatedAt"
+        "updatedAt",
+        "url",
+        "waitingSince",
+        "waitsOn"
       ],
       "type": "object"
     },
@@ -390,7 +403,8 @@
           },
           "required": [
             "id",
-            "kind"
+            "kind",
+            "url"
           ],
           "type": "object"
         }
@@ -516,6 +530,7 @@
   "required": [
     "generatedAt",
     "items",
+    "nextCursor",
     "version"
   ],
   "title": "Feed page (feed version 1)",

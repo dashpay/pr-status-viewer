@@ -32,8 +32,9 @@ and described by a JSON Schema (`schemas/feed.schema.json`).
 ## How a tool signs in
 
 With a **feed token**. It reads the feed and nothing else: not who it is,
-not a decision, not the change stream. Every other call answers
-`403 not_allowed`.
+not a decision, not the change stream. Every other call is refused with
+`403 not_allowed` (a request the service cannot read at all may get its
+`404` or `422` first; neither holds anything of the register).
 
 Only an admin of the register makes one, and the token is that admin's:
 taking the admin off the list revokes it. On the computer that runs the
@@ -74,7 +75,7 @@ Every query parameter is optional:
 | `blocks` | Only the items that this issue or pull request waits on, written `owner/name#123`: they name it in `blocks`, or concern a roadmap epic whose GitHub issue it is | All |
 | `closedWithinDays` | How many days a closed item stays in the feed after it closed; `0` for open items only; at most `90` | `14` |
 | `limit` | Items per page, 1 to 200 | `50` |
-| `cursor` | The `nextCursor` of the page before | The first page |
+| `cursor` | The `nextCursor` of the page before, sent with the same other parameters as that page | The first page |
 
 ### Answers
 
@@ -84,7 +85,7 @@ Every query parameter is optional:
 | `304` | `If-None-Match` held this page's `ETag`: nothing changed | None. The `ETag` header again |
 | `401` | No token, or one the service does not know or has revoked | The error body |
 | `403` | The token may not do this (only for calls other than the feed) | The error body |
-| `422` | A parameter is wrong, or a cursor is not one this list handed out | The error body, with `problems` |
+| `422` | A parameter is wrong, or the cursor is not one the feed handed out | The error body; `problems` names the parameter when the service could tell which |
 | `503` | The register cannot answer right now | The error body |
 
 The error body is always:
@@ -106,7 +107,9 @@ minute.
 
 Items come in one fixed order: decisions, then questions, then
 expectations, each by number. Ask for the first page, then keep asking
-with `cursor=<nextCursor>` until `nextCursor` is `null`. A cursor means
+with `cursor=<nextCursor>` and the same other parameters until
+`nextCursor` is `null`. A cursor is a place in that order, not a copy of
+your query: with other parameters it would skip or repeat items. It means
 nothing to you and may stop working: on a `422` whose problem is at
 `cursor`, start again from the first page. Each page is read live, so an
 item that changed between two pages shows as it was when its page was
@@ -194,18 +197,18 @@ answered question and a late expectation, is
 | `team` | The team it was raised with, when it was a team; `to` answers for it |
 | `waitsOn` | Whose move it is, when it waits on someone's answer (below). Else `null` |
 | `waitingSince` | Since when it has waited on `waitsOn`; questions and expectations only |
-| `dueOn` | Its date, `YYYY-MM-DD` in UTC: a decision's due date, an expectation's date. Questions have none |
-| `late` | Past its date and not done |
+| `dueOn` | Its date, `YYYY-MM-DD`: for a decision the UTC date of its due time, for an expectation the date asked for or agreed. Questions have none |
+| `late` | Past its date and not done: a decision from its due time, an expectation from the day after its date |
 | `answerOverdue` | Has waited on `waitsOn` for more than two days (questions and expectations) |
-| `level` | An open decision's importance: `critical`, `high`, `medium`, `low`. Else `null` |
+| `level` | An open decision's importance as the register's rules give it at `generatedAt` (or as a person set it): `critical`, `high`, `medium`, `low`. Else `null` |
 | `standing` | An expectation's standing today, sub-expectations included: `unanswered`, `onTrack`, `atRisk`, `late`, `met`, `metLate`, `notMet`, `declined`, `withdrawn` |
 | `project` | The repository it is about, `owner/name` in lower case |
 | `blocks` | What waits on it (targets, below) |
 | `blockedBy` | What it waits on: a decision's "blocked by" links, an expectation's decisions |
 | `epics` | The register's roadmap epics it concerns: joined to the epic, or naming the epic's GitHub issue. While it is open it is in each one's way |
-| `answer` | For an answered decision or question: `option` (`B`, or the question's choice such as `Yes`; `null` for an answer in the answerer's own words), `text` (one line, plain text), `by`, `at` |
+| `answer` | For an answered decision or question: `option` (`B`, or the question's choice such as `Yes`; `null` for an answer in the answerer's own words), `text` (plain text; an answer in the answerer's own words can run to several lines, so flatten it before a one-line post), `by`, `at` (a changed answer has the time of the change) |
 | `createdAt`, `updatedAt` | When it was raised, when its record last changed |
-| `closedAt` | When it stopped being open; `null` while it is open |
+| `closedAt` | When it stopped being open; `null` while it is open. It stays put when a closed item changes later (a question's answer changed, a reason given for a missed date); for a decision closed without an answer (withdrawn, replaced, not a decision) it is the time of its last change. `closedWithinDays` counts from it |
 
 ### `status` by kind
 
@@ -279,7 +282,8 @@ def phrase(item):
 A recently answered decision is there too, for a "since yesterday" line:
 `open` is false, `closedAt` is recent, and `answer.text` is the answer.
 
-For PR Hygiene, the decisions a pull request waits on are one call:
+For PR Hygiene, the open items a pull request waits on (decisions, and
+questions or expectations that name it) are one call:
 
 ```
 GET {base}/api/v1/feed?blocks=dashpay/platform%237044&closedWithinDays=0
@@ -343,9 +347,12 @@ time.
 - `version` is `1`. A field is never renamed, removed or given another
   meaning without a new version, and a new version would come at a new
   path as well as a new number.
-- Fields and `kind` or `status` values may be added within version 1:
-  ignore fields you do not know, and treat a value you do not know as
-  "unknown", not as an error.
+- Fields may be added within version 1: ignore fields you do not know.
+  Every field listed here is always present, `null` when it has no value.
+- The lists of values (`kind`, `status`, `standing`, `level`, a target's
+  `kind`) are closed within version 1, as the schema has them: a new
+  value comes with a new version. A tolerant reader that treats a value
+  it does not know as "unknown" loses nothing.
 - `schemas/feed.schema.json` describes version 1; it is generated from
   the types the service answers with, and a test fails when the two
   differ.

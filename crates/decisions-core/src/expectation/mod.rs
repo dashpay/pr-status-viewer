@@ -637,6 +637,22 @@ impl Expectation {
         )
     }
 
+    /// When it stopped being open: the last step that declined, confirmed,
+    /// missed or withdrew it. A later "say why" leaves this as it was.
+    /// `None` while it is open.
+    pub fn closed_at(&self) -> Option<DateTime<Utc>> {
+        if self.is_open() {
+            return None;
+        }
+        let closing = self.exchange.iter().rev().find(|step| {
+            matches!(
+                step.kind,
+                StepKind::Declined | StepKind::Confirmed | StepKind::Missed | StepKind::Withdrawn
+            )
+        });
+        Some(closing.map_or(self.updated_at, |step| step.at))
+    }
+
     /// True once the two have agreed on it, whatever happened after.
     pub fn is_commitment(&self) -> bool {
         matches!(
