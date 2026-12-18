@@ -94,6 +94,18 @@ pub(super) struct TeamGoogle {
     /// when this computer was not connected to it at all, so that it is
     /// asked again as soon as it is.
     asked_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Whose connection all of the above belongs to: the service's address
+    /// and the viewer's login. Another person or another service is
+    /// another connection, and is handed nothing of this one's.
+    connection: Option<(String, String)>,
+}
+
+impl TeamGoogle {
+    /// Forgets everything: there is no client, and the service is asked
+    /// again as soon as it can be.
+    fn forget(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// The chosen meetings as the Google client reads them. A code the config
@@ -147,9 +159,50 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
     /// A service that could not answer just now changes nothing: what it
     /// handed out before is kept, for [`TEAM_CLIENT_KEPT_FOR`] at most.
     /// One that refuses this computer, that this computer is not signed
-    /// in to, or that says it has no client, leaves none.
+    /// in to, or that says it has no client, leaves none. So does a change
+    /// of who is connected to which service: what was handed to one
+    /// connection is never used by another.
+    ///
+    /// One at a time: a second caller waits for the first, so an answer
+    /// that comes late never replaces a newer one.
     pub(super) async fn ask_team_google(&self, now: bool) {
+        let _one_at_a_time = self.team_google_gate.lock().await;
         if self.configured_app().is_some() {
+            return;
+        }
+        // No hub before GitHub has said who the viewer is: then there is
+        // nobody to hold the team's client for.
+        let Ok(hub) = self.area.hub().await else {
+            self.team_google().forget();
+            return;
+        };
+        let connection = (
+            hub.address()
+                .map(|address| address.as_str().to_owned())
+                .unwrap_or_default(),
+            hub.login().as_str().to_ascii_lowercase(),
+        );
+        // Known without asking: no address, no token, or a token the
+        // service turned down. The client goes at once, not at the next
+        // time the service is asked.
+        let signed_out = matches!(
+            hub.connection_state(),
+            decisions_client::ConnectionState::SignedOut
+                | decisions_client::ConnectionState::NotSetUp
+        );
+        {
+            let mut held = self.team_google();
+            if signed_out || held.connection.as_ref() != Some(&connection) {
+                if held.app.is_some() {
+                    log::info!(
+                        "decisions runner: the connection to the team's service changed, so its Google client is dropped"
+                    );
+                }
+                held.forget();
+                held.connection = Some(connection);
+            }
+        }
+        if signed_out {
             return;
         }
         let at = self.clock.now();
@@ -161,10 +214,6 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         {
             return;
         }
-        // No hub before GitHub has said who the viewer is.
-        let Ok(hub) = self.area.hub().await else {
-            return;
-        };
         self.team_google().asked_at = Some(at);
         match hub.google_client().await {
             Ok(client) => {
@@ -324,9 +373,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         Ok(self.google_status())
     }
 
-    /// Signs out of Google: the sign-in is revoked and deleted.
+    /// Signs out of Google: the sign-in is revoked and deleted. The team's
+    /// service is not asked first: signing out needs no OAuth client, and
+    /// must not wait for a service that does not answer.
     pub(super) async fn google_sign_out(&self) -> Result<GoogleMeetStatus, ApiError> {
-        self.ask_team_google(false).await;
         let Some(google) = self.google_client() else {
             return Err(refusal(ErrorCode::NotAllowed, self.no_google_message()));
         };

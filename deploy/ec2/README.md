@@ -282,7 +282,12 @@ their own computer, and it is changed in one place.
    The client id is not a secret. Its log says whether a Google client is
    handed out. An instance set up from a `user-data.sh` older than these
    settings has none of them in its `part-001`: put this version of the
-   script there first, with the instance's own settings filled in.
+   script there first, with the instance's own settings filled in and
+   `DEPLOY_REF` set to a commit of this repository that has these
+   settings. The unit and `decisions-fetch-secret` are installed from
+   that commit, and older ones do not mount the secret's file: with
+   `GOOGLE_CLIENT_ID` set and an older `DEPLOY_REF`, the service does not
+   start.
 
 The client is handed only to a person's own device: not to a browser
 session, an agent's token or a feed token. `journalctl -u decisions` says
@@ -291,8 +296,10 @@ be read the service still starts and hands the client out without it;
 Google then refuses the sign-in, and the journal says why. To change the
 client's secret, update the parameter, then
 `sudo systemctl restart decisions`. To change the client itself, set the
-new id at the top of `part-001` and run it again. People's apps pick
-either up within ten minutes. After a change of client each person signs
+new id at the top of `part-001` and run it again. An app picks either up
+the next time it asks, which it does at most every ten minutes; one that
+cannot reach the service goes on with the client it was last handed for up
+to a day. After a change of client each person signs
 out of Google and in again in Settings: a sign-in belongs to the client it
 was made with. To hand out none, empty both settings and run `part-001`
 again; an app then shows that Google Meet is not set up, and still offers

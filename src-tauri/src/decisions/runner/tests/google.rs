@@ -617,6 +617,41 @@ async fn should_drop_the_teams_google_client_when_this_computer_is_signed_out_of
 }
 
 #[tokio::test]
+async fn should_drop_the_teams_google_client_at_once_when_the_person_signs_out_of_the_service() {
+    let (bench, google) = bench();
+    give_the_service_a_client(&bench);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+
+    // Signed out of the service in the app: the client goes with the very
+    // next look, with no pause to wait out and without asking the service.
+    bench.world.area.sign_out().await.unwrap();
+    bench.world.service.forget_seen();
+    bench.world.area.google().await.unwrap();
+    assert_eq!(google.app(), None);
+    assert!(
+        !bench.world.service.calls().contains(&"readGoogleClient"),
+        "{:?}",
+        bench.world.service.calls()
+    );
+
+    // Signed in again: it is handed out again at once.
+    let token = bench
+        .world
+        .service
+        .token(
+            VIEWER,
+            "this computer again",
+            decisions_core::api::DeviceKind::Person,
+        )
+        .expose()
+        .to_owned();
+    bench.world.area.sign_in(token).await.unwrap();
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+}
+
+#[tokio::test]
 async fn should_stop_using_the_teams_google_client_a_day_after_the_service_last_confirmed_it() {
     let (bench, google) = bench();
     give_the_service_a_client(&bench);
@@ -651,7 +686,12 @@ async fn should_let_the_person_sign_out_of_google_when_there_is_no_client_any_mo
     assert_eq!(status.state, GoogleMeetState::NotAvailable);
     assert!(status.sign_in_kept, "the kept sign-in is not shown");
 
+    // Signing out needs no client, so it does not wait for the service:
+    // out of reach, and never asked.
+    bench.world.service.set_reachable(false);
+    bench.world.service.forget_seen();
     let after = bench.world.area.google_sign_out().await.unwrap();
+    assert!(bench.world.service.calls().is_empty());
     assert_eq!(google.sign_outs(), 1);
     assert_eq!(after.state, GoogleMeetState::NotAvailable);
     assert!(!after.sign_in_kept);

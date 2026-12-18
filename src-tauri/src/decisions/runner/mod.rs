@@ -196,6 +196,9 @@ pub struct Runner<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> {
     /// The team's Google OAuth client, as the team's service last handed
     /// it out. In memory only.
     team_google: Mutex<google::TeamGoogle>,
+    /// Held while the team's service is asked for that client, so that two
+    /// askings never overlap.
+    team_google_gate: tokio::sync::Mutex<()>,
     wake: Notify,
 }
 
@@ -239,6 +242,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             meetings_gate: tokio::sync::Mutex::new(()),
             google: Mutex::new(None),
             team_google: Mutex::new(google::TeamGoogle::default()),
+            team_google_gate: tokio::sync::Mutex::new(()),
             wake: Notify::new(),
         })
     }

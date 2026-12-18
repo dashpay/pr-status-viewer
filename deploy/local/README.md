@@ -232,16 +232,26 @@ adds them to the LaunchAgent:
 DATA="$HOME/Library/Application Support/org.dash.decisions"
 printf '%s\n' '123456789-abc.apps.googleusercontent.com' >"$DATA/google-client-id"
 (umask 077 && pbpaste >"$DATA/google-client-secret")   # with the GOCSPX-... secret copied
-deploy/local/install.sh --skip-build
+deploy/local/install.sh
 ```
+
+Run `install.sh` the way this install was made: from a checkout of the
+version that is installed, and with the same `--no-web`, `--no-backup` and
+`--no-auto-update` options, or it turns back on what you had turned off.
+Without `--skip-build` it builds that checkout first; `--skip-build`
+installs whatever was last built there, which can be older than what an
+automatic update has installed since.
 
 Paste the secret from the clipboard, not on a command line. The client id
 is not a secret. A client Google issued no secret for needs only the
-first file. To change either, change its file and run `install.sh` again;
-people's apps pick the change up within ten minutes. After a change of
-client each person signs out of Google and in again in Settings: a sign-in
-belongs to the client it was made with. To hand out none, delete both
-files and run `install.sh` again.
+first file: when you change to such a client, delete `google-client-secret`
+too, or the old secret is handed out with the new client. To change
+either, change its file and run `install.sh` again. An app picks the
+change up the next time it asks, which it does at most every ten minutes;
+one that cannot reach the service goes on with the client it was last
+handed for up to a day. After a change of client each person signs out of
+Google and in again in Settings: a sign-in belongs to the client it was
+made with. To hand out none, delete both files and run `install.sh` again.
 
 ## Logs
 

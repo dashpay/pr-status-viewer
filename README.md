@@ -1127,8 +1127,10 @@ says at start only whether there is one. The service refuses to start
 with a client secret and no client id, with both the secret's file and
 the secret set, or with a value that could not be Google's (a space in
 it, say); an empty secret file hands the client out without a secret. To
-change the client, change the settings and start the service again:
-people's apps ask at most every ten minutes.
+change the client, change the settings and start the service again. An
+app picks the change up the next time it asks, which it does at most
+every ten minutes; one that cannot reach the service goes on with the
+client it was last handed for up to a day.
 
 ### A feed for other tools
 

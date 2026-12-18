@@ -346,10 +346,20 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
         let store = Arc::clone(&self.keychain);
         let removed = tokio::task::spawn_blocking(move || oauth::remove(&*store))
             .await
-            .map_err(|e| AppError::Other(format!("Could not remove the Google sign-in: {e}")))?;
-        if let Err(e) = removed {
-            log::warn!("google: the sign-in could not be removed from the system keychain: {e}");
-            return Err(AppError::Other(MSG_KEYCHAIN_REMOVE.into()));
+            .map_err(|e| AppError::Other(format!("Could not remove the Google sign-in: {e}")))
+            .and_then(|removed| {
+                removed.map_err(|e| {
+                    log::warn!(
+                        "google: the sign-in could not be removed from the system keychain: {e}"
+                    );
+                    AppError::Other(MSG_KEYCHAIN_REMOVE.into())
+                })
+            });
+        if let Err(error) = removed {
+            // The item is still in the keychain, so it is still kept here:
+            // signing out can be tried again, also without an OAuth client.
+            self.lock().stored = stored;
+            return Err(error);
         }
         {
             let mut session = self.lock();
@@ -709,6 +719,23 @@ mod tests {
         assert_eq!(form(&revoked[0])["token"], "1//kept-refresh-token");
         assert!(keychain.items.lock().unwrap().is_empty());
         assert!(!client.keeps_sign_in());
+
+        // A keychain that will not delete: the sign-in is still kept, so
+        // signing out can be tried again, and then it goes.
+        let keychain = keychain_with(Some(&stored(BOTH)));
+        keychain
+            .fail_delete
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let stuck = GoogleClient::with_app(token_server(BOTH, true), Arc::clone(&keychain), None);
+        let err = stuck.sign_out().await.unwrap_err();
+        assert_eq!(err.to_string(), MSG_KEYCHAIN_REMOVE);
+        assert!(stuck.keeps_sign_in());
+        keychain
+            .fail_delete
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        stuck.sign_out().await.unwrap();
+        assert!(!stuck.keeps_sign_in());
+        assert!(keychain.items.lock().unwrap().is_empty());
 
         // Nothing kept: nothing to say, with a client or without.
         let empty = GoogleClient::with_app(FakeHttp::new(), keychain_with(None), None);

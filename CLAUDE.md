@@ -215,9 +215,14 @@ Meet, on a pass that reads meetings, and at once when the person presses
 that cannot answer just now changes nothing, for
 `TEAM_CLIENT_KEPT_FOR` (a day) at most; one that refuses, that this
 computer is not signed in to, or that has none, leaves none, and Settings
-says which in one sentence. A sign-in that is still kept while there is no
+says which in one sentence. What was handed out belongs to one connection
+(the service's address and the viewer's login): signing out of the
+service, or another viewer or address, drops it at the next look, without
+asking. Askings are one at a time (`team_google_gate`), so a late answer
+never replaces a newer one. A sign-in that is still kept while there is no
 client (`GoogleMeet::keeps_sign_in`, `GoogleMeetStatus::sign_in_kept`) can
-always be ended: "Sign out of Google" needs no client. The config can name
+always be ended: "Sign out of Google" needs no client and does not ask
+the service first. The config can name
 a client of its own
 (`googleClientId` and `googleClientSecret` under `decisions.runner`,
 `OAuthApp::from_config`), which is then used in its place and is only for
