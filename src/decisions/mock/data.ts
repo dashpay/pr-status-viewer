@@ -29,6 +29,9 @@ import type {
 export const MOCK_VIEWER = "QuantumExplorer";
 export const MOCK_ADDRESS = "https://decisions.example.org";
 export const MOCK_COMPUTER = "Sam's Mac Studio";
+/** The mock computer's two grading models: the app's defaults. */
+export const MOCK_TOP_MODEL = "claude-fable-5-2";
+export const MOCK_STANDARD_MODEL = "claude-opus-5-5";
 
 const HOUR = 3_600_000;
 const SHA_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -99,7 +102,7 @@ export function mockData(now: number): MockData {
       proposedCannotBeUndone: false,
       ...extra,
     },
-    model: "claude-fable-5-2",
+    model: MOCK_TOP_MODEL,
     effort,
     readAt,
     thread: `thr_grade_${Math.round(hoursAgo * 7) + grades.length}`,
@@ -141,6 +144,7 @@ export function mockData(now: number): MockData {
       area: null,
       importance: { level: "low", overridden: null },
       cannotBeUndone: false,
+      gradingDepth: "full",
       options: [],
       authorPick: null,
       links: [],
@@ -409,11 +413,16 @@ export function mockData(now: number): MockData {
     {
       project: "dashpay/pr-status-viewer",
       area: "ui",
+      // Filed as simple to grade: the standard model, at high.
+      gradingDepth: "simple",
       options: [
         option("A", "Show them", "Add a third bubble for nitpicks.", "A small UI change.", "small", ["Everything at a glance."], ["Crowds the row."]),
         option("B", "Keep them in the detail", "Count them in the detail only.", "Nothing changes in the row.", "none", ["The row stays calm."], ["One more click."]),
       ],
-      grading: grading(180, [grade("A", [6, 10, 9, 8, 5, 7], ["At a glance."], ["Crowded."]), grade("B", [8, 10, 9, 10, 5, 8], ["Calm row."], ["Hidden."])], ["B", "The row is for what needs action; nitpicks rarely do."], []),
+      grading: {
+        ...grading(180, [grade("A", [6, 10, 9, 8, 5, 7], ["At a glance."], ["Crowded."]), grade("B", [8, 10, 9, 10, 5, 8], ["Calm row."], ["Hidden."])], ["B", "The row is for what needs action; nitpicks rarely do."], []),
+        model: MOCK_STANDARD_MODEL,
+      },
     },
   );
 
@@ -737,6 +746,7 @@ export function mockData(now: number): MockData {
     project: "dashpay/platform",
     area,
     cannotBeUndone: false,
+    gradingDepth: "full",
     options,
     authorPick: null,
     links: [],

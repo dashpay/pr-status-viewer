@@ -241,6 +241,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
           {open && <LevelPill level={view.level} overridden={d.importance.overridden != null} />}
           {open && d.importance.overridden && <span className="dl-head__rules dim">The rules say {LEVEL_LABEL[view.computedLevel]}</span>}
           {d.cannotBeUndone && <IrreversibleMark />}
+          {d.gradingDepth !== "full" && <span className="dl-head__depth dim">Grading: {d.gradingDepth}</span>}
           {restricted && <RestrictedTag />}
         </div>
         <h2 className="dl-head__question selectable">{d.question}</h2>

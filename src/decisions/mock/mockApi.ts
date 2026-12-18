@@ -31,8 +31,8 @@ import type {
   RunnerSettings,
   Status,
 } from "../types";
-import { MOCK_ADDRESS, MOCK_COMPUTER, MOCK_VIEWER, mockData, type MockData } from "./data";
-import { actionsFrom, compareViews, freesMost, isOpenStatus, planFor, planSummary, viewOf } from "./engine";
+import { MOCK_ADDRESS, MOCK_COMPUTER, MOCK_STANDARD_MODEL, MOCK_TOP_MODEL, MOCK_VIEWER, mockData, type MockData } from "./data";
+import { actionsFrom, compareViews, freesMost, isOpenStatus, neededGrading, planFor, planSummary, viewOf } from "./engine";
 import type { MockExpectationsApi } from "./expectations";
 import type { MockQuestionsApi } from "./questions";
 import type { MockNudges } from "./nudges";
@@ -307,6 +307,8 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
         return { ...d, area: change.value };
       case "cannotBeUndone":
         return { ...d, cannotBeUndone: change.value };
+      case "gradingDepth":
+        return { ...d, gradingDepth: change.value };
       case "authorPick":
         return { ...d, authorPick: change.value };
       case "linkedDecisions":
@@ -342,6 +344,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       area: filing.area,
       importance: { level: "low", overridden: null },
       cannotBeUndone: filing.cannotBeUndone,
+      gradingDepth: filing.gradingDepth,
       options: filing.options.map((o) => ({ ...o, source: "filer" })),
       authorPick: filing.authorPick,
       links: filing.links.map((l, i) => ({ ...l, id: String(i + 1), addedBy: MOCK_VIEWER })),
@@ -522,7 +525,21 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       let next = d;
       for (const change of request.changes) next = applyChange(next, change);
       next = bump(d, next);
-      record(id, "updated", `Changed ${request.changes.map((c) => (c.field === "decider" ? "the decider" : c.field === "level" ? "the importance" : `the ${c.field}`)).join(" and ")}.`);
+      record(
+        id,
+        "updated",
+        `Changed ${request.changes
+          .map((c) =>
+            c.field === "decider"
+              ? "the decider"
+              : c.field === "level"
+                ? "the importance"
+                : c.field === "gradingDepth"
+                  ? "how much thought grading needs"
+                  : `the ${c.field}`,
+          )
+          .join(" and ")}.`,
+      );
       changed(next, "edited");
       return view(next);
     },
@@ -707,6 +724,9 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       const next = bump(d, { status: { state: "grading" } });
       record(id, "gradingRequested", request.reason ? `Sent to be graded again: ${request.reason}` : "Sent to be graded again.");
       changed(next, "statusChanged");
+      // The job is planned as core plans it, from the level the view shows.
+      const regraded = view(next);
+      const plan = neededGrading(next.cannotBeUndone, regraded.level, next.gradingDepth);
       if (simulateRunner && next.grading) {
         setTimeout(() => {
           const current = decisions.find((x) => x.id === id);
@@ -720,7 +740,14 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
                 ? { ...l, target: { ...l.target, observed: null } }
                 : l,
             ),
-            grading: { ...current.grading, gradedAt: iso(), readAt: current.readAt },
+            grading: {
+              ...current.grading,
+              // The model and the effort are the ones the job was planned with.
+              model: plan.grader === "top" ? MOCK_TOP_MODEL : MOCK_STANDARD_MODEL,
+              effort: plan.effort,
+              gradedAt: iso(),
+              readAt: current.readAt,
+            },
             version: current.version + 1,
             updatedAt: iso(),
           });
@@ -729,8 +756,8 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
         }, 3000);
       }
       return {
-        decision: view(next),
-        job: { id: `job_${id}`, decision: id, effort: "high", runBy: next.filedBy.login, state: { state: "queued" }, attempts: 0, createdAt: iso(), updatedAt: iso() },
+        decision: regraded,
+        job: { id: `job_${id}`, decision: id, ...plan, runBy: next.filedBy.login, state: { state: "queued" }, attempts: 0, createdAt: iso(), updatedAt: iso() },
       };
     },
     async askFollowUp(id, request) {
@@ -1027,6 +1054,7 @@ function emptyFiling(): NewDecision {
     project: null,
     area: null,
     cannotBeUndone: false,
+    gradingDepth: "full",
     options: [],
     authorPick: null,
     links: [],

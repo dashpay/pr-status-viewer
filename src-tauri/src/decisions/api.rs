@@ -508,7 +508,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
     }
 
     /// Saves the switch and its three settings. The grader's provider and
-    /// model in the config file are left as they are.
+    /// its two models in the config file are left as they are.
     pub fn set_runner_settings(
         &self,
         settings: RunnerSettingsInput,

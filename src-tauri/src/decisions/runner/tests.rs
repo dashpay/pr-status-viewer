@@ -14,11 +14,13 @@ use decisions_client::fixtures::{asking, report_for, restricted};
 use decisions_core::action::{ActionKind, ActionResult, ActionState};
 use decisions_core::api::{
     ApiError, ConfirmPlanRequest, DecisionView, ErrorCode, ListEventsQuery, LogEntry,
-    RecordOutcomeRequest,
+    RecordOutcomeRequest, UpdateDecisionRequest,
 };
-use decisions_core::decision::ReadAt;
+use decisions_core::decision::{Level, ReadAt};
+use decisions_core::edit::FieldChange;
 use decisions_core::event::EventKind;
 use decisions_core::filing::NewDecision;
+use decisions_core::grading::{Grading, GradingDepth, GradingEffort};
 use decisions_core::ids::{DecisionId, Repo, ThreadId};
 use decisions_core::job::JobState;
 use decisions_core::link::{Effect, LinkTarget, NewLink, OnChoice, ThreadEffort, WorkBrief};
@@ -623,6 +625,17 @@ async fn should_grade_a_decision_from_the_claim_to_the_report_handed_in() {
         runner.grader_provider = "claudeAgent_cliproxy".into();
         runner.grader_model = "claude-fable-5-2".into();
     });
+    assert_eq!(
+        bench
+            .world
+            .app
+            .settings
+            .lock()
+            .unwrap()
+            .runner
+            .grader_standard_model,
+        "claude-opus-5-5"
+    );
     let commit = "c".repeat(40);
     let filing = NewDecision {
         read_at: vec![
@@ -659,8 +672,9 @@ async fn should_grade_a_decision_from_the_claim_to_the_report_handed_in() {
         "Grade D-1: Which host should the service run on?"
     );
     assert_eq!(start.provider, "claudeAgent_cliproxy");
-    assert_eq!(start.model, "claude-fable-5-2");
-    assert_eq!(start.effort, "high");
+    // It holds up nothing, so it is Low: the standard model, at xhigh.
+    assert_eq!(start.model, "claude-opus-5-5");
+    assert_eq!(start.effort, "xhigh");
     // The first commit read in the decision's own repository.
     assert_eq!(start.worktree, commit);
     let schema = start.output_schema.as_ref().expect("a schema file");
@@ -706,7 +720,8 @@ async fn should_grade_a_decision_from_the_claim_to_the_report_handed_in() {
     assert_eq!(graded.decision.status.kind(), StatusKind::NeedsYou);
     let grading = graded.decision.grading.expect("a grading");
     assert_eq!(grading.report, report);
-    assert_eq!(grading.model, "claude-fable-5-2");
+    assert_eq!(grading.model, "claude-opus-5-5");
+    assert_eq!(grading.effort, GradingEffort::Xhigh);
     assert_eq!(grading.thread.as_str(), "thr_1");
     assert_eq!(grading.read_at.len(), 2);
     assert!(matches!(bench.job(&id).await, JobState::Done { .. }));
@@ -719,6 +734,250 @@ async fn should_grade_a_decision_from_the_claim_to_the_report_handed_in() {
     assert_eq!(bench.t3.reads.load(Ordering::SeqCst), reads);
     // The report was in the thread's last message: it was never asked for.
     assert!(bench.requests(0).await.is_empty());
+}
+
+const TOP_MODEL: &str = "claude-top-test";
+const STANDARD_MODEL: &str = "claude-standard-test";
+
+/// What a grading case changes after the filing and before the runner
+/// looks: nothing, or a level set by hand.
+#[derive(Clone, Copy)]
+enum SetLevel {
+    AsTheRulesGive,
+    ByHand(Level),
+}
+
+/// How one grading went.
+struct Graded {
+    /// The decision's level when the runner took the job: the override
+    /// when there is one, as the register shows it.
+    level: Level,
+    /// What the grading thread was started with.
+    start: StartRequest,
+    /// The grading that was kept.
+    grading: Grading,
+    /// Its line in the history.
+    line: String,
+}
+
+/// Files `filing`, lets the runner take its grading job, and has the
+/// thread hand in a report.
+async fn graded_with(filing: NewDecision, level: SetLevel) -> Graded {
+    let bench = Bench::new();
+    bench.set_runner(|runner| {
+        runner.grader_model = TOP_MODEL.into();
+        runner.grader_standard_model = STANDARD_MODEL.into();
+    });
+    let filed = bench.world.file("grade", filing).await;
+    let id = filed.decision.id.clone();
+    if let SetLevel::ByHand(level) = level {
+        bench
+            .world
+            .area
+            .update(
+                id.clone(),
+                UpdateDecisionRequest {
+                    expected_version: filed.decision.version,
+                    changes: vec![FieldChange::Level(Some(level))],
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let level = bench.read(&id).await.level;
+    bench.runner.pass().await;
+    let starts = bench.t3.starts();
+    assert_eq!(starts.len(), 1);
+    // The model that is running is the one noted with the thread.
+    assert_eq!(bench.state_file().gradings[0].model, starts[0].model);
+
+    let report = report_for(&bench.read(&id).await.decision);
+    bench.t3.set(
+        "thr_1",
+        ThreadState::Finished {
+            output: Some(serde_json::to_value(&report).unwrap()),
+        },
+    );
+    bench.runner.pass().await;
+    let grading = bench
+        .read(&id)
+        .await
+        .decision
+        .grading
+        .expect("a grading was handed in");
+    let line = bench
+        .history(&id)
+        .await
+        .into_iter()
+        .find(|entry| entry.event.kind == EventKind::Graded)
+        .expect("the history has the grading")
+        .event
+        .summary;
+    Graded {
+        level,
+        start: starts[0].clone(),
+        grading,
+        line,
+    }
+}
+
+/// A filing that holds up this many threads: none is Low, one is Medium,
+/// two are High.
+fn holding_up(threads: usize) -> NewDecision {
+    let links = ["thr_a", "thr_b", "thr_c"][..threads]
+        .iter()
+        .map(|id| waits(id))
+        .collect();
+    with_links(World::filing(), links)
+}
+
+#[tokio::test]
+async fn should_start_each_grading_on_the_grader_and_at_the_effort_its_decision_calls_for() {
+    use SetLevel::{AsTheRulesGive, ByHand};
+
+    let simple = |filing: NewDecision| NewDecision {
+        grading_depth: GradingDepth::Simple,
+        ..filing
+    };
+    let trivial = |filing: NewDecision| NewDecision {
+        grading_depth: GradingDepth::Trivial,
+        ..filing
+    };
+    let cannot_be_undone = |filing: NewDecision| NewDecision {
+        cannot_be_undone: true,
+        ..filing
+    };
+    let cases: Vec<(&str, NewDecision, SetLevel, Level, &str, GradingEffort)> = vec![
+        (
+            "low",
+            holding_up(0),
+            AsTheRulesGive,
+            Level::Low,
+            STANDARD_MODEL,
+            GradingEffort::Xhigh,
+        ),
+        (
+            "medium",
+            holding_up(1),
+            AsTheRulesGive,
+            Level::Medium,
+            STANDARD_MODEL,
+            GradingEffort::Xhigh,
+        ),
+        (
+            "medium that cannot be undone",
+            cannot_be_undone(holding_up(1)),
+            AsTheRulesGive,
+            Level::Medium,
+            STANDARD_MODEL,
+            GradingEffort::Xhigh,
+        ),
+        (
+            "high",
+            holding_up(2),
+            AsTheRulesGive,
+            Level::High,
+            TOP_MODEL,
+            GradingEffort::High,
+        ),
+        (
+            "high that cannot be undone",
+            cannot_be_undone(holding_up(2)),
+            AsTheRulesGive,
+            Level::High,
+            TOP_MODEL,
+            GradingEffort::Xhigh,
+        ),
+        (
+            "critical, set by hand",
+            holding_up(0),
+            ByHand(Level::Critical),
+            Level::Critical,
+            TOP_MODEL,
+            GradingEffort::Xhigh,
+        ),
+        (
+            "high by the rules, medium by hand",
+            holding_up(2),
+            ByHand(Level::Medium),
+            Level::Medium,
+            STANDARD_MODEL,
+            GradingEffort::Xhigh,
+        ),
+        (
+            "simple, though high and it cannot be undone",
+            simple(cannot_be_undone(holding_up(2))),
+            AsTheRulesGive,
+            Level::High,
+            STANDARD_MODEL,
+            GradingEffort::High,
+        ),
+        (
+            "simple and low",
+            simple(holding_up(0)),
+            AsTheRulesGive,
+            Level::Low,
+            STANDARD_MODEL,
+            GradingEffort::High,
+        ),
+        (
+            "trivial, though critical by hand",
+            trivial(holding_up(2)),
+            ByHand(Level::Critical),
+            Level::Critical,
+            STANDARD_MODEL,
+            GradingEffort::Medium,
+        ),
+        (
+            "trivial and medium",
+            trivial(holding_up(1)),
+            AsTheRulesGive,
+            Level::Medium,
+            STANDARD_MODEL,
+            GradingEffort::Medium,
+        ),
+    ];
+    for (name, filing, set_level, level, model, effort) in cases {
+        let Graded {
+            level: held,
+            start,
+            grading,
+            line,
+        } = graded_with(filing, set_level).await;
+        // The case is what it says it is: the level is the register's own.
+        assert_eq!(held, level, "{name}");
+        assert_eq!(start.model, model, "{name}");
+        assert_eq!(start.effort, effort.as_str(), "{name}");
+        // Both graders run on the one provider.
+        assert_eq!(start.provider, "claudeAgent", "{name}");
+        // What is kept with the grading is what ran.
+        assert_eq!(grading.model, model, "{name}");
+        assert_eq!(grading.effort, effort, "{name}");
+        assert!(
+            line.starts_with(&format!("Graded by {model} at {} effort.", effort.as_str())),
+            "{name}: {line}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn should_grade_with_the_default_models_when_the_file_names_none() {
+    for (threads, model, effort) in [
+        (1, "claude-opus-5-5", "xhigh"),
+        (2, "claude-fable-5-2", "high"),
+    ] {
+        let bench = Bench::new();
+        bench.set_runner(|runner| {
+            runner.grader_model = String::new();
+            runner.grader_standard_model = "  ".into();
+        });
+        bench.world.file("grade", holding_up(threads)).await;
+        bench.runner.pass().await;
+        let starts = bench.t3.starts();
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0].model, model);
+        assert_eq!(starts[0].effort, effort);
+    }
 }
 
 #[tokio::test]

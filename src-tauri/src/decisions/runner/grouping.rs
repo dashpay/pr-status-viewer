@@ -61,6 +61,7 @@ use decisions_core::api::{
     ApiError, ClaimGroupingRequest, CompleteGroupingRequest, ErrorCode, FailGroupingRequest,
     ReadRoadmapQuery,
 };
+use decisions_core::grading::GraderTier;
 use decisions_core::ids::{IdempotencyKey, Repo, ThreadId};
 use decisions_core::limits::MAX_GROUPING_CLAIM_CANDIDATES;
 use decisions_core::roadmap::grouping::{GithubCandidate, grouping_lease};
@@ -680,7 +681,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 return Err(api(other));
             }
         };
-        let (provider, model) = config::grader(&settings);
+        let (provider, model) = config::grader(&settings, GraderTier::Top);
         let run = GroupingThread {
             run: claimed.run.clone(),
             thread: None,

@@ -10,6 +10,9 @@ import type {
   Decision,
   DecisionView,
   Frees,
+  GraderTier,
+  GradingDepth,
+  GradingEffort,
   Letter,
   Level,
   Login,
@@ -49,6 +52,30 @@ export function letterFor(scores: Scores): Letter {
   const cap: Letter = low <= 3 ? "D" : low <= 5 ? "C" : "A";
   const order: Letter[] = ["A", "B", "C", "D", "F"];
   return order[Math.max(order.indexOf(byTotal), order.indexOf(cap))];
+}
+
+/**
+ * Core's `needed_grading`: which grader grades a decision, and how hard it
+ * works. Trivial and simple go to the standard model whatever the level;
+ * otherwise Low and Medium go to the standard model at xhigh, High to the top
+ * model (xhigh when it cannot be undone) and Critical to the top model at xhigh.
+ */
+export function neededGrading(
+  cannotBeUndone: boolean,
+  level: Level,
+  depth: GradingDepth,
+): { grader: GraderTier; effort: GradingEffort } {
+  if (depth === "trivial") return { grader: "standard", effort: "medium" };
+  if (depth === "simple") return { grader: "standard", effort: "high" };
+  switch (level) {
+    case "low":
+    case "medium":
+      return { grader: "standard", effort: "xhigh" };
+    case "high":
+      return { grader: "top", effort: cannotBeUndone ? "xhigh" : "high" };
+    case "critical":
+      return { grader: "top", effort: "xhigh" };
+  }
 }
 
 /** Core's `in_table`. */

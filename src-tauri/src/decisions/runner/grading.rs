@@ -411,9 +411,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 Ok(thread) => {
                     let now = self.clock.now();
                     log::info!(
-                        "decisions runner: started grading thread {thread} for {} (job {}, effort {})",
+                        "decisions runner: started grading thread {thread} for {} (job {}, {} grader, effort {})",
                         job.decision,
                         job.id,
+                        claimed.job.grader.as_str(),
                         claimed.job.effort.as_str()
                     );
                     self.change(|state| {
@@ -485,13 +486,15 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 )
             })?,
         };
-        let (provider, model) = config::grader(&self.settings());
+        // Core said which of the two graders this decision needs, and how
+        // hard it works; which model each one is, is this computer's.
+        let (provider, model) = config::grader(&self.settings(), claimed.job.grader);
         let request = StartRequest {
             project: project.root.to_string_lossy().into_owned(),
             title: brief::title(&input.id, &input.question),
             provider,
             model: model.clone(),
-            // High or xhigh, as core's type allows and nothing else.
+            // Medium, high or xhigh, as core's type allows and nothing else.
             effort: claimed.job.effort.as_str().to_owned(),
             worktree: base.clone(),
             output_schema: Some(brief::schema_file(&self.cache_dir)?),

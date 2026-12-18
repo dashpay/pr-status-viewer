@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{Decision, DecisionOption, Level, LevelOverride, OptionSource, Pick, ReadAt};
-use crate::grading::Grading;
+use crate::grading::{Grading, GradingDepth};
 use crate::ids::{DecisionId, LinkId, Login, OptionId, Repo, ThreadId};
 use crate::limits::MAX_NAME_CHARS;
 use crate::link::{LinkTarget, NewLink, PullRequestObserved};
@@ -82,6 +82,8 @@ pub enum FieldChange {
     Area(Option<String>),
     /// The "cannot be undone" mark.
     CannotBeUndone(bool),
+    /// How much thought grading needs: `full`, `simple` or `trivial`.
+    GradingDepth(GradingDepth),
     /// The author's pick, or none.
     AuthorPick(Option<Pick>),
     /// The decisions it must agree with. Replaces the whole list.
@@ -105,6 +107,7 @@ impl FieldChange {
             FieldChange::Project(_) => "the project",
             FieldChange::Area(_) => "the area",
             FieldChange::CannotBeUndone(_) => "the \"cannot be undone\" mark",
+            FieldChange::GradingDepth(_) => "how much thought grading needs",
             FieldChange::AuthorPick(_) => "the author's pick",
             FieldChange::LinkedDecisions(_) => "the linked decisions",
             FieldChange::ReadAt(_) => "where it was read",
@@ -197,6 +200,7 @@ impl Decision {
                     changed.area = area.map(|area| area.trim().to_owned());
                 }
                 FieldChange::CannotBeUndone(mark) => changed.cannot_be_undone = mark,
+                FieldChange::GradingDepth(depth) => changed.grading_depth = depth,
                 FieldChange::AuthorPick(pick) => changed.author_pick = pick,
                 FieldChange::LinkedDecisions(linked) => changed.linked_decisions = linked,
                 FieldChange::ReadAt(read_at) => changed.read_at = read_at,
@@ -609,6 +613,43 @@ mod tests {
     }
 
     #[test]
+    fn should_let_either_owner_say_how_much_thought_grading_needs() {
+        let mut record = decision(1);
+        assert_eq!(record.grading_depth, GradingDepth::Full);
+        assert_eq!(
+            record.apply_changes(
+                &[FieldChange::GradingDepth(GradingDepth::Simple)],
+                &bob(),
+                at(1)
+            ),
+            Err(RuleError::NotAnOwner { decider: sam() })
+        );
+        // Whoever filed it may, and so may the decider.
+        record
+            .apply_changes(
+                &[FieldChange::GradingDepth(GradingDepth::Simple)],
+                &ana(),
+                at(2),
+            )
+            .unwrap();
+        assert_eq!(record.grading_depth, GradingDepth::Simple);
+        assert_eq!(record.version, 2);
+        record
+            .apply_changes(
+                &[FieldChange::GradingDepth(GradingDepth::Trivial)],
+                &sam(),
+                at(3),
+            )
+            .unwrap();
+        assert_eq!(record.grading_depth, GradingDepth::Trivial);
+        assert_eq!(record.version, 3);
+        assert_eq!(
+            record.grading_plan().effort,
+            crate::grading::GradingEffort::Medium
+        );
+    }
+
+    #[test]
     fn should_let_only_the_decider_hand_over_or_override_the_level() {
         let mut record = decision(1);
         assert_eq!(
@@ -686,7 +727,24 @@ mod tests {
             serde_json::from_str::<FieldChange>(r#"{"field":"project","value":null}"#).unwrap(),
             FieldChange::Project(None)
         );
+        assert_eq!(
+            serde_json::to_string(&FieldChange::GradingDepth(GradingDepth::Simple)).unwrap(),
+            r#"{"field":"gradingDepth","value":"simple"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<FieldChange>(r#"{"field":"gradingDepth","value":"trivial"}"#)
+                .unwrap(),
+            FieldChange::GradingDepth(GradingDepth::Trivial)
+        );
+        assert!(
+            serde_json::from_str::<FieldChange>(r#"{"field":"gradingDepth","value":"none"}"#)
+                .is_err()
+        );
         assert_eq!(FieldChange::DueAt(None).label(), "the due date");
+        assert_eq!(
+            FieldChange::GradingDepth(GradingDepth::Full).label(),
+            "how much thought grading needs"
+        );
     }
 
     #[test]

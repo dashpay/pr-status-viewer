@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::claim::{Claim, ClaimError, Claimant, Slot, Taking, check_claim, check_holder};
 use crate::decision::Decision;
-use crate::grading::GradingEffort;
+use crate::grading::{GraderTier, GradingEffort};
 use crate::ids::{DecisionId, DeviceId, JobId, Login};
 use crate::importance::{Register, compare_ranked};
 use crate::limits::{MAX_FAILURE_CHARS, MAX_GRADINGS_AT_ONCE, MAX_SHORT_REASON_CHARS};
@@ -21,6 +21,10 @@ pub struct GradingJob {
     pub id: JobId,
     /// The decision to grade.
     pub decision: DecisionId,
+    /// Which of the computer's grading models grades it. A job stored
+    /// before there were two says nothing, and means the top one.
+    #[serde(default)]
+    pub grader: GraderTier,
     /// How hard the grading model should work.
     pub effort: GradingEffort,
     /// Whose computer grades it: the person the decision was filed for.
@@ -74,12 +78,14 @@ pub enum JobState {
 
 impl GradingJob {
     /// A queued job to grade `decision`, for the computer of whoever filed
-    /// it, at the effort the decision calls for.
+    /// it, with the grader and at the effort the decision calls for.
     pub fn for_decision(id: JobId, decision: &Decision, now: DateTime<Utc>) -> Self {
+        let plan = decision.grading_plan();
         Self {
             id,
             decision: decision.id.clone(),
-            effort: decision.grading_effort(),
+            grader: plan.grader,
+            effort: plan.effort,
             run_by: decision.filed_by.login.clone(),
             state: JobState::Queued,
             attempts: 0,
@@ -223,6 +229,7 @@ mod tests {
 
     use super::*;
     use crate::decision::Level;
+    use crate::grading::GradingDepth;
     use crate::link::{LinkTarget, NewLink};
     use crate::testing::{at, decision, device, login, repo};
 
@@ -239,22 +246,47 @@ mod tests {
     }
 
     #[test]
-    fn should_queue_a_job_for_the_filers_computer_at_the_needed_effort() {
+    fn should_queue_a_job_for_the_filers_computer_with_the_needed_grader_and_effort() {
+        // A Low decision: the standard model, at xhigh.
         let plain = job("j1", 1);
         assert_eq!(plain.state, JobState::Queued);
         assert_eq!(plain.run_by, login("ana"));
-        assert_eq!(plain.effort, GradingEffort::High);
+        assert_eq!(plain.grader, GraderTier::Standard);
+        assert_eq!(plain.effort, GradingEffort::Xhigh);
         assert_eq!(plain.decision, DecisionId::service(1));
 
-        let mut serious = decision(2);
-        serious.cannot_be_undone = true;
-        let job = GradingJob::for_decision(JobId::parse("j2").unwrap(), &serious, at(0));
+        let mut high = decision(2);
+        high.importance.level = Level::High;
+        let job = GradingJob::for_decision(JobId::parse("j2").unwrap(), &high, at(0));
+        assert_eq!(job.grader, GraderTier::Top);
+        assert_eq!(job.effort, GradingEffort::High);
+
+        high.cannot_be_undone = true;
+        let job = GradingJob::for_decision(JobId::parse("j3").unwrap(), &high, at(0));
+        assert_eq!(job.grader, GraderTier::Top);
         assert_eq!(job.effort, GradingEffort::Xhigh);
 
         let mut critical = decision(3);
         critical.importance.level = Level::Critical;
-        let job = GradingJob::for_decision(JobId::parse("j3").unwrap(), &critical, at(0));
+        let job = GradingJob::for_decision(JobId::parse("j4").unwrap(), &critical, at(0));
+        assert_eq!(job.grader, GraderTier::Top);
         assert_eq!(job.effort, GradingEffort::Xhigh);
+
+        critical.grading_depth = GradingDepth::Trivial;
+        let job = GradingJob::for_decision(JobId::parse("j5").unwrap(), &critical, at(0));
+        assert_eq!(job.grader, GraderTier::Standard);
+        assert_eq!(job.effort, GradingEffort::Medium);
+    }
+
+    #[test]
+    fn should_read_a_job_stored_before_there_were_two_graders_as_the_top_one() {
+        let mut json = serde_json::to_value(job("j1", 1)).unwrap();
+        assert_eq!(json["grader"], "standard");
+        json.as_object_mut().unwrap().remove("grader");
+        json["effort"] = serde_json::json!("high");
+        let read: GradingJob = serde_json::from_value(json).unwrap();
+        assert_eq!(read.grader, GraderTier::Top);
+        assert_eq!(read.effort, GradingEffort::High);
     }
 
     #[test]

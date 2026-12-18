@@ -5,13 +5,41 @@
 // `#/questions`, `#/roadmap`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`,
 // `#/log`, `#/inbox`, so Back and links work.
 
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
+import { Dialog } from "../../components/ui/Dialog";
 import { useApp } from "../../state/store";
 import { useDecisions } from "../state/store";
 import { EXPECTATIONS, hashToScreen, listOf, NEEDS_ME, QUESTIONS, ROADMAP, sameScreen, screenToHash, type DecisionListScreen } from "../nav";
 import { DecisionsArea } from "../components/DecisionsArea";
-import { DecisionsDialogs } from "../components/DecisionsDialogs";
 import "./WebApp.css";
+
+// The dialogs are a chunk of their own, as they are in the app (`App.tsx`),
+// which keeps this page's main chunk under 500 kB. The page fetches it as it
+// opens, so a dialog shows at once. When the chunk cannot be fetched (a page
+// left open across a release, or no network), a dialog says so in one line
+// and the rest of the page stays.
+const loadDialogs = () =>
+  import("../components/DecisionsDialogs").then(
+    (m) => ({ default: m.DecisionsDialogs }),
+    () => ({ default: DialogsNotLoaded }),
+  );
+const DecisionsDialogs = lazy(loadDialogs);
+
+function DialogsNotLoaded() {
+  const asked = useDecisions((s) => s.dialog != null);
+  const setDialog = useDecisions((s) => s.setDialog);
+  if (!asked) return null;
+  const close = () => setDialog(null);
+  return (
+    <Dialog title="This part of the page could not be loaded" description="Reload the page to use it." size="sm" onClose={close}>
+      <div className="dialog-actions">
+        <button type="button" className="btn" onClick={close}>
+          Close
+        </button>
+      </div>
+    </Dialog>
+  );
+}
 
 const LINKS: { screen: DecisionListScreen; label: string }[] = [
   { screen: NEEDS_ME, label: "Needs me" },
@@ -51,6 +79,9 @@ export function useHashScreen(): void {
 
 export function WebApp() {
   useHashScreen();
+  useEffect(() => {
+    void loadDialogs();
+  }, []);
   const screen = useApp((s) => s.decisionScreen);
   const me = useDecisions((s) => s.me?.login ?? null);
   const ready = useDecisions((s) => s.status === "ready" && s.connection?.state !== "signedOut");
@@ -121,7 +152,9 @@ export function WebApp() {
       <main className="dw-main" aria-label="Decisions">
         <DecisionsArea />
       </main>
-      <DecisionsDialogs />
+      <Suspense fallback={null}>
+        <DecisionsDialogs />
+      </Suspense>
     </div>
   );
 }

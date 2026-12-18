@@ -13,7 +13,8 @@
 //! - [`validate`], [`limits`]: what a filing must hold, and the size limits.
 //! - [`importance`]: what a decision holds up, its level, and the order of
 //!   "Needs me".
-//! - [`grading`]: the grader's report, the letter, effort and staleness.
+//! - [`grading`]: the grader's report, the letter, which grader grades and
+//!   how hard, and staleness.
 //! - [`action`], [`job`], [`claim`]: what runs after an answer, grading
 //!   jobs, and how a computer takes either.
 //! - [`event`], [`inbox`]: the history, and drafts found by a sweeper.
@@ -78,7 +79,9 @@ pub use edit::{FieldChange, RuleError};
 pub use event::{CommentKind, Event, EventKind};
 pub use expectation::{Expectation, NewExpectation, Team};
 pub use filing::NewDecision;
-pub use grading::{Grading, GradingEffort, GradingReport, Letter, Scores};
+pub use grading::{
+    GraderTier, Grading, GradingDepth, GradingEffort, GradingPlan, GradingReport, Letter, Scores,
+};
 pub use ids::{
     ActionId, CardId, CategoryName, CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId,
     ExpectationId, GroupingRunId, IdempotencyKey, JobId, LinkId, Login, OptionId, QuestionId, Repo,

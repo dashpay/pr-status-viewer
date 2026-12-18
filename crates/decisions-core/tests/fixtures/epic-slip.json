@@ -70,6 +70,7 @@
         "overridden": null
       },
       "cannotBeUndone": false,
+      "gradingDepth": "full",
       "options": [
         {
           "id": "A",
@@ -144,6 +145,7 @@
         "overridden": null
       },
       "cannotBeUndone": false,
+      "gradingDepth": "full",
       "options": [
         {
           "id": "A",

@@ -63,6 +63,7 @@ pub fn filing_for(decider: &str) -> NewDecision {
         project: Some(Repo::parse("dashpay/platform").unwrap_or_else(|error| panic!("{error}"))),
         area: None,
         cannot_be_undone: false,
+        grading_depth: Default::default(),
         options: vec![option("A"), option("B")],
         author_pick: Some(Pick {
             option: option_id("A"),

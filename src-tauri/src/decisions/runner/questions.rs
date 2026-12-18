@@ -34,6 +34,7 @@
 use decisions_client::{Hub, HubError, can_wait};
 use decisions_core::api::{ApiError, ErrorCode, ListQuestionsQuery, QuestionFilter};
 use decisions_core::expectation::NewParty;
+use decisions_core::grading::GraderTier;
 use decisions_core::ids::{QuestionId, ThreadId};
 use decisions_core::limits::MAX_PAGE_SIZE;
 use decisions_core::question::{FilingContext, NewQuestion, Question};
@@ -133,7 +134,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             blocks: &request.blocks,
         })
         .map_err(|why| refusal(ErrorCode::Unavailable, why))?;
-        let (provider, model) = config::grader(&settings);
+        let (provider, model) = config::grader(&settings, GraderTier::Top);
         let start = StartRequest {
             project: project.root.to_string_lossy().into_owned(),
             title: brief::question_title(&request.question),

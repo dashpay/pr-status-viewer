@@ -5,6 +5,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use decisions_core::grading::GraderTier;
+
 use crate::error::{AppError, AppResult};
 use crate::model::{Config, RunnerConfig, pr_id};
 
@@ -167,8 +169,13 @@ pub const STARTS_PER_DAY_RANGE: std::ops::RangeInclusive<u32> = 1..=50;
 /// The T3 Code provider instance a grading thread runs on, unless the config
 /// file names another.
 pub const DEFAULT_GRADER_PROVIDER: &str = "claudeAgent";
-/// The model a grading thread runs, unless the config file names another.
+/// The top grading model, unless the config file names another: it grades
+/// the High and Critical decisions, and runs the threads that prepare a
+/// question and group the roadmap.
 pub const DEFAULT_GRADER_MODEL: &str = "claude-fable-5-2";
+/// The standard grading model, unless the config file names another: it
+/// grades everything else.
+pub const DEFAULT_GRADER_STANDARD_MODEL: &str = "claude-opus-5-5";
 
 /// The daily cap as the runner uses it: a value edited in the file to
 /// something outside the range is held within it.
@@ -178,9 +185,10 @@ pub fn starts_per_day(runner: &RunnerConfig) -> u32 {
         .clamp(*STARTS_PER_DAY_RANGE.start(), *STARTS_PER_DAY_RANGE.end())
 }
 
-/// The grader's provider instance and model, falling back to the defaults
-/// when the file holds an empty one.
-pub fn grader(runner: &RunnerConfig) -> (String, String) {
+/// The grader's provider instance and the model of this tier, falling back
+/// to the defaults when the file holds an empty one. Core says which tier a
+/// grading needs (`needed_grading`); both tiers run on the one provider.
+pub fn grader(runner: &RunnerConfig, tier: GraderTier) -> (String, String) {
     let or = |value: &str, default: &str| {
         let value = value.trim();
         if value.is_empty() {
@@ -189,10 +197,11 @@ pub fn grader(runner: &RunnerConfig) -> (String, String) {
             value.to_owned()
         }
     };
-    (
-        or(&runner.grader_provider, DEFAULT_GRADER_PROVIDER),
-        or(&runner.grader_model, DEFAULT_GRADER_MODEL),
-    )
+    let model = match tier {
+        GraderTier::Top => or(&runner.grader_model, DEFAULT_GRADER_MODEL),
+        GraderTier::Standard => or(&runner.grader_standard_model, DEFAULT_GRADER_STANDARD_MODEL),
+    };
+    (or(&runner.grader_provider, DEFAULT_GRADER_PROVIDER), model)
 }
 
 /// Most contributors one config may track. Each tracked login widens the
@@ -676,6 +685,10 @@ mod tests {
         assert!(old.decisions.runner.grade_new_decisions);
         assert_eq!(old.decisions.runner.grader_provider, "claudeAgent");
         assert_eq!(old.decisions.runner.grader_model, "claude-fable-5-2");
+        assert_eq!(
+            old.decisions.runner.grader_standard_model,
+            "claude-opus-5-5"
+        );
 
         let mut config = cfg(&["dashpay/platform"], &[]);
         config.decisions.address = Some("https://decisions.example.org".into());
@@ -699,8 +712,28 @@ mod tests {
         let edited = store.load().unwrap().decisions.runner;
         assert_eq!(edited.grader_provider, "claudeAgent_cliproxy");
         assert_eq!(edited.grader_model, "claude-fable-5-2");
+        assert_eq!(edited.grader_standard_model, "claude-opus-5-5");
         assert!(!edited.enabled);
         assert_eq!(edited.max_starts_per_day, 5);
+
+        // A file written before there were two graders names only the top
+        // one: it keeps it, and the standard one is the default.
+        fs::write(
+            &path,
+            r#"{"projects":[],"decisions":{"runner":{"enabled":true,"maxStartsPerDay":7,"gradeNewDecisions":true,"graderProvider":"claudeAgent","graderModel":"my-top-model"}}}"#,
+        )
+        .unwrap();
+        let before = store.load().unwrap().decisions.runner;
+        assert_eq!(before.grader_model, "my-top-model");
+        assert_eq!(before.grader_standard_model, "claude-opus-5-5");
+        assert!(before.enabled);
+        // Saved again, the file names both.
+        let mut config = store.load().unwrap();
+        config.decisions.runner.grader_standard_model = "my-standard-model".into();
+        store.save(&config).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"graderModel\": \"my-top-model\""));
+        assert!(text.contains("\"graderStandardModel\": \"my-standard-model\""));
     }
 
     #[test]
@@ -711,11 +744,45 @@ mod tests {
         assert_eq!(starts_per_day(&runner), 1);
         runner.max_starts_per_day = 5_000;
         assert_eq!(starts_per_day(&runner), 50);
+    }
+
+    #[test]
+    fn the_grader_is_the_model_of_its_tier_on_the_one_provider() {
+        let mut runner = RunnerConfig::default();
+        assert_eq!(
+            grader(&runner, GraderTier::Top),
+            ("claudeAgent".to_owned(), "claude-fable-5-2".to_owned())
+        );
+        assert_eq!(
+            grader(&runner, GraderTier::Standard),
+            ("claudeAgent".to_owned(), "claude-opus-5-5".to_owned())
+        );
+        // An empty one in the file falls back to its default; spaces
+        // around a name are dropped.
         runner.grader_provider = "  ".into();
         runner.grader_model = " my-model ".into();
+        runner.grader_standard_model = " ".into();
         assert_eq!(
-            grader(&runner),
+            grader(&runner, GraderTier::Top),
             ("claudeAgent".to_owned(), "my-model".to_owned())
+        );
+        assert_eq!(
+            grader(&runner, GraderTier::Standard),
+            ("claudeAgent".to_owned(), "claude-opus-5-5".to_owned())
+        );
+        runner.grader_provider = "claudeAgent_cliproxy".into();
+        runner.grader_model = String::new();
+        runner.grader_standard_model = " my-standard ".into();
+        assert_eq!(
+            grader(&runner, GraderTier::Top),
+            (
+                "claudeAgent_cliproxy".to_owned(),
+                "claude-fable-5-2".to_owned()
+            )
+        );
+        assert_eq!(
+            grader(&runner, GraderTier::Standard),
+            ("claudeAgent_cliproxy".to_owned(), "my-standard".to_owned())
         );
     }
 

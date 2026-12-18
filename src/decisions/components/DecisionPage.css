@@ -28,7 +28,8 @@
 .dl-head { display: flex; flex-direction: column; gap: 6px; }
 .dl-head__marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .dl-head__id { font-size: 12px; font-weight: 600; color: var(--dim); }
-.dl-head__rules { font-size: 11.5px; }
+.dl-head__rules,
+.dl-head__depth { font-size: 11.5px; }
 .dl-head__question { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
 .dl-head__why { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .dl-head__facts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 2px 0 0; font-size: 11.5px; }
@@ -102,7 +103,8 @@
 :root[data-layout="phone"] .dl-head__facts > div { display: grid; grid-template-columns: 8em minmax(0, 1fr); gap: 10px; }
 :root[data-layout="phone"] .dl-head__facts dt { white-space: normal; }
 :root[data-layout="phone"] .dl-head__restricted,
-:root[data-layout="phone"] .dl-head__rules { font-size: 13px; }
+:root[data-layout="phone"] .dl-head__rules,
+:root[data-layout="phone"] .dl-head__depth { font-size: 13px; }
 :root[data-layout="phone"] .dl-notice,
 :root[data-layout="phone"] .dl-stale { font-size: 14px; }
 :root[data-layout="phone"] .dl-section__title { font-size: 12px; }

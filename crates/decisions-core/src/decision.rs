@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::grading::Grading;
+use crate::grading::{Grading, GradingDepth};
 use crate::ids::{CommitSha, DecisionId, Login, OptionId, Repo, StoreKind, ThreadId};
 use crate::link::Link;
 use crate::outcome::Outcome;
@@ -40,6 +40,10 @@ pub struct Decision {
     /// Set for consensus rules, anything a shipped protocol version selects,
     /// public interfaces, cryptography and fees. Separate from importance.
     pub cannot_be_undone: bool,
+    /// How much thought grading it needs, as whoever filed it said or a
+    /// person set later. `full` when nothing was said.
+    #[serde(default)]
+    pub grading_depth: GradingDepth,
     /// The options, at least two.
     pub options: Vec<DecisionOption>,
     /// What whoever filed it would choose, and why.

@@ -139,6 +139,9 @@ pub fn decision(view: &DecisionView) -> String {
     if decision.cannot_be_undone {
         lines.push("Marked \"cannot be undone\".".to_owned());
     }
+    if !decision.grading_depth.is_full() {
+        lines.push(format!("Grading: {}.", decision.grading_depth.as_str()));
+    }
     if let Some(due) = decision.due_at {
         lines.push(format!("Needed by {}.", due.format("%Y-%m-%d")));
     }

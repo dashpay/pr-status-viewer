@@ -222,11 +222,13 @@ impl Register {
                 },
                 now,
             )?;
-            // The grader reads the code as it is now, at the effort the
-            // decision calls for now.
+            // The grader reads the code as it is now, and is the grader the
+            // decision calls for now, at the effort it calls for now.
             ctx.sync_read_at(&job.decision, &caller.actor())?;
             if !renewal {
-                job.effort = ctx.find(&job.decision)?.grading_effort();
+                let plan = ctx.find(&job.decision)?.grading_plan();
+                job.grader = plan.grader;
+                job.effort = plan.effort;
             }
             rows::update_work(ctx.conn, &job)?;
             ctx.notify(&job.decision, ChangeKind::JobsChanged)?;

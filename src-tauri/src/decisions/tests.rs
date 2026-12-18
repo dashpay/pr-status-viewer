@@ -1980,8 +1980,15 @@ async fn should_keep_the_runner_settings_within_their_limits() {
     }
     assert!(!world.app.settings.lock().unwrap().runner.enabled);
 
-    // The grader's provider and model, set in the file, are left alone.
+    // The grader's provider and models, set in the file, are left alone.
     world.app.settings.lock().unwrap().runner.grader_provider = "claudeAgent_cliproxy".into();
+    world
+        .app
+        .settings
+        .lock()
+        .unwrap()
+        .runner
+        .grader_standard_model = "my-standard-model".into();
     let saved = world
         .area
         .set_runner_settings(
@@ -2004,6 +2011,8 @@ async fn should_keep_the_runner_settings_within_their_limits() {
     assert!(held.enabled && !held.grade_new_decisions);
     assert_eq!(held.max_starts_per_day, 50);
     assert_eq!(held.grader_provider, "claudeAgent_cliproxy");
+    assert_eq!(held.grader_model, "claude-fable-5-2");
+    assert_eq!(held.grader_standard_model, "my-standard-model");
     // "Group the roadmap on this computer" is off until the person turns
     // it on, and is saved like the rest.
     assert!(!held.group_roadmap);
@@ -2029,6 +2038,8 @@ async fn should_keep_the_runner_settings_within_their_limits() {
     .unwrap();
     assert!(old.enabled && !old.group_roadmap);
     assert_eq!(old.max_starts_per_day, 7);
+    // And with the standard grading model it had no name for.
+    assert_eq!(old.grader_standard_model, "claude-opus-5-5");
     assert!(!crate::model::RunnerConfig::default().group_roadmap);
 
     world.app.save_fails.store(true, Ordering::SeqCst);

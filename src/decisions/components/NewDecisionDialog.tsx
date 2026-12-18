@@ -132,6 +132,8 @@ export function NewDecisionDialog({ draft, onClose }: { draft?: InboxDraft; onCl
       project: project.trim() || null,
       area: area.trim() || null,
       cannotBeUndone,
+      // The form has no control for it: a draft keeps what its thread said.
+      gradingDepth: proposal?.gradingDepth ?? "full",
       options: options.map(optionFromDraft),
       authorPick: pick ? { option: pick, reason: pickReason.trim() } : null,
       links,

@@ -65,8 +65,8 @@ pub enum ConnectionSubject {
 }
 
 /// The switch "This computer carries out decisions" and its three
-/// settings, as Settings shows them. The grader's provider and model are
-/// in the config file only.
+/// settings, as Settings shows them. The grader's provider and its two
+/// models are in the config file only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunnerSettings {

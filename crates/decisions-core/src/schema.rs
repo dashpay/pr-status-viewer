@@ -720,6 +720,18 @@ mod tests {
             keys_of(&record["grading"]),
             property_names(schema["$defs"]["Grading"].as_object().unwrap())
         );
+        // The same three words in the stored record, and the three efforts.
+        assert_eq!(
+            schema["$defs"]["GradingDepth"]["enum"],
+            serde_json::json!(["full", "simple", "trivial"])
+        );
+        let efforts: Vec<&str> = schema["$defs"]["GradingEffort"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|effort| effort["const"].as_str())
+            .collect();
+        assert_eq!(efforts, vec!["medium", "high", "xhigh"]);
         // Names that only camelCase renaming of variant fields produces.
         let text = print(&schema);
         for name in [
@@ -1233,6 +1245,13 @@ mod tests {
                 .map(Vec::len),
             Some(2)
         );
+        // How much thought grading needs is one of three plain words, and
+        // a filing that leaves it out means `full`.
+        assert_eq!(
+            schema["$defs"]["GradingDepth"]["enum"],
+            serde_json::json!(["full", "simple", "trivial"])
+        );
+        assert_eq!(schema["properties"]["gradingDepth"]["default"], "full");
     }
 
     #[test]
@@ -1247,6 +1266,7 @@ mod tests {
             "project",
             "area",
             "cannotBeUndone",
+            "gradingDepth",
             "authorPick",
             "linkedDecisions",
             "readAt",

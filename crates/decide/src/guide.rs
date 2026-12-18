@@ -53,6 +53,8 @@ How to file
    - readAt: the commits and pull request heads you read the facts at.
    - cannotBeUndone: true for consensus rules, anything a shipped protocol
      version selects, public interfaces, cryptography and fees.
+   - gradingDepth: leave it out, or \"simple\" when the facts are few and the
+     options are clear-cut, \"trivial\" when grading needs no thought.
 3. File it: decide file --file filing.json
    Filing the same question again from the same thread gives the same
    decision, so a retry is safe.
@@ -235,6 +237,7 @@ mod tests {
             "authorPick",
             "readAt",
             "cannotBeUndone",
+            "gradingDepth",
         ] {
             assert!(GUIDE.contains(word), "{word}");
         }
