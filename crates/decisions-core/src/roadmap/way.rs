@@ -9,10 +9,13 @@
 //!   link of direction `blocks` to that epic, a question that lists the
 //!   epic in `blocks`, an expectation that lists it in `about`.
 //!
-//! Only open ones count: a decision that still waits for its answer, a
-//! question that still waits on one of the two, an expectation that is
-//! still between the two. A restricted decision (an `L-` id) never
-//! appears: the team's register does not hold it.
+//! Such a record is tied to the epic, open or not (`decision_is_tied`,
+//! `question_is_tied`, `expectation_is_tied`; why an epic slipped looks at
+//! closed ones too, see [`super::slip`]). Only open ones are in its way: a
+//! decision that still waits for its answer, a question that still waits
+//! on one of the two, an expectation that is still between the two. A
+//! restricted decision (an `L-` id) is never tied: the team's register
+//! does not hold it.
 
 use serde::{Deserialize, Serialize};
 
@@ -69,6 +72,37 @@ fn blocks(decision: &Decision, anchor: Option<&IssueRef>) -> bool {
     })
 }
 
+/// True when `decision` is tied to `epic`, open or not: a decision of the
+/// team's register that was joined to the epic or blocks its GitHub issue.
+pub fn decision_is_tied(epic: &Epic, decision: &Decision) -> bool {
+    decision.id.store() == StoreKind::Service
+        && (epic.has(&Item::Decision {
+            decision: decision.id.clone(),
+        }) || blocks(decision, epic.anchor.as_ref()))
+}
+
+/// True when `question` is tied to `epic`, open or not: joined to the
+/// epic, or listing its GitHub issue in `blocks`.
+pub fn question_is_tied(epic: &Epic, question: &Question) -> bool {
+    epic.has(&Item::Question {
+        question: question.id.clone(),
+    }) || question
+        .blocks
+        .iter()
+        .any(|about| names(about, epic.anchor.as_ref()))
+}
+
+/// True when `expectation` is tied to `epic`, open or not: joined to the
+/// epic, or listing its GitHub issue in `about`.
+pub fn expectation_is_tied(epic: &Epic, expectation: &Expectation) -> bool {
+    epic.has(&Item::Expectation {
+        expectation: expectation.id.clone(),
+    }) || expectation
+        .about
+        .iter()
+        .any(|about| names(about, epic.anchor.as_ref()))
+}
+
 /// What is in `epic`'s way among these decisions, questions and
 /// expectations. Pass every one the register holds, or only the open
 /// ones: closed ones are left out either way.
@@ -78,36 +112,20 @@ pub fn in_the_way(
     questions: &[Question],
     expectations: &[Expectation],
 ) -> InTheWay {
-    let anchor = epic.anchor.as_ref();
     InTheWay {
         decisions: decisions
             .iter()
-            .filter(|decision| decision.is_open() && decision.id.store() == StoreKind::Service)
-            .filter(|decision| {
-                epic.has(&Item::Decision {
-                    decision: decision.id.clone(),
-                }) || blocks(decision, anchor)
-            })
+            .filter(|decision| decision.is_open() && decision_is_tied(epic, decision))
             .map(|decision| decision.id.clone())
             .collect(),
         questions: questions
             .iter()
-            .filter(|question| question.is_open())
-            .filter(|question| {
-                epic.has(&Item::Question {
-                    question: question.id.clone(),
-                }) || question.blocks.iter().any(|about| names(about, anchor))
-            })
+            .filter(|question| question.is_open() && question_is_tied(epic, question))
             .map(|question| question.id.clone())
             .collect(),
         expectations: expectations
             .iter()
-            .filter(|expectation| expectation.is_open())
-            .filter(|expectation| {
-                epic.has(&Item::Expectation {
-                    expectation: expectation.id.clone(),
-                }) || expectation.about.iter().any(|about| names(about, anchor))
-            })
+            .filter(|expectation| expectation.is_open() && expectation_is_tied(epic, expectation))
             .map(|expectation| expectation.id.clone())
             .collect(),
     }

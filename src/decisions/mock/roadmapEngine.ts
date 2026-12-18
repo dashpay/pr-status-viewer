@@ -527,30 +527,42 @@ export function joinAmong(
   };
 }
 
-/** Core's `in_the_way`: the open decisions, questions and expectations joined to the epic or naming its GitHub issue. */
+/** True when `about` names the epic's GitHub issue. */
+function namesAnchor(epic: Epic, about: { kind: string; repo?: string; number?: number }): boolean {
+  const anchor = epic.anchor;
+  return anchor != null && about.kind === "epic" && about.repo != null && same(about.repo, anchor.repo) && about.number === anchor.number;
+}
+
+/** Core's `decision_is_tied`: a decision of the team's register joined to the epic or blocking its GitHub issue, open or not. */
+export function decisionIsTied(epic: Epic, d: Decision): boolean {
+  // A restricted decision never is: the team's register does not hold it.
+  return (
+    d.id.startsWith("D-") &&
+    (hasItem(epic, { kind: "decision", decision: d.id }) || d.links.some((link) => link.direction === "blocks" && namesAnchor(epic, link.target)))
+  );
+}
+
+/** Core's `question_is_tied`: joined to the epic, or listing its GitHub issue in `blocks`, open or not. */
+export function questionIsTied(epic: Epic, q: Question): boolean {
+  return hasItem(epic, { kind: "question", question: q.id }) || q.blocks.some((about) => namesAnchor(epic, about));
+}
+
+/** Core's `expectation_is_tied`: joined to the epic, or listing its GitHub issue in `about`, open or not. */
+export function expectationIsTied(epic: Epic, e: Expectation): boolean {
+  return hasItem(epic, { kind: "expectation", expectation: e.id }) || e.about.some((about) => namesAnchor(epic, about));
+}
+
+/** Core's `in_the_way`: the open decisions, questions and expectations tied to the epic. */
 export function inTheWay(
   epic: Epic,
   decisions: readonly Decision[],
   questions: readonly Question[],
   expectations: readonly Expectation[],
 ): InTheWay {
-  const anchor = epic.anchor;
-  const names = (about: { kind: string; repo?: string; number?: number }) =>
-    anchor != null && about.kind === "epic" && about.repo != null && same(about.repo, anchor.repo) && about.number === anchor.number;
   return {
-    decisions: decisions
-      // A restricted decision never appears: the team's register does not hold it.
-      .filter((d) => isOpenStatus(d.status) && d.id.startsWith("D-"))
-      .filter((d) => hasItem(epic, { kind: "decision", decision: d.id }) || d.links.some((link) => link.direction === "blocks" && names(link.target)))
-      .map((d) => d.id),
-    questions: questions
-      .filter(isOpenQuestion)
-      .filter((q) => hasItem(epic, { kind: "question", question: q.id }) || q.blocks.some(names))
-      .map((q) => q.id),
-    expectations: expectations
-      .filter(isOpenExpectation)
-      .filter((e) => hasItem(epic, { kind: "expectation", expectation: e.id }) || e.about.some(names))
-      .map((e) => e.id),
+    decisions: decisions.filter((d) => isOpenStatus(d.status) && decisionIsTied(epic, d)).map((d) => d.id),
+    questions: questions.filter((q) => isOpenQuestion(q) && questionIsTied(epic, q)).map((q) => q.id),
+    expectations: expectations.filter((e) => isOpenExpectation(e) && expectationIsTied(epic, e)).map((e) => e.id),
   };
 }
 

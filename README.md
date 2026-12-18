@@ -716,6 +716,33 @@ answer, an expectation that is about it. Only open ones count, and a
 decision kept only on one Mac never shows. This is worked out each time and
 never stored.
 
+**Why it slipped.** An epic's page says, in a minute's reading, why the epic
+is late or at risk. It looks at everything tied to the epic, open or closed
+(the records "In its way" counts, and the sub-expectations beneath each
+expectation), and shows, in this order:
+
+- **Where it stands**, in words: "Late" (something tied to it is late or was
+  not met), "At risk" (something it depends on is in trouble, a decision in
+  its way is past the day it was needed by, or something where it slipped
+  is not met or answered yet), "Met late" (everything that slipped was met
+  or answered since), "On track", or "No dates" when no expectation is tied
+  to it. It never says "On track" while it lists where the epic slipped.
+- **Where it slipped first**, the earliest first: the bottom of each
+  expectation's trace (as an expectation's page traces it), with who waited
+  on whom down to it, and the decisions that held it up (named as the cause
+  when someone said why they were late, answered after the day they were
+  needed by, or still open past it). One that is late is dated from the
+  first of its dates that went by, even if that date was moved since. A
+  date the two agreed to move is never a cause by itself.
+- **Who waits on whom** now, the longest wait first.
+- **What happened**, oldest first: every date that moved (from what to what,
+  by how many days, who offered it, who accepted it and why), every date
+  that passed before it was met, deliveries, refusals, what people said
+  about why, and the decisions that were needed and when they were answered.
+
+It is worked out each time, never stored, and comes only with one epic's
+page, not with the Roadmap's list.
+
 In the app, Roadmap is in the Decisions group of the sidebar, after
 Questions. On the service's web page it is in the bar, at `#/roadmap`, and
 one epic is at `#/r/R-3`. Goals is a separate screen and works as before.
@@ -732,7 +759,8 @@ one epic is at `#/r/R-3`. Goals is a separate screen and works as before.
   its epics on the roadmap, in no category. Under the bar is the line about
   the automatic grouping, with "Group now" in the desktop app. The button is
   disabled, with the reason beside it, while a run cannot start.
-- **An epic's page** shows the same, then "In its way" as the rows of those
+- **An epic's page** shows the same, then "Why it slipped" (above), then
+  "In its way" as the rows of those
   decisions, questions and expectations, each opening its own page, and
   "What belongs to it" by kind, with who joined each item and "Take out".
   "Add something" takes an issue or pull request as `owner/name#123` or its

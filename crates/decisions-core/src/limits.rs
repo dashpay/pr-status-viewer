@@ -82,6 +82,9 @@ pub const EXPECTATION_DUE_SOON_DAYS: i64 = 3;
 /// How deep a chain of sub-expectations is followed when tracing why one
 /// was not met. Deeper ones are left out, and the trace says so.
 pub const MAX_TRACE_DEPTH: usize = 12;
+/// Most events in the story of why an epic slipped. Past it the oldest
+/// are left out, and the story says so.
+pub const MAX_SLIP_EVENTS: usize = 200;
 /// Longest context of a question one person asks another, and longest
 /// text of a step in its exchange that is not an answer (a question asked
 /// back, a reply, a note, a reason).

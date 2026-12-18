@@ -90,16 +90,16 @@ export function questionWaitsOn(q: Question): Login | null {
 }
 
 /** Core's `Question::waiting_since`: the last step that passed it on. Added context does not count. */
-function waitingSince(q: Question): number {
+export function questionWaitingSince(q: Question): string {
   for (let i = q.exchange.length - 1; i >= 0; i--) {
-    if (q.exchange[i].kind !== "context") return Date.parse(q.exchange[i].at);
+    if (q.exchange[i].kind !== "context") return q.exchange[i].at;
   }
-  return Date.parse(q.createdAt);
+  return q.createdAt;
 }
 
 /** Core's `Question::response_overdue`. */
 export function questionResponseOverdue(q: Question, now: number): boolean {
-  return questionWaitsOn(q) != null && Math.trunc((now - waitingSince(q)) / DAY_MS) >= QUESTION_RESPONSE_DAYS;
+  return questionWaitsOn(q) != null && Math.trunc((now - Date.parse(questionWaitingSince(q))) / DAY_MS) >= QUESTION_RESPONSE_DAYS;
 }
 
 /** Core's `Question::is_critical_for`. */

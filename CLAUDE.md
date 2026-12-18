@@ -343,6 +343,27 @@ owns:
   Nothing is ever written to GitHub. Its JSON is pinned by
   `tests/fixtures/epic.json`, which `roadmap/wire.rs` builds through the
   rules, change by change.
+- **Why an epic slipped** (`roadmap/slip.rs`): `EpicSlip::of`, worked out
+  from every decision, question and expectation the register holds (closed
+  ones count) and the current time, never stored. What is tied to an epic
+  is `way.rs`'s rule, open or not (`decision_is_tied`, `question_is_tied`,
+  `expectation_is_tied`); `in_the_way` is those, open. Beneath each tied
+  expectation it follows `Tree::trace` and gives the level (`SlipLevel`),
+  the causes the earliest first (the bottom of each trace with its chain
+  of who waited on whom, and the decisions that held it up: named as a
+  cause, answered after the day they were needed by, or open past it),
+  who waits on whose answer now, and the events oldest first (at most
+  `MAX_SLIP_EVENTS`). A moved date is never a cause; a cause that is late
+  is dated from the first of its dates that passed. The level takes the
+  causes into account, so it is never "on track" while there are causes,
+  and "met late" when all of them are met or answered. Beneath a tied
+  expectation it walks through withdrawn ones, as the trace does. It
+  travels as
+  `EpicView::slip`, which only `EpicView::one` fills (an answer about one
+  epic: reading, making or changing it) and a list leaves out, so it has
+  no endpoint, route or table of its own. Its JSON is pinned by
+  `tests/fixtures/epic-slip.json` (records in, slip out), which the UI's
+  mock replays.
 - **The automatic grouping** (`roadmap/grouping.rs`): an agent thread
   groups the roadmap, and nobody confirms it, so every rule about it is
   here. The thread is given data only (`GroupingInput`, built by
@@ -450,7 +471,9 @@ Rules that must not be broken:
   remembers every issue reported). Each call adds ONE change
   (`ChangeEvent::Roadmap`), which names the epic when the call changed
   that one epic and nothing else; a report adds it only when something a
-  screen shows is different.
+  screen shows is different. An answer about one epic is
+  `EpicView::one`, with why it slipped; the roadmap's list uses
+  `EpicView::of`, without it.
 - **The automatic grouping is core's too.** `engine/grouping.rs` is three
   calls: `claim_grouping` (core's `check_start`, `build_input` from what
   the app sent and the register's own open records, `GroupingRun::start`),
@@ -857,6 +880,7 @@ Rules that must not be broken:
 - The roadmap: `types.ts` mirrors core's `roadmap/` and `api/roadmap.rs`, with `Epic` or `Roadmap` in front of the names another record also has (`RoadmapSource`, `EpicItem`, `EpicJoin`, `EpicHeld`, `EpicObserved`, `EpicSkipped`, `EpicStateKind`). The mock's rules are `mock/roadmapEngine.ts`, a port of core's `mod.rs`, `change.rs`, `way.rs` and the views; its test replays core's fixture change by change, so change it together with core. `mock/roadmap.ts` holds the made-up data and the calls; `mockApi.ts` fetches it as a chunk of its own when the mock is made, so the Roadmap screen does not wait on a module the first time it shows. What is in an epic's way there is worked out from the mock's own decisions, questions and expectations. The screens show the backend's `RoadmapView` and `EpicView` as they are sent: which section an epic is in, the order, `inTheWay`, `lateExpectations` and `counts` are never worked out in the UI.
 - The automatic grouping in the UI: `RoadmapView.lastGrouping` (core's `LastGrouping`) is all a screen knows of a run. `components/Roadmap.tsx` shows it as one line under the bar (`GroupingLine`), with the thread's notes, the skip reasons and the counts left out behind "Details", and "Group now" in the desktop app only (`features.groupRoadmap`, not on a phone), disabled with the reason from `groupNowBlocked` while a run cannot start. The notes are rendered as plain text, never as markup. The words are in `lib/roadmapText.ts`; a test reads core's `SkipKind::label` and fails when they differ. The UI never builds or sends a report: `groupRoadmapNow` only asks the runner to try. The mock's rules are `mock/groupingEngine.ts`, a port of core's `roadmap/grouping.rs`, loaded when a run is first started; its test replays core's `grouping-run.json`, so change it together with core. What the roadmap read needs of a run (`lastGroupingOf`, `allowedAt`) is in `mock/roadmapEngine.ts`.
 - Roadmap screens: `components/Roadmap.tsx` (one folding section per category, with Edit and Remove on its heading, then "No category"), `EpicRow.tsx` (the row opens the epic; its GitHub issue is a link beside the row, never inside the button), `EpicPage.tsx` ("In its way" as `DecisionRow`, `QuestionRow` and `ExpectationRow`; "What belongs to it" by kind, where an issue or a pull request is only its reference and opens on GitHub; "Add something"; "Move it here" when the refusal has a problem at `move`), and `EpicDialogs.tsx` (New epic, Edit, and a category's form). Their words are `lib/roadmapText.ts`; a test reads core's `EpicState::label` and fails when they differ. In the store: `roadmap`, `epics`, `epicNotices`, and `roadmapChanges`, which goes up on a `roadmap` change event and on every decision, question and expectation change; the Roadmap screen and an open epic's page read themselves again when it does, and nothing is read while neither shows. Without the team's service the screens show the one line `ROADMAP_NEEDS_SERVICE`. Goals (`Goals.tsx`) is another screen and is not built from these records.
+- Why an epic slipped: `components/WhyItSlipped.tsx`, on `EpicPage.tsx` above "In its way", shows `EpicView.slip` as it is sent: the level, the causes and their order, the waits and the events are never worked out in the UI, and the section is not shown when `slip` is absent. Its words are `lib/slipText.ts`; a test reads core's `SlipLevel::label` and `SlipLevel::sentence` and fails when they differ. The mock's rules are `mock/slipEngine.ts`, a port of core's `roadmap/slip.rs` (`oneEpicViewOf` is core's `EpicView::one`); its test replays core's `epic-slip.json`, so change it together with core. The tied rules it shares with "In its way" are `decisionIsTied`, `questionIsTied` and `expectationIsTied` in `mock/roadmapEngine.ts`. On a phone the id of each event keeps its touch height in a column of its own. `WhyItSlipped` is a lazy chunk of its own (it keeps the web page's main chunk under 500 kB), fetched as the page opens; when it cannot be fetched the section shows one line instead and the rest of the page stays (`EpicPage.notLoaded.test.tsx`). Nothing in the main chunk may import `lib/slipText.ts` or `WhyItSlipped.tsx`, or the split is lost.
 - Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
 - `L-` ids and `visibility: "restricted"` are "Only on this Mac": never offered for sharing, except "Move to the team register" on the desktop.
 - On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, a question's threads to tell, and "Group now".

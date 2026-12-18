@@ -4,7 +4,7 @@
 //! ([`Epic::from_new`], [`Epic::from_issue`]), every way one changes and
 //! what the import and the machine may not change ([`Epic::apply`],
 //! [`Epic::join`], [`Epic::leave`], [`Epic::see`]), and what is in an
-//! epic's way ([`EpicView::of`]). The engine looks up what those rules ask
+//! epic's way and why it slipped ([`EpicView::one`]). The engine looks up what those rules ask
 //! about across records (whether the category exists, whether another
 //! epic has the GitHub issue or the item, whether a decision, question or
 //! expectation that is joined exists), stores what core allowed and
@@ -81,8 +81,10 @@ impl Book {
         RoadmapWorld::new(&ctx.world, &self.questions, &self.expectations)
     }
 
+    /// The view of one epic, as an answer about that epic gives it: with
+    /// why it slipped.
     fn view(&self, ctx: &Ctx<'_>, id: &EpicId) -> Run<EpicView> {
-        Ok(EpicView::of(
+        Ok(EpicView::one(
             &self.epics[self.at(id)?],
             &self.world(ctx),
             ctx.now,

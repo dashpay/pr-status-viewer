@@ -55,7 +55,6 @@ import {
   epicFromIssue,
   epicFromNew,
   epicNumber,
-  epicViewOf,
   isCategoryName,
   joinAmong,
   joinItem,
@@ -68,6 +67,7 @@ import {
   MAX_EPIC_ISSUE_REPORTS,
   type RoadmapWorld,
 } from "./roadmapEngine";
+import { oneEpicViewOf } from "./slipEngine";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -458,7 +458,8 @@ export function createMockRoadmap(deps: MockRoadmapDeps): MockRoadmapApi {
     if (!found) throw new DecisionsError({ code: "not_found", message: `There is no epic ${id}.` });
     return found;
   };
-  const view = async (id: EpicId): Promise<EpicView> => epicViewOf(find(id), await world(), now());
+  /** An answer about one epic: core's `EpicView::one`, with why it slipped. */
+  const view = async (id: EpicId): Promise<EpicView> => oneEpicViewOf(find(id), await world(), now());
   const changed = () => deps.emit({ subject: "roadmap", seq: deps.nextSeq(), at: iso() });
   const store = (epic: Epic) => {
     epics = epics.map((held) => (held.id === epic.id ? epic : held));
