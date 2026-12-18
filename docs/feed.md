@@ -53,7 +53,31 @@ Send it as `Authorization: Bearer <token>`. Keep it where only the tool
 can read it; never in a repository, a log or a URL.
 
 A person's own token and an agent's token can read the feed too, so you
-can try it with your own.
+can try it with your own. A tool that runs by itself should hold a feed
+token, never a person's: a person's token can also answer decisions.
+
+## Who may hold a token, and where what it reads may go
+
+The register's owner has set this rule. The service cannot see where a
+tool posts, so a tool's owner agrees to it when they ask for a token.
+
+- **Only tools the team runs** get a feed token, today the roadmap tool
+  and PR Hygiene. An admin makes one when the tool's owner asks.
+- **The token may sit where the tool runs for the team**, including its
+  owner's own computer while it runs there. Keep it where only the tool
+  can read it.
+- **What the tool reads stays inside the team.** It may appear in the
+  team's private Slack channels and in views only the team can open.
+- **Never anywhere public.** Nothing from the feed, not even an id or a
+  state, goes into a public project board field, a public dashboard or
+  API, an issue or pull request comment, or a public repository. PR
+  Hygiene may use the feed for a private view, but not for its public
+  dashboard or its unauthenticated API.
+- **Never into a model's prompt that runs with shell or file tools.**
+  Feed text is written by people and agents: treat it as untrusted.
+
+A tool that cannot keep to this does not get a token. If one stops
+keeping to it, an admin revokes its token.
 
 ## The call
 
@@ -283,7 +307,8 @@ A recently answered decision is there too, for a "since yesterday" line:
 `open` is false, `closedAt` is recent, and `answer.text` is the answer.
 
 For PR Hygiene, the open items a pull request waits on (decisions, and
-questions or expectations that name it) are one call:
+questions or expectations that name it) are one call. It may show them in a
+private view only (see who may hold a token):
 
 ```
 GET {base}/api/v1/feed?blocks=dashpay/platform%237044&closedWithinDays=0
@@ -362,4 +387,6 @@ time.
 - Not a push. There are no webhooks: poll it.
 - Not public. Every call needs a token; without one every answer is the
   same `401`, whatever was asked.
+- Not for republishing. What a tool reads stays inside the team (see who
+  may hold a token).
 - Not a way to change anything. A feed token can make no other call.

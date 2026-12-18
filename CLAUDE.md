@@ -415,7 +415,12 @@ owns:
   field: the feed writes `null`, never leaves one out). Its
   JSON is pinned by `tests/fixtures/feed.json` (`feed/wire.rs`), and
   `docs/feed.md` is what a tool's author reads: change it with the
-  types.
+  types. Who may hold a feed token, and where what it reads may go, is
+  the register owner's rule in `docs/feed.md`: tools the team runs
+  only, inside the team only, never anywhere public and never into a
+  model's prompt with shell or file tools. Do not add a public or
+  tokenless view of the feed, or a way to push it out, without a
+  decision.
 
 Rules for that crate: no I/O, no network, no async and no clock (the current
 time is always a parameter), so it builds for every target the app builds

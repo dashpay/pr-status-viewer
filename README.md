@@ -892,7 +892,18 @@ else. Only an admin makes one, and it is theirs:
 ```
 
 Revoke it like any device. Taking the admin off the list revokes it too.
-A person's own token and an agent's can read the feed as well.
+A person's own token and an agent's can read the feed as well, but a tool
+that runs by itself should hold a feed token, never a person's.
+
+Make one only for a tool the team runs, today the roadmap tool and PR
+Hygiene. What it reads stays inside the team: it may go to the team's
+private Slack channels and private views, never anywhere public (not even
+an id or a state on a public project board, dashboard, comment or
+repository), and never into a model's prompt that runs with shell or file
+tools. The token may sit where the tool runs for the team, including its
+owner's own computer. The service cannot check this, so the tool's owner
+agrees to it when they ask; revoke the token of a tool that does not keep
+to it. [`docs/feed.md`](docs/feed.md) has the rule in full.
 
 A release older than the one that added the feed does not know this kind
 of token. It never takes one for a person's, but it cannot read the row
