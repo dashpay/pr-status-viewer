@@ -1,0 +1,62 @@
+{
+  "settings": {
+    "login": "bruno",
+    "slackUser": "U012AB3CD",
+    "on": true,
+    "timeZone": "Europe/Berlin",
+    "quiet": {
+      "from": 20,
+      "to": 8,
+      "weekends": true
+    },
+    "since": "2026-12-16T09:00:00Z",
+    "problem": null,
+    "version": 1,
+    "updatedAt": "2026-12-16T09:00:00Z"
+  },
+  "delivery": true,
+  "recent": [
+    {
+      "key": "Q-3:arrived:bruno:2026-12-17T12:00:00.000Z",
+      "to": "bruno",
+      "kind": "arrived",
+      "about": {
+        "kind": "question",
+        "question": "Q-3"
+      },
+      "state": "unknown",
+      "covers": [],
+      "claimedAt": "2026-12-17T13:00:00Z",
+      "finishedAt": "2026-12-17T13:00:01Z",
+      "attempts": 1,
+      "reason": "Slack gave no answer in time."
+    },
+    {
+      "key": "E-7:arrived:bruno:2026-12-17T12:00:00.000Z",
+      "to": "bruno",
+      "kind": "arrived",
+      "about": {
+        "kind": "expectation",
+        "expectation": "E-7"
+      },
+      "state": "sent",
+      "covers": [],
+      "claimedAt": "2026-12-17T13:00:00Z",
+      "finishedAt": "2026-12-17T13:00:01Z",
+      "attempts": 1,
+      "reason": null
+    },
+    {
+      "key": "welcome:bruno:2026-12-16T09:00:00.000Z",
+      "to": "bruno",
+      "kind": "welcome",
+      "about": null,
+      "state": "sent",
+      "covers": [],
+      "claimedAt": "2026-12-16T10:00:00Z",
+      "finishedAt": "2026-12-16T10:00:01Z",
+      "attempts": 1,
+      "reason": null
+    }
+  ]
+}

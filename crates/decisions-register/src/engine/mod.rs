@@ -15,6 +15,7 @@ mod grading;
 mod grouping;
 mod inbox;
 mod log;
+mod nudges;
 mod questions;
 mod roadmap;
 #[cfg(test)]
@@ -22,6 +23,7 @@ mod tests;
 mod work;
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -194,6 +196,10 @@ pub struct Register {
     kind: StoreKind,
     store: Mutex<SqliteStore>,
     subscribers: Mutex<Vec<Sender<Change>>>,
+    /// True when the service behind the register sends Slack nudges.
+    nudge_delivery: AtomicBool,
+    /// The time zones a person's nudge settings may name.
+    time_zones: nudges::TimeZones,
 }
 
 impl Register {
@@ -209,6 +215,8 @@ impl Register {
             kind,
             store: Mutex::new(store),
             subscribers: Mutex::new(Vec::new()),
+            nudge_delivery: AtomicBool::new(false),
+            time_zones: nudges::TimeZones::default(),
         })
     }
 

@@ -2,11 +2,12 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ReadTheTwoParameters",
+      "Sid": "ReadTheParameters",
       "Effect": "Allow",
       "Action": "ssm:GetParameter",
       "Resource": [
         "arn:aws:ssm:REGION:ACCOUNT_ID:parameter/decisions/signin-client-secret",
+        "arn:aws:ssm:REGION:ACCOUNT_ID:parameter/decisions/slack-bot-token",
         "arn:aws:ssm:REGION:ACCOUNT_ID:parameter/decisions/backup-age-recipient"
       ]
     },

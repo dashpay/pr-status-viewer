@@ -61,11 +61,13 @@ import type {
   NewExpectation,
   NewLink,
   NewQuestion,
+  NudgeSettingsView,
   Person,
   PlanResponse,
   PrepareQuestionRequest,
   PrepareQuestionResponse,
   PutCategoryRequest,
+  PutNudgeSettingsRequest,
   PutTeamRequest,
   QuestionId,
   QuestionMove,
@@ -317,6 +319,10 @@ export interface DecisionsState {
   teams(): Promise<Team[]>;
   putTeam(name: string, request: PutTeamRequest): Promise<Team>;
   removeTeam(name: string): Promise<void>;
+  /** The viewer's own Slack nudge settings, from the team's service. */
+  nudgeSettings(): Promise<NudgeSettingsView>;
+  /** Changes them at the version the viewer read. A version conflict rejects; the caller reads them again. */
+  putNudgeSettings(request: PutNudgeSettingsRequest): Promise<NudgeSettingsView>;
   /** Makes one move at the version the person was looking at. On a version conflict it reads the question again. */
   moveQuestion(id: QuestionId, version: number, move: QuestionMove): Promise<QuestionView>;
   /** Asks a question; the viewer is who asks. */
@@ -1135,6 +1141,8 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       teams: () => api.teams(),
       putTeam: (name, request) => api.putTeam(name.trim(), request),
       removeTeam: (name) => api.removeTeam(name),
+      nudgeSettings: () => api.nudgeSettings(),
+      putNudgeSettings: (request) => api.putNudgeSettings(request),
 
       async moveQuestion(id, version, move) {
         let view: QuestionView;

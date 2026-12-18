@@ -471,6 +471,15 @@ endpoints! {
     FailGrouping = "failGrouping": Post routes::ROADMAP_GROUPING_FAIL,
         (GroupingRunId) api::FailGroupingRequest => api::GroupingResponse;
 
+    /// Reads the caller's own Slack nudge settings, whether the service
+    /// sends nudges, and what it last set out to send them.
+    ReadNudgeSettings = "readNudgeSettings": Get routes::MY_NUDGES,
+        (()) Empty => api::NudgeSettingsView;
+    /// Changes the caller's own Slack nudge settings: the Slack account,
+    /// on or off, the time zone and the quiet hours.
+    PutNudgeSettings = "putNudgeSettings": Put routes::MY_NUDGES,
+        (()) api::PutNudgeSettingsRequest => api::NudgeSettingsView;
+
     /// Reports what an app saw of linked pull requests.
     ReportPullRequests = "reportPullRequests": Post routes::PULL_REQUESTS_OBSERVED,
         (()) api::ReportPullRequestsRequest => api::ReportPullRequestsResponse;
@@ -578,6 +587,7 @@ mod tests {
             "/api/v1/categories/pqai"
         );
         assert_eq!(ReportEpicIssues::path(&()), "/api/v1/epics/observed");
+        assert_eq!(ReadNudgeSettings::path(&()), "/api/v1/me/nudges");
         assert_eq!(ClaimGrouping::path(&()), "/api/v1/roadmap/grouping/claim");
         assert_eq!(ReadFeed::path(&()), "/api/v1/feed");
         assert_eq!(
@@ -618,7 +628,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 73);
+        assert_eq!(ENDPOINTS.len(), 75);
     }
 
     #[test]
@@ -856,6 +866,7 @@ mod tests {
             request_of::<ReadEpic>(),
             request_of::<RemoveCategory>(),
             request_of::<ReadFeed>(),
+            request_of::<ReadNudgeSettings>(),
         ];
         for request in query_calls {
             assert!(covered.contains(&request), "{request} is not checked");

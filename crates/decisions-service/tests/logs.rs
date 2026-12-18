@@ -9,9 +9,12 @@ use std::sync::{Arc, Mutex};
 use axum::http::{StatusCode, header};
 use common::*;
 use decisions_core::api::AddCommentRequest;
+use decisions_core::nudge::Detail;
 use decisions_service::app::Options;
 use decisions_service::auth::SESSION_COOKIE;
 use decisions_service::github::GithubError;
+use decisions_service::nudge::Nudger;
+use decisions_service::slack::SlackError;
 
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<u8>>>);
@@ -345,6 +348,43 @@ async fn should_never_log_a_token_a_cookie_a_code_or_a_secret() {
     secrets.push("feed-query-secret".to_owned());
     get("/api/v1/stream").bearer(&feed).send(app).await;
 
+    // Slack nudges: a person's own settings, refused to an agent's token,
+    // and the sender's passes against a fake Slack, one that sends and
+    // one Slack refuses the service's token for. A message is never
+    // logged.
+    get("/api/v1/me/nudges").bearer(&token).send(app).await;
+    get("/api/v1/me/nudges").bearer(&agent).send(app).await;
+    let nudges_on = call(axum::http::Method::PUT, "/api/v1/me/nudges")
+        .bearer(&token)
+        .json(&serde_json::json!({
+            "expectedVersion": 0,
+            "slackUser": "U0ANA",
+            "on": true,
+            "timeZone": "UTC",
+            "quiet": {"from": 0, "to": 0, "weekends": false}
+        }))
+        .send(app)
+        .await;
+    assert_eq!(nudges_on.status, StatusCode::OK, "{}", nudges_on.text());
+    let slack = FakeSlack::default();
+    let nudger = Nudger::new(
+        Arc::new(slack.clone()),
+        Detail::Full,
+        Some(ORIGIN.to_owned()),
+    )
+    .with_gap(std::time::Duration::ZERO);
+    slack.answer(Err(SlackError::Token("invalid_auth".into())));
+    nudger
+        .pass(&service.state, chrono::Utc::now())
+        .await
+        .unwrap();
+    nudger
+        .pass(&service.state, chrono::Utc::now())
+        .await
+        .unwrap();
+    let messages = slack.sent();
+    assert!(!messages.is_empty(), "no nudge was sent");
+
     post("/auth/logout")
         .session(&session)
         .origin(ORIGIN)
@@ -374,11 +414,20 @@ async fn should_never_log_a_token_a_cookie_a_code_or_a_secret() {
         "/api/v1/roadmap/grouping/claim",
         "/api/v1/roadmap/grouping/g_1/complete",
         "/api/v1/feed",
+        "/api/v1/me/nudges",
+        "Slack refused the service's token",
+        "result=\"sent\"",
     ] {
         assert!(
             text.contains(expected),
             "missing \"{expected}\" in:\n{text}"
         );
+    }
+    // What a nudge says stays between the service and Slack.
+    for (_, message) in &messages {
+        for line in message.lines().filter(|line| line.len() > 12) {
+            assert!(!text.contains(line), "a nudge was logged:\n{text}");
+        }
     }
     for secret in &secrets {
         assert!(

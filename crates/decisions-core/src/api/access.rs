@@ -14,6 +14,7 @@ use crate::grading::Grading;
 use crate::ids::{DecisionId, DeviceId, Login};
 use crate::inbox::InboxDraft;
 use crate::job::GradingJob;
+use crate::nudge::{NudgeRecord, NudgeSettings};
 use crate::question::Question;
 use crate::roadmap::{Category, Epic, GroupingRun, IssueRef};
 
@@ -269,6 +270,14 @@ pub struct ExportResponse {
     /// thread was given and what it did.
     #[serde(default)]
     pub grouping_runs: Vec<GroupingRun>,
+    /// Everyone's Slack nudge settings. A Slack member ID is not a
+    /// secret: it only names an account.
+    #[serde(default)]
+    pub nudge_settings: Vec<NudgeSettings>,
+    /// Every nudge the service sent or set out to send. The text of a
+    /// message is never kept.
+    #[serde(default)]
+    pub nudges: Vec<NudgeRecord>,
 }
 
 /// One GitHub epic issue an app has reported.

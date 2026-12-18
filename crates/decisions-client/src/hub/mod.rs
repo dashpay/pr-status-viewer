@@ -40,10 +40,11 @@ use decisions_core::api::{
     JoinEpicResponse, LeaveEpicRequest, ListActionsQuery, ListDecisionsQuery, ListDevicesQuery,
     ListDraftsQuery, ListEventsQuery, ListExpectationsQuery, ListJobsQuery, ListOrder,
     ListQuestionsQuery, LogEntry, MeResponse, MoveExpectationRequest, MoveQuestionRequest,
-    NotADecisionRequest, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
-    PutCategoryRequest, PutTeamRequest, QuestionResponse, QuestionView, ReadFeedQuery,
-    ReadRoadmapQuery, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
-    ReplaceRequest, ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportPullRequestsRequest,
+    NotADecisionRequest, NudgeSettingsView, Page, PeopleResponse, PersonResponse, PlanResponse,
+    PreviewPlanRequest, PutCategoryRequest, PutNudgeSettingsRequest, PutTeamRequest,
+    QuestionResponse, QuestionView, ReadFeedQuery, ReadRoadmapQuery, RecordOutcomeRequest,
+    RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest,
+    ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportPullRequestsRequest,
     ReportPullRequestsResponse, ResumeRequest, RoadmapView, StatusFilter, TeamResponse,
     TeamsResponse, UpdateDecisionRequest, UpdateEpicRequest, UpdateEpicResponse, VersionQuery,
     WithdrawRequest,
@@ -1396,6 +1397,24 @@ impl Hub {
     /// what waits on it.
     pub async fn feed(&self, query: ReadFeedQuery) -> Result<FeedPage, HubError> {
         self.team::<port::ReadFeed>(&(), &query).await
+    }
+
+    // ------------------------------------------------------------------
+    // Slack nudges: the team's service only. It is the one that sends
+    // them, about expectations and questions, which live only there.
+
+    /// The person's own nudge settings, whether the service sends nudges,
+    /// and what it last set out to send them.
+    pub async fn nudge_settings(&self) -> Result<NudgeSettingsView, HubError> {
+        self.team::<port::ReadNudgeSettings>(&(), &Empty {}).await
+    }
+
+    /// Changes the person's own nudge settings.
+    pub async fn put_nudge_settings(
+        &self,
+        request: PutNudgeSettingsRequest,
+    ) -> Result<NudgeSettingsView, HubError> {
+        self.team::<port::PutNudgeSettings>(&(), &request).await
     }
 
     // ------------------------------------------------------------------

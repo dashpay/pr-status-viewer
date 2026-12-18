@@ -11,7 +11,11 @@ use decisions_service::app::{self, AppState, Options};
 use decisions_service::config::{DbArgs, ServeConfig};
 use decisions_service::github::GithubSignIn;
 use decisions_service::limit::Rates;
-use decisions_service::operator::{self, CommandError, DeviceCommand, Operator, PersonCommand};
+use decisions_service::nudge::{self, Nudger};
+use decisions_service::operator::{
+    self, CommandError, DeviceCommand, NudgeCommand, Operator, PersonCommand,
+};
+use decisions_service::slack::SlackClient;
 use decisions_service::{open_register, site};
 use tracing_subscriber::EnvFilter;
 
@@ -38,6 +42,11 @@ enum Command {
     Device {
         #[command(subcommand)]
         action: DeviceCommand,
+    },
+    /// Link people's Slack accounts for nudges, or list them.
+    Nudge {
+        #[command(subcommand)]
+        action: NudgeCommand,
     },
     /// Print everything in the register as one JSON document.
     Export,
@@ -76,6 +85,7 @@ fn run(cli: Cli) -> Result<(), CommandError> {
         }
         Command::Person { action } => Operator::Person(action),
         Command::Device { action } => Operator::Device(action),
+        Command::Nudge { action } => Operator::Nudge(action),
         Command::Export => Operator::Export,
         Command::Backup { path } => Operator::Backup(path),
     };
@@ -113,6 +123,7 @@ async fn serve(config: ServeConfig, db: std::path::PathBuf) -> Result<(), Comman
         .init();
 
     let signin = config.signin.resolve()?;
+    let slack = config.slack.resolve()?;
     let register = open_register(&db)?;
     let mut state = AppState::new(
         register,
@@ -122,6 +133,8 @@ async fn serve(config: ServeConfig, db: std::path::PathBuf) -> Result<(), Comman
             rates: Rates::default(),
         },
     );
+    // The link in a nudge goes to the page people sign in to.
+    let origin = signin.as_ref().map(|signin| signin.origin.clone());
     match signin {
         Some(signin) => {
             tracing::info!(origin = %signin.origin, "sign-in with GitHub on");
@@ -137,6 +150,23 @@ async fn serve(config: ServeConfig, db: std::path::PathBuf) -> Result<(), Comman
         );
     }
     tokio::spawn(keep_time(state.clone()));
+    // People's quiet hours are in time zones this service knows by name.
+    state.register().set_time_zones(Arc::new(nudge::IanaZones));
+    match slack {
+        Some(slack) => {
+            tracing::info!(detail = slack.detail.as_str(), "Slack nudges on");
+            state.register().set_nudge_delivery(true);
+            let nudger = Nudger::new(
+                Arc::new(SlackClient::new(slack.token)?),
+                slack.detail,
+                origin,
+            );
+            tokio::spawn(nudge::run(state.clone(), nudger));
+        }
+        None => tracing::info!(
+            "Slack nudges off: no Slack bot token (DECISIONS_SLACK_TOKEN_FILE is not set, or empty)"
+        ),
+    }
 
     let mut router = app::router(state.clone());
     if let Some(dir) = config.site_dir {
@@ -347,6 +377,44 @@ mod tests {
             parse(&["backup", "/tmp/copy.sqlite3"]).unwrap().command,
             Command::Backup { ref path } if path == &PathBuf::from("/tmp/copy.sqlite3")
         ));
+    }
+
+    #[test]
+    fn should_read_the_nudge_commands_and_settings() {
+        assert!(matches!(
+            parse(&["nudge", "link", "bruno", "U012AB3CD"]).unwrap().command,
+            Command::Nudge {
+                action: NudgeCommand::Link { ref login, ref member }
+            } if login.as_str() == "bruno" && member.as_str() == "U012AB3CD"
+        ));
+        assert!(matches!(
+            parse(&["nudge", "unlink", "bruno"]).unwrap().command,
+            Command::Nudge {
+                action: NudgeCommand::Unlink { .. }
+            }
+        ));
+        assert!(matches!(
+            parse(&["nudge", "list"]).unwrap().command,
+            Command::Nudge {
+                action: NudgeCommand::List
+            }
+        ));
+        assert!(parse(&["nudge", "link", "bruno", "@bruno"]).is_err());
+        let Command::Serve(config) = parse(&["serve"]).unwrap().command else {
+            panic!("serve");
+        };
+        assert!(config.slack.resolve().unwrap().is_none());
+        let Command::Serve(config) = parse(&["serve", "--slack-detail", "brief"])
+            .unwrap()
+            .command
+        else {
+            panic!("serve");
+        };
+        assert_eq!(
+            config.slack.slack_detail,
+            decisions_core::nudge::Detail::Brief
+        );
+        assert!(parse(&["serve", "--slack-detail", "everything"]).is_err());
     }
 
     #[test]

@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use clap::Subcommand;
 use decisions_core::api::{Device, DeviceKind};
-use decisions_core::ids::{DeviceId, Login};
+use decisions_core::ids::{DeviceId, Login, SlackUserId};
+use decisions_core::nudge::NudgeSettings;
 use decisions_register::Register;
 
 /// Anything that stops a command. Its message is printed as it is.
@@ -73,6 +74,27 @@ pub enum DeviceCommand {
     },
 }
 
+/// `nudge ...`
+#[derive(Debug, Clone, Subcommand)]
+pub enum NudgeCommand {
+    /// Link a person's Slack account and turn their nudges on. They get a
+    /// welcome message there, and can turn nudges off themselves.
+    Link {
+        /// The GitHub login. They must be on the list.
+        login: Login,
+        /// Their Slack member ID, such as U012AB3CD: in Slack, their
+        /// profile, then "Copy member ID".
+        member: SlackUserId,
+    },
+    /// Unlink a person's Slack account and turn their nudges off.
+    Unlink {
+        /// The GitHub login.
+        login: Login,
+    },
+    /// List everyone's nudge settings.
+    List,
+}
+
 /// A command of the operator.
 #[derive(Debug, Clone)]
 pub enum Operator {
@@ -80,6 +102,8 @@ pub enum Operator {
     Person(PersonCommand),
     /// `device ...`
     Device(DeviceCommand),
+    /// `nudge ...`
+    Nudge(NudgeCommand),
     /// `export`: everything as one JSON document on standard output.
     Export,
     /// `backup <path>`: a consistent copy of the database file.
@@ -103,6 +127,24 @@ fn device_line(device: &Device) -> String {
         device.kind,
         device.name,
         date(device.created_at)
+    )
+}
+
+fn nudge_line(settings: &NudgeSettings) -> String {
+    let member = settings
+        .slack_user
+        .as_ref()
+        .map_or_else(|| "not linked".to_owned(), ToString::to_string);
+    let state = if settings.on { "on" } else { "off" };
+    let problem = settings
+        .problem
+        .as_deref()
+        .map_or_else(String::new, |problem| format!("\t{problem}"));
+    format!(
+        "{}\t{member}\t{state}\t{}\tquiet {}{problem}",
+        settings.login,
+        settings.time_zone,
+        settings.quiet.describe()
     )
 }
 
@@ -184,6 +226,31 @@ pub fn run(
         Operator::Device(DeviceCommand::Revoke { id }) => {
             register.operator_revoke_device(&id, now)?;
             writeln!(notes, "Device {id} is revoked. Its token no longer works.")?;
+        }
+        Operator::Nudge(NudgeCommand::Link { login, member }) => {
+            let settings = register.operator_link_slack(&login, member, now)?;
+            writeln!(
+                notes,
+                "{}'s nudges go to Slack member {} now. They get a welcome message there, outside their quiet hours.",
+                settings.login,
+                settings
+                    .slack_user
+                    .as_ref()
+                    .map_or_else(String::new, ToString::to_string)
+            )?;
+        }
+        Operator::Nudge(NudgeCommand::Unlink { login }) => {
+            let settings = register.operator_unlink_slack(&login, now)?;
+            writeln!(
+                notes,
+                "{} gets no nudges now, and their Slack account is unlinked.",
+                settings.login
+            )?;
+        }
+        Operator::Nudge(NudgeCommand::List) => {
+            for settings in register.operator_nudge_settings()? {
+                writeln!(out, "{}", nudge_line(&settings))?;
+            }
         }
         Operator::Export => {
             let export = register.operator_export(now)?;

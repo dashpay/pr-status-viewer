@@ -33,6 +33,7 @@ use decisions_core::api::{
     JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, RoadmapView,
     UpdateEpicRequest, UpdateEpicResponse,
 };
+use decisions_core::api::{NudgeSettingsView, PutNudgeSettingsRequest};
 use decisions_core::expectation::Trace;
 use decisions_core::ids::{
     CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login, OptionId,
@@ -117,6 +118,8 @@ pub const COMMANDS: &[&str] = &[
     "decisions_put_category",
     "decisions_remove_category",
     "decisions_group_roadmap_now",
+    "decisions_nudge_settings",
+    "decisions_put_nudge_settings",
     "decisions_connection",
     "decisions_set_address",
     "decisions_sign_in",
@@ -584,6 +587,19 @@ pub async fn decisions_remove_category(
 #[tauri::command]
 pub async fn decisions_group_roadmap_now(area: Area<'_>) -> Result<Empty, ApiError> {
     area.group_roadmap_now().await
+}
+
+#[tauri::command]
+pub async fn decisions_nudge_settings(area: Area<'_>) -> Result<NudgeSettingsView, ApiError> {
+    area.nudge_settings().await
+}
+
+#[tauri::command]
+pub async fn decisions_put_nudge_settings(
+    area: Area<'_>,
+    request: PutNudgeSettingsRequest,
+) -> Result<NudgeSettingsView, ApiError> {
+    area.put_nudge_settings(request).await
 }
 
 #[tauri::command]

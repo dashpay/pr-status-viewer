@@ -2,9 +2,9 @@
 // goes, signing in with a device token), the desktop app's "This computer
 // carries out decisions" switch with its limits, the people who may sign in
 // (admins only), the teams an expectation can be of (an admin adds, edits and
-// removes them) and the viewer's devices.
+// removes them), the viewer's own Slack nudges and the viewer's devices.
 
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog } from "../../components/ui/Dialog";
 import { useIsPhone } from "../../lib/layout";
 import { exactLocal, relativeAgo } from "../../lib/format";
@@ -18,6 +18,9 @@ import "./SettingsDialog.css";
 
 const message = (e: unknown) => toDecisionsError(e).message;
 
+// Its own chunk: the web page is built as one, and stays under 500 kB.
+const NudgeSettings = lazy(() => import("./NudgeSettings").then((m) => ({ default: m.NudgeSettings })));
+
 export function SettingsDialog({ onClose }: { onClose(): void }) {
   const features = useDecisions((s) => s.features);
   const connected = useDecisions((s) => s.connection?.state === "connected");
@@ -30,6 +33,13 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         {features.runner && !isPhone && <RunnerSection />}
         {connected && admin && <PeopleSection />}
         {connected && features.expectations && <TeamsSection admin={admin} />}
+        {connected && (
+          <Section title="Slack nudges">
+            <Suspense fallback={<p className="dim dl-settings__text">Loading…</p>}>
+              <NudgeSettings />
+            </Suspense>
+          </Section>
+        )}
         {connected && <DevicesSection />}
       </div>
       <div className="dialog-actions">

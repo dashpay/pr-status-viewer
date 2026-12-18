@@ -1,0 +1,28 @@
+/* Slack nudges, inside the settings dialog: the form (a row has no button,
+   so two columns), the problem Slack had, and the last few sent. The
+   dialog's own classes (rows, the switch, the list) come from
+   SettingsDialog.css. */
+.dl-nudges { display: flex; flex-direction: column; gap: 6px; }
+.dl-settings__row.dl-nudges__row { grid-template-columns: 150px minmax(0, 1fr); }
+.dl-nudges__wrong { color: var(--destructive); }
+.dl-nudges__problem {
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+}
+.dl-nudges__quiet { display: flex; flex-wrap: wrap; gap: 8px; }
+.dl-nudges__hour { display: flex; align-items: center; gap: 6px; }
+.dl-nudges__hour select { width: auto; }
+.dl-nudges__save { display: flex; align-items: center; gap: 8px; }
+.dl-nudges__subtitle { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: var(--dim); }
+/* The state is always written out; the colour only repeats it. */
+.dl-nudges__state { font-weight: 600; }
+.dl-nudges__state.sent { color: var(--success); }
+.dl-nudges__state.failed,
+.dl-nudges__state.unreachable,
+.dl-nudges__state.unknown { color: var(--warning); }
+.dl-nudges__state.sending { color: var(--dim); }
+
+:root[data-layout="phone"] .dl-settings__row.dl-nudges__row { grid-template-columns: minmax(0, 1fr); }
+:root[data-layout="phone"] .dl-nudges__subtitle { font-size: 15px; }

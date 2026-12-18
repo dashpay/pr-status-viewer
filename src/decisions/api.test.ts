@@ -24,6 +24,7 @@ import {
   type TauriCommand,
 } from "./api";
 import type {
+  PutNudgeSettingsRequest,
   DecisionsChange,
   DecisionOption,
   EpicItem,
@@ -91,6 +92,13 @@ const TO_PREPARE: PrepareQuestionRequest = {
 
 const EPIC: NewEpic = { title: "Segwit", summary: null, category: "pqai", project: "dashpay/platform", anchor: { repo: "dashpay/platform", number: 7005 } };
 const ISSUE: EpicItem = { kind: "issue", repo: "dashpay/platform", number: 7100 };
+const NUDGE_CHANGE: PutNudgeSettingsRequest = {
+  expectedVersion: 1,
+  slackUser: "U012AB3CD",
+  on: true,
+  timeZone: "Europe/Berlin",
+  quiet: { from: 19, to: 9, weekends: true },
+};
 
 /** One call of every method, with made-up arguments. */
 function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknown>> {
@@ -153,6 +161,8 @@ function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknow
     putCategory: () => api.putCategory("pqai", { title: "PQAI", summary: null }),
     removeCategory: () => api.removeCategory("pqai"),
     groupRoadmapNow: () => api.groupRoadmapNow(),
+    nudgeSettings: () => api.nudgeSettings(),
+    putNudgeSettings: () => api.putNudgeSettings(NUDGE_CHANGE),
     connection: () => api.connection(),
     setAddress: () => api.setAddress("https://decisions.example.org"),
     signIn: () => api.signIn("token-value"),
@@ -432,6 +442,8 @@ describe("the HTTP implementation", () => {
     await expectCall("leaveEpic", "POST", "/api/v1/epics/R-3/items/remove", { version: 3, item: ISSUE });
     await expectCall("putCategory", "PUT", "/api/v1/categories/pqai", { title: "PQAI", summary: null });
     await expectCall("removeCategory", "DELETE", "/api/v1/categories/pqai");
+    await expectCall("nudgeSettings", "GET", "/api/v1/me/nudges");
+    await expectCall("putNudgeSettings", "PUT", "/api/v1/me/nudges", NUDGE_CHANGE);
   });
 
   it("should list Needs me as the viewer's decisions waiting for them, in importance order", async () => {

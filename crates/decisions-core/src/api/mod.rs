@@ -16,6 +16,7 @@ mod feed;
 mod grouping;
 mod inbox;
 mod log;
+mod nudges;
 mod questions;
 mod roadmap;
 pub mod routes;
@@ -55,6 +56,7 @@ pub use log::{
     AddCommentRequest, ChangeEvent, ChangeKind, CommentResponse, ListEventsQuery, LogEntry,
     PullRequestReport, ReportPullRequestsRequest, ReportPullRequestsResponse, StreamQuery,
 };
+pub use nudges::{NudgeSettingsView, PutNudgeSettingsRequest};
 pub use questions::{
     ClaimQuestionNoticeResponse, FileQuestionRequest, FileQuestionResponse, ListQuestionsQuery,
     MoveQuestionRequest, QuestionFilter, QuestionResponse, QuestionView,

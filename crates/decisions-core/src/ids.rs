@@ -599,6 +599,26 @@ text_id!(
 );
 caseless_eq!(CommitSha);
 
+fn is_slack_user(text: &str) -> bool {
+    (text.starts_with('U') || text.starts_with('W'))
+        && (3..=24).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+text_id!(
+    /// A Slack member ID, as Slack shows it under a profile's "Copy member
+    /// ID": `U` (or `W` in an Enterprise Grid) and then capital letters and
+    /// digits, such as `U012AB3CD`. Not a name: a name can change, and
+    /// anyone can take one that was given up.
+    SlackUserId,
+    "Slack member ID",
+    "^[UW][A-Z0-9]{2,23}$",
+    is_slack_user
+);
+exact_eq!(SlackUserId);
+
 impl CommitSha {
     /// True when the two name the same commit as far as can be told: they
     /// are equal, or one is a shortened form of the other.
@@ -644,6 +664,28 @@ mod tests {
         }
         // A decision id is never an expectation id, and the other way round.
         assert!(DecisionId::parse("E-1").is_err());
+    }
+
+    #[test]
+    fn should_take_a_slack_member_id_and_never_a_name() {
+        for good in ["U012AB3CD", "W0123ABCDEF", "U07"] {
+            assert!(SlackUserId::parse(good).is_ok(), "{good:?} was refused");
+        }
+        for bad in [
+            "",
+            "U",
+            "U0",
+            "u012ab3cd",
+            "@sam",
+            "sam",
+            "C012AB3CD",
+            "D012AB3CD",
+            "U012 AB3CD",
+            "U012AB3CD\n",
+            "U0123456789ABCDEFGHIJKLMN",
+        ] {
+            assert!(SlackUserId::parse(bad).is_err(), "{bad:?} was accepted");
+        }
     }
 
     #[test]

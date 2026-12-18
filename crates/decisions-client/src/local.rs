@@ -165,6 +165,10 @@ pub const NOT_LOCAL: &[&str] = &[
     // register. A restricted register has none: nothing of it may reach
     // another tool.
     port::ReadFeed::NAME,
+    // Slack nudges are sent by the team's service, about expectations and
+    // questions, which live only there.
+    port::ReadNudgeSettings::NAME,
+    port::PutNudgeSettings::NAME,
 ];
 
 /// The restricted register on this computer.

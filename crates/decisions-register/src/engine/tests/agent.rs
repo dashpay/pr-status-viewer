@@ -575,6 +575,22 @@ fn attempt(
         "readFeed" => register
             .read_feed(caller, decisions_core::api::ReadFeedQuery::default(), now)
             .map(drop),
+        "readNudgeSettings" => register.read_nudge_settings(caller).map(drop),
+        "putNudgeSettings" => register
+            .put_nudge_settings(
+                caller,
+                decisions_core::api::PutNudgeSettingsRequest {
+                    expected_version: 0,
+                    change: decisions_core::nudge::NudgeChange {
+                        slack_user: Some("U0SAM".parse().unwrap()),
+                        on: true,
+                        time_zone: "UTC".to_owned(),
+                        quiet: Default::default(),
+                    },
+                },
+                now,
+            )
+            .map(drop),
         // The two calls a transport answers without an engine call of
         // their own: neither takes a caller's request to the register.
         "health" | "changeStream" => Ok(()),

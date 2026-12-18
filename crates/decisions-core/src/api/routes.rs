@@ -123,6 +123,10 @@ pub const ROADMAP_GROUPING_FAIL: &str = "/api/v1/roadmap/grouping/{run}/fail";
 /// expectations, for other tools (GET).
 pub const FEED: &str = "/api/v1/feed";
 
+/// The caller's own Slack nudges: read the settings and what was last
+/// sent (GET), change the settings (PUT).
+pub const MY_NUDGES: &str = "/api/v1/me/nudges";
+
 /// Report what an app saw of linked pull requests (POST).
 pub const PULL_REQUESTS_OBSERVED: &str = "/api/v1/pull-requests/observed";
 

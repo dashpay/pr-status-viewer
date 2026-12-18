@@ -389,6 +389,33 @@ owns:
   same device gets the same run back while its hold lasts
   (`check_claimed_again`), so a lost answer does not block the team. The limits are in `limits.rs` (`MAX_GROUPING_*`). Its JSON is
   pinned by `tests/fixtures/grouping-run.json`.
+- **Slack nudges** (`nudge/`): a direct message in the team's Slack when
+  an expectation or a question lands on someone, and while it still waits
+  on them as its date nears and when it passes. `mod.rs` is a person's
+  `NudgeSettings` (their `SlackUserId`, on or off, time zone, `QuietHours`;
+  `NudgeSettings::apply` is the one way a person changes them, at a
+  version) and the `NudgeRecord` of each nudge with how a try ended
+  (`Outcome`). `plan.rs` is every rule of who is nudged about what and
+  when (`plan`): only people on the list with nudges on, nothing from
+  before they turned them on, nothing in their quiet hours in their own
+  time zone (`Zones`; core has no zone database, and `apply_in` refuses a
+  zone the service does not know), nothing stale, at most
+  `MAX_NUDGES_PER_DAY` with the welcome counted, one message for several
+  reasons about one thing (what it stood for waits with it when it is
+  tried again), the welcome before anything else and never stale (a store
+  hands `plan` its record however old, `welcome_key`), a turn that an
+  explanation does not restart (`turn_since`), and never twice: every
+  nudge has a key, and a key that was sent, is being sent or may have
+  been is never planned again (`is_settled`). A released try is taken
+  back, keeping the tries before it. `message.rs` is the wording, with
+  "in 3 days" counted in the reader's own days; what a person typed is
+  cut to one line and has Slack's `&`, `<` and `>` escaped, so it can
+  mention nobody and hide no link behind other words (a bare web address
+  still shows as one). `Detail::Brief` leaves every word of the record
+  out. Only the
+  team's service sends nudges, and nothing of a restricted decision is
+  ever in one. Its JSON is pinned by `tests/fixtures/nudge-settings.json`,
+  which `nudge/wire.rs` builds through the rules.
 - **Agent devices** (`agent.rs`): a device is a person's own, an agent's,
   or a feed token (`DeviceKind`). `AGENT_ACCESS` is the one table of what
   a token of an agent's device may do with each call: file and describe,
@@ -511,6 +538,19 @@ Rules that must not be broken:
   report core refused, and adds no way for the machine to change the
   roadmap beyond core's four steps. Runs are in the `grouping_runs` table
   and in the export, as are the imported issues (`epic_imports`).
+- **Nudges are the team register's only**, as expectations are.
+  `engine/nudges.rs` refuses every nudge call on a local register. A
+  person reads and changes only their own settings (`readNudgeSettings`,
+  `putNudgeSettings`, both `Denied` to an agent's device), against the
+  time zones the service set (`set_time_zones`). For the service's
+  sender, `claim_nudges` loads what core's `plan` looks at (the recent
+  records and every current welcome's) and stores every planned nudge as
+  "sending" in the same transaction, before anything is sent;
+  `finish_nudge` notes how the try ended through core (`finish`, `note`;
+  a released first try is deleted). `settle_interrupted_nudges`, run once
+  when the sender starts, notes what a stop cut off as possibly sent. The
+  text of a message is never stored. Removing a person from the list
+  deletes their settings.
 - **Events are only ever added.** Every change gets the next number in the
   `events` table; the change stream and paging read from it. A change to a
   decision by a person raises its version; what a machine observes (a pull
@@ -564,9 +604,24 @@ transport around the engine and holds no rule about decisions.
   the stream: a feed token is refused it.
 - `auth.rs` and `github.rs` are "Sign in with GitHub" for browsers, off
   until configured. `limit.rs` is the rate limits, `site.rs` the optional
-  static page, `operator.rs` the `person`, `device`, `export` and `backup`
-  commands, `config.rs` the `DECISIONS_*` settings. `device create --agent`
-  makes the token the `decide` tool holds.
+  static page, `operator.rs` the `person`, `device`, `nudge`, `export` and
+  `backup` commands, `config.rs` the `DECISIONS_*` settings. `device create
+  --agent` makes the token the `decide` tool holds.
+- `nudge.rs` is the sender of Slack nudges: once a minute it asks the
+  register which nudges are due (`claim_nudges`), sends each through
+  `slack::SlackApi`, and reports how each try ended (`finish_nudge`).
+  Trouble that is not one nudge's (the token, Slack's rate limit, Slack
+  out of reach) gives every nudge of the pass back and waits. `slack.rs`
+  is Slack's Web API as nudges need it: `conversations.open`, then
+  `chat.postMessage`, with the bot token (scopes `chat:write` and
+  `im:write`), no redirect followed, and every failure told apart by
+  whether the message could have gone out. A post with no clear answer,
+  or one Slack says may have partly run (`internal_error`,
+  `fatal_error`), is `Unknown` and never tried again. Nudges are off
+  until `DECISIONS_SLACK_TOKEN_FILE` (or `DECISIONS_SLACK_TOKEN`) holds a
+  bot token (`xoxb-`); an empty token file leaves them off, so that a
+  Slack problem never stops the register. `serve` gives the register the
+  zone database (`nudge::IanaZones`).
 
 Rules that must not be broken:
 
@@ -585,6 +640,17 @@ Rules that must not be broken:
 - **It never calls GitHub in tests.** GitHub is behind the `SignInApi`
   trait and tests use the fake in `tests/common`. The real client is tested
   against a stand-in on a loopback port.
+- **Never send a real Slack message from tests, examples, scripts or by
+  hand.** A nudge lands in a real person's Slack and cannot be taken back.
+  Slack is behind the `SlackApi` trait and tests use `FakeSlack` in
+  `tests/common`; the real client is tested against a stand-in on a
+  loopback port (`slack.rs`), and only `SlackClient::new` can point it at
+  Slack. Only the service sends to Slack, only nudges, and only to the
+  person a nudge is for.
+- **The Slack token is a secret like the sign-in one**: in a file or the
+  environment, never in the database, an event, the export or the log.
+  Never log a nudge's text either: one line per nudge, with its key, its
+  kind and how it ended.
 - **It reads nothing from GitHub for the roadmap either.** What it knows
   of an epic's issue is what an app reported (`reportEpicIssues`). Making
   an epic counts against the filing rate limit. The candidates of a
@@ -592,9 +658,10 @@ Rules that must not be broken:
   the service starts no thread and talks to no model. It only hands a run
   to one computer at a time and applies the report that comes back.
 - **Never log a secret**: no `Authorization` or `Cookie` header, token,
-  session id, sign-in code, state, verifier or the client secret, and never
-  a query string. `tests/logs.rs` captures the log through sign-ins and
-  token calls and fails when one appears; add new paths to it.
+  session id, sign-in code, state, verifier, the client secret or Slack's
+  token, and never a query string. `tests/logs.rs` captures the log
+  through sign-ins, token calls and a pass of the nudge sender and fails
+  when one appears; add new paths to it.
 - The service listens on the loopback address unless told otherwise.
 
 Docker is not needed to work on it. `crates/decisions-service/Dockerfile`
@@ -651,14 +718,14 @@ Rules that must not be broken:
 - **Nothing is sent before the address is checked**, and no redirect is
   followed: a token is never carried to an address the person did not
   give, or in the clear across a network.
-- **Expectations, questions, the roadmap and the feed go to the team's
-  service only** (`Hub::team`): the calls are in `local::NOT_LOCAL`,
-  nothing of them is kept on this computer, and none waits in the outbox.
-  `Hub::feed` reads the feed; nothing of this computer's register is ever
-  in it. The three
-  grouping calls (`claim_grouping`, `complete_grouping`, `fail_grouping`)
-  are among them. The `decide` tool makes none of them: an agent's device
-  is refused all three.
+- **Expectations, questions, the roadmap, the feed and Slack nudge
+  settings go to the team's service only** (`Hub::team`): the calls are in
+  `local::NOT_LOCAL`, nothing of them is kept on this computer, and none
+  waits in the outbox. `Hub::feed` reads the feed; nothing of this
+  computer's register is ever in it. The three grouping calls
+  (`claim_grouping`, `complete_grouping`, `fail_grouping`) are among them.
+  The `decide` tool makes none of them: an agent's device is refused all
+  three, and both nudge settings calls.
 - **This crate never reads the system keychain** and does not link
   `keyring`. The app keeps its own token there and hands it in. The tool's
   token comes from `DECISIONS_TOKEN` or the file `agent-token`, which is
@@ -800,6 +867,10 @@ call and merges the two registers.
   command: it hands the request to the runner, which claims a grouping run
   and starts its one thread (below). There is no command that hands a
   report in: only the runner does.
+- Slack nudges: `decisions_nudge_settings` and
+  `decisions_put_nudge_settings` are each one call on the hub, to the
+  team's service only, on a desktop and a phone alike. The app sends no
+  nudge: the team's service does.
 - `goals.rs`: `build_goals`, a pure function from the open decisions, the
   snapshot and the epics' titles. Goals is its own screen and does not
   read the roadmap's records.
@@ -942,6 +1013,7 @@ Rules that must not be broken:
 - The automatic grouping in the UI: `RoadmapView.lastGrouping` (core's `LastGrouping`) is all a screen knows of a run. `components/Roadmap.tsx` shows it as one line under the bar (`GroupingLine`), with the thread's notes, the skip reasons and the counts left out behind "Details", and "Group now" in the desktop app only (`features.groupRoadmap`, not on a phone), disabled with the reason from `groupNowBlocked` while a run cannot start. The notes are rendered as plain text, never as markup. The words are in `lib/roadmapText.ts`; a test reads core's `SkipKind::label` and fails when they differ. The UI never builds or sends a report: `groupRoadmapNow` only asks the runner to try. The mock's rules are `mock/groupingEngine.ts`, a port of core's `roadmap/grouping.rs`, loaded when a run is first started; its test replays core's `grouping-run.json`, so change it together with core. What the roadmap read needs of a run (`lastGroupingOf`, `allowedAt`) is in `mock/roadmapEngine.ts`.
 - Roadmap screens: `components/Roadmap.tsx` (one folding section per category, with Edit and Remove on its heading, then "No category"), `EpicRow.tsx` (the row opens the epic; its GitHub issue is a link beside the row, never inside the button), `EpicPage.tsx` ("In its way" as `DecisionRow`, `QuestionRow` and `ExpectationRow`; "What belongs to it" by kind, where an issue or a pull request is only its reference and opens on GitHub; "Add something"; "Move it here" when the refusal has a problem at `move`), and `EpicDialogs.tsx` (New epic, Edit, and a category's form). Their words are `lib/roadmapText.ts`; a test reads core's `EpicState::label` and fails when they differ. In the store: `roadmap`, `epics`, `epicNotices`, and `roadmapChanges`, which goes up on a `roadmap` change event and on every decision, question and expectation change; the Roadmap screen and an open epic's page read themselves again when it does, and nothing is read while neither shows. Without the team's service the screens show the one line `ROADMAP_NEEDS_SERVICE`. Goals (`Goals.tsx`) is another screen and is not built from these records.
 - Why an epic slipped: `components/WhyItSlipped.tsx`, on `EpicPage.tsx` above "In its way", shows `EpicView.slip` as it is sent: the level, the causes and their order, the waits and the events are never worked out in the UI, and the section is not shown when `slip` is absent. Its words are `lib/slipText.ts`; a test reads core's `SlipLevel::label` and `SlipLevel::sentence` and fails when they differ. The mock's rules are `mock/slipEngine.ts`, a port of core's `roadmap/slip.rs` (`oneEpicViewOf` is core's `EpicView::one`); its test replays core's `epic-slip.json`, so change it together with core. The tied rules it shares with "In its way" are `decisionIsTied`, `questionIsTied` and `expectationIsTied` in `mock/roadmapEngine.ts`. On a phone the id of each event keeps its touch height in a column of its own. `WhyItSlipped` is a lazy chunk of its own (it keeps the web page's main chunk under 500 kB), fetched as the page opens; when it cannot be fetched the section shows one line instead and the rest of the page stays (`EpicPage.notLoaded.test.tsx`). Nothing in the main chunk may import `lib/slipText.ts` or `WhyItSlipped.tsx`, or the split is lost.
+- Slack nudges: `types.ts` mirrors core's `nudge/` and `api/nudges.rs`, with `Nudge` in front of `Subject` (`NudgeSubject`). The viewer's own settings are "Slack nudges" in `SettingsDialog.tsx`, whose body is `components/NudgeSettings.tsx`, loaded as a chunk of its own so the web page stays under 500 kB; it shows on the desktop, a phone and the web page whenever the team's service is connected. It checks a member ID's form before sending (the service cannot read a body with a bad one), saves at the version read and reads the settings again on `version_conflict`. Its words are `lib/nudgeText.ts`; a test reads core's `NudgeKind::label` and `NudgeState::label` and fails when they differ. The mock's rules are `mock/nudges.ts`, a port of core's `NudgeSettings::apply`; its test makes core's fixture again.
 - Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
 - `L-` ids and `visibility: "restricted"` are "Only on this Mac": never offered for sharing, except "Move to the team register" on the desktop.
 - On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, a question's threads to tell, and "Group now".

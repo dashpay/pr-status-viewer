@@ -559,6 +559,8 @@ impl Register {
                 categories: rows::categories(conn)?,
                 epic_imports: rows::all_epic_imports(conn)?,
                 grouping_runs: rows::all_grouping_runs(conn)?,
+                nudge_settings: rows::all_nudge_settings(conn)?,
+                nudges: rows::all_nudges(conn)?,
             })
         })
     }

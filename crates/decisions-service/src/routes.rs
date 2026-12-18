@@ -325,6 +325,9 @@ serve! {
     CompleteGrouping => |r, c, id, q, now| r.complete_grouping(c, &id, q, now);
     FailGrouping => |r, c, id, q, now| r.fail_grouping(c, &id, q, now);
 
+    ReadNudgeSettings => |r, c, (), _, _now| r.read_nudge_settings(c);
+    PutNudgeSettings => |r, c, (), q, now| r.put_nudge_settings(c, q, now);
+
     ReportPullRequests => |r, c, (), q, now| r.report_pull_requests(c, q, now);
     ListEvents => |r, c, (), q, _now| r.list_events(c, q);
 

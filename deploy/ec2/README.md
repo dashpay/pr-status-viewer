@@ -31,8 +31,9 @@ container ghcr.io/dashpay/decisions-service:stable
   sign-in.
 - Deploys are pulled. CI publishes the image; the instance looks for a new
   one every five minutes. CI holds no credential for this machine.
-- The sign-in App's client secret is read from the parameter store at each
-  start, through the instance's role, into memory.
+- The sign-in App's client secret, and the Slack app's bot token when
+  nudges are on, are read from the parameter store at each start, through
+  the instance's role, into memory.
 - Every night an encrypted copy of the database goes to S3. The instance
   holds only the public key it encrypts to.
 - Security updates install themselves and restart the machine at 04:30
@@ -61,7 +62,7 @@ container ghcr.io/dashpay/decisions-service:stable
 | `systemd/decisions.service` | Runs the container |
 | `systemd/decisions-pull.service`, `.timer` | Pulls the image every five minutes; restarts only when it changed |
 | `systemd/decisions-backup.service`, `.timer` | The nightly encrypted copy to S3 |
-| `bin/decisions-fetch-secret` | Reads the client secret into memory before each start |
+| `bin/decisions-fetch-secret` | Reads the client secret and Slack's token into memory before each start |
 | `bin/decisions-pull` | What the pull timer runs |
 | `bin/decisions-backup` | What the backup timer runs |
 | `iam-policy.json` | The instance role's only permissions |
@@ -109,12 +110,14 @@ machine runs exactly what was reviewed.
    | `/decisions/signin-client-secret` | SecureString (the default `aws/ssm` key) | The App's client secret |
    | `/decisions/backup-age-recipient` | String | The `age1...` public key |
 
-   Enter the secret in the console, not on a command line.
+   Enter the secret in the console, not on a command line. A third,
+   `/decisions/slack-bot-token`, is only for Slack nudges: see "Slack
+   nudges" below.
 
 6. **The instance role.** Create a role for EC2 with
    [iam-trust-policy.json](iam-trust-policy.json), and give it
    [iam-policy.json](iam-policy.json) as its only policy, with `REGION`,
-   `ACCOUNT_ID` and `EXAMPLE_BUCKET` filled in. It may read the two
+   `ACCOUNT_ID` and `EXAMPLE_BUCKET` filled in. It may read the three
    parameters, write objects under `decisions/` in the bucket, and keep a
    Session Manager shell open. Nothing else: it cannot read, list or delete
    backups. Do not attach `AmazonSSMManagedInstanceCore` instead: that
@@ -149,8 +152,8 @@ machine runs exactly what was reviewed.
 1. Copy `user-data.sh` and fill in the settings at its top: `DOMAIN`,
    `AWS_REGION`, `SIGNIN_CLIENT_ID`, `BACKUP_BUCKET` and `DEPLOY_REF` (the
    full commit id of this repository to install from). The parameter names
-   and `IMAGE` have working defaults. It refuses to run with a placeholder
-   left in.
+   and `IMAGE` have working defaults; `SLACK_TOKEN_PARAMETER` is empty, so
+   Slack nudges are off. It refuses to run with a placeholder left in.
 2. Launch:
    - The image: Ubuntu Server 24.04 LTS for arm64, published by Canonical.
      AWS keeps its current id in the public parameter
@@ -208,6 +211,49 @@ into its Decisions settings (with the address
 `https://decisions.example.org`), which keep it in the keychain. The agent
 token goes to `decide setup`. Do not save a token anywhere else, or leave
 it in a chat. `device list` and `device revoke <id>` manage them.
+
+## Slack nudges (optional)
+
+The service can send each person a direct message in Slack when an
+expectation or a question lands on them, and as its date nears and
+passes. It is off until it has a bot token. The repository's `README.md`,
+"Slack nudges", says what a nudge holds and how people link their
+accounts.
+
+1. A workspace admin creates a Slack app in the team's workspace, with the
+   bot token scopes `chat:write` and `im:write` and nothing else, and
+   installs it. Copy its bot token (`xoxb-...`).
+2. Put the token in the parameter store as `/decisions/slack-bot-token`, a
+   SecureString, in the console.
+3. Let the instance role read it. [iam-policy.json](iam-policy.json)
+   names `/decisions/slack-bot-token`; a role made before nudges existed
+   needs that line added. With another parameter name, change both.
+4. Set `SLACK_TOKEN_PARAMETER=/decisions/slack-bot-token` at the top of
+   `user-data.sh` on the instance, and run it again:
+
+   ```sh
+   sudoedit /var/lib/cloud/instance/scripts/part-001
+   sudo /var/lib/cloud/instance/scripts/part-001
+   ```
+
+   Set it in the file, not only on the command line: a run without it
+   turns nudges off again. `SLACK_DETAIL=brief` leaves the words of
+   expectations and questions out of each message; `full` (the default)
+   puts them in. Its log says whether nudges are on.
+5. People link their own Slack accounts in PR Status or on the page
+   (Decisions settings, "Slack nudges"). An admin can link one for them:
+
+   ```sh
+   sudo docker exec decisions decisions-service nudge link <github login> <slack member id>
+   sudo docker exec decisions decisions-service nudge list
+   ```
+
+`journalctl -u decisions` has one line per nudge: its key and how it
+ended, never the message or the token. When the token cannot be read the
+service still starts, without nudges, and the journal says why. To change
+the token, update the parameter, then `sudo systemctl restart decisions`.
+To turn nudges off for everyone, empty `SLACK_TOKEN_PARAMETER` at the top
+of `part-001` and run it again.
 
 ## How a deploy happens
 
@@ -290,8 +336,8 @@ sudo SIGNIN_CLIENT_ID=<new id> /var/lib/cloud/instance/scripts/part-001
 sudo DEPLOY_REF=<newer commit> /var/lib/cloud/instance/scripts/part-001
 ```
 
-To change the client secret, update the parameter, then
-`sudo systemctl restart decisions`: the secret is read at each start.
+To change the client secret or Slack's token, update the parameter, then
+`sudo systemctl restart decisions`: the secrets are read at each start.
 
 ## Limits to know
 
@@ -302,7 +348,7 @@ To change the client secret, update the parameter, then
   itself.
 - The first boot needs GitHub (the deploy files and the image), Caddy's
   repository and Ubuntu's mirrors.
-- EC2 takes at most 16 KB of user data; `user-data.sh` is about 14 KB.
+- EC2 takes at most 16 KB of user data; `user-data.sh` is about 15 KB.
 
 ## What has been checked
 

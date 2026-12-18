@@ -70,7 +70,8 @@ describe("Decisions settings", () => {
 
   it("should not offer the runner on a phone", async () => {
     await renderDecisions(<SettingsDialog onClose={() => undefined} />, { appInfo: PHONE });
-    expect(screen.queryByRole("switch")).toBeNull();
+    await screen.findByRole("switch", { name: /Send me Slack nudges/ });
+    expect(screen.queryByRole("switch", { name: /This computer carries out decisions/ })).toBeNull();
   });
 
   it("should sign in with a device token pasted once, and forget it at once", async () => {

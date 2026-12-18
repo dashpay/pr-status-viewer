@@ -9,6 +9,7 @@ mod grouping;
 mod inbox;
 mod life;
 mod lists;
+mod nudges;
 pub(crate) mod questions;
 pub(crate) mod roadmap;
 mod stream;

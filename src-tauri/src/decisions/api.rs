@@ -34,6 +34,7 @@ use decisions_core::api::{
     JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, RoadmapView,
     UpdateEpicRequest, UpdateEpicResponse,
 };
+use decisions_core::api::{NudgeSettingsView, PutNudgeSettingsRequest};
 use decisions_core::expectation::Trace;
 use decisions_core::ids::{
     CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login, OptionId,
@@ -810,6 +811,23 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         self.hub()
             .await?
             .remove_category(&category)
+            .await
+            .map_err(api)
+    }
+
+    // ---- Slack nudges: the team's service only ----
+
+    pub async fn nudge_settings(&self) -> Result<NudgeSettingsView, ApiError> {
+        self.hub().await?.nudge_settings().await.map_err(api)
+    }
+
+    pub async fn put_nudge_settings(
+        &self,
+        request: PutNudgeSettingsRequest,
+    ) -> Result<NudgeSettingsView, ApiError> {
+        self.hub()
+            .await?
+            .put_nudge_settings(request)
             .await
             .map_err(api)
     }
