@@ -616,6 +616,59 @@ computer has taken the answer to send.
 Questions need the team's service too. Without it these screens say so in
 one line.
 
+## Slack nudges
+
+The team's decisions service can send you a direct message in Slack when
+an expectation or a question waits on you, so that you see it without
+opening the app:
+
+- **Waits on you**: it has just landed on you, or come back to you after
+  the other person's move.
+- **Answer overdue**: it has waited on your answer for two days.
+- **Due soon**: an expectation's date is three days away or nearer, and it
+  waits on your answer or, once agreed, on your work.
+- **Late**: its date has passed and it still waits on you.
+
+Each message says what it is, from whom and by when, and links to it on
+the service's page (`#/e/E-7`, `#/q/Q-3`); without a page it names the id
+to open in PR Status. With full detail, the default, it also quotes what
+is expected or asked, on one line of at most 300 characters, and the last
+note the other person wrote. With `DECISIONS_SLACK_DETAIL=brief` it holds
+none of the record's words.
+
+It is meant to be polite:
+
+- Nothing comes until you turn it on, in the Decisions settings under
+  "Slack nudges" (in the app, on a phone and on the page), with your Slack
+  member ID: in Slack, your profile, then the menu with three dots, then
+  "Copy member ID". An admin can link it for you with `nudge link`. The
+  first message is a welcome that says how to turn them off, and to tell
+  an admin if the account is not yours.
+- Nothing about what happened before you turned them on.
+- Nothing in your quiet hours, in your own time zone: 19:00 to 09:00 and
+  at weekends until you change them. What falls due then waits until they
+  are over; four days after its moment it is dropped instead.
+- At most five a day, and one message when several reasons about the same
+  thing come at once.
+- Never twice for the same thing. Each nudge is recorded before it is
+  sent, so a restart does not send it again, and one that may have gone
+  out (Slack gave no clear answer) is never tried again. One that Slack
+  clearly refused is tried three times in all, ten minutes apart.
+- Only to people on the service's list, and only about expectations and
+  questions, which live only in the team's service. Nothing kept only on
+  your computer ever goes to Slack.
+
+The settings show your last ten nudges and, when Slack could not deliver
+one, why. The service keeps when each was sent and how it ended, never the
+text of a message.
+
+Nudges need a Slack app in the team's workspace with a bot token and two
+scopes, `chat:write` and `im:write`: it can open a direct message with a
+member and post there, and can read nothing. A workspace admin creates
+and installs it, and the operator gives its bot token to the service
+(`DECISIONS_SLACK_TOKEN_FILE`, below). Without a token the service sends
+nothing, and the settings say so.
+
 ## Roadmap
 
 The roadmap is the team's plan: epics, and the categories they are in.
@@ -821,6 +874,9 @@ runs:
 | `device create --login <login> --name <computer> [--agent \| --feed]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one. With `--feed`, a token for another tool that reads the feed and does nothing else; `--login` must be an admin |
 | `device list` | Lists every device, with its kind (`person`, `agent` or `feed`) and when it was last seen |
 | `device revoke <id>` | Revokes a device's token |
+| `nudge link <login> <member id>` | Links a person's Slack account and turns their nudges on. They get a welcome message there first |
+| `nudge unlink <login>` | Unlinks a person's Slack account and turns their nudges off |
+| `nudge list` | Lists everyone's nudge settings, and why Slack could not reach someone |
 | `export` | Prints everything in the register as one JSON document |
 | `backup <path>` | Writes a consistent copy of the database file |
 
@@ -840,6 +896,9 @@ Each is an environment variable, or the flag of the same name
 | `DECISIONS_SIGNIN_CLIENT_ID` | Not set | The client id of the GitHub App used for sign-in |
 | `DECISIONS_SIGNIN_CLIENT_SECRET_FILE` | Not set | A file that holds that App's client secret |
 | `DECISIONS_SIGNIN_CLIENT_SECRET` | Not set | The client secret itself. Prefer the file |
+| `DECISIONS_SLACK_TOKEN_FILE` | Not set | A file that holds the Slack app's bot token (`xoxb-...`). Slack nudges are off without a token |
+| `DECISIONS_SLACK_TOKEN` | Not set | The bot token itself. Prefer the file |
+| `DECISIONS_SLACK_DETAIL` | `full` | `full`: a nudge quotes what is expected or asked. `brief`: it says who and by when only |
 | `RUST_LOG` | `info` | How much is logged, to standard error |
 
 "Sign in with GitHub" for browsers is off until the origin, the client id
@@ -873,6 +932,16 @@ with this service yet.
 A browser session that changes anything must come from the page at
 `DECISIONS_PUBLIC_ORIGIN`. A device token is sent as
 `Authorization: Bearer <token>` and has no such rule.
+
+Slack nudges ("Slack nudges", above) are off until a bot token is set. The
+service refuses to start with a token that is not a bot token (`xoxb-`),
+or with both the file and the token set. A user's token (`xoxp-`) would
+send as that person, and is refused. Once a minute the service sends the
+nudges that are due, through two calls of Slack's Web API,
+`conversations.open` and `chat.postMessage`, and nothing else. The token
+is never stored in the database or written to the log, and each nudge is
+one log line with its key and how it ended. The link in a nudge goes to
+`DECISIONS_PUBLIC_ORIGIN` when sign-in is set up.
 
 ### A feed for other tools
 
@@ -947,9 +1016,11 @@ Tokens are not in it, only their SHA-256, but the decisions are.
 
 `export` prints the whole register as JSON instead: every decision, every
 grading, the history, drafts, people and devices, the expectations,
-questions, epics and categories, the GitHub epic issues that were imported
-and every run of the automatic grouping, without any token or session. It
-is for reading and for moving the data elsewhere, not for restoring.
+questions, epics and categories, the GitHub epic issues that were imported,
+every run of the automatic grouping, everyone's nudge settings and the
+record of the nudges sent (never a message's text), without any token or
+session. It is for reading and for moving the data elsewhere, not for
+restoring.
 
 ### In a container
 

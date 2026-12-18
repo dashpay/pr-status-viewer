@@ -10,6 +10,7 @@ use crate::edit::RuleError;
 use crate::expectation::MoveError;
 use crate::ids::IdError;
 use crate::inbox::DraftSettled;
+use crate::nudge::NudgeError;
 use crate::question;
 use crate::roadmap::{EpicError, GroupingError};
 use crate::status::TransitionError;
@@ -203,6 +204,19 @@ impl From<MoveError> for ApiError {
                 Self::new(ErrorCode::InvalidTransition, message)
             }
             MoveError::Invalid(problems) => Self::invalid(problems),
+        }
+    }
+}
+
+impl From<NudgeError> for ApiError {
+    fn from(error: NudgeError) -> Self {
+        let message = sentence(&error);
+        match error {
+            NudgeError::VersionConflict { actual, .. } => Self {
+                current_version: Some(actual),
+                ..Self::new(ErrorCode::VersionConflict, message)
+            },
+            NudgeError::Invalid(problems) => Self::invalid(problems),
         }
     }
 }

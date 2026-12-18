@@ -5,9 +5,10 @@
 // status rules' types (`status.rs`), what runs after an answer
 // (`action.rs`, `job.rs`, `claim.rs`), history and inbox (`event.rs`,
 // `inbox.rs`), expectations (`expectation/`), questions (`question/`), the
-// roadmap (`roadmap/`) and every request and answer body (`api/`). JSON is
-// camelCase exactly as serde writes it; a Rust `Option` is `T | null`; times
-// are RFC 3339 strings in UTC. Change core first, then this file.
+// roadmap (`roadmap/`), Slack nudges (`nudge/`) and every request and
+// answer body (`api/`). JSON is camelCase exactly as serde writes it; a
+// Rust `Option` is `T | null`; times are RFC 3339 strings in UTC. Change
+// core first, then this file.
 //
 // A few types have no counterpart in core yet. They are marked "Defined by
 // the UI" and listed in the contract table at the top of `api.ts`; the
@@ -45,6 +46,8 @@ export type QuestionId = string;
 export type EpicId = string;
 /** A roadmap category's short name, such as `pqai`: lower-case letters, digits and hyphens. */
 export type CategoryName = string;
+/** A Slack member ID, such as `U012AB3CD`: `U` (or `W`) and then capital letters and digits. Never a name. */
+export type SlackUserId = string;
 
 // ---------------------------------------------------------------------------
 // The record (decision.rs).
@@ -1664,6 +1667,95 @@ export interface ApiError {
   problems: Problem[];
   currentVersion: number | null;
   retryAfterSeconds: number | null;
+}
+
+// ---------------------------------------------------------------------------
+// Slack nudges (nudge/mod.rs, api/nudges.rs). The team's service sends a
+// direct message in Slack when an expectation or a question lands on
+// someone, and again as its date nears and when it passes. The UI shows
+// and changes the viewer's own settings only; it never sends a nudge.
+// ---------------------------------------------------------------------------
+
+/** The hours of the day, in the person's own time zone, when nothing is sent. */
+export interface QuietHours {
+  /** The hour quiet starts, 0 to 23: 19 is from 19:00. */
+  from: number;
+  /** The hour quiet ends, 0 to 23. The same as `from` means no quiet hours at night. */
+  to: number;
+  /** Saturdays and Sundays are quiet all day. */
+  weekends: boolean;
+}
+
+/** How one person wants to be nudged. Each person sets their own. */
+export interface NudgeSettings {
+  login: Login;
+  /** Nothing is sent without one. */
+  slackUser: SlackUserId | null;
+  /** True while they want nudges. */
+  on: boolean;
+  /** An IANA name such as `Europe/Berlin`. One the service does not know counts as UTC. */
+  timeZone: string;
+  quiet: QuietHours;
+  /** Since when nudges have been on for this Slack account. Nothing before is nudged about. */
+  since: string | null;
+  /** Why the last nudge could not reach them, in one sentence. */
+  problem: string | null;
+  /** 0 until they first change anything. */
+  version: number;
+  updatedAt: string | null;
+}
+
+/** What the viewer sends to change their settings. */
+export interface NudgeChange {
+  /** null unlinks the account. */
+  slackUser: SlackUserId | null;
+  /** Needs a Slack member ID. */
+  on: boolean;
+  timeZone: string;
+  quiet: QuietHours;
+}
+
+/** Why a nudge was sent. Words in `lib/nudgeText.ts`. */
+export type NudgeKind = "welcome" | "arrived" | "answerOverdue" | "dueSoon" | "overdue";
+
+/** Where one nudge stands. Words in `lib/nudgeText.ts`. */
+export type NudgeState = "sending" | "sent" | "failed" | "unreachable" | "unknown";
+
+/** What a nudge is about. Core's `nudge::Subject`. */
+export type NudgeSubject =
+  | { kind: "expectation"; expectation: ExpectationId }
+  | { kind: "question"; question: QuestionId };
+
+/** One nudge the service sent or set out to send. The text of a message is never kept. */
+export interface NudgeRecord {
+  key: string;
+  to: Login;
+  kind: NudgeKind;
+  /** null for a welcome. */
+  about: NudgeSubject | null;
+  state: NudgeState;
+  /** The keys of other nudges this one stood for. */
+  covers: string[];
+  claimedAt: string;
+  finishedAt: string | null;
+  attempts: number;
+  reason: string | null;
+}
+
+/** Answer of `readNudgeSettings` and `putNudgeSettings`. */
+export interface NudgeSettingsView {
+  /** The viewer's settings, or the defaults when they never set any. */
+  settings: NudgeSettings;
+  /** True when the team's service is set up to send Slack messages. While false nothing is sent. */
+  delivery: boolean;
+  /** The nudges set out for the viewer lately, newest first. */
+  recent: NudgeRecord[];
+}
+
+/** Body of `putNudgeSettings`: the settings as they should be, at the version the viewer read. */
+export interface PutNudgeSettingsRequest extends NudgeChange {
+  /** 0 when none were ever set. */
+  expectedVersion: number;
 }
 
 // ---------------------------------------------------------------------------

@@ -37,6 +37,9 @@ sha2 = "0.10"
 base64 = "0.22"
 # Where the database file goes when nobody says.
 dirs = "7"
+# Time zones by IANA name, for each person's quiet hours. The zone data is
+# compiled in, so a container needs no zone files.
+chrono-tz = "0.10"
 
 [dev-dependencies]
 tempfile = "3"

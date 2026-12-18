@@ -736,6 +736,43 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
 }
 
 #[tokio::test]
+async fn should_keep_nudge_settings_in_the_teams_service_only() {
+    use decisions_core::api::PutNudgeSettingsRequest;
+    use decisions_core::nudge::{NudgeChange, QuietHours};
+
+    let service = TestService::new(&["sam"]);
+    let sam = hub_of(&service, "sam", DeviceKind::Person);
+    let tool = hub_of(&service, "sam", DeviceKind::Agent);
+    let read = sam.nudge_settings().await.unwrap();
+    assert_eq!(read.settings.version, 0);
+    assert!(!read.delivery);
+    let changing = || PutNudgeSettingsRequest {
+        expected_version: 0,
+        change: NudgeChange {
+            slack_user: Some("U0SAM".parse().unwrap()),
+            on: true,
+            time_zone: "Europe/Berlin".to_owned(),
+            quiet: QuietHours::default(),
+        },
+    };
+    let put = sam.put_nudge_settings(changing()).await.unwrap();
+    assert_eq!(put.settings.version, 1);
+    assert_eq!(put.settings.time_zone, "Europe/Berlin");
+
+    // A tool for agents reads and changes nothing of them.
+    let error = api(tool.nudge_settings().await.unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotAllowed);
+    let error = api(tool.put_nudge_settings(changing()).await.unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotAllowed);
+
+    // Nothing of them is kept on this computer or waits in the outbox.
+    service.set_reachable(false);
+    unavailable(sam.nudge_settings().await.unwrap_err());
+    unavailable(sam.put_nudge_settings(changing()).await.unwrap_err());
+    assert_eq!(sam.outbox().count().await.unwrap(), 0);
+}
+
+#[tokio::test]
 async fn should_refuse_a_restricted_decision_where_there_is_no_register_for_it() {
     let service = TestService::new(&["sam"]);
     let token = service.token("sam", "phone", DeviceKind::Person);

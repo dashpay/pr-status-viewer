@@ -35,6 +35,7 @@ import { MOCK_ADDRESS, MOCK_COMPUTER, MOCK_VIEWER, mockData, type MockData } fro
 import { actionsFrom, compareViews, freesMost, isOpenStatus, planFor, planSummary, viewOf } from "./engine";
 import type { MockExpectationsApi } from "./expectations";
 import type { MockQuestionsApi } from "./questions";
+import type { MockNudges } from "./nudges";
 import type { MockRoadmapApi } from "./roadmap";
 
 export type MockDecisionsState = "signedOut" | "unreachable" | "empty" | "loading";
@@ -427,6 +428,16 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       }),
     );
     return roadmapLoading;
+  };
+  // Slack nudges: the viewer's own settings, in the team's service only.
+  // Made on first use. The made-up service sends Slack messages, and the
+  // viewer turned nudges on three days ago, unless the data is empty.
+  let nudgesLoading: Promise<MockNudges> | null = null;
+  const nudgesMock = (): Promise<MockNudges> => {
+    nudgesLoading ??= import("./nudges").then(({ createMockNudges }) =>
+      createMockNudges({ viewer: MOCK_VIEWER, now, wait, guard: guardService, delivery: true, linked: state !== "empty" }),
+    );
+    return nudgesLoading;
   };
   // The roadmap's module is fetched when the mock is made, not when the
   // Roadmap screen first asks, so the screen shows its rows without waiting
@@ -937,6 +948,8 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       await roadmap.groupNow(false);
       if (simulateRunner) setTimeout(() => void roadmap.finishGrouping().catch(() => undefined), MOCK_GROUPING_MS);
     },
+    nudgeSettings: async () => (await nudgesMock()).nudgeSettings(),
+    putNudgeSettings: async (request) => (await nudgesMock()).putNudgeSettings(request),
     async connection() {
       await wait();
       if (mode === "web") {

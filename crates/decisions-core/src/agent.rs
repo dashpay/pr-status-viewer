@@ -48,7 +48,9 @@ use AgentAccess::{Allowed, Denied, Limited};
 /// plan, and a token in a file is not a person on the team's list),
 /// taking a run of the roadmap's automatic grouping, handing one in and
 /// failing one (the thread that groups could reach a token in a file, and
-/// must never be able to hand in a grouping of its own),
+/// must never be able to hand in a grouping of its own), a person's own
+/// Slack nudge settings, reading them or changing them (where a person is
+/// messaged is theirs, and a token in a file is not them),
 /// changing teams, everything about people and devices, and the export. Limited: changing fields, where the decider and
 /// the importance set by hand stay a person's. Everything else is open:
 /// filing, finding, reading, describing, commenting, asking for a grading,
@@ -117,6 +119,8 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::ClaimGrouping::NAME, Denied),
     (port::CompleteGrouping::NAME, Denied),
     (port::FailGrouping::NAME, Denied),
+    (port::ReadNudgeSettings::NAME, Denied),
+    (port::PutNudgeSettings::NAME, Denied),
     (port::ReportPullRequests::NAME, Allowed),
     (port::ReadFeed::NAME, Allowed),
     (port::ListEvents::NAME, Allowed),
@@ -297,7 +301,9 @@ mod tests {
             | "reportEpicIssues"
             | "claimGrouping"
             | "completeGrouping"
-            | "failGrouping" => Denied,
+            | "failGrouping"
+            | "readNudgeSettings"
+            | "putNudgeSettings" => Denied,
             other => {
                 panic!("{other} has no class here: decide what an agent device may do with it")
             }
@@ -387,6 +393,15 @@ mod tests {
         }
         for call in ["readRoadmap", "readEpic"] {
             assert_eq!(check_call(DeviceKind::Agent, call), Ok(()), "{call}");
+        }
+    }
+
+    #[test]
+    fn should_deny_an_agent_a_persons_own_nudge_settings() {
+        for call in ["readNudgeSettings", "putNudgeSettings"] {
+            let error = check_call(DeviceKind::Agent, call).unwrap_err();
+            assert_eq!(error.code, ErrorCode::NotAllowed, "{call}");
+            assert_eq!(check_call(DeviceKind::Person, call), Ok(()));
         }
     }
 

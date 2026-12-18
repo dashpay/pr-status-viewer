@@ -190,6 +190,34 @@ The web page needs a browser sign-in through the sign-in GitHub App, and
 this install does not set that up. Until it does, the page shows that you
 are signed out; use the app with a device token.
 
+## Slack nudges (optional)
+
+The service can send each person a direct message in Slack when an
+expectation or a question lands on them, and as its date nears and
+passes. It is off until it has the bot token of a Slack app that a
+workspace admin made and installed, with the scopes `chat:write` and
+`im:write` only (the repository's `README.md`, "Slack nudges"). To turn
+it on, put the token in its file, for you only, and run `install.sh`
+again, which adds the file to the LaunchAgent:
+
+```sh
+DATA="$HOME/Library/Application Support/org.dash.decisions"
+(umask 077 && pbpaste >"$DATA/slack-bot-token")   # with the xoxb-... token copied
+deploy/local/install.sh --skip-build
+```
+
+Paste the token from the clipboard, not on a command line. To turn nudges
+off, delete the file and run `install.sh` again. People link their own
+Slack accounts in PR Status (Decisions settings, "Slack nudges"); you can
+link one for them:
+
+```sh
+DECISIONS_DB="$DB" "$BIN" nudge link <github login> <slack member id>
+DECISIONS_DB="$DB" "$BIN" nudge list
+```
+
+The service sends nudges only while this Mac is awake.
+
 ## Logs
 
 ```sh

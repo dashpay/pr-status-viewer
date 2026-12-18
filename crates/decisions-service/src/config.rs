@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
+use decisions_core::nudge::Detail;
 
 /// The folder under the platform's data folder that holds the database
 /// when nobody says where it goes.
@@ -94,6 +95,9 @@ pub struct ServeConfig {
 
     #[command(flatten)]
     pub signin: SignInArgs,
+
+    #[command(flatten)]
+    pub slack: SlackArgs,
 }
 
 /// A credential: never printed, whether by `Debug` or in a log line.
@@ -227,6 +231,84 @@ impl SignInArgs {
             origin: origin.clone(),
         }))
     }
+}
+
+/// Slack nudges: a direct message when an expectation or a question lands
+/// on someone. Off unless a bot token is set.
+#[derive(Debug, Clone, Default, Args)]
+pub struct SlackArgs {
+    /// A file that holds the Slack app's bot token (`xoxb-...`), such as a
+    /// mounted secret. Preferred to passing the token itself.
+    #[arg(long, env = "DECISIONS_SLACK_TOKEN_FILE")]
+    pub slack_token_file: Option<PathBuf>,
+
+    /// The Slack app's bot token itself.
+    #[arg(
+        long,
+        env = "DECISIONS_SLACK_TOKEN",
+        hide_env_values = true,
+        value_parser = Secret::parse
+    )]
+    pub slack_token: Option<Secret>,
+
+    /// How much of an expectation or a question a nudge carries: `full`
+    /// (who, the date and its words) or `brief` (who and the date only).
+    #[arg(long, env = "DECISIONS_SLACK_DETAIL", default_value = "full", value_parser = parse_detail)]
+    pub slack_detail: Detail,
+}
+
+fn parse_detail(text: &str) -> Result<Detail, String> {
+    Detail::parse(text).ok_or_else(|| "use full or brief".to_owned())
+}
+
+/// Slack nudges, configured and checked.
+#[derive(Debug, Clone)]
+pub struct SlackConfig {
+    /// The app's bot token.
+    pub token: Secret,
+    /// How much of a record a nudge carries.
+    pub detail: Detail,
+}
+
+impl SlackArgs {
+    /// `None` when nudges are off: no token is set.
+    pub fn resolve(&self) -> Result<Option<SlackConfig>, ConfigError> {
+        let token = match (&self.slack_token_file, &self.slack_token) {
+            (Some(_), Some(_)) => {
+                return Err(ConfigError(
+                    "set DECISIONS_SLACK_TOKEN_FILE or DECISIONS_SLACK_TOKEN, not both".to_owned(),
+                ));
+            }
+            (Some(path), None) => {
+                // The error names the file and the kind of failure, never
+                // what the file holds.
+                let raw = std::fs::read_to_string(path).map_err(|error| {
+                    ConfigError(format!("reading {}: {}", path.display(), error.kind()))
+                })?;
+                Secret::new(raw.trim())
+            }
+            (None, Some(token)) => Secret::new(token.expose().trim()),
+            (None, None) => return Ok(None),
+        };
+        if !is_bot_token(token.expose()) {
+            return Err(ConfigError(
+                "the Slack token must be the app's bot token, which starts with xoxb-".to_owned(),
+            ));
+        }
+        Ok(Some(SlackConfig {
+            token,
+            detail: self.slack_detail,
+        }))
+    }
+}
+
+/// A Slack bot token: `xoxb-` and then letters, digits and hyphens. A
+/// user's token (`xoxp-`) would send as that person, and is refused.
+fn is_bot_token(text: &str) -> bool {
+    text.strip_prefix("xoxb-").is_some_and(|rest| {
+        (10..=250).contains(&rest.len())
+            && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
 }
 
 /// GitHub's client ids are short and alphanumeric, older ones with a dot.
@@ -380,6 +462,57 @@ mod tests {
         .resolve()
         .unwrap();
         assert!(!format!("{on:?}").contains("the-client-secret"));
+    }
+
+    fn slack(token: Option<&str>) -> SlackArgs {
+        SlackArgs {
+            slack_token_file: None,
+            slack_token: token.map(Secret::new),
+            slack_detail: Detail::Full,
+        }
+    }
+
+    #[test]
+    fn should_leave_nudges_off_without_a_token_and_take_only_a_bot_token() {
+        assert!(slack(None).resolve().unwrap().is_none());
+        let on = slack(Some(" xoxb-1234-5678-abcdefghij\n"))
+            .resolve()
+            .unwrap()
+            .unwrap();
+        assert_eq!(on.token.expose(), "xoxb-1234-5678-abcdefghij");
+        assert_eq!(on.detail, Detail::Full);
+        for bad in [
+            "xoxp-1234-5678-abcdefghij",
+            "xoxb-",
+            "xoxb-short",
+            "token",
+            "xoxb-1234 5678 abcdefghij",
+        ] {
+            // One fixed sentence, so nothing of what was given is in it.
+            let error = slack(Some(bad)).resolve().unwrap_err();
+            assert_eq!(
+                error.0, "the Slack token must be the app's bot token, which starts with xoxb-",
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_read_the_slack_token_from_a_file_and_never_from_both() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("slack-token");
+        std::fs::write(&path, "xoxb-1234-5678-fromthefile\n").unwrap();
+        let mut file = slack(None);
+        file.slack_token_file = Some(path.clone());
+        assert_eq!(
+            file.resolve().unwrap().unwrap().token.expose(),
+            "xoxb-1234-5678-fromthefile"
+        );
+        let mut both = slack(Some("xoxb-1234-5678-abcdefghij"));
+        both.slack_token_file = Some(path);
+        assert!(both.resolve().unwrap_err().0.contains("not both"));
+        let on = slack(Some("xoxb-1234-5678-abcdefghij")).resolve().unwrap();
+        assert!(!format!("{on:?}").contains("xoxb"));
     }
 
     #[test]

@@ -22,6 +22,8 @@
 //!   met.
 //! - [`question`]: a plain question one person asks another, the moves
 //!   between the two, and telling the threads that wait on the answer.
+//! - [`nudge`]: Slack nudges about expectations and questions: a person's
+//!   settings, which nudges are due, and their wording.
 //! - [`roadmap`]: the team's epics and the categories they are in, what
 //!   belongs to each epic, and what is in its way.
 //! - [`feed`]: a read-only view of the team's open and recently closed
@@ -56,6 +58,7 @@ pub mod inbox;
 pub mod job;
 pub mod limits;
 pub mod link;
+pub mod nudge;
 pub mod outcome;
 pub mod port;
 pub mod question;
@@ -79,7 +82,7 @@ pub use grading::{Grading, GradingEffort, GradingReport, Letter, Scores};
 pub use ids::{
     ActionId, CardId, CategoryName, CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId,
     ExpectationId, GroupingRunId, IdempotencyKey, JobId, LinkId, Login, OptionId, QuestionId, Repo,
-    StoreKind, TeamName, ThreadId,
+    SlackUserId, StoreKind, TeamName, ThreadId,
 };
 pub use importance::{Frees, Register};
 pub use inbox::InboxDraft;

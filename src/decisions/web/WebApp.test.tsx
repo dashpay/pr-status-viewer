@@ -157,14 +157,16 @@ describe("the web page", () => {
     await user.click(within(form).getByRole("button", { name: "Cancel" }));
   });
 
-  it("should offer people and devices in its settings, without the app's own parts", async () => {
+  it("should offer people, devices and Slack nudges in its settings, without the app's own parts", async () => {
     const user = userEvent.setup();
     await web();
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const dialog = screen.getByRole("dialog", { name: "Decisions settings" });
     expect(within(dialog).getByRole("region", { name: "Your devices" })).toBeInTheDocument();
     expect(within(dialog).getByRole("region", { name: "People who may sign in" })).toBeInTheDocument();
-    expect(within(dialog).queryByRole("switch")).toBeNull();
+    // Slack nudges are the team service's, so the page offers them too.
+    expect(within(dialog).getByRole("region", { name: "Slack nudges" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("switch", { name: /This computer carries out decisions/ })).toBeNull();
     expect(within(dialog).queryByLabelText("Address")).toBeNull();
   });
 });

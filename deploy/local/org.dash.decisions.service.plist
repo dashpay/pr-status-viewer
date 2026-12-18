@@ -24,6 +24,8 @@
     <string>__DB__</string>
     <key>DECISIONS_SITE_DIR</key>
     <string>__SITE_DIR__</string>
+    <key>DECISIONS_SLACK_TOKEN_FILE</key>
+    <string>__SLACK_TOKEN_FILE__</string>
   </dict>
 
   <key>WorkingDirectory</key>

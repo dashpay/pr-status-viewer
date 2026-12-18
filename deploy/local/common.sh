@@ -22,6 +22,9 @@ readonly BACKUP_SCRIPT="$BIN_DIR/backup.sh"
 readonly UPDATE_SCRIPT="$BIN_DIR/update.sh"
 readonly COMMON_SCRIPT="$BIN_DIR/common.sh"
 readonly SITE_DIR="$DATA_DIR/site"
+# The Slack app's bot token, for nudges, when there is one: one line, for
+# its owner only. Slack nudges are off without it.
+readonly SLACK_TOKEN_FILE="$DATA_DIR/slack-bot-token"
 readonly DB="$DATA_DIR/decisions.sqlite3"
 readonly BACKUP_DIR="$DATA_DIR/backups"
 # One line: when update.sh last looked for a release, and what it found.

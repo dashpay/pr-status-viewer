@@ -243,6 +243,25 @@ const MIGRATIONS: &[&str] = &[
 
     ALTER TABLE events ADD COLUMN epic TEXT;
     ",
+    // 7: Slack nudges: each person's settings, and every nudge the service
+    // sent or set out to send, so that none is ever sent twice.
+    "
+    -- One row per person who has set anything: the record as JSON.
+    CREATE TABLE nudge_settings (
+        login TEXT PRIMARY KEY COLLATE NOCASE,
+        record TEXT NOT NULL
+    ) WITHOUT ROWID;
+
+    -- One row per nudge, by its key. The text of a message is not kept.
+    CREATE TABLE nudges (
+        key TEXT PRIMARY KEY,
+        login TEXT NOT NULL COLLATE NOCASE,
+        claimed_at TEXT NOT NULL,
+        record TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX nudges_by_time ON nudges (claimed_at);
+    CREATE INDEX nudges_by_login ON nudges (login, claimed_at);
+    ",
 ];
 
 /// Why a store could not be opened, pinned to a kind, or copied.
@@ -532,6 +551,8 @@ mod tests {
             "categories",
             "epic_imports",
             "grouping_runs",
+            "nudge_settings",
+            "nudges",
         ] {
             assert!(table_names(&store).contains(&table.to_owned()), "{table}");
         }

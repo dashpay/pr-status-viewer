@@ -1,5 +1,6 @@
 //! What the service's tests share: a service over a register in memory, a
-//! stand-in for GitHub, and short ways to call the service in process.
+//! stand-in for GitHub, a fake Slack, and short ways to call the service in
+//! process.
 //! Nothing here opens a socket or leaves the machine.
 
 #![allow(dead_code)]
@@ -13,12 +14,13 @@ use chrono::Utc;
 use decisions_core::api::{ApiError, DeviceKind, FileDecisionRequest};
 use decisions_core::decision::{DecisionOption, OptionEffort, OptionSource, Pick, Visibility};
 use decisions_core::filing::NewDecision;
-use decisions_core::ids::{IdempotencyKey, Login, OptionId, Repo, StoreKind};
+use decisions_core::ids::{IdempotencyKey, Login, OptionId, Repo, SlackUserId, StoreKind};
 use decisions_register::{Register, SqliteStore};
 use decisions_service::app::{self, AppState, Options};
 use decisions_service::auth::{PRELOGIN_COOKIE, SESSION_COOKIE};
 use decisions_service::config::{Secret, SignInConfig};
 use decisions_service::github::{BoxFuture, GithubError, GithubUser, SignInApi};
+use decisions_service::slack::{BoxFuture as SlackFuture, SlackApi, SlackError};
 use http_body_util::BodyExt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -403,4 +405,44 @@ pub async fn sign_in(app: &Router) -> String {
     .await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.text());
     cookie_value(&reply.set_cookie(SESSION_COOKIE).unwrap())
+}
+
+/// A Slack that keeps every message and answers as it is told: with the
+/// next scripted answer, or with success once there is none. Nothing is
+/// ever sent to Slack from a test: every message goes here.
+#[derive(Clone, Default)]
+pub struct FakeSlack {
+    answers: Arc<Mutex<std::collections::VecDeque<Result<(), SlackError>>>>,
+    sent: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl FakeSlack {
+    /// The answer to the next message.
+    pub fn answer(&self, answer: Result<(), SlackError>) {
+        self.answers.lock().unwrap().push_back(answer);
+    }
+
+    /// Each message Slack took, as the member ID and the text.
+    pub fn sent(&self) -> Vec<(String, String)> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+impl SlackApi for FakeSlack {
+    fn send<'a>(
+        &'a self,
+        to: &'a SlackUserId,
+        text: &'a str,
+    ) -> SlackFuture<'a, Result<(), SlackError>> {
+        Box::pin(async move {
+            let answer = self.answers.lock().unwrap().pop_front().unwrap_or(Ok(()));
+            if answer.is_ok() {
+                self.sent
+                    .lock()
+                    .unwrap()
+                    .push((to.as_str().to_owned(), text.to_owned()));
+            }
+            answer
+        })
+    }
 }

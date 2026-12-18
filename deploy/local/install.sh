@@ -250,12 +250,23 @@ else
   say "No web page is installed; the service runs without one."
 fi
 
+# Slack nudges are on when the bot token is in its file. The file is for
+# its owner only; the token itself is never put in the LaunchAgent.
+if [ -f "$SLACK_TOKEN_FILE" ]; then
+  chmod 600 "$SLACK_TOKEN_FILE"
+  slack_args=(EnvironmentVariables.DECISIONS_SLACK_TOKEN_FILE "$SLACK_TOKEN_FILE")
+  say "Slack nudges are on: the service reads the bot token from $SLACK_TOKEN_FILE."
+else
+  slack_args=(-remove EnvironmentVariables.DECISIONS_SLACK_TOKEN_FILE)
+fi
+
 staged_service_plist="$DATA_DIR/.$LABEL_SERVICE.plist.new"
 render "$here/org.dash.decisions.service.plist" "$staged_service_plist" \
   -item ProgramArguments.0 "$BIN" \
   EnvironmentVariables.DECISIONS_BIND "$bind" \
   EnvironmentVariables.DECISIONS_DB "$DB" \
   "${site_args[@]}" \
+  "${slack_args[@]}" \
   WorkingDirectory "$DATA_DIR" \
   StandardOutPath "$SERVICE_LOG" \
   StandardErrorPath "$SERVICE_LOG"

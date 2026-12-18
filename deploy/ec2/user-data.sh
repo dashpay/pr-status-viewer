@@ -25,8 +25,8 @@
 # of deploy/ec2 instead.
 #
 # User data can be read by anything on the instance that reaches the
-# metadata service, so it holds no secret. The one secret, the sign-in
-# App's client secret, stays in the parameter store.
+# metadata service, so it holds no secret. The secrets, the sign-in App's
+# client secret and Slack's bot token, stay in the parameter store.
 
 set -euo pipefail
 umask 022
@@ -47,6 +47,10 @@ umask 022
 # public key backups are encrypted to (String).
 : "${SIGNIN_SECRET_PARAMETER:=/decisions/signin-client-secret}"
 : "${BACKUP_RECIPIENT_PARAMETER:=/decisions/backup-age-recipient}"
+# Slack nudges: the parameter with the Slack app's bot token (SecureString),
+# or empty for none. SLACK_DETAIL: full or brief, what a nudge carries.
+: "${SLACK_TOKEN_PARAMETER:=}"
+: "${SLACK_DETAIL:=full}"
 # Where the encrypted nightly copies go: s3://BACKUP_BUCKET/BACKUP_PREFIX/.
 : "${BACKUP_BUCKET:=EXAMPLE_BUCKET}"
 : "${BACKUP_PREFIX:=decisions}"
@@ -115,6 +119,8 @@ check AWS_REGION '^[a-z]{2}(-[a-z]+)+-[0-9]+$' "an AWS region such as eu-west-1"
 check SIGNIN_CLIENT_ID '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$' "a GitHub App client id"
 check SIGNIN_SECRET_PARAMETER '^/[A-Za-z0-9_./-]+$' "a parameter name starting with /"
 check BACKUP_RECIPIENT_PARAMETER '^/[A-Za-z0-9_./-]+$' "a parameter name starting with /"
+check SLACK_TOKEN_PARAMETER '^(/[A-Za-z0-9_./-]+)?$' "empty, or a parameter name starting with /"
+check SLACK_DETAIL '^(full|brief)$' "full or brief"
 check BACKUP_BUCKET '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' "an S3 bucket name"
 check BACKUP_PREFIX '^[A-Za-z0-9]([A-Za-z0-9._/-]*[A-Za-z0-9])?$' "a key prefix without a slash at either end"
 check REBOOT_TIME '^([01][0-9]|2[0-3]):[0-5][0-9]$' "a time such as 04:30"
@@ -273,13 +279,16 @@ write_file /etc/decisions/deploy.env 0600 <<EOF
 IMAGE=$IMAGE
 AWS_REGION=$AWS_REGION
 SIGNIN_SECRET_PARAMETER=$SIGNIN_SECRET_PARAMETER
+SLACK_TOKEN_PARAMETER=$SLACK_TOKEN_PARAMETER
 BACKUP_RECIPIENT_PARAMETER=$BACKUP_RECIPIENT_PARAMETER
 BACKUP_BUCKET=$BACKUP_BUCKET
 BACKUP_PREFIX=$BACKUP_PREFIX
 EOF
-# Inside the container. No secret here: the client secret is a file in
-# memory, mounted by decisions.service. The service takes true or false for
-# DECISIONS_TRUSTED_PROXY.
+# Inside the container. No secret here: the client secret and Slack's
+# token are files in memory, mounted by decisions.service. The service
+# takes true or false for DECISIONS_TRUSTED_PROXY.
+slack_env=""
+[ -z "$SLACK_TOKEN_PARAMETER" ] || slack_env=DECISIONS_SLACK_TOKEN_FILE=/run/secrets/slack-bot-token
 write_file /etc/decisions/decisions.env 0600 <<EOF
 # Written by user-data.sh, for the decisions container. Run user-data.sh
 # again to change it.
@@ -287,6 +296,8 @@ DECISIONS_PUBLIC_ORIGIN=https://$DOMAIN
 DECISIONS_TRUSTED_PROXY=true
 DECISIONS_SIGNIN_CLIENT_ID=$SIGNIN_CLIENT_ID
 DECISIONS_SIGNIN_CLIENT_SECRET_FILE=/run/secrets/signin-client-secret
+DECISIONS_SLACK_DETAIL=$SLACK_DETAIL
+$slack_env
 EOF
 # For Caddy, which logs its environment at start: never put a secret here.
 write_file /etc/decisions/caddy.env 0600 <<EOF

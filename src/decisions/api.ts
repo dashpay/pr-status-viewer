@@ -40,6 +40,8 @@ import type {
   RoadmapView,
   UpdateEpicRequest,
   UpdateEpicResponse,
+  NudgeSettingsView,
+  PutNudgeSettingsRequest,
   CreateDeviceRequest,
   CreateDeviceResponse,
   DecisionActionsResponse,
@@ -205,6 +207,8 @@ export interface TauriContract {
   decisions_put_category: { args: { category: CategoryName; request: PutCategoryRequest }; result: CategoryResponse };
   decisions_remove_category: { args: { category: CategoryName }; result: Empty };
   decisions_group_roadmap_now: { args: Empty; result: Empty };
+  decisions_nudge_settings: { args: Empty; result: NudgeSettingsView };
+  decisions_put_nudge_settings: { args: { request: PutNudgeSettingsRequest }; result: NudgeSettingsView };
   decisions_connection: { args: Empty; result: DecisionsConnection };
   decisions_set_address: { args: { address: string | null }; result: DecisionsConnection };
   decisions_sign_in: { args: { token: string }; result: DecisionsConnection };
@@ -538,6 +542,18 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
     errors: ["not_allowed", "rate_limited", "invalid_transition", "unauthorized", "unavailable"],
     definedBy: "ui",
   },
+  decisions_nudge_settings: {
+    method: "nudgeSettings",
+    when: "Settings, \"Slack nudges\": the viewer's own settings, whether the team's service sends nudges at all (`delivery`), and the nudges it last set out to send them. Core's `readNudgeSettings`. The team's service only; an agent's token is refused.",
+    errors: TEAM_READ,
+    definedBy: "core",
+  },
+  decisions_put_nudge_settings: {
+    method: "putNudgeSettings",
+    when: "Settings, \"Slack nudges\", \"Save\": the viewer's Slack member ID, on or off, time zone and quiet hours, at the version the form shows. Core's `putNudgeSettings`. Turning nudges on, or another member ID, sends a welcome message there first.",
+    errors: ["version_conflict", ...TEAM_WRITE],
+    definedBy: "core",
+  },
   decisions_connection: {
     method: "connection",
     when: "At start-up and in Settings: the service's address and how reaching it goes.",
@@ -691,6 +707,10 @@ export interface DecisionsApi {
   removeCategory(category: CategoryName): Promise<void>;
   /** "Group now": this computer takes a grouping run of the roadmap and starts its one thread. Rejects with one sentence when it cannot. */
   groupRoadmapNow(): Promise<void>;
+  /** The viewer's own Slack nudge settings, from the team's service. */
+  nudgeSettings(): Promise<NudgeSettingsView>;
+  /** Changes the viewer's own Slack nudge settings, at the version they read. */
+  putNudgeSettings(request: PutNudgeSettingsRequest): Promise<NudgeSettingsView>;
   connection(): Promise<DecisionsConnection>;
   setAddress(address: string | null): Promise<DecisionsConnection>;
   /** Hands the token to the backend, which keeps it in the keychain. The UI forgets it at once. */
@@ -875,6 +895,8 @@ export function createTauriDecisionsApi(): DecisionsApi {
     groupRoadmapNow: async () => {
       await call("decisions_group_roadmap_now", {});
     },
+    nudgeSettings: () => call("decisions_nudge_settings", {}),
+    putNudgeSettings: (request) => call("decisions_put_nudge_settings", { request }),
     connection: () => call("decisions_connection", {}),
     setAddress: (address) => call("decisions_set_address", { address }),
     signIn: (token) => call("decisions_sign_in", { token }),
@@ -950,6 +972,7 @@ export const ROUTES = {
   ROADMAP_GROUPING_COMPLETE: "/api/v1/roadmap/grouping/{run}/complete",
   ROADMAP_GROUPING_FAIL: "/api/v1/roadmap/grouping/{run}/fail",
   FEED: "/api/v1/feed",
+  MY_NUDGES: "/api/v1/me/nudges",
   PULL_REQUESTS_OBSERVED: "/api/v1/pull-requests/observed",
   EVENTS: "/api/v1/events",
   STREAM: "/api/v1/stream",
@@ -1185,6 +1208,8 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
     },
     // The page never starts a thread, and never hands in a grouping.
     groupRoadmapNow: () => notOnTheWeb("Grouping the roadmap"),
+    nudgeSettings: () => get(ROUTES.MY_NUDGES),
+    putNudgeSettings: (body) => request("PUT", ROUTES.MY_NUDGES, body),
     connection,
     setAddress: () => notOnTheWeb("Setting the service's address"),
     signIn: () => notOnTheWeb("Signing in with a device token"),

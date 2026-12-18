@@ -17,6 +17,7 @@ use decisions_core::ids::{
 };
 use decisions_core::inbox::{DraftState, InboxDraft};
 use decisions_core::job::{GradingJob, JobState};
+use decisions_core::nudge::{NudgeRecord, NudgeSettings};
 use decisions_core::question::Question;
 use decisions_core::roadmap::{Category, Epic, GroupingRun, IssueRef};
 use rusqlite::types::Value;
@@ -930,6 +931,123 @@ pub(crate) fn update_question(conn: &Connection, question: &Question) -> Run<()>
     Ok(())
 }
 
+// ------------------------------------------------------------------- nudges
+
+/// A person's nudge settings, when they have set any.
+pub(crate) fn nudge_settings(conn: &Connection, login: &Login) -> Run<Option<NudgeSettings>> {
+    let record: Option<String> = conn
+        .query_row(
+            "SELECT record FROM nudge_settings WHERE login = ?1",
+            [login.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    record
+        .map(|record| from_json(&record, "nudge settings"))
+        .transpose()
+}
+
+/// Everyone's nudge settings.
+pub(crate) fn all_nudge_settings(conn: &Connection) -> Run<Vec<NudgeSettings>> {
+    let mut statement = conn.prepare_cached("SELECT record FROM nudge_settings ORDER BY login")?;
+    let records: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    records
+        .iter()
+        .map(|record| from_json(record, "nudge settings"))
+        .collect()
+}
+
+/// Stores a person's nudge settings, in place of the ones they had.
+pub(crate) fn put_nudge_settings(conn: &Connection, settings: &NudgeSettings) -> Run<()> {
+    conn.execute(
+        "INSERT INTO nudge_settings (login, record) VALUES (?1, ?2)
+         ON CONFLICT (login) DO UPDATE SET record = excluded.record",
+        params![settings.login.as_str(), to_json(settings)?],
+    )?;
+    Ok(())
+}
+
+fn nudge_records(
+    conn: &Connection,
+    sql: &str,
+    args: &[&dyn rusqlite::ToSql],
+) -> Run<Vec<NudgeRecord>> {
+    let mut statement = conn.prepare_cached(sql)?;
+    let records: Vec<String> = statement
+        .query_map(args, |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    records
+        .iter()
+        .map(|record| from_json(record, "a nudge"))
+        .collect()
+}
+
+/// The nudges set out at or after `since`, oldest first.
+pub(crate) fn nudges_since(conn: &Connection, since: DateTime<Utc>) -> Run<Vec<NudgeRecord>> {
+    nudge_records(
+        conn,
+        "SELECT record FROM nudges WHERE claimed_at >= ?1 ORDER BY claimed_at, key",
+        &[&ts(since)],
+    )
+}
+
+/// The last `limit` nudges set out for `login`, newest first.
+pub(crate) fn nudges_of(conn: &Connection, login: &Login, limit: usize) -> Run<Vec<NudgeRecord>> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    nudge_records(
+        conn,
+        "SELECT record FROM nudges WHERE login = ?1 ORDER BY claimed_at DESC, key DESC LIMIT ?2",
+        &[&login.as_str(), &limit],
+    )
+}
+
+/// Every nudge, oldest first.
+pub(crate) fn all_nudges(conn: &Connection) -> Run<Vec<NudgeRecord>> {
+    nudge_records(
+        conn,
+        "SELECT record FROM nudges ORDER BY claimed_at, key",
+        &[],
+    )
+}
+
+/// One nudge, by its key.
+pub(crate) fn nudge(conn: &Connection, key: &str) -> Run<Option<NudgeRecord>> {
+    let record: Option<String> = conn
+        .query_row("SELECT record FROM nudges WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    record
+        .map(|record| from_json(&record, "a nudge"))
+        .transpose()
+}
+
+/// Stores a nudge, in place of the one with its key.
+pub(crate) fn put_nudge(conn: &Connection, record: &NudgeRecord) -> Run<()> {
+    conn.execute(
+        "INSERT INTO nudges (key, login, claimed_at, record) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (key) DO UPDATE SET
+             login = excluded.login,
+             claimed_at = excluded.claimed_at,
+             record = excluded.record",
+        params![
+            record.key,
+            record.to.as_str(),
+            ts(record.claimed_at),
+            to_json(record)?
+        ],
+    )?;
+    Ok(())
+}
+
+/// Removes a nudge, as if it had never been set out.
+pub(crate) fn delete_nudge(conn: &Connection, key: &str) -> Run<()> {
+    conn.execute("DELETE FROM nudges WHERE key = ?1", [key])?;
+    Ok(())
+}
+
 // ------------------------------------------------------------------ roadmap
 
 /// An epic's GitHub issue as the `anchor` column holds it.
@@ -1225,6 +1343,11 @@ pub(crate) fn set_admin(conn: &Connection, login: &Login, admin: bool) -> Run<()
 pub(crate) fn remove_person(conn: &Connection, login: &Login, now: DateTime<Utc>) -> Run<()> {
     conn.execute("DELETE FROM people WHERE login = ?1", [login.as_str()])?;
     conn.execute("DELETE FROM sessions WHERE login = ?1", [login.as_str()])?;
+    // Nobody off the list is nudged, and their Slack account is forgotten.
+    conn.execute(
+        "DELETE FROM nudge_settings WHERE login = ?1",
+        [login.as_str()],
+    )?;
     conn.execute(
         "UPDATE devices SET revoked_at = ?2 WHERE owner = ?1 AND revoked_at IS NULL",
         params![login.as_str(), ts(now)],

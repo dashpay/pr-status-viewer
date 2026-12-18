@@ -3,10 +3,12 @@
 #
 # Settings come from /etc/decisions/deploy.env (IMAGE, AWS_REGION and the
 # parameter names) and, inside the container, /etc/decisions/decisions.env.
-# Both are root's alone. The sign-in App's client secret is read from the
-# parameter store at every start into /run/decisions, which is in memory,
-# and given to the container as a read-only file. It is never written to
-# disk, to this unit or to an environment file.
+# Both are root's alone. The sign-in App's client secret, and the Slack
+# app's bot token when there is one, are read from the parameter store at
+# every start into /run/decisions, which is in memory, and given to the
+# container as read-only files. They are never written to disk, to this
+# unit or to an environment file. Without a Slack token its file is empty
+# and unused.
 
 [Unit]
 Description=Decisions service (container)
@@ -40,6 +42,7 @@ ExecStart=/usr/bin/docker run --rm --name decisions \
     --publish=127.0.0.1:8080:8080 \
     --mount=type=bind,source=/var/lib/decisions,target=/data \
     --mount=type=bind,source=/run/decisions/signin-client-secret,target=/run/secrets/signin-client-secret,readonly \
+    --mount=type=bind,source=/run/decisions/slack-bot-token,target=/run/secrets/slack-bot-token,readonly \
     --env-file=/etc/decisions/decisions.env \
     --log-driver=none \
     ${IMAGE}

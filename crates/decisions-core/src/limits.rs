@@ -211,6 +211,28 @@ pub const CRITICAL_HELD_UP: u32 = 5;
 /// Holding up this many pull requests and threads makes a decision High.
 pub const HIGH_HELD_UP: u32 = 2;
 
+/// Most nudges one person gets in any 24 hours, the welcome not counted.
+/// What is over waits for the next day, or is dropped once it is stale.
+pub const MAX_NUDGES_PER_DAY: usize = 5;
+/// Most nudges the service sends in one pass, for everyone together.
+pub const MAX_NUDGES_PER_PASS: usize = 20;
+/// A nudge is sent at most this many hours after the moment it is about
+/// (an expectation landing on someone, its date nearing). Enough to wait
+/// out a weekend of quiet hours; later than that it would be stale.
+pub const NUDGE_STALE_HOURS: i64 = 96;
+/// How many times a nudge Slack clearly refused is tried, in all.
+pub const MAX_NUDGE_ATTEMPTS: u32 = 3;
+/// The least minutes between two tries of one nudge.
+pub const NUDGE_RETRY_MINUTES: i64 = 10;
+/// Longest text of a record quoted in a nudge: what is expected, the
+/// question, a note.
+pub const MAX_NUDGE_QUOTE_CHARS: usize = 300;
+/// Longest IANA time zone name a person can give, such as
+/// `America/Argentina/ComodRivadavia`.
+pub const MAX_TIME_ZONE_CHARS: usize = 64;
+/// Most nudges a person's settings show, newest first.
+pub const MAX_NUDGES_SHOWN: usize = 10;
+
 /// The number of characters in `text`.
 pub fn chars(text: &str) -> usize {
     text.chars().count()

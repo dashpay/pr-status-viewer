@@ -229,6 +229,8 @@ pub fn run() {
             decisions::commands::decisions_leave_epic,
             decisions::commands::decisions_put_category,
             decisions::commands::decisions_remove_category,
+            decisions::commands::decisions_nudge_settings,
+            decisions::commands::decisions_put_nudge_settings,
             decisions::commands::decisions_connection,
             decisions::commands::decisions_set_address,
             decisions::commands::decisions_sign_in,
