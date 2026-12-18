@@ -259,25 +259,28 @@ export function CompleteDraftDialog({
               )}
               {problemLine(whoField)}
             </div>
-            <div className="dl-field">
-              <label className="dialog-label" htmlFor={id(dueField)}>
-                {kind === "expectation" ? "By" : (
-                  <>
-                    {kind === "decision" ? "Answer needed by" : "By"} <span className="dim">(optional)</span>
-                  </>
-                )}
-              </label>
-              <input
-                id={id(dueField)}
-                className="input"
-                type="date"
-                value={due}
-                aria-invalid={problem(dueField) ? true : undefined}
-                aria-describedby={described(dueField)}
-                onChange={(event) => setDue(event.target.value)}
-              />
-              {problemLine(dueField)}
-            </div>
+            {/* A question is filed with no date: none is asked for. */}
+            {kind !== "question" && (
+              <div className="dl-field">
+                <label className="dialog-label" htmlFor={id(dueField)}>
+                  {kind === "expectation" ? "By" : (
+                    <>
+                      Answer needed by <span className="dim">(optional)</span>
+                    </>
+                  )}
+                </label>
+                <input
+                  id={id(dueField)}
+                  className="input"
+                  type="date"
+                  value={due}
+                  aria-invalid={problem(dueField) ? true : undefined}
+                  aria-describedby={described(dueField)}
+                  onChange={(event) => setDue(event.target.value)}
+                />
+                {problemLine(dueField)}
+              </div>
+            )}
           </div>
 
           <div className="dl-field">

@@ -16,7 +16,7 @@
 //! it and does nothing else. [`FEED_TOKEN_CALLS`] is everything it may
 //! call.
 
-use crate::api::{ApiError, DeviceKind, ErrorCode};
+use crate::api::{ApiError, ChangeEvent, DeviceKind, ErrorCode};
 use crate::edit::FieldChange;
 use crate::port::{self, Endpoint};
 
@@ -183,6 +183,15 @@ pub fn feed_refusal(call: &str) -> ApiError {
         ErrorCode::NotAllowed,
         format!("A feed token can only read the feed ({call} is something else)."),
     )
+}
+
+/// True when a caller on a device of `kind` may be told of `event` on
+/// the change stream. Only a person's own device is told that one of
+/// their meetings changed: a meeting is its owner's alone, and an agent's
+/// device (or a feed token) can do nothing with one, not even learn that
+/// it exists.
+pub fn sees_change(kind: DeviceKind, event: &ChangeEvent) -> bool {
+    kind == DeviceKind::Person || !matches!(event, ChangeEvent::Meeting { .. })
 }
 
 /// Decides whether a caller on a device of this kind may make the call
@@ -514,5 +523,29 @@ mod tests {
             check_changes(DeviceKind::Person, &[question, decider, level, back]),
             Ok(())
         );
+    }
+
+    #[test]
+    fn should_never_tell_an_agents_device_of_a_meeting() {
+        use chrono::{TimeZone, Utc};
+
+        use crate::ids::{DecisionId, MeetingId};
+        let at = Utc.with_ymd_and_hms(2026, 12, 18, 10, 0, 0).unwrap();
+        let meeting = ChangeEvent::Meeting {
+            seq: 1,
+            at,
+            meeting: MeetingId::numbered(4),
+        };
+        let decision = ChangeEvent::Decision {
+            seq: 2,
+            at,
+            decision: DecisionId::service(12),
+            version: 1,
+            change: crate::api::ChangeKind::Filed,
+        };
+        assert!(sees_change(DeviceKind::Person, &meeting));
+        assert!(!sees_change(DeviceKind::Agent, &meeting));
+        assert!(!sees_change(DeviceKind::Feed, &meeting));
+        assert!(sees_change(DeviceKind::Agent, &decision));
     }
 }

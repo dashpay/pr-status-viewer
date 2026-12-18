@@ -619,6 +619,13 @@ impl Meeting {
         self.new_drafts() > 0
     }
 
+    /// True while it holds something said in the meeting that is to be
+    /// erased when its time is up: a draft that waits, or the drafting
+    /// thread's notes (a meeting handed in with no draft has only those).
+    pub fn holds_content(&self) -> bool {
+        self.is_open() || !self.notes.is_empty()
+    }
+
     /// When the drafts that are still new expire.
     pub fn expires_at(&self) -> DateTime<Utc> {
         self.created_at + TimeDelta::days(MEETING_DRAFT_DAYS)
@@ -736,10 +743,11 @@ impl Meeting {
     }
 
     /// Expires every draft still new [`MEETING_DRAFT_DAYS`] days after the
-    /// meeting was handed in, and erases what it held. True when anything
+    /// meeting was handed in, and erases what it held, the thread's notes
+    /// included (also when there was no draft at all). True when anything
     /// changed. The version stays: nobody moved.
     pub fn expire(&mut self, now: DateTime<Utc>) -> bool {
-        if now < self.expires_at() || !self.is_open() {
+        if now < self.expires_at() || !self.holds_content() {
             return false;
         }
         for draft in &mut self.drafts {
@@ -1115,5 +1123,25 @@ mod tests {
             .to_string(),
             "draft d2 is discarded and can no longer be changed"
         );
+    }
+
+    #[test]
+    fn should_erase_the_notes_of_a_meeting_with_no_drafts_when_its_time_is_up() {
+        let mut empty = new_meeting();
+        empty.drafts.clear();
+        let mut meeting = Meeting::from_filing(
+            empty,
+            MeetingId::numbered(5),
+            login("sam"),
+            morning(2026, 12, 18),
+        )
+        .unwrap();
+        assert!(!meeting.is_open());
+        assert!(meeting.holds_content(), "its notes are still there");
+        assert!(!meeting.expire(morning(2026, 12, 31)));
+        assert!(meeting.expire(morning(2027, 1, 1)));
+        assert!(meeting.notes.is_empty());
+        assert!(!meeting.holds_content());
+        assert!(!meeting.expire(morning(2027, 1, 2)));
     }
 }

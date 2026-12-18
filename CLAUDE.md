@@ -198,8 +198,13 @@ follows no redirect, and logs counts only, never a title, a meeting's
 text, a URL with a query or a token. Which meetings are read is the
 person's choice in Settings (`RunnerConfig::google_reading`: every meeting
 they organize, or chosen series by meeting code), from the time they made
-it, and nothing at all while "Draft from meetings on this computer" is
-off. The client id is built in (`PR_STATUS_GOOGLE_CLIENT_ID`, and
+it (a choice that grows reaches back at most
+`runner::google::GROWN_CHOICE_REACHES_BACK`, so a meeting already waiting
+for its files is not lost), and nothing at all while "Draft from meetings
+on this computer" is off. A conference read is remembered by its record
+id in the runner's state file (`GoogleNote::seen`, ids and times only),
+and so is the record of every meeting in the queue, so none is read
+twice. The client id is built in (`PR_STATUS_GOOGLE_CLIENT_ID`, and
 `PR_STATUS_GOOGLE_CLIENT_SECRET`, at build time); without one the sign-in
 is not offered. Never run the Google sign-in, call Google, or touch the
 real keychain from tests, examples or scripts: it is exercised on fakes
@@ -486,9 +491,12 @@ owns:
   (`DraftFiling`). A meeting holds no meeting text, only drafts with short
   quotes, and only its owner ever sees it: another person's meeting is
   `not_found`. A settled draft's content is erased at once, and a draft
-  left `MEETING_DRAFT_DAYS` days expires and is erased (`expire`, which
-  never raises the version; `MeetingView::of` shows it expired before a
-  store has written it). `drafting.rs` is the thread that drafts:
+  left `MEETING_DRAFT_DAYS` days expires and is erased, with the drafting
+  thread's notes, also for a meeting handed in with no draft
+  (`holds_content`, `expire`, which never raises the version;
+  `MeetingView::of` shows it expired before a store has written it). An
+  agent's device is not even told that a meeting changed
+  (`agent::sees_change`, which the service's change stream asks). `drafting.rs` is the thread that drafts:
   `DraftingInput` (the meeting text as data, with the people, teams and
   repositories a draft may name) and `DraftingReport`, held to the
   drafting schema, whose doc comments are that agent's instructions, in
@@ -612,8 +620,9 @@ Rules that must not be broken:
   `file_question_in`), in the same transaction as `Meeting::confirm`, so
   a refused record leaves the draft as it was. A change adds a change
   event that names the meeting (`ChangeEvent::Meeting`), sent to its owner
-  only. Drafts that ran out of time are erased on the service's
-  once-a-minute tick (`expire_meetings`). Meetings are left out of the
+  only, and never to an agent's device (`Change::visible_to_caller`).
+  What is still to erase (the `erase` column: core's `holds_content`) is
+  erased on the service's once-a-minute tick (`expire_meetings`). Meetings are left out of the
   export: what is in them is the owner's.
 - **Events are only ever added.** Every change gets the next number in the
   `events` table; the change stream and paging read from it. A change to a
@@ -1058,8 +1067,10 @@ call and merges the two registers.
   meeting arrives pasted (`decisions_bring_in_meeting`) or read from
   Google Meet on a pass, and waits in `meeting_queue.rs`: the ONE place a
   meeting's text is kept, `decisions-meetings.json` in the app's data
-  folder, written owner-only (0600), never the state file, a register or
-  the log. On a pass, with no meeting being drafted: the day's cap, the T3
+  folder, written owner-only (0600) under the queue's lock, deleted when
+  it cannot be read or written, never the state file, a register or the
+  log. (The drafting thread in T3 Code keeps the text in its own history,
+  as every thread does; PR Status never changes T3 Code's threads.) On a pass, with no meeting being drafted: the day's cap, the T3
   project of the first tracked project that has one, one cheap read that
   the team's service can take drafts, the people and teams, then ONE
   `start_thread` (the grader's provider and model, effort `high`, the
@@ -1073,7 +1084,9 @@ call and merges the two registers.
   The thread is followed through `follow.rs`. Its report is checked with
   core's `check_report`; the text is deleted at that moment, and only the
   checked drafts wait, in the queue file, until `file_meeting` (with the
-  meeting's own key, so a retry files it once) is taken. A meeting is
+  meeting's own key, so a retry files it once) is taken, and only as the
+  person they were drafted for (`QueuedMeeting::owner`): read GitHub as
+  someone else meanwhile, and they are not handed in. A meeting is
   deleted, whatever became of it, `meeting_queue::KEEP_FOR` (a day) after
   it arrived, on every pass, with the switches on or off. Its log lines
   hold ids and counts, never a title, a quote or the text.

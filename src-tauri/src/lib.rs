@@ -122,14 +122,13 @@ pub fn run() {
                     },
                 );
                 // The Google sign-in is read from the keychain once, off
-                // the async threads, before the runner first asks for it.
+                // the async threads. The runner does not wait for it: a
+                // slow keychain must not hold up its other work.
                 let preloaded = Arc::clone(&google);
+                tauri::async_runtime::spawn(async move { preloaded.preload().await });
                 runner.set_google(google);
                 area.set_runner(runner.clone());
-                tauri::async_runtime::spawn(async move {
-                    preloaded.preload().await;
-                    runner.run().await;
-                });
+                tauri::async_runtime::spawn(runner.run());
             }
 
             #[cfg(not(mobile))]

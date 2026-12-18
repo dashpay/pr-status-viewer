@@ -273,12 +273,14 @@ const MIGRATIONS: &[&str] = &[
         id TEXT NOT NULL UNIQUE,
         owner TEXT NOT NULL COLLATE NOCASE,
         open INTEGER NOT NULL,
+        erase INTEGER NOT NULL,
         expires_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         record TEXT NOT NULL
     );
     CREATE INDEX meetings_by_owner ON meetings (owner, number);
-    CREATE INDEX meetings_open ON meetings (open, expires_at);
+    CREATE INDEX meetings_open ON meetings (owner, open, expires_at);
+    CREATE INDEX meetings_to_erase ON meetings (erase, expires_at);
 
     ALTER TABLE events ADD COLUMN meeting TEXT;
     ",

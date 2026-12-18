@@ -38,6 +38,10 @@ use crate::t3::actions::T3Actions;
 pub const READ_EVERY: TimeDelta = TimeDelta::minutes(10);
 /// The most recurring meetings that can be chosen.
 pub const MAX_SERIES: usize = 20;
+/// How far back a choice that grows reaches: Google may take this long to
+/// make a meeting's files, so a meeting of the earlier choice that ended
+/// within it may still wait to be read, and is not lost.
+pub const GROWN_CHOICE_REACHES_BACK: TimeDelta = TimeDelta::hours(3);
 
 pub(crate) const MSG_NO_GOOGLE: &str =
     "This build of PR Status has no Google sign-in. Paste a meeting's text instead.";
@@ -180,12 +184,15 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 let old = &held.runner.google_reading;
                 let more = (organized && !old.organized)
                     || codes.iter().any(|code| !old.series.contains(code));
-                let since = if !organized && codes.is_empty() {
-                    None
-                } else if more || old.since.is_none() {
-                    Some(now)
-                } else {
-                    old.since
+                // A first choice reads nothing that ended before it. A
+                // choice that grows starts the time again, but no later
+                // than meetings of the earlier choice that may still wait
+                // for their files.
+                let since = match old.since {
+                    _ if !organized && codes.is_empty() => None,
+                    None => Some(now),
+                    Some(old) if more => Some(old.max(now - GROWN_CHOICE_REACHES_BACK)),
+                    Some(old) => Some(old),
                 };
                 held.runner.google_reading = GoogleReadingConfig {
                     organized,
@@ -226,7 +233,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         if self
             .state()
             .google
-            .last_read_at
+            .last_asked_at
             .is_some_and(|at| now - at < READ_EVERY)
         {
             return;
@@ -236,9 +243,14 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             return;
         }
         // Noted before Google is asked: whatever comes of it, it is not
-        // asked again within the pause.
+        // asked again within the pause. A meeting kept from Google counts
+        // as read, also when the app stopped before it was noted as read.
+        let queued = self.queued_records();
         let seen: HashSet<String> = self.change(|state| {
-            state.google.last_read_at = Some(now);
+            state.google.last_asked_at = Some(now);
+            for record in &queued {
+                state.google.seen.entry(record.clone()).or_insert(now);
+            }
             state.google.seen.keys().cloned().collect()
         });
         let since = settings.google_reading.since.unwrap_or(now);
@@ -259,6 +271,9 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         };
         let mut queued = 0_usize;
         for found in outcome.meetings {
+            if self.queued_records().contains(&found.record) {
+                continue;
+            }
             match self.new_meeting(
                 &found.title,
                 found.held_at,
@@ -277,6 +292,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         }
         let done = outcome.done.len();
         self.change(|state| {
+            state.google.last_read_at = Some(now);
             for record in outcome.done {
                 state.google.seen.insert(record, now);
             }

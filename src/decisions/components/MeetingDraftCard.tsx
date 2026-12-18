@@ -141,7 +141,8 @@ function NewDraft({ meeting, draft, me }: { meeting: Meeting; draft: OpenDraft; 
               <dt>{WHO_LABEL[kind]}</dt>
               <dd className={proposal.who ? undefined : "mt-draft__unmatched"}>{whoText(proposal, me)}</dd>
             </div>
-            {(proposal.due || kind === "expectation") && (
+            {/* A question is filed with no date, so none is shown for one. */}
+            {kind !== "question" && (proposal.due || kind === "expectation") && (
               <div>
                 <dt>{DUE_LABEL[kind]}</dt>
                 <dd className={proposal.due ? undefined : "mt-draft__unmatched"}>{proposal.due ? dayText(proposal.due) : "No date given"}</dd>

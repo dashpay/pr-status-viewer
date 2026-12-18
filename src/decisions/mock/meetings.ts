@@ -183,7 +183,8 @@ export function mockMeetingData(now: number, viewer: Login): Meeting[] {
           "Bruno",
         ),
         draft(
-          { kind: "question", text: "Do we ship the light client in 5.2?", who: person("petra"), whoNamed: "Petra", options: ["Yes", "No"] },
+          // The meeting said "by Friday", which a question is not filed with: the card shows no date.
+          { kind: "question", text: "Do we ship the light client in 5.2?", who: person("petra"), whoNamed: "Petra", options: ["Yes", "No"], due: day(4) },
           "Ana: we should ask Petra whether the light client ships in 5.2.",
           "Ana",
         ),

@@ -30,7 +30,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chrono::{DateTime, Utc};
 use decisions_core::action::Action;
-use decisions_core::agent::check_call;
+use decisions_core::agent::{check_call, sees_change};
 use decisions_core::api::{ApiError, ChangeEvent, ChangeKind, DecisionView, DeviceKind, ErrorCode};
 use decisions_core::decision::{Actor, Decision, Level, ReadAt};
 use decisions_core::edit::FieldChange;
@@ -175,6 +175,12 @@ impl Change {
     /// True when `login` may be told about this change.
     pub fn visible_to(&self, login: &Login) -> bool {
         self.only_for.as_ref().is_none_or(|owner| owner == login)
+    }
+
+    /// True when `caller` may be told about this change: it is for them,
+    /// and core lets a caller on their kind of device see it.
+    pub fn visible_to_caller(&self, caller: &Caller) -> bool {
+        self.visible_to(&caller.login) && sees_change(caller.kind, &self.event)
     }
 }
 

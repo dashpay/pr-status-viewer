@@ -110,6 +110,65 @@ async fn should_read_chosen_meetings_once_and_draft_them_like_pasted_ones() {
 }
 
 #[tokio::test]
+async fn should_never_read_a_meeting_twice_even_after_a_stop_between_two_notes() {
+    let (bench, google) = bench();
+    read_organized(&bench);
+    // A meeting from Google is on this computer, and the app stopped
+    // before it noted the record as read.
+    let meeting = bench
+        .runner
+        .new_meeting(
+            "Platform standup",
+            "2026-12-18T09:00:00Z".parse().unwrap(),
+            MeetingSource::Transcript,
+            TRANSCRIPT.to_owned(),
+            Some("conferenceRecords/abc".to_owned()),
+        )
+        .unwrap();
+    bench
+        .runner
+        .change_meetings(|queue| queue.meetings.push(meeting));
+    // Google answers with it again: it is not kept twice, and is noted.
+    google.push_fetch(Ok(FetchOutcome {
+        meetings: vec![fetched("conferenceRecords/abc")],
+        done: vec!["conferenceRecords/abc".to_owned()],
+    }));
+    bench.set_runner(|runner| runner.max_starts_per_day = 1);
+    bench.runner.pass().await;
+    assert_eq!(
+        google.fetches()[0].seen,
+        1,
+        "the queued record counts as read"
+    );
+    assert_eq!(bench.world.area.meeting_queue().unwrap().entries.len(), 1);
+    assert!(
+        bench
+            .state_file()
+            .google
+            .seen
+            .contains_key("conferenceRecords/abc")
+    );
+}
+
+#[tokio::test]
+async fn should_show_when_meetings_were_last_read_not_last_asked() {
+    let (bench, google) = bench();
+    read_organized(&bench);
+    google.push_fetch(Err(crate::error::AppError::Other(
+        "Google could not be reached.".to_owned(),
+    )));
+    bench.runner.pass().await;
+    assert_eq!(google.fetches().len(), 1);
+    assert_eq!(bench.world.area.google().unwrap().last_read_at, None);
+    bench.pass_time(READ_EVERY);
+    bench.runner.pass().await;
+    assert_eq!(
+        bench.world.area.google().unwrap().last_read_at,
+        Some(bench.runner.clock.now())
+    );
+}
+
+#[tokio::test]
 async fn should_read_nothing_while_drafting_is_off_or_signed_out() {
     let (bench, google) = bench();
     read_organized(&bench);
@@ -198,7 +257,9 @@ async fn should_save_the_choice_with_codes_and_start_the_time_again_when_it_grow
         .google_reading
         .clone();
     let first = held.since.unwrap();
-    // The same choice again keeps the time; more starts it again.
+    // The same choice again keeps the time. More, within three hours,
+    // keeps it too: a meeting of the first choice may still wait for its
+    // files.
     bench.pass_time(TimeDelta::hours(1));
     set(false, &["abc-mnop-xyz"]).unwrap();
     assert_eq!(
@@ -214,16 +275,23 @@ async fn should_save_the_choice_with_codes_and_start_the_time_again_when_it_grow
         Some(first)
     );
     set(true, &["abc-mnop-xyz"]).unwrap();
-    let later = bench
-        .world
-        .app
-        .settings
-        .lock()
-        .unwrap()
-        .runner
-        .google_reading
-        .since;
-    assert_eq!(later, Some(first + TimeDelta::hours(1)));
+    let since = || {
+        bench
+            .world
+            .app
+            .settings
+            .lock()
+            .unwrap()
+            .runner
+            .google_reading
+            .since
+    };
+    assert_eq!(since(), Some(first));
+    // Later, more starts the time again, three hours back.
+    bench.pass_time(TimeDelta::hours(9));
+    set(true, &["abc-mnop-xyz", "xyz-abcd-efg"]).unwrap();
+    let later = since();
+    assert_eq!(later, Some(first + TimeDelta::hours(7)));
     // Less keeps it; nothing clears it.
     set(true, &[]).unwrap();
     assert_eq!(

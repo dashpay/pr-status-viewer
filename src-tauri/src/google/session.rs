@@ -187,10 +187,20 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
                 scope,
                 ..
             } = oauth::parse_grant(&answer.body, now)?;
-            let mut session = self.lock();
-            if let (Some(scope), Some(stored)) = (scope, session.stored.as_mut())
-                && oauth::has_scope(&scope, oauth::MEET_SCOPE)
+            // The sign-in is kept only while it may read meetings: renewed
+            // without that permission (the person took it back at
+            // Google), it is dropped as a refused one is.
+            if scope
+                .as_deref()
+                .is_some_and(|scope| !oauth::has_scope(scope, oauth::MEET_SCOPE))
             {
+                log::info!(
+                    "google: the sign-in was renewed without the Meet permission; signing out"
+                );
+                return Err(self.drop_sign_in().await);
+            }
+            let mut session = self.lock();
+            if let (Some(scope), Some(stored)) = (scope, session.stored.as_mut()) {
                 stored.scope = scope;
             }
             session.access = Some(Access {
@@ -201,24 +211,31 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
         }
         if oauth::token_error(&answer.body).as_deref() == Some("invalid_grant") {
             log::info!("google: the sign-in was refused when renewed; signing out");
-            {
-                let mut session = self.lock();
-                session.stored = None;
-                session.access = None;
-            }
-            let store = Arc::clone(&self.keychain);
-            match tokio::task::spawn_blocking(move || oauth::remove(&*store)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => log::warn!("google: the refused sign-in could not be removed: {e}"),
-                Err(e) => log::warn!("google: removing the refused sign-in failed: {e}"),
-            }
-            return Err(AppError::Other(MSG_SIGNED_OUT_BY_GOOGLE.into()));
+            return Err(self.drop_sign_in().await);
         }
         log::debug!(
             "google: renewing the sign-in was answered with status {}",
             answer.status
         );
         Err(AppError::Other(MSG_RENEW_FAILED.into()))
+    }
+
+    /// Forgets a sign-in Google no longer honours, here and in the
+    /// keychain, and answers with the sentence the read ends with. Call
+    /// with `io` held.
+    async fn drop_sign_in(&self) -> AppError {
+        {
+            let mut session = self.lock();
+            session.stored = None;
+            session.access = None;
+        }
+        let store = Arc::clone(&self.keychain);
+        match tokio::task::spawn_blocking(move || oauth::remove(&*store)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => log::warn!("google: the refused sign-in could not be removed: {e}"),
+            Err(e) => log::warn!("google: removing the refused sign-in failed: {e}"),
+        }
+        AppError::Other(MSG_SIGNED_OUT_BY_GOOGLE.into())
     }
 
     pub(super) async fn sign_in_now(&self, open: OpenBrowser) -> AppResult<GoogleState> {
@@ -796,6 +813,28 @@ mod tests {
         );
         assert!(matches!(client.state(), GoogleState::SignedIn { .. }));
         assert!(!keychain.items.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_renewal_without_the_meet_permission_signs_out() {
+        let keychain = keychain_with(Some(&stored(BOTH)));
+        let http = FakeHttp::new();
+        http.on(Method::Post, "/token", |_| {
+            Ok(json_response(
+                200,
+                json!({
+                    "access_token": "ya29.access-1",
+                    "expires_in": 3599,
+                    "scope": "https://www.googleapis.com/auth/drive.meet.readonly",
+                    "token_type": "Bearer"
+                }),
+            ))
+        });
+        let client = GoogleClient::with_app(http, Arc::clone(&keychain), app(None));
+        let err = client.access_token().await.unwrap_err();
+        assert_eq!(err.to_string(), MSG_SIGNED_OUT_BY_GOOGLE);
+        assert_eq!(client.state(), GoogleState::SignedOut);
+        assert!(keychain.items.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

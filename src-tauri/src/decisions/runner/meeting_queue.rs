@@ -15,7 +15,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use decisions_core::ids::{IdempotencyKey, ThreadId};
+use decisions_core::ids::{IdempotencyKey, Login, ThreadId};
 use decisions_core::meeting::{DraftingInput, MeetingSource, NewMeeting};
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +49,10 @@ pub struct QueuedMeeting {
     /// The Google Meet conference it was read from, when it was.
     #[serde(default)]
     pub record: Option<String>,
+    /// Whom it is drafted for: the GitHub login the app read as when its
+    /// thread started. Its drafts are handed in as that person only.
+    #[serde(default)]
+    pub owner: Option<Login>,
     /// The thread that drafts it, once one is being started.
     #[serde(default)]
     pub drafting: Option<DraftingThread>,
@@ -180,9 +184,10 @@ impl QueueFile {
         &self.path
     }
 
-    /// What the file holds. A file that is not there, or cannot be read,
-    /// is an empty queue; the second is said in the log, and the file is
-    /// then written over on the next change.
+    /// What the file holds. A file that is not there is an empty queue.
+    /// One that cannot be read is an empty queue too, and is deleted: the
+    /// meeting text it may hold is of no use any more, and is not left on
+    /// the disk until some later change writes over it.
     pub fn load(&self) -> MeetingQueueFile {
         let text = match std::fs::read_to_string(&self.path) {
             Ok(text) => text,
@@ -191,25 +196,39 @@ impl QueueFile {
             }
             Err(e) => {
                 log::warn!(
-                    "decisions runner: {} could not be read ({e}); the meetings on this computer start empty",
+                    "decisions runner: {} could not be read ({e}); it is deleted, and the meetings on this computer start empty",
                     self.path.display()
                 );
+                self.remove();
                 return MeetingQueueFile::default();
             }
         };
         serde_json::from_str(&text).unwrap_or_else(|e| {
             log::warn!(
-                "decisions runner: {} is not a meetings file this build can read ({e}); the meetings on this computer start empty",
+                "decisions runner: {} is not a meetings file this build can read ({e}); it is deleted, and the meetings on this computer start empty",
                 self.path.display()
             );
+            self.remove();
             MeetingQueueFile::default()
         })
+    }
+
+    /// Deletes the file, saying in the log when that fails.
+    pub fn remove(&self) {
+        match std::fs::remove_file(&self.path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => log::warn!(
+                "decisions runner: {} could not be deleted: {e}",
+                self.path.display()
+            ),
+            _ => {}
+        }
     }
 
     /// Writes the queue in one step (a temporary file only its owner can
     /// read, then a rename), so a crash never leaves half a file and the
     /// text is never readable by anyone else, not even for a moment. An
-    /// empty queue removes the file.
+    /// empty queue removes the file. The caller holds the queue's lock, so
+    /// two saves never run at once.
     pub fn save(&self, queue: &MeetingQueueFile) -> std::io::Result<()> {
         if queue.meetings.is_empty() {
             return match std::fs::remove_file(&self.path) {
@@ -277,6 +296,7 @@ mod tests {
             text: "Ana: Morning.\nBruno: I can have the sync fix merged by Tuesday.".to_owned(),
             key: IdempotencyKey::parse("meeting-0001").unwrap(),
             record: None,
+            owner: None,
             drafting: None,
             drafted: None,
             attempts: 0,

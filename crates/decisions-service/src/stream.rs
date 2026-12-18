@@ -17,9 +17,8 @@ use axum::response::{IntoResponse, Response};
 use decisions_core::agent::check_call;
 use decisions_core::api::routes::STREAM_EVENT_NAME;
 use decisions_core::api::{ApiError, StreamQuery};
-use decisions_core::ids::Login;
 use decisions_core::port::{self, Endpoint};
-use decisions_register::Change;
+use decisions_register::{Caller, Change};
 use futures_util::stream;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, watch};
@@ -41,7 +40,7 @@ const REPLAY_BATCH: u32 = 500;
 /// One reader's place in the stream.
 struct Feed {
     state: Arc<AppState>,
-    reader: Login,
+    reader: Caller,
     live: broadcast::Receiver<Change>,
     /// Read from the file or received, not sent yet.
     waiting: VecDeque<Change>,
@@ -63,7 +62,7 @@ impl Feed {
                     continue;
                 }
                 self.last = change.seq();
-                if !change.visible_to(&self.reader) {
+                if !change.visible_to_caller(&self.reader) {
                     continue;
                 }
                 let message = Event::default()
@@ -150,7 +149,7 @@ pub async fn stream(State(state): State<Arc<AppState>>, request: Request) -> Res
     let feed = Feed {
         stopping: state.stopping(),
         state,
-        reader: caller.login,
+        reader: caller,
         live,
         waiting: VecDeque::new(),
         last,

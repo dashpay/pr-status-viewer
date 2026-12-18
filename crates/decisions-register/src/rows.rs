@@ -1630,13 +1630,14 @@ pub(crate) fn delete_expired_sessions(conn: &Connection, now: DateTime<Utc>) -> 
 
 pub(crate) fn insert_meeting(conn: &Connection, number: u64, meeting: &Meeting) -> Run<()> {
     conn.execute(
-        "INSERT INTO meetings (number, id, owner, open, expires_at, updated_at, record)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO meetings (number, id, owner, open, erase, expires_at, updated_at, record)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             int(number),
             meeting.id.as_str(),
             meeting.owner.as_str(),
             meeting.is_open(),
+            meeting.holds_content(),
             ts(meeting.expires_at()),
             ts(meeting.updated_at),
             to_json(meeting)?,
@@ -1647,10 +1648,11 @@ pub(crate) fn insert_meeting(conn: &Connection, number: u64, meeting: &Meeting) 
 
 pub(crate) fn update_meeting(conn: &Connection, meeting: &Meeting) -> Run<()> {
     conn.execute(
-        "UPDATE meetings SET open = ?2, updated_at = ?3, record = ?4 WHERE id = ?1",
+        "UPDATE meetings SET open = ?2, erase = ?3, updated_at = ?4, record = ?5 WHERE id = ?1",
         params![
             meeting.id.as_str(),
             meeting.is_open(),
+            meeting.holds_content(),
             ts(meeting.updated_at),
             to_json(meeting)?
         ],
@@ -1675,16 +1677,20 @@ pub(crate) fn meeting(conn: &Connection, id: &MeetingId) -> Run<Option<Meeting>>
 /// One person's meetings, newest first: at most `limit` numbered below
 /// `before`, each with its number. With `open_only`, only those with a
 /// draft that still waited when they were last written.
+/// The meetings of `owner`, newest first. With `open_only`, those with a
+/// draft that still waits at `now`: a meeting whose time is up counts as
+/// expired here even before the tick has written it so.
 pub(crate) fn meetings_of(
     conn: &Connection,
     owner: &Login,
     open_only: bool,
+    now: DateTime<Utc>,
     before: Option<u64>,
     limit: usize,
 ) -> Run<Vec<(u64, Meeting)>> {
     let mut statement = conn.prepare_cached(
         "SELECT number, record FROM meetings
-         WHERE owner = ?1 AND (?2 = 0 OR open = 1) AND number < ?3
+         WHERE owner = ?1 AND (?2 = 0 OR (open = 1 AND expires_at > ?5)) AND number < ?3
          ORDER BY number DESC LIMIT ?4",
     )?;
     let rows: Vec<(i64, String)> = statement
@@ -1693,7 +1699,8 @@ pub(crate) fn meetings_of(
                 owner.as_str(),
                 open_only,
                 before.map_or(i64::MAX, int),
-                i64::try_from(limit).unwrap_or(i64::MAX)
+                i64::try_from(limit).unwrap_or(i64::MAX),
+                ts(now)
             ],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?
@@ -1706,7 +1713,7 @@ pub(crate) fn meetings_of(
 /// The meetings whose waiting drafts have expired by `now`, as stored.
 pub(crate) fn meetings_due_to_expire(conn: &Connection, now: DateTime<Utc>) -> Run<Vec<Meeting>> {
     let mut statement = conn.prepare_cached(
-        "SELECT record FROM meetings WHERE open = 1 AND expires_at <= ?1 ORDER BY number",
+        "SELECT record FROM meetings WHERE erase = 1 AND expires_at <= ?1 ORDER BY number",
     )?;
     let records: Vec<String> = statement
         .query_map(params![ts(now)], |row| row.get(0))?

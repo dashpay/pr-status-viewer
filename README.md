@@ -866,7 +866,15 @@ can read. It is deleted as soon as the thread's report is checked, when
 drafting fails, when you press "Delete now", and a day after it arrived at
 the latest, whatever happened. It never goes to the team's service, the
 runner's state file or the log. A phone keeps none: bringing a meeting in
-is desktop only.
+is desktop only. One more copy stays on this computer: the drafting thread
+in T3 Code holds the text in its first message, as every T3 Code thread
+keeps its messages, and PR Status never changes T3 Code's threads. Delete
+that thread in T3 Code to remove it.
+
+The drafting thread is an agent with the tools T3 Code gives every
+thread. It is told to use none and to treat the meeting text as data, and
+what it returns is checked as above, but the text can hold words of
+anyone who was in the meeting.
 
 **Confirming drafts.** Meetings is in the Decisions group of the sidebar,
 after Roadmap; on the service's web page it is in the bar, at `#/meetings`,
@@ -897,8 +905,10 @@ sign-in is kept in the system keychain, never in `config.json`.
 Google lets an app list only the meetings the signed-in person organized.
 Choose "Read every meeting I organize", or add recurring meetings one by
 one by their code or Meet link. Nothing else is ever read, nothing that
-ended before you made the choice, and nothing at all while "Draft from
-meetings on this computer" is off. A meeting is read once it has ended and
+ended before you made the choice (when you add to it later, meetings of the
+three hours before may be read too, so that none already waiting for its
+transcript is lost), and nothing at all while "Draft from meetings on this
+computer" is off. A meeting is read once it has ended and
 its transcript or notes are ready, and it then waits to be drafted like a
 pasted one.
 

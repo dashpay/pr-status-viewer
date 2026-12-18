@@ -165,6 +165,12 @@ fn should_tell_only_the_owner_of_a_change_to_a_meeting() {
     ));
     assert!(changes[0].visible_to(&login("sam")));
     assert!(!changes[0].visible_to(&login("ana")));
+    // Not even the owner's own agent device is told: an agent's device can
+    // do nothing with a meeting, not even learn that it changed.
+    assert!(changes[0].visible_to_caller(&mac("sam")));
+    let tool = mac("sam").with_kind(decisions_core::api::DeviceKind::Agent);
+    assert!(!changes[0].visible_to_caller(&tool));
+    assert!(!changes[0].visible_to_caller(&mac("ana")));
     let replayed = register.changes_after(0, 10).unwrap();
     assert_eq!(replayed, changes, "the file replays the same change");
 }
@@ -419,6 +425,37 @@ fn should_expire_drafts_left_too_long_on_the_tick_and_erase_them() {
             .iter()
             .all(|d| d.content.is_none() && matches!(d.state, MeetingDraftState::Expired { .. }))
     );
+}
+
+#[test]
+fn should_erase_the_notes_of_a_meeting_with_no_drafts_when_its_time_is_up() {
+    let register = team();
+    let mut empty = standup();
+    empty.drafts.clear();
+    empty.notes = "Nothing in this meeting was a decision.".to_owned();
+    let meeting = register
+        .file_meeting(
+            &mac("sam"),
+            FileMeetingRequest {
+                key: key("meeting-empty-00"),
+                meeting: empty,
+            },
+            december(18),
+        )
+        .unwrap()
+        .meeting
+        .meeting;
+    assert_eq!(meeting.notes, "Nothing in this meeting was a decision.");
+    let late = december(18) + TimeDelta::days(14);
+    let report = register.tick(late).unwrap();
+    assert_eq!(report.meetings_expired, vec![meeting.id.clone()]);
+    let stored = register
+        .read_meeting(&mac("sam"), &meeting.id, december(18))
+        .unwrap()
+        .meeting
+        .meeting;
+    assert!(stored.notes.is_empty());
+    assert!(register.tick(late).unwrap().meetings_expired.is_empty());
 }
 
 #[test]

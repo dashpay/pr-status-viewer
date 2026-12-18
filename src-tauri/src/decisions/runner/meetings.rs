@@ -72,6 +72,7 @@ pub(crate) const MSG_HANDING_IN_LATER: &str =
 pub(crate) const MSG_MEETINGS_OFF_BEFORE_ASKING_AGAIN: &str = "\"Draft from meetings on this computer\" was turned off before the drafting thread could be asked to hand its report in again.";
 pub(crate) const MSG_RESTARTED_WHILE_STARTING: &str = "PR Status was restarted while the drafting thread was being started. A thread may run in T3 Code. Nothing it returns is used.";
 pub(crate) const MSG_NO_SUCH_MEETING: &str = "That meeting is no longer on this computer.";
+pub(crate) const MSG_OTHER_PERSON: &str = "The drafts were made for the person PR Status read GitHub as then, and it reads GitHub as someone else now, so they were not handed in.";
 
 /// Random hex of `bytes` bytes, of this computer's own making. `Err` is
 /// one plain sentence.
@@ -143,6 +144,16 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         self.meetings().meetings.len()
     }
 
+    /// The Google Meet conferences the meetings on this computer were read
+    /// from.
+    pub(super) fn queued_records(&self) -> Vec<String> {
+        self.meetings()
+            .meetings
+            .iter()
+            .filter_map(|meeting| meeting.record.clone())
+            .collect()
+    }
+
     /// Why each waiting meeting waits, by id, as the last pass found.
     fn meeting_waits(&self) -> MutexGuard<'_, HashMap<String, String>> {
         self.meeting_waits
@@ -150,19 +161,20 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Changes the meetings and writes their file. A file that cannot be
-    /// written is said in the log; the runner goes on with what it holds.
+    /// Changes the meetings and writes their file, under the queue's lock,
+    /// so that two writes never cross and an older one never lands last.
+    /// A file that cannot be written is deleted instead: what it held may
+    /// be text that should be gone by now. The runner goes on with what it
+    /// holds in memory, and the next change writes the file again.
     pub(super) fn change_meetings<R>(&self, change: impl FnOnce(&mut MeetingQueueFile) -> R) -> R {
-        let (result, snapshot) = {
-            let mut queue = self.meetings();
-            let result = change(&mut queue);
-            (result, queue.clone())
-        };
-        if let Err(error) = self.meetings_file.save(&snapshot) {
+        let mut queue = self.meetings();
+        let result = change(&mut queue);
+        if let Err(error) = self.meetings_file.save(&queue) {
             log::warn!(
-                "decisions runner: {} could not be written: {error}",
+                "decisions runner: {} could not be written ({error}); it is deleted",
                 self.meetings_file.path().display()
             );
+            self.meetings_file.remove();
         }
         result
     }
@@ -282,6 +294,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             text,
             key,
             record,
+            owner: None,
             drafting: None,
             drafted: None,
             attempts: 0,
@@ -521,10 +534,25 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             .meetings
             .iter()
             .find(|meeting| meeting.id == id)
-            .and_then(|meeting| Some((meeting.key.clone(), meeting.drafted.clone()?)));
-        let Some((key, meeting)) = held else {
+            .and_then(|meeting| {
+                Some((
+                    meeting.key.clone(),
+                    meeting.owner.clone(),
+                    meeting.drafted.clone()?,
+                ))
+            });
+        let Some((key, owner, meeting)) = held else {
             return;
         };
+        // Drafted for one person, handed in as that person only: the app
+        // may read GitHub as someone else by now.
+        if owner.as_ref().is_some_and(|owner| owner != hub.login()) {
+            log::info!(
+                "decisions runner: the drafts of meeting {id} are not handed in: PR Status reads GitHub as another person now"
+            );
+            self.fail_meeting(id, MSG_OTHER_PERSON.to_owned());
+            return;
+        }
         let drafts = meeting.drafts.len();
         match hub.file_meeting(FileMeetingRequest { key, meeting }).await {
             Ok(filed) => {
@@ -708,6 +736,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 Vec::new()
             }
         };
+        let owner = hub.login().clone();
         let repos: Vec<Repo> = tracked
             .iter()
             .filter_map(|repo| Repo::parse(repo).ok())
@@ -717,7 +746,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             meeting.held_at,
             today,
             meeting.source,
-            hub.login().clone(),
+            owner.clone(),
             people,
             teams,
             repos,
@@ -771,6 +800,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         let noted = self.change_meetings(|queue| match queue.get_mut(id) {
             Some(held) if held.is_waiting() => {
                 held.text = String::new();
+                held.owner = Some(owner.clone());
                 held.drafting = Some(DraftingThread {
                     input,
                     thread: None,

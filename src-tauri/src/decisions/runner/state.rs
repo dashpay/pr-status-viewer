@@ -186,7 +186,10 @@ pub struct GroupingNote {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GoogleNote {
-    /// When Google was last asked, by this computer's clock.
+    /// When Google was last asked, by this computer's clock. It is not
+    /// asked again sooner than the pause after that, whatever came of it.
+    pub last_asked_at: Option<DateTime<Utc>>,
+    /// When meetings were last read from Google without a failure.
     pub last_read_at: Option<DateTime<Utc>>,
     /// The conference records read, or found to hold nothing to read, and
     /// when. Opaque ids such as `conferenceRecords/abc`: never a title.

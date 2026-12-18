@@ -33,9 +33,11 @@ export function GoogleMeetSection() {
   const switchId = useId();
   const seriesId = useId();
 
+  // Read again each time Settings opens: the sign-in can end at Google,
+  // and "Last read" moves, while the dialog is closed.
   useEffect(() => {
-    if (!google) void load();
-  }, [google, load]);
+    void load();
+  }, [load]);
 
   const act = async (action: () => Promise<void>) => {
     setBusy(true);

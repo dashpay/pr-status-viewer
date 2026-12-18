@@ -11,7 +11,7 @@ use crate::decisions::runner::meeting_queue::{
 };
 use crate::decisions::runner::meetings::{
     MSG_HANDING_IN_LATER, MSG_MEETING_BEFORE, MSG_MEETINGS_RUNNER_OFF, MSG_MEETINGS_SWITCH_OFF,
-    MSG_RESTARTED_WHILE_STARTING,
+    MSG_OTHER_PERSON, MSG_RESTARTED_WHILE_STARTING,
 };
 use crate::decisions::types::{BringInMeetingRequest, MeetingQueueEntry, MeetingQueueState};
 
@@ -515,6 +515,42 @@ async fn should_keep_the_drafts_until_the_service_takes_them() {
     // Handed in once, however often it was tried.
     bench.runner.pass().await;
     assert_eq!(meetings(&bench).await.len(), 1);
+}
+
+#[tokio::test]
+async fn should_hand_drafts_in_only_as_the_person_they_were_made_for() {
+    let bench = bench();
+    bring_in(&bench, "Platform standup");
+    bench.runner.pass().await;
+    bench.t3.set(
+        "thr_1",
+        ThreadState::Finished {
+            output: Some(report()),
+        },
+    );
+    // The service cannot take them now, so they wait.
+    bench.world.service.set_reachable(false);
+    bench.runner.pass().await;
+    assert_eq!(queue(&bench)[0].state, MeetingQueueState::Drafting);
+    // Meanwhile PR Status reads GitHub as someone else.
+    let mut held = queue_file(&bench).load();
+    held.meetings[0].owner = Some(decisions_core::ids::Login::parse("someone-else").unwrap());
+    bench.runner.change_meetings(|queue| *queue = held);
+    bench.world.service.set_reachable(true);
+    bench.runner.pass().await;
+    let held = queue(&bench);
+    assert_eq!(held[0].state, MeetingQueueState::Failed);
+    assert_eq!(held[0].reason.as_deref(), Some(MSG_OTHER_PERSON));
+    assert!(meetings(&bench).await.is_empty());
+}
+
+#[test]
+fn should_delete_a_meetings_file_it_cannot_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = QueueFile::new(dir.path().join(QUEUE_FILE));
+    std::fs::write(file.path(), "{ \"meetings\": [ { \"text\": \"Ana: secret").unwrap();
+    assert_eq!(file.load(), MeetingQueueFile::default());
+    assert!(!file.path().exists());
 }
 
 #[tokio::test]

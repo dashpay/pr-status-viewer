@@ -288,21 +288,24 @@ export function DraftEditForm({
           )}
           {problemLine("who")}
         </div>
-        <div className="dl-field">
-          <label className="dialog-label" htmlFor={id("due")}>
-            {DUE_LABEL[kind]} <span className="dim">(optional)</span>
-          </label>
-          <input
-            id={id("due")}
-            className="input"
-            type="date"
-            value={due}
-            aria-invalid={problem("due") ? true : undefined}
-            aria-describedby={described("due")}
-            onChange={(event) => setDue(event.target.value)}
-          />
-          {problemLine("due")}
-        </div>
+        {/* A question is filed with no date: none is asked for. */}
+        {kind !== "question" && (
+          <div className="dl-field">
+            <label className="dialog-label" htmlFor={id("due")}>
+              {DUE_LABEL[kind]} <span className="dim">(optional)</span>
+            </label>
+            <input
+              id={id("due")}
+              className="input"
+              type="date"
+              value={due}
+              aria-invalid={problem("due") ? true : undefined}
+              aria-describedby={described("due")}
+              onChange={(event) => setDue(event.target.value)}
+            />
+            {problemLine("due")}
+          </div>
+        )}
       </div>
       {kind !== "expectation" && (
         <div className="dl-field">

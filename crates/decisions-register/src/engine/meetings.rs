@@ -143,6 +143,7 @@ impl Register {
                 conn,
                 &caller.login,
                 show == MeetingFilter::Open,
+                now,
                 before,
                 limit + 1,
             )?;

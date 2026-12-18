@@ -115,7 +115,14 @@ pub async fn read<H: RemoteHttp>(
     let mut request = HttpRequest::get(url);
     request.set_header("accept", accept.to_owned());
     request.set_header("authorization", format!("Bearer {}", token.expose()));
-    let response = send(http, request).await.map_err(ReadError::Stop)?;
+    let response = match send(http, request).await {
+        Ok(response) => response,
+        // An answer that came but could not be read (too large, not text)
+        // is about this one thing: it is skipped and the call goes on, so
+        // one oversized document never holds up every newer meeting.
+        Err(AppError::Other(why)) if why == MSG_UNREADABLE => return Err(ReadError::Odd),
+        Err(e) => return Err(ReadError::Stop(e)),
+    };
     match classify(&response) {
         None => Ok(response.body),
         Some(failure) => {
@@ -222,17 +229,32 @@ mod tests {
             Err(HttpError::Other("tls".into()))
         });
         let token = Secret::new("t");
-        for (path, want) in [("a", MSG_UNREACHABLE), ("b", MSG_UNREADABLE)] {
-            let err = read(
-                &http,
-                format!("https://meet.googleapis.com/v2/{path}"),
-                &token,
-                "application/json",
-            )
-            .await
-            .unwrap_err();
-            assert!(matches!(err, ReadError::Stop(e) if e.to_string() == want));
-        }
+        let err = read(
+            &http,
+            "https://meet.googleapis.com/v2/a".to_owned(),
+            &token,
+            "application/json",
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, ReadError::Stop(e) if e.to_string() == MSG_UNREACHABLE));
+        // An answer that could not be read ends only that one read.
+        let err = read(
+            &http,
+            "https://meet.googleapis.com/v2/b".to_owned(),
+            &token,
+            "application/json",
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, ReadError::Odd));
+        let sent = send(
+            &http,
+            HttpRequest::get("https://meet.googleapis.com/v2/b".to_owned()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(sent.to_string(), MSG_UNREADABLE);
     }
 
     #[test]

@@ -55,6 +55,8 @@ describe("a meeting's page", () => {
 
     expect(card("d2")).toHaveTextContent("Answers to pickYes · No");
     expect(card("d2")).toHaveTextContent("You ask petra.");
+    // A question is filed with no date, so its card shows none.
+    expect(Array.from(card("d2").querySelectorAll("dt")).map((term) => term.textContent)).not.toContain("By");
     // A decision always needs its options written out.
     expect(within(card("d3")).getByRole("button", { name: "Complete and confirm" })).toBeInTheDocument();
     expect(card("d3")).toHaveTextContent("Decideryou");
