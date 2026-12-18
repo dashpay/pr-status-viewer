@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
+use decisions_core::api::GoogleClient;
 use decisions_core::nudge::Detail;
 
 /// The folder under the platform's data folder that holds the database
@@ -98,6 +99,9 @@ pub struct ServeConfig {
 
     #[command(flatten)]
     pub slack: SlackArgs,
+
+    #[command(flatten)]
+    pub google: GoogleArgs,
 }
 
 /// A credential: never printed, whether by `Debug` or in a log line.
@@ -304,6 +308,78 @@ impl SlackArgs {
             token,
             detail: self.slack_detail,
         }))
+    }
+}
+
+/// The team's Google OAuth client (a Desktop app client), which the
+/// service hands to each person's own app so that it can sign them in to
+/// Google and read their meetings. Set once here, by the operator: nobody
+/// copies it into a file on their own computer. Unset, the service hands
+/// out none and reading meetings from Google Meet is not set up.
+#[derive(Debug, Clone, Default, Args)]
+pub struct GoogleArgs {
+    /// The Google OAuth client's id, such as
+    /// `123456789-abc.apps.googleusercontent.com`.
+    #[arg(long, env = "DECISIONS_GOOGLE_CLIENT_ID")]
+    pub google_client_id: Option<String>,
+
+    /// A file that holds that client's secret, such as a mounted secret.
+    /// Preferred to passing the secret itself.
+    #[arg(long, env = "DECISIONS_GOOGLE_CLIENT_SECRET_FILE")]
+    pub google_client_secret_file: Option<PathBuf>,
+
+    /// That client's secret itself.
+    #[arg(
+        long,
+        env = "DECISIONS_GOOGLE_CLIENT_SECRET",
+        hide_env_values = true,
+        value_parser = Secret::parse
+    )]
+    pub google_client_secret: Option<Secret>,
+}
+
+impl GoogleArgs {
+    /// `None` when no Google client is handed out: no client id is set, or
+    /// it is blank. A secret without an id is a mistake, and so is an id
+    /// or a secret that could not be Google's. A secret file that is empty
+    /// counts as no secret (as a deploy leaves it when it could not fetch
+    /// one): the client is then handed out without one, and Google refuses
+    /// the sign-in if the client needs it, which never stops the register.
+    pub fn resolve(&self) -> Result<Option<GoogleClient>, ConfigError> {
+        let secret = match (&self.google_client_secret_file, &self.google_client_secret) {
+            (Some(_), Some(_)) => {
+                return Err(ConfigError(
+                    "set DECISIONS_GOOGLE_CLIENT_SECRET_FILE or DECISIONS_GOOGLE_CLIENT_SECRET, not both"
+                        .to_owned(),
+                ));
+            }
+            (Some(path), None) => {
+                // The error names the file and the kind of failure, never
+                // what the file holds.
+                let raw = std::fs::read_to_string(path).map_err(|error| {
+                    ConfigError(format!("reading {}: {}", path.display(), error.kind()))
+                })?;
+                Some(raw)
+            }
+            (None, Some(secret)) => Some(secret.expose().to_owned()),
+            (None, None) => None,
+        };
+        let id = self.google_client_id.as_deref().unwrap_or_default();
+        let Some(client) = GoogleClient::from_setting(id, secret.as_deref()) else {
+            return match secret.as_deref().map(str::trim) {
+                Some(secret) if !secret.is_empty() => Err(ConfigError(
+                    "a Google client secret is set without DECISIONS_GOOGLE_CLIENT_ID".to_owned(),
+                )),
+                _ => Ok(None),
+            };
+        };
+        if !client.is_well_formed() {
+            return Err(ConfigError(
+                "DECISIONS_GOOGLE_CLIENT_ID and the Google client secret must be plain text without spaces, as Google issues them"
+                    .to_owned(),
+            ));
+        }
+        Ok(Some(client))
     }
 }
 
@@ -522,6 +598,77 @@ mod tests {
         assert!(both.resolve().unwrap_err().0.contains("not both"));
         let on = slack(Some("xoxb-1234-5678-abcdefghij")).resolve().unwrap();
         assert!(!format!("{on:?}").contains("xoxb"));
+    }
+
+    fn google(id: Option<&str>, secret: Option<&str>) -> GoogleArgs {
+        GoogleArgs {
+            google_client_id: id.map(String::from),
+            google_client_secret_file: None,
+            google_client_secret: secret.map(Secret::new),
+        }
+    }
+
+    #[test]
+    fn should_hand_out_no_google_client_unless_an_id_is_set() {
+        assert!(google(None, None).resolve().unwrap().is_none());
+        assert!(google(Some("  "), None).resolve().unwrap().is_none());
+        // A secret that belongs to no client is a mistake, not "off".
+        let error = google(None, Some("GOCSPX-abc")).resolve().unwrap_err();
+        assert!(error.0.contains("without DECISIONS_GOOGLE_CLIENT_ID"));
+        assert!(!error.0.contains("GOCSPX"));
+    }
+
+    #[test]
+    fn should_take_the_google_client_trimmed_with_or_without_a_secret() {
+        let with = google(
+            Some(" 123-abc.apps.googleusercontent.com\n"),
+            Some(" GOCSPX-abc_def\n"),
+        )
+        .resolve()
+        .unwrap()
+        .unwrap();
+        assert_eq!(with.client_id, "123-abc.apps.googleusercontent.com");
+        assert_eq!(with.client_secret.as_deref(), Some("GOCSPX-abc_def"));
+        assert!(!format!("{with:?}").contains("GOCSPX"));
+        let without = google(Some("123-abc.apps.googleusercontent.com"), Some("  "))
+            .resolve()
+            .unwrap()
+            .unwrap();
+        assert_eq!(without.client_secret, None);
+        // What could not be Google's is refused, and never repeated.
+        for bad in [
+            google(Some("two words"), None),
+            google(Some("123-abc.apps.googleusercontent.com"), Some("a b")),
+        ] {
+            let error = bad.resolve().unwrap_err();
+            assert!(error.0.contains("plain text"), "{error}");
+        }
+    }
+
+    #[test]
+    fn should_read_the_google_client_secret_from_a_file_and_never_from_both() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("google-client-secret");
+        std::fs::write(&path, "GOCSPX-fromthefile\n").unwrap();
+        let mut file = google(Some("123-abc.apps.googleusercontent.com"), None);
+        file.google_client_secret_file = Some(path.clone());
+        assert_eq!(
+            file.resolve().unwrap().unwrap().client_secret.as_deref(),
+            Some("GOCSPX-fromthefile")
+        );
+        // An empty file is no secret: the client is still handed out.
+        std::fs::write(&path, "\n").unwrap();
+        assert_eq!(file.resolve().unwrap().unwrap().client_secret, None);
+        // A file that is not there stops the start, and says which file.
+        let mut missing = google(Some("123-abc.apps.googleusercontent.com"), None);
+        missing.google_client_secret_file = Some(folder.path().join("nothing-here"));
+        assert!(missing.resolve().unwrap_err().0.contains("nothing-here"));
+        let mut both = google(
+            Some("123-abc.apps.googleusercontent.com"),
+            Some("GOCSPX-abc"),
+        );
+        both.google_client_secret_file = Some(path);
+        assert!(both.resolve().unwrap_err().0.contains("not both"));
     }
 
     #[test]

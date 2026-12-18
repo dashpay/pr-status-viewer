@@ -26,6 +26,10 @@
     <string>__SITE_DIR__</string>
     <key>DECISIONS_SLACK_TOKEN_FILE</key>
     <string>__SLACK_TOKEN_FILE__</string>
+    <key>DECISIONS_GOOGLE_CLIENT_ID</key>
+    <string>__GOOGLE_CLIENT_ID__</string>
+    <key>DECISIONS_GOOGLE_CLIENT_SECRET_FILE</key>
+    <string>__GOOGLE_CLIENT_SECRET_FILE__</string>
   </dict>
 
   <key>WorkingDirectory</key>

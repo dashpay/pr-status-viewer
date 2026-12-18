@@ -87,6 +87,8 @@ impl std::fmt::Debug for Secret {
 pub struct FakeKeychain {
     pub items: std::sync::Mutex<std::collections::HashMap<String, String>>,
     pub fail: std::sync::atomic::AtomicBool,
+    /// When set, `delete` fails and removes nothing.
+    pub fail_delete: std::sync::atomic::AtomicBool,
     /// How many times `get` was called.
     pub gets: std::sync::atomic::AtomicUsize,
 }
@@ -113,6 +115,9 @@ impl SecretStore for FakeKeychain {
     }
 
     fn delete(&self, account: &str) -> AppResult<()> {
+        if self.fail_delete.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(AppError::Other("fake keychain refuses to delete".into()));
+        }
         self.items.lock().unwrap().remove(account);
         Ok(())
     }

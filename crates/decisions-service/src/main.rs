@@ -32,7 +32,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Serve the register over HTTP.
-    Serve(ServeConfig),
+    // Boxed: its settings are far larger than any other command's.
+    Serve(Box<ServeConfig>),
     /// Manage the list of people who may sign in.
     Person {
         #[command(subcommand)]
@@ -81,7 +82,7 @@ fn run(cli: Cli) -> Result<(), CommandError> {
             return tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()?
-                .block_on(serve(config, db));
+                .block_on(serve(*config, db));
         }
         Command::Person { action } => Operator::Person(action),
         Command::Device { action } => Operator::Device(action),
@@ -124,6 +125,7 @@ async fn serve(config: ServeConfig, db: std::path::PathBuf) -> Result<(), Comman
 
     let signin = config.signin.resolve()?;
     let slack = config.slack.resolve()?;
+    let google = config.google.resolve()?;
     let register = open_register(&db)?;
     let mut state = AppState::new(
         register,
@@ -150,6 +152,20 @@ async fn serve(config: ServeConfig, db: std::path::PathBuf) -> Result<(), Comman
         );
     }
     tokio::spawn(keep_time(state.clone()));
+    // Each person's own app asks for the team's Google client; nothing of
+    // it is logged but whether there is one.
+    match google {
+        Some(google) => {
+            tracing::info!(
+                secret = google.client_secret.is_some(),
+                "Google client for reading meetings: handed to people's own apps"
+            );
+            state.register().set_google_client(Some(google));
+        }
+        None => tracing::info!(
+            "Google client for reading meetings off: DECISIONS_GOOGLE_CLIENT_ID is not set"
+        ),
+    }
     // People's quiet hours are in time zones this service knows by name.
     state.register().set_time_zones(Arc::new(nudge::IanaZones));
     match slack {

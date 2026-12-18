@@ -37,18 +37,19 @@ use decisions_core::api::{
     ExpectationResponse, ExpectationView, FailGroupingRequest, FailRequest, FileDecisionRequest,
     FileDecisionResponse, FileDraftRequest, FileDraftResponse, FileExpectationRequest,
     FileExpectationResponse, FileMeetingRequest, FileMeetingResponse, FileQuestionRequest,
-    FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse, GroupingResponse, JobResponse,
-    JobsResponse, JoinEpicRequest, JoinEpicResponse, LeaveEpicRequest, ListActionsQuery,
-    ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListEventsQuery, ListExpectationsQuery,
-    ListJobsQuery, ListMeetingsQuery, ListOrder, ListQuestionsQuery, LogEntry, MeResponse,
-    MeetingResponse, MeetingView, MoveExpectationRequest, MoveQuestionRequest, NotADecisionRequest,
-    NudgeSettingsView, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
-    PutCategoryRequest, PutNudgeSettingsRequest, PutTeamRequest, QuestionResponse, QuestionView,
-    ReadFeedQuery, ReadRoadmapQuery, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest,
-    RegradeResponse, ReplaceRequest, ReportEpicIssuesRequest, ReportEpicIssuesResponse,
-    ReportPullRequestsRequest, ReportPullRequestsResponse, ResumeRequest, RoadmapView,
-    StatusFilter, TeamResponse, TeamsResponse, UpdateDecisionRequest, UpdateEpicRequest,
-    UpdateEpicResponse, VersionQuery, WithdrawRequest,
+    FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse, GoogleClient,
+    GroupingResponse, JobResponse, JobsResponse, JoinEpicRequest, JoinEpicResponse,
+    LeaveEpicRequest, ListActionsQuery, ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery,
+    ListEventsQuery, ListExpectationsQuery, ListJobsQuery, ListMeetingsQuery, ListOrder,
+    ListQuestionsQuery, LogEntry, MeResponse, MeetingResponse, MeetingView, MoveExpectationRequest,
+    MoveQuestionRequest, NotADecisionRequest, NudgeSettingsView, Page, PeopleResponse,
+    PersonResponse, PlanResponse, PreviewPlanRequest, PutCategoryRequest, PutNudgeSettingsRequest,
+    PutTeamRequest, QuestionResponse, QuestionView, ReadFeedQuery, ReadRoadmapQuery,
+    RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest,
+    ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportPullRequestsRequest,
+    ReportPullRequestsResponse, ResumeRequest, RoadmapView, StatusFilter, TeamResponse,
+    TeamsResponse, UpdateDecisionRequest, UpdateEpicRequest, UpdateEpicResponse, VersionQuery,
+    WithdrawRequest,
 };
 use decisions_core::decision::Visibility;
 use decisions_core::expectation::Trace;
@@ -1417,6 +1418,20 @@ impl Hub {
         request: PutNudgeSettingsRequest,
     ) -> Result<NudgeSettingsView, HubError> {
         self.team::<port::PutNudgeSettings>(&(), &request).await
+    }
+
+    // ------------------------------------------------------------------
+    // The team's Google OAuth client: the team's service only. The
+    // operator sets it there once, and each person's own app asks for it,
+    // so nobody copies it into a file on their own computer.
+
+    /// The team's Google OAuth client, for this app to sign the person in
+    /// to Google with; none when the service was given none. Keep the
+    /// answer in memory only: never write it to a file or a log.
+    pub async fn google_client(&self) -> Result<Option<GoogleClient>, HubError> {
+        self.team::<port::ReadGoogleClient>(&(), &Empty {})
+            .await
+            .map(|view: decisions_core::api::GoogleClientView| view.client)
     }
 
     // ------------------------------------------------------------------

@@ -78,6 +78,9 @@ pub(crate) const MSG_DESKTOP_ONLY_MEETINGS: &str =
     "Meetings are brought in and drafted only in PR Status on a desktop computer.";
 pub(crate) const MSG_DESKTOP_ONLY_GOOGLE: &str =
     "Google Meet is read only by PR Status on a desktop computer.";
+/// How long Settings waits for the team's service to say which Google
+/// client the team has, before it shows what is already known.
+pub(crate) const GOOGLE_REFRESH_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn same_text(a: Option<&str>, b: &str) -> bool {
     a.is_some_and(|a| a.trim().eq_ignore_ascii_case(b.trim()))
@@ -940,11 +943,23 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         Ok(Empty {})
     }
 
-    /// What Settings shows of Google Meet. Desktop only.
-    pub fn google(&self) -> Result<GoogleMeetStatus, ApiError> {
+    /// What Settings shows of Google Meet. Desktop only. The team's
+    /// service is asked for the team's Google client first, when it was
+    /// not asked lately, and waited for [`GOOGLE_REFRESH_WAIT`] at most: a
+    /// service that is slow to answer never holds Settings up, which then
+    /// shows what is already known.
+    pub async fn google(&self) -> Result<GoogleMeetStatus, ApiError> {
         let Some(runner) = self.runner().filter(|_| self.desktop) else {
             return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_GOOGLE));
         };
+        // The asking is a task of its own, so that giving up the wait does
+        // not give up the asking: it goes on by itself, and what it learns
+        // shows the next time Settings is opened.
+        let asking = {
+            let runner = std::sync::Arc::clone(runner);
+            tokio::spawn(async move { runner.refresh_google().await })
+        };
+        let _ = tokio::time::timeout(GOOGLE_REFRESH_WAIT, asking).await;
         Ok(runner.google_status())
     }
 

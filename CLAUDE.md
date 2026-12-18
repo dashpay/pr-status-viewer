@@ -207,11 +207,42 @@ for its files is not lost), and nothing at all while "Draft from meetings
 on this computer" is off. A conference read is remembered by its record
 id in the runner's state file (`GoogleNote::seen`, ids and times only),
 and so is the record of every meeting in the queue, so none is read
-twice. The OAuth client is the team's, set in the config
+twice. The OAuth client is the team's, and the team's decisions service
+hands it out: the operator sets it there once (`DECISIONS_GOOGLE_CLIENT_ID`,
+`DECISIONS_GOOGLE_CLIENT_SECRET_FILE`), and the runner asks for it
+(`readGoogleClient`, `Hub::google_client`, `Runner::ask_team_google`) at
+most every `runner::google::TEAM_CLIENT_EVERY`, when Settings shows Google
+Meet, on a pass that reads meetings, and at once when the person presses
+"Sign in with Google". What the service handed out is kept in memory only
+(`TeamGoogle`): never in the config, the state file or the log. A service
+that cannot answer just now (`decisions_client::can_wait`, and nothing
+else) changes nothing, for `TEAM_CLIENT_KEPT_FOR` (a day) at most; one
+that refuses, that answers with something that is not the contract's or
+could not be a client (`GoogleClient::is_well_formed`, checked here as
+the service checks its setting), that this computer is not signed in to,
+or that has none, leaves none, and Settings says which in one sentence.
+Settings waits for the asking `decisions::api::GOOGLE_REFRESH_WAIT` at
+most; the asking goes on by itself. What was handed out belongs to one
+connection (the service's address and the viewer's login): signing out of the
+service, or another viewer or address, drops it at the next look, without
+asking and without waiting for an asking that is still out. Askings are
+one at a time (`team_google_gate`), so a late answer never replaces a
+newer one, and an answer to an asking from before the connection changed
+is not taken (`TeamGoogle::take`). A sign-in that is still kept while
+there is no client (`GoogleMeet::keeps_sign_in`, from memory only, so it
+never reads the keychain itself: Settings awaits `GoogleMeet::read_kept`
+first, off the async threads; `GoogleMeetStatus::sign_in_kept`) can
+always be ended: "Sign out of Google" needs no client and does not ask
+the service first. Signing out deletes the keychain item first and
+revokes at Google only once it is gone, so a sign-in that could not be
+deleted is still a whole one. The config can name
+a client of its own
 (`googleClientId` and `googleClientSecret` under `decisions.runner`,
-`OAuthApp::from_config`), never built in: the runner hands it to the
-Google client each time it uses it (`GoogleMeet::use_app`), and without a
-client id the sign-in is not offered. Its secret is never logged. Never run the Google sign-in, call Google, or touch the
+`OAuthApp::from_config`), which is then used in its place and is only for
+trying one: do not make it the way a team gets its client again. Nothing
+is built in. The runner hands the client to the Google client each time
+it uses it (`GoogleMeet::use_app`), and without one the sign-in is not
+offered. Its secret is never logged. Never run the Google sign-in, call Google, or touch the
 real keychain from tests, examples or scripts: it is exercised on fakes
 only (`google::fake::FakeGoogle`, and the HTTP fake its own tests use).
 
@@ -630,6 +661,14 @@ Rules that must not be broken:
   when the sender starts, notes what a stop cut off as possibly sent. The
   text of a message is never stored. Removing a person from the list
   deletes their settings.
+- **The team's Google client is held in memory, and handed to a person's
+  own device only.** `engine/google.rs`: the service gives the register
+  the client when it starts (`set_google_client`), and nothing of it is
+  ever stored, so it is in no table, no event and no export.
+  `read_google_client` (`readGoogleClient`) refuses a local register, an
+  agent's device and a feed token (core's table), and a caller without a
+  device: a browser session has no use for it. Do not give it to another
+  kind of caller, and do not put it in any other answer (not `whoAmI`).
 - **Meetings are the team register's only, and their owner's alone.**
   `engine/meetings.rs` refuses every meeting call on a local register,
   answers another person's meeting as `not_found` (whether or not it
@@ -743,6 +782,15 @@ Rules that must not be broken:
   environment, never in the database, an event, the export or the log.
   Never log a nudge's text either: one line per nudge, with its key, its
   kind and how it ended.
+- **The team's Google client's secret is one too** (`config.rs`,
+  `GoogleArgs`; `DECISIONS_GOOGLE_CLIENT_ID` and its secret in a file or
+  the environment). It goes from the settings to the register's memory
+  and from there only into the answer of `readGoogleClient`. The log says
+  at start whether there is a client, never its id or its secret, and
+  `tests/logs.rs` makes the call and fails if the secret is logged. A
+  change to these settings updates `deploy/local/` and `deploy/ec2/`, as
+  for the other settings; `deploy/ec2/user-data.sh` has to stay under
+  EC2's 16,384 bytes of user data.
 - **It reads nothing from GitHub for the roadmap either.** What it knows
   of an epic's issue is what an app reported (`reportEpicIssues`). Making
   an epic counts against the filing rate limit. The candidates of a
@@ -820,7 +868,10 @@ Rules that must not be broken:
   three, and both nudge settings calls. So are the six meeting calls
   (`file_meeting`, `meetings`, `meeting`, `edit_meeting_draft`,
   `confirm_meeting_draft`, `discard_meeting_draft`): a meeting is its
-  owner's alone, and an agent's device is refused every one.
+  owner's alone, and an agent's device is refused every one. And so is
+  `Hub::google_client` (`readGoogleClient`): the team's Google client is
+  the team's service's to hand out, to a person's own device only, and
+  whoever calls it keeps the answer in memory, never in a file or a log.
 - **This crate never reads the system keychain** and does not link
   `keyring`. The app keeps its own token there and hands it in. The tool's
   token comes from `DECISIONS_TOKEN` or the file `agent-token`, which is

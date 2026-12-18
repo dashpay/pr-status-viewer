@@ -125,6 +125,7 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::FailGrouping::NAME, Denied),
     (port::ReadNudgeSettings::NAME, Denied),
     (port::PutNudgeSettings::NAME, Denied),
+    (port::ReadGoogleClient::NAME, Denied),
     (port::FileMeeting::NAME, Denied),
     (port::ListMeetings::NAME, Denied),
     (port::ReadMeeting::NAME, Denied),
@@ -323,6 +324,9 @@ mod tests {
             | "failGrouping"
             | "readNudgeSettings"
             | "putNudgeSettings" => Denied,
+            // The Google client is for a person's own app: an agent reads
+            // no meeting from Google, so it has no use for it.
+            "readGoogleClient" => Denied,
             "fileMeeting"
             | "listMeetings"
             | "readMeeting"

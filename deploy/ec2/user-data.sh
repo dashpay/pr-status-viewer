@@ -25,8 +25,8 @@
 # of deploy/ec2 instead.
 #
 # User data can be read by anything on the instance that reaches the
-# metadata service, so it holds no secret. The secrets, the sign-in App's
-# client secret and Slack's bot token, stay in the parameter store.
+# metadata service, so it holds no secret: every secret stays in the
+# parameter store.
 
 set -euo pipefail
 umask 022
@@ -52,6 +52,10 @@ umask 022
 # them here, not only for one run: a run without them turns nudges off.
 : "${SLACK_TOKEN_PARAMETER:=}"
 : "${SLACK_DETAIL:=full}"
+# The team's Google OAuth client, handed to people's apps (README): its
+# client id, and the parameter with its secret. Empty for none.
+: "${GOOGLE_CLIENT_ID:=}"
+: "${GOOGLE_SECRET_PARAMETER:=}"
 # Where the encrypted nightly copies go: s3://BACKUP_BUCKET/BACKUP_PREFIX/.
 : "${BACKUP_BUCKET:=EXAMPLE_BUCKET}"
 : "${BACKUP_PREFIX:=decisions}"
@@ -122,6 +126,8 @@ check SIGNIN_SECRET_PARAMETER '^/[A-Za-z0-9_./-]+$' "a parameter name starting w
 check BACKUP_RECIPIENT_PARAMETER '^/[A-Za-z0-9_./-]+$' "a parameter name starting with /"
 check SLACK_TOKEN_PARAMETER '^(/[A-Za-z0-9_./-]+)?$' "empty, or a parameter name starting with /"
 check SLACK_DETAIL '^(full|brief)$' "full or brief"
+check GOOGLE_CLIENT_ID '^[A-Za-z0-9._-]{0,200}$' "empty, or a Google OAuth client id"
+check GOOGLE_SECRET_PARAMETER '^(/[A-Za-z0-9_./-]+)?$' "empty, or a parameter name starting with /"
 check BACKUP_BUCKET '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' "an S3 bucket name"
 check BACKUP_PREFIX '^[A-Za-z0-9]([A-Za-z0-9._/-]*[A-Za-z0-9])?$' "a key prefix without a slash at either end"
 check REBOOT_TIME '^([01][0-9]|2[0-3]):[0-5][0-9]$' "a time such as 04:30"
@@ -281,6 +287,7 @@ IMAGE=$IMAGE
 AWS_REGION=$AWS_REGION
 SIGNIN_SECRET_PARAMETER=$SIGNIN_SECRET_PARAMETER
 SLACK_TOKEN_PARAMETER=$SLACK_TOKEN_PARAMETER
+GOOGLE_SECRET_PARAMETER=$GOOGLE_SECRET_PARAMETER
 BACKUP_RECIPIENT_PARAMETER=$BACKUP_RECIPIENT_PARAMETER
 BACKUP_BUCKET=$BACKUP_BUCKET
 BACKUP_PREFIX=$BACKUP_PREFIX
@@ -295,6 +302,11 @@ if [ -n "$SLACK_TOKEN_PARAMETER" ]; then
 else
   log "Slack nudges: off (SLACK_TOKEN_PARAMETER is empty)."
 fi
+# The Google client: its id here, its secret a file in memory.
+google_env=""
+[ -z "$GOOGLE_CLIENT_ID" ] || google_env="DECISIONS_GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID
+DECISIONS_GOOGLE_CLIENT_SECRET_FILE=/run/secrets/google-client-secret"
+log "Google client: ${GOOGLE_CLIENT_ID:-none}."
 write_file /etc/decisions/decisions.env 0600 <<EOF
 # Written by user-data.sh, for the decisions container. Run user-data.sh
 # again to change it.
@@ -304,6 +316,7 @@ DECISIONS_SIGNIN_CLIENT_ID=$SIGNIN_CLIENT_ID
 DECISIONS_SIGNIN_CLIENT_SECRET_FILE=/run/secrets/signin-client-secret
 DECISIONS_SLACK_DETAIL=$SLACK_DETAIL
 $slack_env
+$google_env
 EOF
 # For Caddy, which logs its environment at start: never put a secret here.
 write_file /etc/decisions/caddy.env 0600 <<EOF

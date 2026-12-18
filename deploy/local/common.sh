@@ -25,6 +25,12 @@ readonly SITE_DIR="$DATA_DIR/site"
 # The Slack app's bot token, for nudges, when there is one: one line, for
 # its owner only. Slack nudges are off without it.
 readonly SLACK_TOKEN_FILE="$DATA_DIR/slack-bot-token"
+# The team's Google OAuth client, which the service hands to each person's
+# own app, when there is one: its client id in one file, and its client
+# secret, when Google issued one, in another, for its owner only. Without
+# the first the service hands out none.
+readonly GOOGLE_CLIENT_ID_FILE="$DATA_DIR/google-client-id"
+readonly GOOGLE_CLIENT_SECRET_FILE="$DATA_DIR/google-client-secret"
 readonly DB="$DATA_DIR/decisions.sqlite3"
 readonly BACKUP_DIR="$DATA_DIR/backups"
 # One line: when update.sh last looked for a release, and what it found.

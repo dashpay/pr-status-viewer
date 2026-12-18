@@ -2096,7 +2096,7 @@ export interface MeetingQueue {
 
 /**
  * Defined by the UI. How reading Google Meet goes on this computer.
- * `notAvailable`: no Google client is set in the app's config. `unavailable`: Google
+ * `notAvailable`: the team's service hands out no Google client (and the app's config names none). `unavailable`: Google
  * could not be reached or refused, said in `message`.
  */
 export type GoogleMeetState = "notAvailable" | "signedOut" | "signedIn" | "unavailable";
@@ -2120,6 +2120,11 @@ export interface GoogleMeetStatus {
   lastReadAt: string | null;
   /** One plain sentence for `notAvailable` and `unavailable`. */
   message: string | null;
+  /**
+   * A Google sign-in is kept on this computer. True while signed in, and also while it cannot be used
+   * because there is no Google client (`notAvailable`): "Sign out of Google" is then still offered.
+   */
+  signInKept: boolean;
 }
 
 /**

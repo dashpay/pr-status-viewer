@@ -280,7 +280,8 @@ pub struct MeetingQueue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GoogleMeetState {
-    /// This build has no Google sign-in.
+    /// The team's service hands out no Google client, and the config
+    /// names none: the sign-in is not offered.
     NotAvailable,
     SignedOut,
     SignedIn,
@@ -314,6 +315,10 @@ pub struct GoogleMeetStatus {
     pub last_read_at: Option<DateTime<Utc>>,
     /// One plain sentence for `notAvailable` and `unavailable`.
     pub message: Option<String>,
+    /// A Google sign-in is kept on this computer. True while signed in,
+    /// and also while it cannot be used because there is no OAuth client
+    /// (`notAvailable`): Settings then still offers "Sign out of Google".
+    pub sign_in_kept: bool,
 }
 
 #[cfg(test)]
@@ -444,7 +449,8 @@ mod tests {
                 series: vec!["abc-mnop-xyz".into()],
             },
             last_read_at: None,
-            message: Some("This build has no Google sign-in.".into()),
+            message: Some("Google Meet is not set up for the team yet.".into()),
+            sign_in_kept: true,
         };
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
@@ -454,7 +460,8 @@ mod tests {
                 "notes": false,
                 "reading": {"organized": true, "series": ["abc-mnop-xyz"]},
                 "lastReadAt": null,
-                "message": "This build has no Google sign-in."
+                "message": "Google Meet is not set up for the team yet.",
+                "signInKept": true
             })
         );
         let reading: GoogleReadingSettings =

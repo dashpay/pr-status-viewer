@@ -4,6 +4,7 @@ mod access;
 mod agent;
 pub(crate) mod expectations;
 mod feed;
+mod google;
 mod grading;
 mod grouping;
 mod inbox;

@@ -11,6 +11,7 @@ mod answer;
 mod decisions;
 mod expectations;
 mod feed;
+mod google;
 mod grading;
 mod grouping;
 mod inbox;
@@ -209,6 +210,9 @@ pub struct Register {
     nudge_delivery: AtomicBool,
     /// The time zones a person's nudge settings may name.
     time_zones: nudges::TimeZones,
+    /// The team's Google OAuth client, when the service was given one. In
+    /// memory only; its `Debug` form leaves the secret out.
+    google_client: Mutex<Option<decisions_core::api::GoogleClient>>,
 }
 
 impl Register {
@@ -226,6 +230,7 @@ impl Register {
             subscribers: Mutex::new(Vec::new()),
             nudge_delivery: AtomicBool::new(false),
             time_zones: nudges::TimeZones::default(),
+            google_client: Mutex::new(None),
         })
     }
 

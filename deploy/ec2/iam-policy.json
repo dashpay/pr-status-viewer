@@ -8,6 +8,7 @@
       "Resource": [
         "arn:aws:ssm:REGION:ACCOUNT_ID:parameter/decisions/signin-client-secret",
         "arn:aws:ssm:REGION:ACCOUNT_ID:parameter/decisions/slack-bot-token",
+        "arn:aws:ssm:REGION:ACCOUNT_ID:parameter/decisions/google-client-secret",
         "arn:aws:ssm:REGION:ACCOUNT_ID:parameter/decisions/backup-age-recipient"
       ]
     },

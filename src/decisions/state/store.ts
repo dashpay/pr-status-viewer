@@ -1185,7 +1185,7 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         } catch (e) {
           const message = toDecisionsError(e).message;
           set({
-            google: { state: "unavailable", email: null, notes: false, reading: { organized: false, series: [] }, lastReadAt: null, message },
+            google: { state: "unavailable", email: null, notes: false, reading: { organized: false, series: [] }, lastReadAt: null, message, signInKept: false },
           });
         }
       },
