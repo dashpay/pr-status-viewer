@@ -151,7 +151,7 @@ describe("Decisions settings", () => {
     expect(within(google).queryByText("abc-mnop-xyz")).toBeNull();
   });
 
-  it("should say only that Google Meet is not available where this build cannot sign in to Google", async () => {
+  it("should say only that Google Meet is not set up where the config has no Google client", async () => {
     const api = createMockDecisionsApi({ latencyMs: 0 });
     vi.spyOn(api, "google").mockResolvedValue({
       state: "notAvailable",
@@ -159,11 +159,11 @@ describe("Decisions settings", () => {
       notes: false,
       reading: { organized: false, series: [] },
       lastReadAt: null,
-      message: "This build of PR Status has no Google sign-in.",
+      message: "Google Meet is not set up on this computer.",
     });
     await renderDecisions(<SettingsDialog onClose={() => undefined} />, { api });
     const google = await screen.findByRole("region", { name: "Google Meet" });
-    await within(google).findByText("This build of PR Status has no Google sign-in.");
+    await within(google).findByText("Google Meet is not set up on this computer.");
     expect(within(google).queryByRole("button")).toBeNull();
     expect(within(google).queryByRole("switch")).toBeNull();
     expect(google).not.toHaveTextContent(GOOGLE_EXPLAINED);

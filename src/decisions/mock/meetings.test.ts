@@ -41,6 +41,7 @@ const decisionFiling = (extra: Partial<NewDecision> = {}): DraftFiling => ({
     project: null,
     area: null,
     cannotBeUndone: false,
+    gradingDepth: "full",
     options: ["A small server", "The build Mac"].map((title, i) => ({
       id: "AB"[i],
       title,

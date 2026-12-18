@@ -29,7 +29,7 @@ use crate::decisions::service::{app_error, refusal, sentence};
 use crate::decisions::source::{AppSide, HubBuilder};
 use crate::decisions::types::{GoogleMeetState, GoogleMeetStatus, GoogleReadingSettings};
 use crate::google::{
-    FetchRequest, GoogleMeet, GoogleState, MeetingCode, OpenBrowser, ReadingSettings,
+    FetchRequest, GoogleMeet, GoogleState, MeetingCode, OAuthApp, OpenBrowser, ReadingSettings,
 };
 use crate::model::{GoogleReadingConfig, RunnerConfig};
 use crate::t3::actions::T3Actions;
@@ -43,8 +43,7 @@ pub const MAX_SERIES: usize = 20;
 /// within it may still wait to be read, and is not lost.
 pub const GROWN_CHOICE_REACHES_BACK: TimeDelta = TimeDelta::hours(3);
 
-pub(crate) const MSG_NO_GOOGLE: &str =
-    "This build of PR Status has no Google sign-in. Paste a meeting's text instead.";
+pub(crate) const MSG_NO_GOOGLE: &str = "Google Meet is not set up on this computer: set googleClientId under decisions.runner in PR Status's config.json. Until then, paste a meeting's text instead.";
 
 /// The chosen meetings as the Google client reads them. A code the config
 /// holds that is not one any more is left out.
@@ -67,13 +66,21 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
     }
 
     /// Gives the runner the Google client. Once, at start-up. Without one,
-    /// Google Meet is "not available in this build".
+    /// or without a Google client in the config, Google Meet is not set up.
     pub fn set_google(&self, google: Arc<dyn GoogleMeet>) {
         *self.google_slot() = Some(google);
     }
 
+    /// The Google client, signing in as the OAuth client the config names
+    /// now ([`OAuthApp::from_config`]), so a changed config takes effect.
     fn google_client(&self) -> Option<Arc<dyn GoogleMeet>> {
-        self.google_slot().clone()
+        let google = self.google_slot().clone()?;
+        let settings = self.settings();
+        google.use_app(OAuthApp::from_config(
+            settings.google_client_id.as_deref(),
+            settings.google_client_secret.as_deref(),
+        ));
+        Some(google)
     }
 
     /// What Settings shows of Google Meet.

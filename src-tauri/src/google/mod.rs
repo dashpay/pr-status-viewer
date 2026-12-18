@@ -161,23 +161,10 @@ pub trait GoogleMeet: Send + Sync + 'static {
     fn sign_out<'a>(&'a self) -> Boxed<'a, AppResult<GoogleState>>;
     /// Reads the meetings `request` allows.
     fn fetch<'a>(&'a self, request: FetchRequest<'a>) -> Boxed<'a, AppResult<FetchOutcome>>;
-}
-
-/// The build's Google OAuth client id (`PR_STATUS_GOOGLE_CLIENT_ID` at
-/// build time), `None` when not set or blank.
-pub fn client_id() -> Option<&'static str> {
-    built_in(option_env!("PR_STATUS_GOOGLE_CLIENT_ID"))
-}
-
-/// The build's Google OAuth client secret (`PR_STATUS_GOOGLE_CLIENT_SECRET`
-/// at build time), `None` when not set or blank. A desktop client's secret
-/// is not secret, but Google's token endpoint may ask for it.
-pub fn client_secret() -> Option<&'static str> {
-    built_in(option_env!("PR_STATUS_GOOGLE_CLIENT_SECRET"))
-}
-
-fn built_in(value: Option<&'static str>) -> Option<&'static str> {
-    value.map(str::trim).filter(|v| !v.is_empty())
+    /// The OAuth client to sign in as, from the config; `None` when none is
+    /// set, and then the sign-in is not offered. Cheap: the runner hands it
+    /// over each time it uses the client, so a changed config takes effect.
+    fn use_app(&self, app: Option<OAuthApp>);
 }
 
 /// What the loopback page says during the Google sign-in. Google sends the
@@ -196,7 +183,7 @@ type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 pub struct GoogleClient<H, K> {
     http: H,
     keychain: Arc<K>,
-    app: Option<OAuthApp>,
+    app: Mutex<Option<OAuthApp>>,
     session: Mutex<session::Session>,
     /// Serialises keychain reads and writes and token refreshes, so a slow
     /// first read cannot land over a sign-in saved meanwhile and two reads
@@ -207,9 +194,10 @@ pub struct GoogleClient<H, K> {
 }
 
 impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
-    /// With the build's OAuth client ([`client_id`], [`client_secret`]).
+    /// With no OAuth client yet: the runner hands over the one the config
+    /// names ([`GoogleMeet::use_app`]).
     pub fn new(http: H, keychain: Arc<K>) -> Self {
-        Self::with_app(http, keychain, OAuthApp::built_in())
+        Self::with_app(http, keychain, None)
     }
 
     /// With `app` as the OAuth client; `None` means the sign-in is not
@@ -218,7 +206,7 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
         Self {
             http,
             keychain,
-            app,
+            app: Mutex::new(app),
             session: Mutex::default(),
             io: tokio::sync::Mutex::new(()),
             clock: Arc::new(Utc::now),
@@ -245,6 +233,14 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
         (self.clock)()
     }
 
+    /// The OAuth client signed in as now.
+    pub(crate) fn app(&self) -> Option<OAuthApp> {
+        self.app
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
     fn lock(&self) -> MutexGuard<'_, session::Session> {
         self.session
             .lock()
@@ -268,6 +264,13 @@ impl<H: RemoteHttp, K: SecretStore> GoogleMeet for GoogleClient<H, K> {
     fn fetch<'a>(&'a self, request: FetchRequest<'a>) -> Boxed<'a, AppResult<FetchOutcome>> {
         Box::pin(self.fetch_meetings(request))
     }
+
+    fn use_app(&self, app: Option<OAuthApp>) {
+        *self
+            .app
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = app;
+    }
 }
 
 #[cfg(test)]
@@ -276,10 +279,23 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
-    fn a_blank_built_in_value_counts_as_none() {
-        assert_eq!(built_in(None), None);
-        assert_eq!(built_in(Some("  ")), None);
-        assert_eq!(built_in(Some(" id.apps ")), Some("id.apps"));
+    fn the_client_comes_from_the_config_and_a_blank_value_counts_as_none() {
+        assert_eq!(OAuthApp::from_config(None, Some("secret")), None);
+        assert_eq!(OAuthApp::from_config(Some("  "), Some("secret")), None);
+        assert_eq!(
+            OAuthApp::from_config(Some(" id.apps "), Some(" ")),
+            Some(OAuthApp {
+                client_id: "id.apps".into(),
+                client_secret: None
+            })
+        );
+        assert_eq!(
+            OAuthApp::from_config(Some("id.apps"), Some("GOCSPX-x")),
+            Some(OAuthApp {
+                client_id: "id.apps".into(),
+                client_secret: Some("GOCSPX-x".into())
+            })
+        );
     }
 
     #[test]

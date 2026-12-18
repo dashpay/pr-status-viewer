@@ -1,8 +1,8 @@
 // "Google Meet" in the Decisions settings (desktop app only): how reading it
 // goes, in words; signing in with Google and out again; whether Gemini notes
 // can be read; "Read every meeting I organize"; and the chosen meeting series,
-// added by code or by a Meet link. Where this build cannot sign in to Google,
-// only the one sentence that says so.
+// added by code or by a Meet link. Where no Google client is set in the
+// app's config, only the one sentence that says so.
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { toDecisionsError } from "../api";
@@ -76,7 +76,7 @@ export function GoogleMeetSection() {
       </p>
     );
   } else if (google.state === "notAvailable") {
-    body = <p className="dl-settings__text">{google.message ?? "This build of PR Status cannot sign in to Google."}</p>;
+    body = <p className="dl-settings__text">{google.message ?? "Google Meet is not set up on this computer."}</p>;
   } else {
     const signedIn = google.state === "signedIn";
     body = (

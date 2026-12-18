@@ -390,7 +390,7 @@ async fn should_say_google_is_not_available_without_a_client() {
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::NotAllowed);
-    // A build without a client id answers the same.
+    // Without a Google client in the config it answers the same.
     bench
         .runner
         .set_google(Arc::new(FakeGoogle::new(GoogleState::NotAvailable)));
@@ -408,4 +408,28 @@ async fn should_say_google_is_not_available_without_a_client() {
             .code,
         ErrorCode::NotAllowed
     );
+}
+
+#[tokio::test]
+async fn should_sign_in_as_the_google_client_the_config_names_as_it_is_now() {
+    let (bench, google) = bench();
+    // Nothing in the config: no client is handed over.
+    bench.world.area.google().unwrap();
+    assert_eq!(google.app(), None);
+    bench.set_runner(|runner| {
+        runner.google_client_id = Some(" 123.apps.googleusercontent.com ".to_owned());
+        runner.google_client_secret = Some("GOCSPX-fake".to_owned());
+    });
+    bench.world.area.google().unwrap();
+    assert_eq!(
+        google.app(),
+        Some(crate::google::OAuthApp {
+            client_id: "123.apps.googleusercontent.com".to_owned(),
+            client_secret: Some("GOCSPX-fake".to_owned()),
+        })
+    );
+    // Taken out of the config again: none.
+    bench.set_runner(|runner| runner.google_client_id = None);
+    bench.world.area.google().unwrap();
+    assert_eq!(google.app(), None);
 }

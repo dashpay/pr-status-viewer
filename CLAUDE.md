@@ -204,10 +204,11 @@ for its files is not lost), and nothing at all while "Draft from meetings
 on this computer" is off. A conference read is remembered by its record
 id in the runner's state file (`GoogleNote::seen`, ids and times only),
 and so is the record of every meeting in the queue, so none is read
-twice. The client id is built in (`PR_STATUS_GOOGLE_CLIENT_ID`, and
-`PR_STATUS_GOOGLE_CLIENT_SECRET`, at build time; `release.yml` takes them
-from the repository's Actions variable and secret of those names); without one the sign-in
-is not offered. Never run the Google sign-in, call Google, or touch the
+twice. The OAuth client is the team's, set in the config
+(`googleClientId` and `googleClientSecret` under `decisions.runner`,
+`OAuthApp::from_config`), never built in: the runner hands it to the
+Google client each time it uses it (`GoogleMeet::use_app`), and without a
+client id the sign-in is not offered. Its secret is never logged. Never run the Google sign-in, call Google, or touch the
 real keychain from tests, examples or scripts: it is exercised on fakes
 only (`google::fake::FakeGoogle`, and the HTTP fake its own tests use).
 

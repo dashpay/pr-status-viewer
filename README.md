@@ -932,10 +932,9 @@ computer" is off. A meeting is read once it has ended and
 its transcript or notes are ready. It then waits under "On this computer"
 until you press "Draft it", or is deleted a day after it was read.
 
-The sign-in is offered only in builds made with a Google OAuth client id
-(`PR_STATUS_GOOGLE_CLIENT_ID`, and `PR_STATUS_GOOGLE_CLIENT_SECRET` when
-Google issued one, at build time). Without one, Settings says Google Meet
-is not available in this build, and pasting still works.
+The sign-in is offered once the team's Google OAuth client is set in
+`config.json` (below). Without one, Settings says Google Meet is not set
+up, and pasting still works.
 
 #### Setting up the Google client (a Workspace admin, once)
 
@@ -955,13 +954,25 @@ is not available in this build, and pasting still works.
 6. If the Workspace limits which apps may use Drive, allow this one in
    the Admin console: Security, Access and data control, API controls
    (trust internal, domain-owned apps, or mark this app trusted).
-7. In this repository's settings, under Actions, add the client id as the
-   variable `PR_STATUS_GOOGLE_CLIENT_ID` and the client secret as the
-   secret `PR_STATUS_GOOGLE_CLIENT_SECRET`. `release.yml` builds them in.
+7. Give the client id and the client secret to each person who reads
+   meetings from Google, through a password manager. Google does not treat
+   a desktop app's client secret as secret, but keep it out of chats.
 
-To try it before a release, run the app with both set:
-`PR_STATUS_GOOGLE_CLIENT_ID=… PR_STATUS_GOOGLE_CLIENT_SECRET=… npm run tauri dev`,
-then sign in from the Decisions settings.
+Each person then closes PR Status and adds both under `decisions.runner` in
+`config.json`, beside the grader's settings:
+
+```json
+"decisions": {
+  "runner": {
+    "googleClientId": "123456789-abc.apps.googleusercontent.com",
+    "googleClientSecret": "GOCSPX-…"
+  }
+}
+```
+
+Nothing is built into the app, so any build, a release or `npm run tauri
+dev`, signs in with the client its config names. Taking the two out turns
+the sign-in off again.
 
 ## Decisions service
 

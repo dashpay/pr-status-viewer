@@ -128,13 +128,6 @@ jobs:
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          # The Google Meet sign-in (README, "Google Meet"): the team's
-          # Desktop OAuth client, built into the app. Google does not treat
-          # an installed app's client secret as a secret, but it is kept as
-          # one here all the same. Left unset, the build offers no Google
-          # sign-in and pasting meetings still works.
-          PR_STATUS_GOOGLE_CLIENT_ID: ${{ vars.PR_STATUS_GOOGLE_CLIENT_ID }}
-          PR_STATUS_GOOGLE_CLIENT_SECRET: ${{ secrets.PR_STATUS_GOOGLE_CLIENT_SECRET }}
           # Code signing and notarisation are not set up yet, so the macOS
           # bundle is unsigned. To sign, add these repository secrets and
           # uncomment the lines below. See
