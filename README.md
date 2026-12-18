@@ -174,12 +174,28 @@ you. It is kept in the system keychain (service `org.dash.prstatus`, account
 palette deletes it; on a desktop the app then goes back to the GitHub CLI's
 sign-in if there is one.
 
-This needs a build made with a GitHub OAuth App's client ID. Register an
-OAuth App at GitHub (Settings → Developer settings → OAuth Apps), tick
-**Enable Device Flow**, and put its client ID in `CLIENT_ID` in
-`src-tauri/src/github_auth/device.rs`, or set `PR_STATUS_GITHUB_CLIENT_ID`
-when building. The client ID is not a secret and no client secret is used.
-A build without one does not offer the sign-in.
+This needs a build made with a GitHub OAuth App's client ID. The releases
+are: `release.yml` builds the app with the repository's Actions variable
+`PR_STATUS_GITHUB_CLIENT_ID`, so someone who installs a release signs in
+with a code and needs no GitHub CLI and no token of their own. The client
+ID is not a secret and no client secret is used. A build without one does
+not offer the sign-in; when the variable is not set, the release run says
+so in a warning.
+
+To set it up, once, an owner of the organisation:
+
+1. Registers an OAuth App that the organisation owns (the organisation's
+   settings, Developer settings, OAuth Apps, New OAuth App). An app the
+   organisation owns needs no approval of its own where third-party
+   access is restricted. The homepage and the callback address can both
+   be this repository's address: the sign-in with a code uses neither.
+2. Ticks **Enable Device Flow** and saves. No client secret is made.
+3. Puts the app's client ID in this repository's settings, under Secrets
+   and variables, Actions, Variables, as `PR_STATUS_GITHUB_CLIENT_ID`.
+
+The next release offers the sign-in. To try it before one, set
+`PR_STATUS_GITHUB_CLIENT_ID` when building, or put the client ID in
+`CLIENT_ID` in `src-tauri/src/github_auth/device.rs`.
 
 Environment variables reach the app only when you start it from a shell (for
 example with `npm run tauri dev`, or by running the AppImage from a

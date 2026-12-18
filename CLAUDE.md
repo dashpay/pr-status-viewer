@@ -50,7 +50,10 @@ approves at github.com, `store.rs` keeps the token in the system keychain
 per run, never in the config. A token is kept only when it carries the
 `repo` scope and GitHub accepts it. The client ID (`device::CLIENT_ID`, or
 `PR_STATUS_GITHUB_CLIENT_ID` at build time) is public; without one the
-sign-in is not offered (`AppInfo::github_sign_in`). Never run the device
+sign-in is not offered (`AppInfo::github_sign_in`). `release.yml` builds
+the bundles with the repository's Actions variable of that name and warns
+when it is not set, so a release offers the sign-in and nobody needs the
+GitHub CLI for it. Never run the device
 flow against GitHub from tests, examples or scripts, and never touch the
 real keychain there: it is exercised on fakes only.
 
