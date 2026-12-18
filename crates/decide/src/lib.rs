@@ -5,11 +5,15 @@
 //! is no command, no MCP tool and no code path here for recording an
 //! outcome, confirming what an answer runs, putting a decision aside,
 //! closing one or settling an inbox draft. On top of that it runs as an
-//! agent's device, which both registers refuse for each of those.
+//! agent's device, which both registers refuse for each of those. It also
+//! reads the team's expectations, questions and roadmap, and writes none
+//! of them.
 //!
 //! - [`cli`]: the command line.
 //! - [`app`]: each command, on top of `decisions_client::Hub`.
 //! - [`mcp`]: the same commands as an MCP server.
+//! - [`render`]: every record as plain text.
+//! - [`search`]: how `find` looks among expectations, questions and epics.
 //! - [`links`], [`keys`]: how a link is written, and the key a filing is
 //!   made with.
 //! - [`guide`]: what an agent is told, and a filing to copy.
@@ -28,6 +32,7 @@ pub mod mcp;
 pub mod output;
 pub mod reach;
 pub mod render;
+pub mod search;
 
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,7 @@
 //! What the tool can reach in a register, written down so that it can be
 //! checked: every call of the contract the tool ever makes. None of them
-//! answers a decision, and a test holds the tool to the list.
+//! answers a decision, and none changes an expectation, a question or the
+//! roadmap. A test holds the tool to the list.
 
 use decisions_core::port::{self, Endpoint};
 
@@ -23,6 +24,15 @@ pub const REACHES: &[&str] = &[
     port::AddComment::NAME,
     port::FileDraft::NAME,
     port::RequestRegrade::NAME,
+    // Expectations, questions and the roadmap: reading only.
+    port::ListExpectations::NAME,
+    port::ReadExpectation::NAME,
+    port::TraceExpectation::NAME,
+    port::ListTeams::NAME,
+    port::ListQuestions::NAME,
+    port::ReadQuestion::NAME,
+    port::ReadRoadmap::NAME,
+    port::ReadEpic::NAME,
 ];
 
 /// Words no command and no MCP tool may have in its name: each names
@@ -87,6 +97,26 @@ mod tests {
             port::Export::NAME,
             port::CreateDevice::NAME,
             port::AddPerson::NAME,
+            // Every write on an expectation, a question or the roadmap is
+            // the person's word to others.
+            port::FileExpectation::NAME,
+            port::MoveExpectation::NAME,
+            port::PutTeam::NAME,
+            port::RemoveTeam::NAME,
+            port::FileQuestion::NAME,
+            port::MoveQuestion::NAME,
+            port::ClaimQuestionNotice::NAME,
+            port::ReleaseQuestionNotice::NAME,
+            port::CreateEpic::NAME,
+            port::UpdateEpic::NAME,
+            port::JoinEpic::NAME,
+            port::LeaveEpic::NAME,
+            port::PutCategory::NAME,
+            port::RemoveCategory::NAME,
+            port::ReportEpicIssues::NAME,
+            port::ClaimGrouping::NAME,
+            port::CompleteGrouping::NAME,
+            port::FailGrouping::NAME,
         ] {
             assert!(!REACHES.contains(&denied), "{denied}");
         }

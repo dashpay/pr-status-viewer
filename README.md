@@ -532,7 +532,8 @@ stay on GitHub.
 
 An expectation that waits on your answer comes before every decision. It is
 always a team record: there is no "only on this Mac" form of it, it is not
-graded, and an agent cannot file one or answer one for you.
+graded, and an agent cannot file one or answer one for you. An agent can
+read them with `decide expectation` (see The `decide` tool).
 
 In the app, Expectations is in the Decisions group of the sidebar, right
 after Needs me. On the service's web page it is in the bar, at
@@ -567,8 +568,8 @@ a note. They can also ask something back first, and you reply. You can add
 context while it waits, or withdraw it. An answer can be changed later; the
 earlier one stays in the exchange.
 
-Only a person asks or answers a question. An agent's token can read one and
-can neither ask nor answer one. Like an expectation, a question is always a
+Only a person asks or answers a question. An agent's token can read one
+(`decide question`) and can neither ask nor answer one. Like an expectation, a question is always a
 team record: there is no "only on this Mac" form of it.
 
 In the app, Questions is in the Decisions group of the sidebar, after
@@ -647,7 +648,9 @@ the automatic grouping changes it after. The same holds for a category's
 title and summary. When a person takes an item out of an epic, the epic
 remembers it, so it is not joined again automatically. Only a person takes
 an item out. Any person on the team's list can change the roadmap. An
-agent's token can read it and can change nothing of it.
+agent's token can read it and can change nothing of it: `decide epic find
+--item owner/name#123` tells an agent which epic its pull request belongs
+to.
 
 **Automatic grouping.** A computer that carries out decisions can group the
 roadmap by itself. It starts one T3 Code thread, which reads what is in no
@@ -953,7 +956,8 @@ within five minutes.
 T3 Code) use to put a decision in the register instead of leaving it as
 prose at the end of a reply. It files decisions and describes them. It can
 never answer one: it has no command for that, and it works with an agent
-token, which the service refuses for an answer anyway.
+token, which the service refuses for an answer anyway. It also reads the
+team's expectations, questions and roadmap, and changes none of them.
 
 ### Install and set up
 
@@ -1017,6 +1021,18 @@ document, also for an error (`{"error": {...}}`).
 | `schema` | Prints a JSON Schema: `filing`, `decision` or `grading` | `decide schema filing` |
 | `example` | Prints a complete filing to copy and edit | `decide example filing > filing.json` |
 | `status` | Shows the address, the login, the device and what waits | `decide status` |
+| `expectation list` | Lists expectations, newest first: `--mine`, `--involves`, `--waits-on`, `--team`, `--parent`, `--show open\|closed\|all` | `decide expectation list --waits-on sam` |
+| `expectation read` | Shows one expectation with its exchange (also `show`) | `decide expectation read E-7` |
+| `expectation trace` | Shows why an expectation is late or was not met, down to where it slipped first | `decide expectation trace E-7` |
+| `expectation find` | Looks for expectations by a few words | `decide expectation find "iOS registration"` |
+| `question list` | Lists questions, newest first, with the same filters as expectations except `--team` and `--parent` | `decide question list --show all` |
+| `question read` | Shows one question with its answer and its exchange (also `show`) | `decide question read Q-3` |
+| `question find` | Looks for questions by a few words, before raising the same thing | `decide question find "ML-DSA-44" --include-closed` |
+| `epic list` | Lists the roadmap's epics by category: `--category`, `--uncategorized`, `--project`, `--show` | `decide epic list --category pqai` |
+| `epic read` | Shows one epic: its GitHub issue, what belongs to it, what is in its way (also `show`) | `decide epic read R-3` |
+| `epic find` | Finds the epic that holds an issue, a pull request, a decision, a question or an expectation, is anchored to it or has it in its way; or epics by a few words | `decide epic find --item dashpay/platform#7044` |
+| `category list` | Lists the roadmap's categories with how many epics each has | `decide category list` |
+| `team list` | Lists the teams, with their leads and members | `decide team list` |
 | `mcp` | Runs as an MCP server on standard input and output | `decide mcp` |
 
 A link is written as `owner/name#123` (a pull request),
@@ -1034,7 +1050,28 @@ The agent then ends its turn. It does not wait for the answer.
 The MCP server offers the same as tools: `decisions_find`,
 `decisions_file`, `decisions_read`, `decisions_list`, `decisions_update`,
 `decisions_add_option`, `decisions_add_link`, `decisions_comment`,
-`decisions_draft` and `decisions_guide`.
+`decisions_draft` and `decisions_guide`, and for the other records
+`expectations_list`, `expectations_read`, `expectations_trace`,
+`expectations_find`, `questions_list`, `questions_read`, `questions_find`,
+`epics_list`, `epics_read`, `epics_find`, `categories_list` and
+`teams_list`.
+
+**Expectations, questions and the roadmap: reading only.** They are kept
+only in the team's register, so these commands need the service: without
+it they exit with 4 (not set up) or 2 (not reachable), and nothing of them
+is kept on this computer or waits in the outbox. Setting an expectation,
+asking or answering a question, a move on either, and every change to the
+roadmap are a person's word to other people. The tool has no command for
+any of them, and the service refuses an agent's token for each. The
+register has no search for these records, so `find` reads them itself, the
+newest 2,000 at most. It takes words as `decide find` does (each word
+matches the start of a word, and any word finds a record), and puts the
+record that holds the most of the words first. `epic find --item` takes
+`owner/name#123` (an issue and a pull request share their numbers, so
+either finds it), a GitHub address, or an id such as `D-12`, `Q-3` or
+`E-7`. It finds only what was joined to an epic itself, or is in its way:
+for a pull request, look for the issue it closes too. Closed records are
+searched only with `--include-closed` (`includeClosed` over MCP).
 
 ### Exit codes
 

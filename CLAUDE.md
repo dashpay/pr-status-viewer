@@ -649,10 +649,14 @@ front on `decisions_client::Hub` and holds no rule about decisions.
 
 - `cli.rs` is the command line, `app.rs` each command, `mcp.rs` the same
   commands as MCP tools on standard input and output (JSON-RPC 2.0,
-  written by hand), `links.rs` how a link is written, `keys.rs` the key a
-  filing is made with, `guide.rs` what an agent is told and a filing to
-  copy, `output.rs` what is printed and the exit codes, `reach.rs` every
-  call of the contract the tool makes.
+  written by hand), `links.rs` how a link is written (and what
+  `epic find --item` takes), `keys.rs` the key a filing is made with,
+  `guide.rs` what an agent is told and a filing to copy, `render.rs` the
+  plain text of every record, `search.rs` how `find` looks among
+  expectations, questions and epics, `output.rs` what is printed and the
+  exit codes, `reach.rs` every call of the contract the tool makes.
+  `src/tests/records.rs` holds the tests of the commands for the other
+  records and seeds them as people, never as the tool.
 
 Rules that must not be broken:
 
@@ -664,6 +668,20 @@ Rules that must not be broken:
   person's device. `reach::REACHES` lists every call it makes; a test runs
   every command and every tool and fails when the tool reaches a call that
   is not listed, or one core's table denies an agent.
+- **Expectations, questions and the roadmap are read only.** The
+  `expectation`, `question`, `epic`, `category` and `team` commands and
+  their MCP tools (`expectations_*`, `questions_*`, `epics_*`,
+  `categories_list`, `teams_list`) only list, read, trace and find.
+  Nothing in the tool sets an expectation, asks or answers a question,
+  moves either, or changes the roadmap, and `reach::REACHES` holds only
+  their read calls; tests fail on a command or tool of those groups that
+  is not a read. Whether an agent may ever do more is decision D-42: do
+  not add a write before it is answered, and then through core's
+  `AGENT_ACCESS` first. They are the team's service's only: a failure
+  says so, and nothing of them is kept here or waits in the outbox. The
+  register has no search for them, so `find` reads at most
+  `app::FIND_PAGES` pages of 200 and matches words as the register's
+  `findDecisions` does (`search.rs`), never as a rule about a record.
 - **Unsure means restricted.** `--team` and `--restricted` win; without
   them the filing's own `visibility` is used; a filing that does not say
   is restricted, which is `NewDecision`'s own default. Do not add a
