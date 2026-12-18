@@ -443,6 +443,44 @@ async fn should_ask_and_answer_a_question_in_the_teams_service_only() {
 }
 
 #[tokio::test]
+async fn should_read_the_feed_from_the_teams_service_only() {
+    use decisions_core::api::ReadFeedQuery;
+
+    let service = TestService::new(&["sam", "ana"]);
+    let sam = hub_of(&service, "sam", DeviceKind::Person);
+    let team = waiting(&service, &sam, "team", filing_for("sam")).await;
+    let kept_here = file(&sam, "here", restricted(filing_for("sam"))).await;
+    assert_eq!(kept_here.decision.id.store(), StoreKind::Local);
+
+    let page = sam.feed(ReadFeedQuery::default()).await.unwrap();
+    let ids: Vec<&str> = page.items.iter().map(|item| item.id.as_str()).collect();
+    // What is kept on this computer never reaches the feed.
+    assert_eq!(ids, vec![team.decision.id.as_str()]);
+    assert_eq!(page.items[0].waits_on, Some(login("sam")));
+    // This computer's register has no feed to ask: `readFeed` is not a
+    // call it answers (`local::NOT_LOCAL`), so there is no way to try.
+
+    // The token of a tool that reads the feed, sam's, reads the same
+    // page and nothing else.
+    let token = service.token("sam", "Roadmap tool", DeviceKind::Feed);
+    let tool = Hub::new(
+        Service::Ready(service.client(&token)),
+        None,
+        Outbox::in_memory().unwrap(),
+        login("sam"),
+    );
+    assert_eq!(
+        tool.feed(ReadFeedQuery::default()).await.unwrap().items,
+        page.items
+    );
+    let refused = tool.who_am_i().await.unwrap_err();
+    assert!(
+        matches!(&refused, HubError::Api(error) if error.code == ErrorCode::NotAllowed),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
 async fn should_keep_the_roadmap_in_the_teams_service_only() {
     use decisions_core::api::{
         CreateEpicRequest, EpicFilter, EpicIssueReport, JoinEpicRequest, LeaveEpicRequest,

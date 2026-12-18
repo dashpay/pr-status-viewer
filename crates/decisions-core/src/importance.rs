@@ -376,9 +376,7 @@ impl<'a> Register<'a> {
         let mine: Vec<&DecisionId> = self
             .by_id
             .values()
-            .filter(|decision| {
-                decision.status == crate::status::Status::NeedsYou && decision.is_decider(who)
-            })
+            .filter(|decision| decision.waits_on() == Some(who))
             .map(|decision| &decision.id)
             .collect();
         self.in_order(mine, now)

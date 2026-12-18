@@ -123,7 +123,25 @@ fn create_device(
     }
     // In the team's register a token only ever works for a person on the
     // list, so none is made for anyone else.
-    let owner = match (kind, rows::person(conn, owner)?) {
+    let person = rows::person(conn, owner)?;
+    // A feed token is for another tool of the team's to read the feed
+    // with: only the team's register has a feed, and only an admin makes
+    // one, which stays the admin's.
+    if holder == DeviceKind::Feed {
+        if kind == StoreKind::Local {
+            return Err(Fail::refused(
+                ErrorCode::NotAllowed,
+                "A feed token reads the team's register; this computer's register has no feed.",
+            ));
+        }
+        if person.as_ref().is_some_and(|person| !person.admin) {
+            return Err(Fail::refused(
+                ErrorCode::NotAllowed,
+                format!("Only an admin may make a feed token, and {owner} is not one."),
+            ));
+        }
+    }
+    let owner = match (kind, person) {
         (_, Some(person)) => person.login,
         (StoreKind::Local, None) => owner.clone(),
         (StoreKind::Service, None) => {
@@ -256,7 +274,7 @@ impl Register {
     /// for. The token is in this answer and nowhere else, ever: only its
     /// SHA-256 is stored. A caller that is itself a device may not: a
     /// token is given after a sign-in, so one that leaks cannot be used to
-    /// make more.
+    /// make more. Only an admin may make a feed token.
     pub fn create_device(
         &self,
         caller: &Caller,
@@ -486,8 +504,10 @@ impl Register {
     }
 
     /// Makes a token for a new device of `owner`'s, as the operator.
-    /// `holder` says what will keep the token: a person's own device, or a
-    /// tool for agents, whose token can never answer a decision.
+    /// `holder` says what will keep the token: a person's own device, a
+    /// tool for agents, whose token can never answer a decision, or a tool
+    /// that reads the feed, whose token does nothing else and which only
+    /// an admin may hold.
     pub fn operator_create_device(
         &self,
         owner: &Login,

@@ -272,8 +272,8 @@ owns:
   `schemas/expectation.schema.json`,
   `schemas/new-expectation.schema.json`, `schemas/question.schema.json`,
   `schemas/new-question.schema.json`, `schemas/epic.schema.json`,
-  `schemas/new-epic.schema.json` and `schemas/grouping.schema.json` are
-  generated from the types and committed. A test fails when they differ;
+  `schemas/new-epic.schema.json`, `schemas/grouping.schema.json` and
+  `schemas/feed.schema.json` are generated from the types and committed. A test fails when they differ;
   regenerate them with
   `cargo run -p decisions-core --example write_schemas`. The grading schema
   is what a grading agent is held to, so the doc comments on `GradingReport`
@@ -389,12 +389,38 @@ owns:
   same device gets the same run back while its hold lasts
   (`check_claimed_again`), so a lost answer does not block the team. The limits are in `limits.rs` (`MAX_GROUPING_*`). Its JSON is
   pinned by `tests/fixtures/grouping-run.json`.
-- **Agent devices** (`agent.rs`): a device is a person's own or an agent's
-  (`DeviceKind`). `AGENT_ACCESS` is the one table of what a token of an
-  agent's device may do with each call: file and describe, take work, and
-  never answer, close, settle a draft, manage people or devices, or
-  export. A call that is added must get a row; tests in core and in the
-  register fail until it has one.
+- **Agent devices** (`agent.rs`): a device is a person's own, an agent's,
+  or a feed token (`DeviceKind`). `AGENT_ACCESS` is the one table of what
+  a token of an agent's device may do with each call: file and describe,
+  take work, and never answer, close, settle a draft, manage people or
+  devices, or export. A call that is added must get a row; tests in core
+  and in the register fail until it has one. `FEED_TOKEN_CALLS` is
+  everything a feed token may call: `readFeed`, and nothing else (not
+  `whoAmI`, not the stream). Do not add to it without a decision.
+- **The feed** (`feed/`): a read-only view of the team's register for
+  other tools (`readFeed`, `GET /api/v1/feed`). `items` builds one
+  `FeedItem` per decision, question and expectation from the records by
+  core's own rules (`Decision::waits_on`, `Question::waits_on`,
+  `Expectation::waits_on`, `Tree::standing`, `importance::Register::rank`
+  for the level as of now, the `closed_at` of a question and of an
+  expectation, and `roadmap::way`'s `*_is_tied`, which `in_the_way`
+  also uses): open ones, and closed ones
+  for `closedWithinDays` (14, at most 90). A restricted decision is never
+  in it, whatever store it is built from. GitHub things are keyed
+  `owner/name#number` in lower case, to join with the roadmap tool and PR
+  Hygiene. It carries no option, grading, note on an answer, history,
+  comment or thread. `FEED_VERSION` is its own version: a field may be
+  added within it, never renamed, removed or given another meaning, and
+  its lists of values are closed within it (the schema requires every
+  field: the feed writes `null`, never leaves one out). Its
+  JSON is pinned by `tests/fixtures/feed.json` (`feed/wire.rs`), and
+  `docs/feed.md` is what a tool's author reads: change it with the
+  types. Who may hold a feed token, and where what it reads may go, is
+  the register owner's rule in `docs/feed.md`: tools the team runs
+  only, inside the team only, never anywhere public and never into a
+  model's prompt with shell or file tools. Do not add a public or
+  tokenless view of the feed, or a way to push it out, without a
+  decision.
 
 Rules for that crate: no I/O, no network, no async and no clock (the current
 time is always a parameter), so it builds for every target the app builds
@@ -494,9 +520,18 @@ Rules that must not be broken:
 - **Secrets are never stored.** A device token, a session id and a sign-in
   id are kept only as their SHA-256 and compared in constant time. The
   token is returned once, by `create_device`. `export` holds no hash.
+- **The feed is the team register's only** (`engine/feed.rs`): a local
+  register refuses `read_feed` and a feed token. Only an admin makes a
+  feed token (`create_device` checks the owner on the list), and it is
+  the admin's: taking them off the list revokes it. The engine loads the
+  records and pages core's items; every rule about what is in it is
+  core's. No table holds it: a device's `kind` column says `feed`, and an
+  older build refuses such a row rather than read it as a person's (so
+  on one, that admin's device list and `export` fail: the README says
+  not to go back past this release).
 - **Every call begins with `caller.gate(<the endpoint's name>)`.** That is
-  where a caller on an agent's device (`Caller::kind`) is refused what
-  core's `agent::AGENT_ACCESS` denies. `update_decision` also calls
+  where a caller on an agent's device or a feed token (`Caller::kind`) is
+  refused what core's `agent::check_call` refuses. `update_decision` also calls
   `agent::check_changes`. The engine holds no list of its own: a new call
   gets its row in core's table and its arm in `engine/tests/agent.rs`,
   which walks every endpoint.
@@ -521,6 +556,12 @@ transport around the engine and holds no rule about decisions.
   blocking thread (`AppState::run`).
 - `stream.rs` is the change stream as server-sent events: replay from the
   file after the reader's last number, then changes as they happen.
+- `feed.rs` answers `readFeed` (mounted by hand in `routes.rs`): the
+  engine's page, each item's address on the web page when sign-in (and so
+  `DECISIONS_PUBLIC_ORIGIN`) is set, and a weak `ETag` over everything but
+  `generatedAt`, so `If-None-Match` gets a `304`. `stream.rs` checks the
+  caller's kind itself (`agent::check_call`), as no engine call answers
+  the stream: a feed token is refused it.
 - `auth.rs` and `github.rs` are "Sign in with GitHub" for browsers, off
   until configured. `limit.rs` is the rate limits, `site.rs` the optional
   static page, `operator.rs` the `person`, `device`, `export` and `backup`
@@ -610,9 +651,11 @@ Rules that must not be broken:
 - **Nothing is sent before the address is checked**, and no redirect is
   followed: a token is never carried to an address the person did not
   give, or in the clear across a network.
-- **Expectations, questions and the roadmap go to the team's service
-  only** (`Hub::team`): the calls are in `local::NOT_LOCAL`, nothing of
-  them is kept on this computer, and none waits in the outbox. The three
+- **Expectations, questions, the roadmap and the feed go to the team's
+  service only** (`Hub::team`): the calls are in `local::NOT_LOCAL`,
+  nothing of them is kept on this computer, and none waits in the outbox.
+  `Hub::feed` reads the feed; nothing of this computer's register is ever
+  in it. The three
   grouping calls (`claim_grouping`, `complete_grouping`, `fail_grouping`)
   are among them. The `decide` tool makes none of them: an agent's device
   is refused all three.

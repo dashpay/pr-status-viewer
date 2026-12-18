@@ -161,6 +161,10 @@ pub const NOT_LOCAL: &[&str] = &[
     port::ClaimGrouping::NAME,
     port::CompleteGrouping::NAME,
     port::FailGrouping::NAME,
+    // The feed is what other tools of the team's read of the team's
+    // register. A restricted register has none: nothing of it may reach
+    // another tool.
+    port::ReadFeed::NAME,
 ];
 
 /// The restricted register on this computer.

@@ -3,8 +3,8 @@
 //! It serves every call of [`decisions_core::port`] over HTTP by running
 //! the engine in `decisions-register`, and adds only what a transport
 //! needs: who is calling, rate limits, the change stream as server-sent
-//! events, "Sign in with GitHub" for browsers, and an optional static
-//! site. It holds no rule about decisions.
+//! events, the feed's entity tags, "Sign in with GitHub" for browsers, and
+//! an optional static site. It holds no rule about decisions.
 //!
 //! What it never does:
 //!
@@ -19,6 +19,7 @@
 pub mod app;
 pub mod auth;
 pub mod config;
+pub mod feed;
 pub mod github;
 pub mod limit;
 pub mod operator;

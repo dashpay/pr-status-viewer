@@ -11,7 +11,7 @@ import { exactLocal, relativeAgo } from "../../lib/format";
 import { useNow } from "../../lib/useNow";
 import { toDecisionsError } from "../api";
 import { useDecisions } from "../state/store";
-import type { Device, Person, Problem, RunnerSettings, Team } from "../types";
+import type { Device, DeviceKind, Person, Problem, RunnerSettings, Team } from "../types";
 import { CONNECTION_LABEL, sameLogin } from "../lib/text";
 import "./OptionFields.css";
 import "./SettingsDialog.css";
@@ -544,6 +544,18 @@ function TeamsSection({ admin }: { admin: boolean }) {
   );
 }
 
+/** What holds a token that is not a person's own device, in words; nothing for a person's. */
+function deviceKindLabel(kind: DeviceKind): string | null {
+  switch (kind) {
+    case "person":
+      return null;
+    case "agent":
+      return "agent's token, files and never answers";
+    case "feed":
+      return "feed token, reads the feed only";
+  }
+}
+
 function DevicesSection() {
   const listDevices = useDecisions((s) => s.devices);
   const createDevice = useDecisions((s) => s.createDevice);
@@ -609,6 +621,7 @@ function DevicesSection() {
               <span className="dl-settings__name">
                 {d.name}
                 {d.id === current && <span className="dim"> (this one)</span>}
+                {deviceKindLabel(d.kind) && <span className="dim"> ({deviceKindLabel(d.kind)})</span>}
               </span>
               <span className="dim" title={d.lastSeenAt ? exactLocal(d.lastSeenAt) ?? undefined : undefined}>
                 {d.revokedAt ? "Revoked" : d.lastSeenAt ? `Last seen ${relativeAgo(d.lastSeenAt, now)}` : "Not used yet"}

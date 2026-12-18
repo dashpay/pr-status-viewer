@@ -24,9 +24,13 @@
 //!   between the two, and telling the threads that wait on the answer.
 //! - [`roadmap`]: the team's epics and the categories they are in, what
 //!   belongs to each epic, and what is in its way.
+//! - [`feed`]: a read-only view of the team's open and recently closed
+//!   decisions, questions and expectations for other tools, with whose
+//!   move each is and what waits on it.
 //! - [`api`], [`port`]: the body of every call, the paths, the error body,
 //!   and each call described as a type.
-//! - [`agent`]: what a token that a tool for agents keeps in a file may do.
+//! - [`agent`]: what a token that a tool keeps in a file may do: an
+//!   agent's, and a feed token's, which reads the feed and nothing else.
 //! - [`schema`]: the JSON Schemas generated from the types.
 //!
 //! The crate is pure: no I/O, no network, no async, and no clock. Every
@@ -43,6 +47,7 @@ pub mod decision;
 pub mod edit;
 pub mod event;
 pub mod expectation;
+pub mod feed;
 pub mod filing;
 pub mod grading;
 pub mod ids;

@@ -119,6 +119,10 @@ pub const ROADMAP_GROUPING_COMPLETE: &str = "/api/v1/roadmap/grouping/{run}/comp
 /// Report that a grouping run failed (POST).
 pub const ROADMAP_GROUPING_FAIL: &str = "/api/v1/roadmap/grouping/{run}/fail";
 
+/// The feed: the team's open and recently closed decisions, questions and
+/// expectations, for other tools (GET).
+pub const FEED: &str = "/api/v1/feed";
+
 /// Report what an app saw of linked pull requests (POST).
 pub const PULL_REQUESTS_OBSERVED: &str = "/api/v1/pull-requests/observed";
 

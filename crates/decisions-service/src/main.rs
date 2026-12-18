@@ -301,6 +301,33 @@ mod tests {
             } if name == "decide"
         ));
         assert!(matches!(
+            parse(&[
+                "device",
+                "create",
+                "--login",
+                "sam",
+                "--name",
+                "Roadmap tool",
+                "--feed"
+            ])
+            .unwrap()
+            .command,
+            Command::Device {
+                action: DeviceCommand::Create {
+                    agent: false,
+                    feed: true,
+                    ..
+                }
+            }
+        ));
+        // A token is of one kind.
+        assert!(
+            parse(&[
+                "device", "create", "--login", "sam", "--name", "x", "--agent", "--feed"
+            ])
+            .is_err()
+        );
+        assert!(matches!(
             parse(&["device", "list"]).unwrap().command,
             Command::Device {
                 action: DeviceCommand::List

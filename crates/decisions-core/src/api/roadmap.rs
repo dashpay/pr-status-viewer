@@ -51,6 +51,11 @@ impl<'a> RoadmapWorld<'a> {
             tree: Tree::new(expectations),
         }
     }
+
+    /// Every expectation, as a tree of sub-expectations.
+    pub fn tree(&self) -> &Tree<'a> {
+        &self.tree
+    }
 }
 
 /// An epic with what is worked out about it: what is in its way, how

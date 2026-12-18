@@ -434,6 +434,20 @@ impl Question {
         matches!(self.state, State::Asked | State::Clarifying)
     }
 
+    /// When it stopped being open: its first answer, or its withdrawal.
+    /// Neither is ever undone, so a changed answer leaves this as it was.
+    /// `None` while it is open.
+    pub fn closed_at(&self) -> Option<DateTime<Utc>> {
+        if self.is_open() {
+            return None;
+        }
+        let closing = self
+            .exchange
+            .iter()
+            .find(|step| matches!(step.kind, StepKind::Answered | StepKind::Withdrawn));
+        Some(closing.map_or(self.updated_at, |step| step.at))
+    }
+
     /// The answer in force, once there is one.
     pub fn answer(&self) -> Option<&Answer> {
         match &self.state {

@@ -24,7 +24,7 @@ use decisions_core::port::{self, Carries, Endpoint, Method};
 use decisions_register::{Caller, Register};
 
 use crate::app::{AppState, now, read_body, refuse};
-use crate::stream;
+use crate::{feed, stream};
 
 /// One call as it is mounted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -158,7 +158,7 @@ async fn handle<E: Serve>(State(state): State<Arc<AppState>>, request: Request) 
     }
 }
 
-async fn answer<E: Serve>(
+pub(crate) async fn answer<E: Serve>(
     state: &Arc<AppState>,
     request: Request,
 ) -> Result<E::Response, ApiError> {
@@ -339,15 +339,30 @@ serve! {
     Export => |r, c, (), _, now| r.export(c, now);
 }
 
+/// The feed runs on the engine like any call, and is mounted by hand
+/// ([`api`]) because its answer carries an entity tag ([`feed::feed`]).
+impl Serve for port::ReadFeed {
+    fn run(
+        register: &Register,
+        caller: &Caller,
+        (): (),
+        request: <Self as Endpoint>::Request,
+        now: DateTime<Utc>,
+    ) -> Result<<Self as Endpoint>::Response, ApiError> {
+        register.read_feed(caller, request, now)
+    }
+}
+
 /// The router of every call in the contract, and the list of what it
-/// mounted. The two calls that are not a plain request and answer, the
-/// health call and the change stream, are mounted here too, at their own
-/// endpoint's method and route.
+/// mounted. The calls that are not a plain request and answer, the health
+/// call, the change stream and the feed with its entity tag, are mounted
+/// here too, at their own endpoint's method and route.
 pub fn api() -> (Router<Arc<AppState>>, Vec<Mounted>) {
     let mut table = Vec::new();
     let mut router = mount_all(Router::new(), &mut table);
     router = special::<port::Health, _, _>(router, &mut table, health);
     router = special::<port::ChangeStream, _, _>(router, &mut table, stream::stream);
+    router = special::<port::ReadFeed, _, _>(router, &mut table, feed::feed);
     (router, table)
 }
 

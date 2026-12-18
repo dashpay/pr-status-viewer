@@ -1,0 +1,234 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-20T12:00:00Z",
+  "items": [
+    {
+      "id": "D-35",
+      "kind": "decision",
+      "url": "https://decisions.example.org/#/d/D-35",
+      "title": "How many identity keys may one identity hold?",
+      "open": true,
+      "status": "needsYou",
+      "statusLabel": "Needs you",
+      "from": "ana",
+      "to": "petra",
+      "team": null,
+      "waitsOn": "petra",
+      "waitingSince": null,
+      "dueOn": "2026-12-19",
+      "late": true,
+      "answerOverdue": false,
+      "level": "critical",
+      "standing": null,
+      "project": "dashpay/platform",
+      "blocks": [
+        {
+          "kind": "epicIssue",
+          "repo": "dashpay/platform",
+          "number": 7020,
+          "key": "dashpay/platform#7020",
+          "url": "https://github.com/dashpay/platform/issues/7020"
+        },
+        {
+          "kind": "pullRequest",
+          "repo": "dashpay/platform",
+          "number": 7044,
+          "key": "dashpay/platform#7044",
+          "url": "https://github.com/dashpay/platform/pull/7044"
+        }
+      ],
+      "blockedBy": [
+        {
+          "kind": "pullRequest",
+          "repo": "dashpay/platform",
+          "number": 7001,
+          "key": "dashpay/platform#7001",
+          "url": "https://github.com/dashpay/platform/pull/7001"
+        }
+      ],
+      "epics": [
+        {
+          "id": "R-3",
+          "title": "Limits and fees decisions",
+          "open": true,
+          "issue": {
+            "repo": "dashpay/platform",
+            "number": 7020,
+            "key": "dashpay/platform#7020",
+            "url": "https://github.com/dashpay/platform/issues/7020"
+          },
+          "url": "https://decisions.example.org/#/r/R-3"
+        }
+      ],
+      "answer": null,
+      "createdAt": "2026-12-16T12:00:00Z",
+      "updatedAt": "2026-12-17T12:00:00Z",
+      "closedAt": null
+    },
+    {
+      "id": "D-36",
+      "kind": "decision",
+      "url": "https://decisions.example.org/#/d/D-36",
+      "title": "Who pays for hashing the keys?",
+      "open": false,
+      "status": "decided",
+      "statusLabel": "Decided",
+      "from": "ana",
+      "to": "sam",
+      "team": null,
+      "waitsOn": null,
+      "waitingSince": null,
+      "dueOn": null,
+      "late": false,
+      "answerOverdue": false,
+      "level": null,
+      "standing": null,
+      "project": "dashpay/platform",
+      "blocks": [],
+      "blockedBy": [],
+      "epics": [],
+      "answer": {
+        "option": "B",
+        "text": "Option B",
+        "by": "sam",
+        "at": "2026-12-18T12:00:00Z"
+      },
+      "createdAt": "2026-12-16T12:00:00Z",
+      "updatedAt": "2026-12-16T12:00:00Z",
+      "closedAt": "2026-12-18T12:00:00Z"
+    },
+    {
+      "id": "Q-3",
+      "kind": "question",
+      "url": "https://decisions.example.org/#/q/Q-3",
+      "title": "Are we using ML-DSA-44 for voting keys?",
+      "open": true,
+      "status": "asked",
+      "statusLabel": "Asked",
+      "from": "ana",
+      "to": "petra",
+      "team": null,
+      "waitsOn": "petra",
+      "waitingSince": "2026-12-17T12:00:00Z",
+      "dueOn": null,
+      "late": false,
+      "answerOverdue": true,
+      "level": null,
+      "standing": null,
+      "project": null,
+      "blocks": [
+        {
+          "kind": "decision",
+          "id": "D-35",
+          "url": "https://decisions.example.org/#/d/D-35"
+        }
+      ],
+      "blockedBy": [],
+      "epics": [
+        {
+          "id": "R-3",
+          "title": "Limits and fees decisions",
+          "open": true,
+          "issue": {
+            "repo": "dashpay/platform",
+            "number": 7020,
+            "key": "dashpay/platform#7020",
+            "url": "https://github.com/dashpay/platform/issues/7020"
+          },
+          "url": "https://decisions.example.org/#/r/R-3"
+        }
+      ],
+      "answer": null,
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2026-12-17T12:00:00Z",
+      "closedAt": null
+    },
+    {
+      "id": "Q-4",
+      "kind": "question",
+      "url": "https://decisions.example.org/#/q/Q-4",
+      "title": "Are we using ML-DSA-44 for voting keys?",
+      "open": false,
+      "status": "answered",
+      "statusLabel": "Answered",
+      "from": "sam",
+      "to": "bruno",
+      "team": null,
+      "waitsOn": null,
+      "waitingSince": null,
+      "dueOn": null,
+      "late": false,
+      "answerOverdue": false,
+      "level": null,
+      "standing": null,
+      "project": null,
+      "blocks": [],
+      "blockedBy": [],
+      "epics": [],
+      "answer": {
+        "option": "Yes",
+        "text": "Yes: ML-DSA-44 it is.",
+        "by": "bruno",
+        "at": "2026-12-18T12:00:00Z"
+      },
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2026-12-18T12:00:00Z",
+      "closedAt": "2026-12-18T12:00:00Z"
+    },
+    {
+      "id": "E-7",
+      "kind": "expectation",
+      "url": "https://decisions.example.org/#/e/E-7",
+      "title": "Post-quantum identity registration is complete on iOS.",
+      "open": true,
+      "status": "agreed",
+      "statusLabel": "Agreed",
+      "from": "ana",
+      "to": "bruno",
+      "team": null,
+      "waitsOn": null,
+      "waitingSince": null,
+      "dueOn": "2026-12-19",
+      "late": true,
+      "answerOverdue": false,
+      "level": null,
+      "standing": "late",
+      "project": null,
+      "blocks": [
+        {
+          "kind": "epicIssue",
+          "repo": "dashpay/platform",
+          "number": 7020,
+          "key": "dashpay/platform#7020",
+          "url": "https://github.com/dashpay/platform/issues/7020"
+        }
+      ],
+      "blockedBy": [
+        {
+          "kind": "decision",
+          "id": "D-36",
+          "url": "https://decisions.example.org/#/d/D-36"
+        }
+      ],
+      "epics": [
+        {
+          "id": "R-3",
+          "title": "Limits and fees decisions",
+          "open": true,
+          "issue": {
+            "repo": "dashpay/platform",
+            "number": 7020,
+            "key": "dashpay/platform#7020",
+            "url": "https://github.com/dashpay/platform/issues/7020"
+          },
+          "url": "https://decisions.example.org/#/r/R-3"
+        }
+      ],
+      "answer": null,
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2026-12-18T12:00:00Z",
+      "closedAt": null
+    }
+  ],
+  "nextCursor": null
+}

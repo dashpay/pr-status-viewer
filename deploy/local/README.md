@@ -166,6 +166,10 @@ DECISIONS_DB="$DB" "$BIN" device create --login <your login> --name "PR Status o
 # For the decide tool: an agent token, which can file decisions and can
 # never answer one.
 DECISIONS_DB="$DB" "$BIN" device create --login <your login> --name "decide on this Mac" --agent
+
+# Only if another tool of the team's should read the feed: a feed token,
+# which reads the feed and nothing else. The login must be an admin's.
+DECISIONS_DB="$DB" "$BIN" device create --login <your login> --name "Roadmap tool" --feed
 ```
 
 The token is the one line on standard output. Paste the first into PR

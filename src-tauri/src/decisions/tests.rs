@@ -2175,6 +2175,24 @@ async fn should_keep_a_token_only_when_the_service_says_it_is_the_viewers_own() 
     assert!(!refused.message.contains(agent.expose()));
     assert!(world.kept().is_empty());
 
+    // A feed token reads the feed and nothing else, not even who it is.
+    let feed = world
+        .service
+        .token(VIEWER, "roadmap tool", DeviceKind::Feed);
+    let refused = world
+        .area
+        .sign_in(feed.expose().to_owned())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
+    assert!(
+        refused.message.contains("reads the feed"),
+        "{}",
+        refused.message
+    );
+    assert!(!refused.message.contains(feed.expose()));
+    assert!(world.kept().is_empty());
+
     // Another person's token.
     let theirs = world.service.token("ana", "ana's mac", DeviceKind::Person);
     let refused = world

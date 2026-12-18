@@ -10,6 +10,11 @@
 //! [`AGENT_ACCESS`] is the one table of which call is open to it. Both
 //! stores refuse by it, through [`check_call`] and [`check_changes`], and a
 //! tool for agents is tested against it.
+//!
+//! A feed token ([`DeviceKind::Feed`]) is narrower still: another tool of
+//! the team's, on a machine that is no person's own, reads the feed with
+//! it and does nothing else. [`FEED_TOKEN_CALLS`] is everything it may
+//! call.
 
 use crate::api::{ApiError, DeviceKind, ErrorCode};
 use crate::edit::FieldChange;
@@ -113,6 +118,7 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::CompleteGrouping::NAME, Denied),
     (port::FailGrouping::NAME, Denied),
     (port::ReportPullRequests::NAME, Allowed),
+    (port::ReadFeed::NAME, Allowed),
     (port::ListEvents::NAME, Allowed),
     (port::ChangeStream::NAME, Allowed),
     (port::WhoAmI::NAME, Allowed),
@@ -126,6 +132,11 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::Export::NAME, Denied),
 ];
 
+/// Every call a feed token may make: reading the feed, and nothing else.
+/// Not who it is, not the change stream: a tool that reads the feed pulls
+/// it, and a token that leaks reads no more than the feed.
+pub const FEED_TOKEN_CALLS: &[&str] = &[port::ReadFeed::NAME];
+
 /// What an agent device may do with the call named `call` (an
 /// [`Endpoint::NAME`]). `None` for a name the table does not hold.
 pub fn agent_access(call: &str) -> Option<AgentAccess> {
@@ -136,7 +147,8 @@ pub fn agent_access(call: &str) -> Option<AgentAccess> {
 }
 
 /// True when an agent device may make this change to a field. The decider
-/// and the importance set by hand are a person's to change.
+/// and the importance set by hand are a person's to change. A feed token
+/// makes no change at all: [`check_call`] refuses it the call.
 pub fn agent_may_set(change: &FieldChange) -> bool {
     !matches!(change, FieldChange::Decider(_) | FieldChange::Level(_))
 }
@@ -151,23 +163,39 @@ pub fn refusal(call: &str) -> ApiError {
     )
 }
 
+/// The refusal a feed token gets for any call but the feed.
+pub fn feed_refusal(call: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::NotAllowed,
+        format!("A feed token can only read the feed ({call} is something else)."),
+    )
+}
+
 /// Decides whether a caller on a device of this kind may make the call
 /// named `call`. A person's device may make any call; who the person is
 /// and what they may do is checked elsewhere. An agent's device is refused
 /// every call that [`AGENT_ACCESS`] denies, and every call it does not
-/// name.
+/// name. A feed token is refused every call that [`FEED_TOKEN_CALLS`]
+/// does not name.
 pub fn check_call(kind: DeviceKind, call: &str) -> Result<(), ApiError> {
-    match (kind, agent_access(call)) {
-        (DeviceKind::Person, _) | (DeviceKind::Agent, Some(Allowed | Limited)) => Ok(()),
-        (DeviceKind::Agent, Some(Denied) | None) => Err(refusal(call)),
+    match kind {
+        DeviceKind::Person => Ok(()),
+        DeviceKind::Agent => match agent_access(call) {
+            Some(Allowed | Limited) => Ok(()),
+            Some(Denied) | None => Err(refusal(call)),
+        },
+        DeviceKind::Feed if FEED_TOKEN_CALLS.contains(&call) => Ok(()),
+        DeviceKind::Feed => Err(feed_refusal(call)),
     }
 }
 
 /// Decides whether a caller on a device of this kind may make these
 /// changes to a decision's fields: the limit on the one [`Limited`] call.
 pub fn check_changes(kind: DeviceKind, changes: &[FieldChange]) -> Result<(), ApiError> {
-    if kind == DeviceKind::Person {
-        return Ok(());
+    match kind {
+        DeviceKind::Person => return Ok(()),
+        DeviceKind::Feed => return Err(feed_refusal(port::UpdateDecision::NAME)),
+        DeviceKind::Agent => {}
     }
     match changes.iter().find(|change| !agent_may_set(change)) {
         None => Ok(()),
@@ -233,6 +261,7 @@ mod tests {
             | "readQuestion"
             | "readRoadmap"
             | "readEpic"
+            | "readFeed"
             | "health" => Allowed,
             "updateDecision" => Limited,
             "recordOutcome"
@@ -371,6 +400,34 @@ mod tests {
             ErrorCode::NotAllowed
         );
         assert_eq!(check_call(DeviceKind::Person, "somethingNew"), Ok(()));
+    }
+
+    #[test]
+    fn should_let_a_feed_token_read_the_feed_and_nothing_else() {
+        assert_eq!(check_call(DeviceKind::Feed, "readFeed"), Ok(()));
+        for endpoint in ENDPOINTS {
+            if endpoint.name == "readFeed" {
+                continue;
+            }
+            let error = check_call(DeviceKind::Feed, endpoint.name).unwrap_err();
+            assert_eq!(error.code, ErrorCode::NotAllowed, "{}", endpoint.name);
+            assert!(error.message.contains("feed"), "{}", error.message);
+        }
+        // Not even who it is, the stream or a call nobody knows yet.
+        for call in ["whoAmI", "changeStream", "health", "somethingNew"] {
+            assert!(check_call(DeviceKind::Feed, call).is_err(), "{call}");
+        }
+        assert_eq!(FEED_TOKEN_CALLS, &["readFeed"]);
+        assert!(
+            check_changes(
+                DeviceKind::Feed,
+                &[FieldChange::Question("Which host?".to_owned())]
+            )
+            .is_err()
+        );
+        // People and agents may read it too.
+        assert_eq!(check_call(DeviceKind::Person, "readFeed"), Ok(()));
+        assert_eq!(check_call(DeviceKind::Agent, "readFeed"), Ok(()));
     }
 
     #[test]

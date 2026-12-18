@@ -96,6 +96,7 @@ fn should_print_a_device_token_once_and_alone() {
             login: login("sam"),
             name: name.to_owned(),
             agent: false,
+            feed: false,
         })
     };
     let (out, notes) = command(&db, create("Sam's Mac Studio")).unwrap();
@@ -123,6 +124,7 @@ fn should_print_a_device_token_once_and_alone() {
             login: login("stranger"),
             name: "Mac".to_owned(),
             agent: false,
+            feed: false,
         }),
     )
     .unwrap_err();
@@ -177,6 +179,7 @@ fn should_make_a_token_for_the_tool_agents_use_and_list_its_kind() {
             login: login("sam"),
             name: name.to_owned(),
             agent,
+            feed: false,
         })
     };
     command(&db, create("Sam's Mac Studio", false)).unwrap();
@@ -209,6 +212,46 @@ fn should_make_a_token_for_the_tool_agents_use_and_list_its_kind() {
 }
 
 #[test]
+fn should_make_a_feed_token_only_for_an_admin_and_list_its_kind() {
+    let folder = tempfile::tempdir().unwrap();
+    let db = folder.path().join("decisions.sqlite3");
+    command(&db, add("sam", false)).unwrap();
+    command(&db, add("ana", false)).unwrap();
+    let create = |who: &str| {
+        Operator::Device(DeviceCommand::Create {
+            login: login(who),
+            name: "Roadmap tool".to_owned(),
+            agent: false,
+            feed: true,
+        })
+    };
+    // ana is on the list, and not an admin.
+    let error = command(&db, create("ana")).unwrap_err();
+    assert_eq!(
+        error,
+        "Only an admin may make a feed token, and ana is not one."
+    );
+    let (out, notes) = command(&db, create("sam")).unwrap();
+    let token = out.strip_suffix('\n').unwrap();
+    assert!(token.starts_with(TOKEN_PREFIX));
+    assert_eq!(
+        notes,
+        "Made feed token dev_1 for sam (Roadmap tool). This is its token, shown once: give it to the tool that reads the feed, which sends it as `Authorization: Bearer <token>`. It reads the feed and nothing else.\n"
+    );
+    assert!(!notes.contains(token));
+
+    let register = open_register(&db).unwrap();
+    let caller = register.authenticate_token(token, Utc::now()).unwrap();
+    assert_eq!(caller.kind, decisions_core::api::DeviceKind::Feed);
+    drop(register);
+    let (out, _) = command(&db, Operator::Device(DeviceCommand::List)).unwrap();
+    assert!(
+        out.starts_with("dev_1\tsam\tfeed\tRoadmap tool\tmade "),
+        "{out}"
+    );
+}
+
+#[test]
 fn should_export_and_back_up_the_database() {
     let folder = tempfile::tempdir().unwrap();
     let db = folder.path().join("decisions.sqlite3");
@@ -219,6 +262,7 @@ fn should_export_and_back_up_the_database() {
             login: login("sam"),
             name: "Mac".to_owned(),
             agent: false,
+            feed: false,
         }),
     )
     .unwrap();

@@ -4,8 +4,9 @@
 //! from [`Expectation`], `new-expectation.schema.json` from
 //! [`NewExpectation`], `question.schema.json` from [`Question`],
 //! `new-question.schema.json` from [`NewQuestion`], `epic.schema.json`
-//! from [`Epic`], `new-epic.schema.json` from [`NewEpic`] and
-//! `grouping.schema.json` from [`GroupingReport`].
+//! from [`Epic`], `new-epic.schema.json` from [`NewEpic`],
+//! `grouping.schema.json` from [`GroupingReport`] and `feed.schema.json`
+//! from [`FeedPage`].
 //!
 //! The committed copies are in `schemas/` at the top of the repository. A
 //! test fails when they differ from what this module generates. After
@@ -27,6 +28,11 @@
 //! to, in the same narrow form, so the doc comments on [`GroupingReport`]
 //! and the types inside it are that agent's instructions.
 //!
+//! The feed schema is what another tool of the team's reads the feed
+//! against (`GET /api/v1/feed`), so the doc comments on [`FeedPage`] and
+//! the types inside it are that tool's documentation. Its title carries
+//! the feed's own version, [`FEED_VERSION`].
+//!
 //! The filing schema is what an agent reads before it files a decision
 //! with the command line tool, so the doc comments on [`NewDecision`] and
 //! the types inside it are that agent's instructions too. It keeps its
@@ -40,6 +46,7 @@ use crate::SCHEMA_VERSION;
 use crate::decision::{Decision, DecisionOption};
 use crate::edit::FieldChange;
 use crate::expectation::{Expectation, Move, NewExpectation};
+use crate::feed::{FEED_VERSION, FeedPage};
 use crate::filing::NewDecision;
 use crate::grading::GradingReport;
 use crate::link::NewLink;
@@ -67,6 +74,8 @@ pub const EPIC_SCHEMA_FILE: &str = "epic.schema.json";
 pub const NEW_EPIC_SCHEMA_FILE: &str = "new-epic.schema.json";
 /// The file name of the grouping schema.
 pub const GROUPING_SCHEMA_FILE: &str = "grouping.schema.json";
+/// The file name of the schema of a page of the feed.
+pub const FEED_SCHEMA_FILE: &str = "feed.schema.json";
 
 /// Keywords the grading schema does without, because not every tool that
 /// holds a model to a schema accepts them.
@@ -187,6 +196,22 @@ pub fn grouping_schema() -> Value {
     sorted(schema)
 }
 
+/// The JSON Schema of one page of the feed: a [`FeedPage`], what
+/// `GET /api/v1/feed` answers with. Its title carries the feed's own
+/// version.
+pub fn feed_schema() -> Value {
+    let mut schema = schema_for!(FeedPage).to_value();
+    describe_tags(&mut schema);
+    require_every_property(&mut schema);
+    if let Some(object) = schema.as_object_mut() {
+        object.insert(
+            "title".to_owned(),
+            Value::String(format!("Feed page (feed version {FEED_VERSION})")),
+        );
+    }
+    sorted(schema)
+}
+
 /// The JSON Schema of a list of changes to an epic, as `updateEpic` takes
 /// them: `[{"field":"category","value":"pqai"}]`. Not a committed file: a
 /// tool that offers the call builds its own description from it.
@@ -271,7 +296,7 @@ pub fn link_schema() -> Value {
 
 /// The schema files as `(file name, contents)`, exactly as committed:
 /// indented JSON with sorted keys and a final newline.
-pub fn files() -> [(&'static str, String); 10] {
+pub fn files() -> [(&'static str, String); 11] {
     [
         (DECISION_SCHEMA_FILE, print(&decision_schema())),
         (GRADING_SCHEMA_FILE, print(&grading_schema())),
@@ -286,6 +311,7 @@ pub fn files() -> [(&'static str, String); 10] {
         (EPIC_SCHEMA_FILE, print(&epic_schema())),
         (NEW_EPIC_SCHEMA_FILE, print(&new_epic_schema())),
         (GROUPING_SCHEMA_FILE, print(&grouping_schema())),
+        (FEED_SCHEMA_FILE, print(&feed_schema())),
     ]
 }
 
@@ -356,6 +382,35 @@ fn sorted_strings(value: Value) -> Value {
             Value::Array(items)
         }
         other => sorted(other),
+    }
+}
+
+/// Lists every property of every object in a schema as required. The
+/// feed writes every field, `null` when it has no value, so a reader can
+/// count on each one being there.
+fn require_every_property(schema: &mut Value) {
+    let Some(object) = schema.as_object_mut() else {
+        return;
+    };
+    if let Some(names) = object.get("properties").and_then(Value::as_object) {
+        let names: Vec<Value> = names.keys().cloned().map(Value::String).collect();
+        object.insert("required".to_owned(), Value::Array(names));
+    }
+    for (key, value) in object.iter_mut() {
+        match key.as_str() {
+            "properties" | "$defs" | "definitions" => {
+                if let Some(schemas) = value.as_object_mut() {
+                    schemas.values_mut().for_each(require_every_property);
+                }
+            }
+            "anyOf" | "oneOf" | "allOf" | "prefixItems" => {
+                if let Some(schemas) = value.as_array_mut() {
+                    schemas.iter_mut().for_each(require_every_property);
+                }
+            }
+            "items" | "additionalProperties" | "not" => require_every_property(value),
+            _ => {}
+        }
     }
 }
 
@@ -776,6 +831,55 @@ mod tests {
         }
         assert!(!text.contains("expected_of"));
         assert!(!text.contains("first_due"));
+    }
+
+    #[test]
+    fn should_require_and_describe_every_field_of_the_feed_schema() {
+        let schema = feed_schema();
+        assert_eq!(
+            schema["title"],
+            format!("Feed page (feed version {FEED_VERSION})")
+        );
+        let mut fields = 0;
+        walk(&schema, "#", &mut |path, object| {
+            let Some(properties) = object.get("properties").and_then(Value::as_object) else {
+                return;
+            };
+            let required: Vec<String> = object
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert_eq!(required, property_names(object), "{path}");
+            for (name, property) in properties {
+                fields += 1;
+                let description = property["description"].as_str().unwrap_or_default();
+                assert!(
+                    description.len() >= 8,
+                    "{path}/properties/{name} has no description"
+                );
+            }
+        });
+        assert!(fields >= 35, "only {fields} fields");
+    }
+
+    #[test]
+    fn should_agree_with_serde_on_the_fields_of_a_feed_page() {
+        let schema = feed_schema();
+        let page: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/feed.json")).unwrap();
+        assert_eq!(keys_of(&page), property_names(schema.as_object().unwrap()));
+        let items = page["items"].as_array().unwrap();
+        let item = schema["$defs"]["FeedItem"].as_object().unwrap();
+        for found in items {
+            assert_eq!(keys_of(found), property_names(item), "{}", found["id"]);
+        }
     }
 
     #[test]

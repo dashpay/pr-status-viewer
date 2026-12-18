@@ -818,8 +818,8 @@ runs:
 | `person add <login> [--admin]` | Puts a GitHub login on the list of people who may sign in |
 | `person remove <login>` | Takes a login off the list, ends their sessions and revokes their devices. The last admin cannot be removed |
 | `person list` | Lists everyone on the list |
-| `device create --login <login> --name <computer> [--agent]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one |
-| `device list` | Lists every device, with its kind (`person` or `agent`) and when it was last seen |
+| `device create --login <login> --name <computer> [--agent \| --feed]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one. With `--feed`, a token for another tool that reads the feed and does nothing else; `--login` must be an admin |
+| `device list` | Lists every device, with its kind (`person`, `agent` or `feed`) and when it was last seen |
 | `device revoke <id>` | Revokes a device's token |
 | `export` | Prints everything in the register as one JSON document |
 | `backup <path>` | Writes a consistent copy of the database file |
@@ -873,6 +873,47 @@ with this service yet.
 A browser session that changes anything must come from the page at
 `DECISIONS_PUBLIC_ORIGIN`. A device token is sent as
 `Authorization: Bearer <token>` and has no such rule.
+
+### A feed for other tools
+
+Other tools of the team's, such as the roadmap tool or PR Hygiene, can
+read the register through one call, `GET /api/v1/feed`: the team's open
+decisions, questions and expectations and the ones closed in the last two
+weeks, each with whose move it is, its date, and the pull requests,
+issues and roadmap epics that wait on it, keyed as `owner/name#number`.
+Nothing restricted is ever in it. It is pull only, with an `ETag` so that
+a tool that polls gets `304 Not Modified` when nothing changed.
+
+A tool reads it with a **feed token**, which reads the feed and nothing
+else. Only an admin makes one, and it is theirs:
+
+```sh
+"$BIN" device create --login <admin-login> --name "Roadmap tool" --feed
+```
+
+Revoke it like any device. Taking the admin off the list revokes it too.
+A person's own token and an agent's can read the feed as well, but a tool
+that runs by itself should hold a feed token, never a person's.
+
+Make one only for a tool the team runs, today the roadmap tool and PR
+Hygiene. What it reads stays inside the team: it may go to the team's
+private Slack channels and private views, never anywhere public (not even
+an id or a state on a public project board, dashboard, comment or
+repository), and never into a model's prompt that runs with shell or file
+tools. The token may sit where the tool runs for the team, including its
+owner's own computer. The service cannot check this, so the tool's owner
+agrees to it when they ask; revoke the token of a tool that does not keep
+to it. [`docs/feed.md`](docs/feed.md) has the rule in full.
+
+A release older than the one that added the feed does not know this kind
+of token. It never takes one for a person's, but it cannot read the row
+either: on such a release the owner's device list and `export` fail, and
+an older PR Status cannot show that admin's devices. Do not go back past
+this release once a feed token has been made, revoked or not.
+
+[`docs/feed.md`](docs/feed.md) is what a tool calls and what it gets
+back, field by field, with a reader to copy. `schemas/feed.schema.json`
+describes a page.
 
 ### The database file
 

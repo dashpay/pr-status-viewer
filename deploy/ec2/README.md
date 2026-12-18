@@ -198,6 +198,9 @@ page. An admin can also make one in a shell:
 sudo docker exec decisions decisions-service device create --login <login> --name "<computer>"
 # For the decide tool: an agent token, which can file decisions and never answer one.
 sudo docker exec decisions decisions-service device create --login <login> --name "decide on <computer>" --agent
+# For another tool of the team's that reads the feed (docs/feed.md): it reads
+# the feed and nothing else. The login must be an admin's.
+sudo docker exec decisions decisions-service device create --login <admin-login> --name "Roadmap tool" --feed
 ```
 
 The token is printed once, on its own line. The app's token goes straight

@@ -82,6 +82,11 @@ pub enum DeviceKind {
     /// file. Its token can file decisions and describe them, and never
     /// answer one: see [`crate::agent`].
     Agent,
+    /// Another tool of the team's that reads the feed, such as a roadmap
+    /// tool or a dashboard of pull requests, on a machine that is no
+    /// person's own. Its token reads the feed ([`crate::feed`]) and does
+    /// nothing else. Only an admin makes one, and it is the admin's.
+    Feed,
 }
 
 impl DeviceKind {
@@ -90,6 +95,7 @@ impl DeviceKind {
         match self {
             DeviceKind::Person => "person",
             DeviceKind::Agent => "agent",
+            DeviceKind::Feed => "feed",
         }
     }
 
@@ -98,6 +104,7 @@ impl DeviceKind {
         match key {
             "person" => Some(DeviceKind::Person),
             "agent" => Some(DeviceKind::Agent),
+            "feed" => Some(DeviceKind::Feed),
             _ => None,
         }
     }
@@ -140,7 +147,9 @@ pub struct CreateDeviceRequest {
     pub name: String,
     /// What will hold the token. A person's own device when not given.
     /// Say `agent` for a token that a tool for agents keeps in a file: it
-    /// can file decisions and never answer one.
+    /// can file decisions and never answer one. Say `feed` for a token
+    /// that another tool reads the feed with and does nothing else: only
+    /// an admin may make one.
     #[serde(default)]
     pub kind: DeviceKind,
 }

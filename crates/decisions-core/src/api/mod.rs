@@ -12,6 +12,7 @@ mod access;
 mod decisions;
 pub mod error;
 mod expectations;
+mod feed;
 mod grouping;
 mod inbox;
 mod log;
@@ -41,6 +42,7 @@ pub use expectations::{
     FileExpectationResponse, ListExpectationsQuery, MoveExpectationRequest, PutTeamRequest,
     TeamResponse, TeamsResponse,
 };
+pub use feed::ReadFeedQuery;
 pub use grouping::{
     ClaimGroupingRequest, ClaimGroupingResponse, CompleteGroupingRequest, FailGroupingRequest,
     GroupingResponse, LastGrouping,

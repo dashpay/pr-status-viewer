@@ -572,6 +572,9 @@ fn attempt(
                 now,
             )
             .map(drop),
+        "readFeed" => register
+            .read_feed(caller, decisions_core::api::ReadFeedQuery::default(), now)
+            .map(drop),
         // The two calls a transport answers without an engine call of
         // their own: neither takes a caller's request to the register.
         "health" | "changeStream" => Ok(()),
@@ -615,6 +618,38 @@ fn should_refuse_an_agents_device_exactly_the_calls_the_table_denies() {
         let own = mac("sam").with_admin();
         if let Err(error) = attempt(&register, &own, endpoint.name, &waiting) {
             assert!(!refused_as_an_agent(&error), "{}: {error:?}", endpoint.name);
+        }
+    }
+}
+
+#[test]
+fn should_refuse_a_feed_token_every_call_but_the_feed() {
+    for endpoint in ENDPOINTS {
+        // The transport's own two are checked where they are answered.
+        if matches!(endpoint.name, "health" | "changeStream") {
+            continue;
+        }
+        let register = team();
+        let waiting = filed_and_graded(&register, "host", filing());
+        // sam's own token, and sam is an admin: only the kind is in the
+        // way.
+        let feed = on("sam", "feed-sam")
+            .with_kind(DeviceKind::Feed)
+            .with_admin();
+        let result = attempt(&register, &feed, endpoint.name, &waiting);
+        if endpoint.name == "readFeed" {
+            result.unwrap();
+        } else {
+            let error = result.expect_err(endpoint.name);
+            assert_eq!(error.code, ErrorCode::NotAllowed, "{}", endpoint.name);
+            assert!(
+                error
+                    .message
+                    .starts_with("A feed token can only read the feed"),
+                "{}: {}",
+                endpoint.name,
+                error.message
+            );
         }
     }
 }

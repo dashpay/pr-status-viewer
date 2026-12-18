@@ -1,0 +1,538 @@
+{
+  "$defs": {
+    "DecisionId": {
+      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a restricted store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
+      "pattern": "^[DL]-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "EpicId": {
+      "description": "The id of a roadmap epic: `R-<number>`. The number starts at 1 and has no leading zeros. The roadmap is the team's shared plan, so an epic lives only in the team's service and has no local form. `E-` is an expectation, so an epic takes `R-`, for roadmap.",
+      "pattern": "^R-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "ExpectationId": {
+      "description": "The id of an expectation: `E-<number>`. The number starts at 1 and has no leading zeros. An expectation is always between two parties, so it lives only in the team's service and has no local form.",
+      "pattern": "^E-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "FeedAnswer": {
+      "description": "The answer in force.",
+      "properties": {
+        "at": {
+          "description": "When they answered. A changed answer has the time of the change.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "by": {
+          "$ref": "#/$defs/Login",
+          "description": "Who answered. A GitHub login."
+        },
+        "option": {
+          "description": "What was picked: the decision's option, such as `B`, or the question's choice in its own words, such as `Yes`. `null` for an answer in the answerer's own words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "The answer on one line: the option's title, the choice with any note after a colon, or the answerer's own words. Plain text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "option",
+        "text"
+      ],
+      "type": "object"
+    },
+    "FeedEpic": {
+      "description": "A roadmap epic of the register.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/EpicId",
+          "description": "Its id in the register, such as `R-3`."
+        },
+        "issue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitHubRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its own GitHub issue, when it has one: the key to join a roadmap tool's epics on."
+        },
+        "open": {
+          "description": "True while the epic is open: not done and not dropped.",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "Its title in the register, which can differ from its GitHub issue's.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its page on the register's web page, when the service has a public address set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "issue",
+        "open",
+        "title",
+        "url"
+      ],
+      "type": "object"
+    },
+    "FeedItem": {
+      "description": "One decision, question or expectation.",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeedAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The answer in force, for an answered decision or question. `null` otherwise."
+        },
+        "answerOverdue": {
+          "description": "True when it has waited on `waitsOn` for longer than the register allows (two days for a question or an expectation).",
+          "type": "boolean"
+        },
+        "blockedBy": {
+          "description": "What it waits on itself: for a decision, what its links say it is blocked by; for an expectation, the decisions it depends on.",
+          "items": {
+            "$ref": "#/$defs/FeedTarget"
+          },
+          "type": "array"
+        },
+        "blocks": {
+          "description": "What waits on it: pull requests, issues, roadmap epic issues on GitHub, and other decisions. Links to agent threads and to work not started yet are left out.",
+          "items": {
+            "$ref": "#/$defs/FeedTarget"
+          },
+          "type": "array"
+        },
+        "closedAt": {
+          "description": "When it stopped being open: when it was answered, met, withdrawn and so on. It stays put when a closed record changes again later (an answer changed, a reason given for a missed date); for a decision closed without an answer it is the time of its last change. `null` while it is open.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "description": "When it was raised.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "dueOn": {
+          "description": "The day it is due: the date, in UTC, of a decision's due time, or the date of an expectation (the one asked for until the two agree, then the one they agreed on). `null` when it has none; a question never has one.",
+          "format": "date",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "epics": {
+          "description": "The register's roadmap epics it concerns: it was joined to the epic, or it names the epic's GitHub issue in `blocks`. While it is open it is in each one's way.",
+          "items": {
+            "$ref": "#/$defs/FeedEpic"
+          },
+          "type": "array"
+        },
+        "from": {
+          "$ref": "#/$defs/Login",
+          "description": "Who raised it: whoever filed the decision, expects the expectation, or asked the question. A GitHub login."
+        },
+        "id": {
+          "$ref": "#/$defs/RecordId",
+          "description": "Its id: `D-12` for a decision, `Q-3` for a question, `E-7` for an expectation. Never changes."
+        },
+        "kind": {
+          "$ref": "#/$defs/FeedKind",
+          "description": "Which kind of record it is."
+        },
+        "late": {
+          "description": "True when it is past its date and not done: an open decision past its due time, or an expectation whose standing is `late` (from the day after its date).",
+          "type": "boolean"
+        },
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Level"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How important an open decision is now: `critical`, `high`, `medium` or `low`, from what it holds up and its date, or as a person set it. `null` for a closed decision and for the other kinds."
+        },
+        "open": {
+          "description": "True while someone still has to act on it: a decision not yet answered, a question not yet answered, an expectation still between the two people.",
+          "type": "boolean"
+        },
+        "project": {
+          "description": "The repository it is about, as `owner/name` in lower case, when it names one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "standing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Standing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How an expectation is doing today, its sub-expectations taken into account: `unanswered`, `onTrack`, `atRisk`, `late`, `met`, `metLate`, `notMet`, `declined` or `withdrawn`. `null` for the other kinds."
+        },
+        "status": {
+          "$ref": "#/$defs/FeedStatus",
+          "description": "Where it stands, in its kind's own words (see `FeedStatus`)."
+        },
+        "statusLabel": {
+          "description": "`status` in words for people, such as \"Needs you\" or \"Agreed\".",
+          "type": "string"
+        },
+        "team": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The team it was raised with, when it was raised with a team rather than a person. `to` is then who answers for that team."
+        },
+        "title": {
+          "description": "What it asks or expects, as one line: the decision's question, the question itself, or what is expected. Written by a person or an agent: show it as plain text, never as markup.",
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/$defs/Login",
+          "description": "Who it is for: the decision's decider, whoever is asked the question, or whoever the expectation is of. For a team this is the person who answers for it (its lead when it was raised). A GitHub login."
+        },
+        "updatedAt": {
+          "description": "When its record last changed.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its page on the register's web page, such as `https://decisions.example.org/#/d/D-12`. `null` when the service has no public address set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "waitingSince": {
+          "description": "Since when it has waited on `waitsOn`, for a question or an expectation. `null` for a decision and when it waits on nobody.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "waitsOn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Login"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whose move it is now, when it waits on someone's answer: a decision in `needsYou` waits on its decider; a question or an expectation on whichever of the two has to reply. `null` when it waits on nobody's answer: a decision still being graded or deferred, an agreed expectation (it waits on the work, by `to`), or anything closed."
+        }
+      },
+      "required": [
+        "answer",
+        "answerOverdue",
+        "blockedBy",
+        "blocks",
+        "closedAt",
+        "createdAt",
+        "dueOn",
+        "epics",
+        "from",
+        "id",
+        "kind",
+        "late",
+        "level",
+        "open",
+        "project",
+        "standing",
+        "status",
+        "statusLabel",
+        "team",
+        "title",
+        "to",
+        "updatedAt",
+        "url",
+        "waitingSince",
+        "waitsOn"
+      ],
+      "type": "object"
+    },
+    "FeedKind": {
+      "description": "Which kind of record an item is.",
+      "oneOf": [
+        {
+          "const": "decision",
+          "description": "A decision only a person can take (`D-12`): its decider chooses one of the options, or answers in their own words.",
+          "type": "string"
+        },
+        {
+          "const": "question",
+          "description": "A plain question one person asked another (`Q-3`).",
+          "type": "string"
+        },
+        {
+          "const": "expectation",
+          "description": "What one person expects of another person, or of a team, by a date (`E-7`).",
+          "type": "string"
+        }
+      ]
+    },
+    "FeedStatus": {
+      "description": "Where a record stands, as its own kind names it. Each kind uses its own words; `kind` says which list a value comes from.\n\n- A decision: `draft`, `grading`, `needsYou`, `deferred` (open); `decided`, `carriedOut`, `done` (answered); `withdrawn`, `replaced`, `notADecision` (closed without an answer). - A question: `asked`, `clarifying` (open); `answered`; `withdrawn`. - An expectation: `proposed`, `asked` (a follow-up question waits for a reply), `countered` (another date was offered), `agreed`, `delivered` (reported done, not yet confirmed) (open); `met`, `notMet`, `declined`, `withdrawn`.",
+      "enum": [
+        "draft",
+        "grading",
+        "needsYou",
+        "deferred",
+        "decided",
+        "carriedOut",
+        "done",
+        "replaced",
+        "notADecision",
+        "asked",
+        "clarifying",
+        "answered",
+        "proposed",
+        "countered",
+        "agreed",
+        "delivered",
+        "met",
+        "notMet",
+        "declined",
+        "withdrawn"
+      ],
+      "type": "string"
+    },
+    "FeedTarget": {
+      "description": "Something that waits on an item, or that an item waits on. In JSON it is an object tagged by `kind`.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/GitHubRef",
+          "description": "A pull request on GitHub.",
+          "properties": {
+            "kind": {
+              "const": "pullRequest",
+              "description": "Always `pullRequest`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/GitHubRef",
+          "description": "An issue on GitHub.",
+          "properties": {
+            "kind": {
+              "const": "issue",
+              "description": "Always `issue`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/GitHubRef",
+          "description": "The GitHub issue of a roadmap epic, such as one labelled `roadmap-epic`.",
+          "properties": {
+            "kind": {
+              "const": "epicIssue",
+              "description": "Always `epicIssue`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A decision in the team's register.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DecisionId",
+              "description": "Its id, such as `D-5`."
+            },
+            "kind": {
+              "const": "decision",
+              "description": "Always `decision`: it says which form this is.",
+              "type": "string"
+            },
+            "url": {
+              "description": "Its page on the register's web page, when the service has a public address set.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "url"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GitHubRef": {
+      "description": "An issue or a pull request on GitHub.",
+      "properties": {
+        "key": {
+          "description": "`owner/name#number`, in lower case: the key to join on.",
+          "type": "string"
+        },
+        "number": {
+          "description": "The issue's or pull request's number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "description": "The repository as `owner/name`, in lower case.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its page on github.com.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "number",
+        "repo",
+        "url"
+      ],
+      "type": "object"
+    },
+    "Level": {
+      "description": "How important a decision is, from `critical` (most) to `low` (least). `critical`: it holds up a release epic, or five or more pull requests or threads, or has a date within seven days. `high`: it holds up two or more pull requests or threads, or the next step of an epic. `medium`: it holds up one thing. `low`: it holds up nothing right now.",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ],
+      "type": "string"
+    },
+    "Login": {
+      "description": "A GitHub login: 1 to 39 letters, digits or hyphens, not starting or ending with a hyphen. Two logins are equal when they differ only in letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$",
+      "type": "string"
+    },
+    "QuestionId": {
+      "description": "The id of a question one person asks another: `Q-<number>`. The number starts at 1 and has no leading zeros. A question is always between two people, so it lives only in the team's service and has no local form.",
+      "pattern": "^Q-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "RecordId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DecisionId",
+          "description": "A decision in the team's register."
+        },
+        {
+          "$ref": "#/$defs/QuestionId",
+          "description": "A question."
+        },
+        {
+          "$ref": "#/$defs/ExpectationId",
+          "description": "An expectation."
+        }
+      ],
+      "description": "The id of a record in the feed: `D-12`, `Q-3` or `E-7`."
+    },
+    "Standing": {
+      "description": "How an expectation is doing, worked out from its state, its date and the day it is. Never stored.",
+      "enum": [
+        "unanswered",
+        "onTrack",
+        "atRisk",
+        "late",
+        "met",
+        "metLate",
+        "notMet",
+        "declined",
+        "withdrawn"
+      ],
+      "type": "string"
+    },
+    "TeamName": {
+      "description": "The short name of a team in the register, such as `mobile`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen.",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One page of the feed.",
+  "properties": {
+    "generatedAt": {
+      "description": "When the register was read for this page, in UTC. The feed is read live on every call: there is no snapshot that could be stale.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "items": {
+      "description": "The decisions, questions and expectations on this page: decisions first, then questions, then expectations, each kind by number.",
+      "items": {
+        "$ref": "#/$defs/FeedItem"
+      },
+      "type": "array"
+    },
+    "nextCursor": {
+      "description": "Pass this back as `cursor` to get the next page. `null` on the last page. It means nothing to the reader and may stop working after a while: start again from the first page when it is refused.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "version": {
+      "description": "The version of this format: 1. A reader should refuse a version it does not know rather than guess.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "generatedAt",
+    "items",
+    "nextCursor",
+    "version"
+  ],
+  "title": "Feed page (feed version 1)",
+  "type": "object"
+}
