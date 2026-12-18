@@ -1,0 +1,35 @@
+{
+  "conferenceRecords": [
+    {
+      "name": "conferenceRecords/rec-running",
+      "startTime": "2026-12-18T11:30:00Z",
+      "expireTime": "2027-01-17T11:30:00Z",
+      "space": "spaces/space-weekly"
+    },
+    {
+      "name": "conferenceRecords/rec-weekly",
+      "startTime": "2026-12-17T09:00:03.120Z",
+      "endTime": "2026-12-17T09:31:40Z",
+      "expireTime": "2027-01-16T09:31:40Z",
+      "space": "spaces/space-weekly"
+    },
+    {
+      "name": "conferenceRecords/rec-planning",
+      "startTime": "2026-12-16T14:00:00Z",
+      "endTime": "2026-12-16T14:45:10Z",
+      "expireTime": "2027-01-15T14:45:10Z",
+      "space": "not-a-space/x"
+    },
+    {
+      "name": "spaces/not-a-record",
+      "startTime": "2026-12-16T14:00:00Z",
+      "endTime": "2026-12-16T15:00:00Z"
+    },
+    {
+      "name": "conferenceRecords/no-start",
+      "endTime": "2026-12-16T15:00:00Z"
+    },
+    "not an object"
+  ],
+  "nextPageToken": "page-2"
+}

@@ -684,6 +684,15 @@ pub struct RunnerConfig {
     /// at most once every 20 hours for the whole team. Each run costs
     /// money.
     pub group_roadmap: bool,
+    /// "Draft from meetings on this computer". Off unless the person turns
+    /// it on, and it does nothing unless `enabled` is on too: then this
+    /// computer starts one thread for each meeting brought in, which
+    /// drafts the decisions, expectations and questions it heard. Each
+    /// thread costs money, and counts against the day's cap.
+    pub draft_meetings: bool,
+    /// Which meetings are read from Google Meet, while `draft_meetings` is
+    /// on and the person is signed in to Google. Nothing by default.
+    pub google_reading: GoogleReadingConfig,
     /// The T3 Code provider instance a grading thread runs on.
     pub grader_provider: String,
     /// The model a grading thread runs.
@@ -697,10 +706,26 @@ impl Default for RunnerConfig {
             max_starts_per_day: crate::config::DEFAULT_STARTS_PER_DAY,
             grade_new_decisions: true,
             group_roadmap: false,
+            draft_meetings: false,
+            google_reading: GoogleReadingConfig::default(),
             grader_provider: crate::config::DEFAULT_GRADER_PROVIDER.to_owned(),
             grader_model: crate::config::DEFAULT_GRADER_MODEL.to_owned(),
         }
     }
+}
+
+/// Which meetings are read from Google Meet. Never more than this: only
+/// meetings the signed-in person organizes can be listed at all.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GoogleReadingConfig {
+    /// Every meeting the person organizes.
+    pub organized: bool,
+    /// Chosen recurring meetings, by meeting code (`abc-mnop-xyz`).
+    pub series: Vec<String>,
+    /// When reading was last turned on: no meeting that ended before this
+    /// is read. `None` while nothing is chosen.
+    pub since: Option<DateTime<Utc>>,
 }
 
 /// Someone the app can offer to track: an author of open PRs in the tracked

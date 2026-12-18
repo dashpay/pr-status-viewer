@@ -262,6 +262,26 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX nudges_by_time ON nudges (claimed_at);
     CREATE INDEX nudges_by_login ON nudges (login, claimed_at);
     ",
+    // 8: meetings and the drafts a thread made of them, which only their
+    // owner sees, and a change that names a meeting. No meeting text is
+    // ever kept: only the drafts, whose content is erased once settled.
+    "
+    -- One row per meeting: its record as JSON, its owner, whether a draft
+    -- still waits, and when the waiting drafts expire.
+    CREATE TABLE meetings (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL COLLATE NOCASE,
+        open INTEGER NOT NULL,
+        expires_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        record TEXT NOT NULL
+    );
+    CREATE INDEX meetings_by_owner ON meetings (owner, number);
+    CREATE INDEX meetings_open ON meetings (open, expires_at);
+
+    ALTER TABLE events ADD COLUMN meeting TEXT;
+    ",
 ];
 
 /// Why a store could not be opened, pinned to a kind, or copied.
@@ -553,6 +573,7 @@ mod tests {
             "grouping_runs",
             "nudge_settings",
             "nudges",
+            "meetings",
         ] {
             assert!(table_names(&store).contains(&table.to_owned()), "{table}");
         }

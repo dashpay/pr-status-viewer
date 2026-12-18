@@ -25,8 +25,11 @@ import {
 } from "./api";
 import type {
   PutNudgeSettingsRequest,
+  BringInMeetingRequest,
   DecisionsChange,
   DecisionOption,
+  DraftFiling,
+  DraftProposal,
   EpicItem,
   NewDecision,
   NewEpic,
@@ -62,7 +65,7 @@ const FILING: NewDecision = {
   dueAt: null,
   visibility: "team",
 };
-const RUNNER: RunnerSettings = { enabled: true, maxStartsPerDay: 3, gradeNewDecisions: false, groupRoadmap: true };
+const RUNNER: RunnerSettings = { enabled: true, maxStartsPerDay: 3, gradeNewDecisions: false, groupRoadmap: true, draftMeetings: false };
 const EXPECTATION: NewExpectation = {
   what: "Post-quantum identity registration is complete on iOS.",
   why: "",
@@ -89,6 +92,19 @@ const TO_PREPARE: PrepareQuestionRequest = {
   project: "dashpay/platform",
   blocks: [{ kind: "pullRequest", repo: "dashpay/platform", number: 6101 }],
 };
+
+const PROPOSAL: DraftProposal = {
+  kind: "expectation",
+  text: "The wallet sync fix is merged",
+  detail: "",
+  who: { kind: "person", login: "bruno" },
+  whoNamed: "Bruno",
+  due: "2026-12-23",
+  options: [],
+  project: null,
+};
+const DECISION_FILING: DraftFiling = { kind: "decision", filing: FILING };
+const BRING_IN: BringInMeetingRequest = { title: "Platform standup", heldAt: "2026-12-18T10:00:00Z", text: "Bruno: I can have the sync fix merged by Tuesday." };
 
 const EPIC: NewEpic = { title: "Segwit", summary: null, category: "pqai", project: "dashpay/platform", anchor: { repo: "dashpay/platform", number: 7005 } };
 const ISSUE: EpicItem = { kind: "issue", repo: "dashpay/platform", number: 7100 };
@@ -163,6 +179,18 @@ function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknow
     groupRoadmapNow: () => api.groupRoadmapNow(),
     nudgeSettings: () => api.nudgeSettings(),
     putNudgeSettings: () => api.putNudgeSettings(NUDGE_CHANGE),
+    meetings: () => api.meetings({ show: "all" }),
+    meeting: () => api.meeting("M-4"),
+    editMeetingDraft: () => api.editMeetingDraft("M-4", "d1", { expectedVersion: 1, proposal: PROPOSAL }),
+    confirmMeetingDraft: () => api.confirmMeetingDraft("M-4", "d3", { expectedVersion: 2, filing: DECISION_FILING }),
+    discardMeetingDraft: () => api.discardMeetingDraft("M-4", "d2", { expectedVersion: 3 }),
+    bringInMeeting: () => api.bringInMeeting(BRING_IN),
+    meetingQueue: () => api.meetingQueue(),
+    forgetMeeting: () => api.forgetMeeting("mq_3f2a"),
+    google: () => api.google(),
+    googleSignIn: () => api.googleSignIn(),
+    googleSignOut: () => api.googleSignOut(),
+    setGoogleReading: () => api.setGoogleReading({ organized: true, series: ["abc-mnop-xyz"] }),
     connection: () => api.connection(),
     setAddress: () => api.setAddress("https://decisions.example.org"),
     signIn: () => api.signIn("token-value"),
@@ -187,6 +215,8 @@ const ANY_ANSWER = {
   team: { name: "mobile" },
   question: { question: { id: "Q-3" } },
   epic: { epic: { id: "R-3" } },
+  meeting: { meeting: { id: "M-4" } },
+  entries: [],
   category: { name: "pqai" },
   thread: "thr_1",
   login: "QuantumExplorer",
@@ -290,6 +320,62 @@ describe("the Tauri implementation", () => {
     expect(invoke).toHaveBeenLastCalledWith("decisions_remove_category", { category: "pqai" });
   });
 
+  it("should send a meeting's draft as core's request beside its ids, and answer with the view inside core's response", async () => {
+    const api = createTauriDecisionsApi();
+    invoke.mockResolvedValue({ meeting: { meeting: { id: "M-4", version: 2 }, newDrafts: 2 } });
+    expect(await api.editMeetingDraft("M-4", "d1", { expectedVersion: 1, proposal: PROPOSAL })).toEqual({ meeting: { id: "M-4", version: 2 }, newDrafts: 2 });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_edit_meeting_draft", {
+      meeting: "M-4",
+      draft: "d1",
+      request: { expectedVersion: 1, proposal: PROPOSAL },
+    });
+    expect(await api.meeting("M-4")).toMatchObject({ newDrafts: 2 });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_meeting", { id: "M-4" });
+    await api.discardMeetingDraft("M-4", "d2", { expectedVersion: 2 });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_discard_meeting_draft", { meeting: "M-4", draft: "d2", request: { expectedVersion: 2 } });
+    await api.meetings({ show: "open" });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_meetings", { query: { show: "open" } });
+    // A confirmation answers whole: the record it became, and the decision when it is one.
+    invoke.mockResolvedValue({ meeting: { meeting: { id: "M-4" } }, record: { kind: "decision", id: "D-20" }, decision: { decision: { id: "D-20" } } });
+    expect(await api.confirmMeetingDraft("M-4", "d3", { expectedVersion: 2, filing: DECISION_FILING })).toMatchObject({ record: { kind: "decision", id: "D-20" } });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_confirm_meeting_draft", {
+      meeting: "M-4",
+      draft: "d3",
+      request: { expectedVersion: 2, filing: DECISION_FILING },
+    });
+  });
+
+  it("should keep a meeting's text to this computer's commands, and answer with the queue's entries", async () => {
+    const api = createTauriDecisionsApi();
+    invoke.mockResolvedValue({ id: "mq_1", state: "waiting" });
+    expect(await api.bringInMeeting(BRING_IN)).toEqual({ id: "mq_1", state: "waiting" });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_bring_in_meeting", { request: BRING_IN });
+    invoke.mockResolvedValue({ entries: [{ id: "mq_1" }] });
+    expect(await api.meetingQueue()).toEqual([{ id: "mq_1" }]);
+    expect(invoke).toHaveBeenLastCalledWith("decisions_meeting_queue", {});
+    await api.forgetMeeting("mq_1");
+    expect(invoke).toHaveBeenLastCalledWith("decisions_forget_meeting", { id: "mq_1" });
+    await api.setGoogleReading({ organized: false, series: ["abc-mnop-xyz"] });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_set_google_reading", { settings: { organized: false, series: ["abc-mnop-xyz"] } });
+    // The meetings and their drafts are core's calls; this computer's text and Google Meet are the UI's.
+    for (const command of ["decisions_meetings", "decisions_meeting", "decisions_edit_meeting_draft", "decisions_confirm_meeting_draft", "decisions_discard_meeting_draft"] as const) {
+      expect(TAURI_CONTRACT[command].definedBy, command).toBe("core");
+    }
+    for (const command of [
+      "decisions_bring_in_meeting",
+      "decisions_meeting_queue",
+      "decisions_forget_meeting",
+      "decisions_google",
+      "decisions_google_sign_in",
+      "decisions_google_sign_out",
+      "decisions_set_google_reading",
+    ] as const) {
+      expect(TAURI_CONTRACT[command].definedBy, command).toBe("ui");
+      expect(TAURI_CONTRACT[command].when, command).toMatch(/^Desktop only\./);
+    }
+    expect(TAURI_CONTRACT.decisions_confirm_meeting_draft.errors).toEqual(expect.arrayContaining(["version_conflict", "invalid_input", "invalid_transition"]));
+  });
+
   it("should answer with the decision view inside core's response", async () => {
     invoke.mockResolvedValue({ decision: { decision: { id: "D-12", version: 5 } } });
     const view = await createTauriDecisionsApi().read("D-12");
@@ -341,6 +427,7 @@ describe("the HTTP implementation's routes", () => {
     expect(fillRoute(ROUTES.DECISION_OPTION, "L-3", "B")).toBe("/api/v1/decisions/L-3/options/B");
     expect(fillRoute(ROUTES.PERSON, "a b")).toBe("/api/v1/people/a%20b");
     expect(fillRoute(ROUTES.DECISION_OPTION, "D-1")).toBe("/api/v1/decisions/D-1/options/{option}");
+    expect(fillRoute(ROUTES.MEETING_DRAFT_CONFIRM, "M-4", "d2")).toBe("/api/v1/meetings/M-4/drafts/d2/confirm");
   });
 
   it("should write a flat query, leaving out what is not set", () => {
@@ -444,6 +531,11 @@ describe("the HTTP implementation", () => {
     await expectCall("removeCategory", "DELETE", "/api/v1/categories/pqai");
     await expectCall("nudgeSettings", "GET", "/api/v1/me/nudges");
     await expectCall("putNudgeSettings", "PUT", "/api/v1/me/nudges", NUDGE_CHANGE);
+    await expectCall("meetings", "GET", "/api/v1/meetings?show=all");
+    await expectCall("meeting", "GET", "/api/v1/meetings/M-4");
+    await expectCall("editMeetingDraft", "PUT", "/api/v1/meetings/M-4/drafts/d1", { expectedVersion: 1, proposal: PROPOSAL });
+    await expectCall("confirmMeetingDraft", "POST", "/api/v1/meetings/M-4/drafts/d3/confirm", { expectedVersion: 2, filing: DECISION_FILING });
+    await expectCall("discardMeetingDraft", "POST", "/api/v1/meetings/M-4/drafts/d2/discard", { expectedVersion: 3 });
   });
 
   it("should list Needs me as the viewer's decisions waiting for them, in importance order", async () => {
@@ -521,6 +613,8 @@ describe("the HTTP implementation", () => {
       prepareQuestion: false,
       roadmap: true,
       groupRoadmap: false,
+      meetings: true,
+      bringInMeeting: false,
     });
     for (const refused of [
       api.askFollowUp("D-1", { text: "x" }),
@@ -530,6 +624,14 @@ describe("the HTTP implementation", () => {
       api.setRunnerSettings(RUNNER),
       api.prepareQuestion(TO_PREPARE),
       api.groupRoadmapNow(),
+      // A meeting's text is only ever on its owner's own computer.
+      api.bringInMeeting(BRING_IN),
+      api.meetingQueue(),
+      api.forgetMeeting("mq_1"),
+      api.google(),
+      api.googleSignIn(),
+      api.googleSignOut(),
+      api.setGoogleReading({ organized: true, series: [] }),
     ]) {
       await expect(refused).rejects.toMatchObject({ code: "not_allowed" });
     }

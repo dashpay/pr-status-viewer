@@ -227,7 +227,7 @@ describe("moving", () => {
 describe("having an agent prepare a question as a decision", () => {
   const on = async () => {
     const api = mock();
-    await api.setRunnerSettings({ enabled: true, maxStartsPerDay: 2, gradeNewDecisions: true, groupRoadmap: false });
+    await api.setRunnerSettings({ enabled: true, maxStartsPerDay: 2, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false });
     return api;
   };
 

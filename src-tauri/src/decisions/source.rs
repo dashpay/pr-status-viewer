@@ -16,7 +16,10 @@ use decisions_core::ids::{ActionId, DecisionId, ThreadId};
 use decisions_core::port;
 use tauri::{AppHandle, Emitter};
 
-use super::types::{DecisionsChange, EVENT_DECISIONS_CHANGED, PrepareQuestionRequest};
+use super::types::{
+    BringInMeetingRequest, DecisionsChange, EVENT_DECISIONS_CHANGED, GoogleMeetStatus,
+    GoogleReadingSettings, MeetingQueue, MeetingQueueEntry, PrepareQuestionRequest,
+};
 use crate::error::AppResult;
 use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
 use crate::github::roadmap::{GhCandidates, GhEpicIssues};
@@ -184,6 +187,11 @@ impl DecisionsEvents for TauriDecisionsEvents {
 /// A future a trait object hands out.
 pub type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// Opens a link in the person's browser. The same type as
+/// `google::OpenBrowser`, named here because this seam is built for a
+/// phone too.
+pub type OpenUrl = Box<dyn FnOnce(&str) -> AppResult<()> + Send>;
+
 /// What the commands ask of the runner, the part of the app that carries
 /// decisions out through T3 Code. A phone has none.
 pub trait RunnerSide: Send + Sync + 'static {
@@ -212,4 +220,26 @@ pub trait RunnerSide: Send + Sync + 'static {
     /// roadmap at once and starts its one thread. `Err` says in one
     /// sentence why no thread runs.
     fn group_roadmap_now<'a>(&'a self, hub: &'a Hub) -> Boxed<'a, Result<(), ApiError>>;
+    /// Keeps a meeting the person pasted on this computer until a thread
+    /// has drafted it. Refused unless both switches are on.
+    fn bring_in_meeting(
+        &self,
+        request: &BringInMeetingRequest,
+    ) -> Result<MeetingQueueEntry, ApiError>;
+    /// The meetings on this computer, without their text.
+    fn meeting_queue(&self) -> MeetingQueue;
+    /// Deletes a meeting from this computer now.
+    fn forget_meeting(&self, id: &str) -> Result<(), ApiError>;
+    /// What Settings shows of Google Meet.
+    fn google_status(&self) -> GoogleMeetStatus;
+    /// Signs in to Google, opening its consent page with `open`.
+    fn google_sign_in<'a>(&'a self, open: OpenUrl)
+    -> Boxed<'a, Result<GoogleMeetStatus, ApiError>>;
+    /// Signs out of Google.
+    fn google_sign_out<'a>(&'a self) -> Boxed<'a, Result<GoogleMeetStatus, ApiError>>;
+    /// Saves which meetings are read from Google.
+    fn set_google_reading(
+        &self,
+        settings: &GoogleReadingSettings,
+    ) -> Result<GoogleMeetStatus, ApiError>;
 }

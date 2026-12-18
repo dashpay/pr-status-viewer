@@ -48,6 +48,10 @@ export type EpicId = string;
 export type CategoryName = string;
 /** A Slack member ID, such as `U012AB3CD`: `U` (or `W`) and then capital letters and digits. Never a name. */
 export type SlackUserId = string;
+/** `M-<number>`, given by the team's service. A meeting has no local form, and only its owner sees it. */
+export type MeetingId = string;
+/** `d<number>`: one draft within its meeting, numbered from 1 in the order the drafting thread reported them. */
+export type MeetingDraftId = string;
 
 // ---------------------------------------------------------------------------
 // The record (decision.rs).
@@ -972,6 +976,112 @@ export type SlipEvent =
   | { kind: "decided"; decision: DecisionId; at: string; by: Login; daysLate: number | null };
 
 // ---------------------------------------------------------------------------
+// Meetings (meeting/mod.rs): what was said in a meeting, drafted into
+// decisions, expectations and questions for its owner to confirm. The meeting
+// text never reaches a register; only the drafts do, each with a short quote.
+// Core's `MeetingDraftState` and `DraftKind` keep their names here: an inbox
+// draft's state is `DraftState`.
+// ---------------------------------------------------------------------------
+
+/** One meeting a person brought in, with the drafts a thread made of it. */
+export interface Meeting {
+  id: MeetingId;
+  /** What the meeting was, as one line, such as "Platform standup". */
+  title: string;
+  /** When the meeting took place. */
+  heldAt: string;
+  source: MeetingSource;
+  /** Who brought it in. Only this person sees it, and only this person confirms, edits or discards its drafts. */
+  owner: Login;
+  /** What the drafting thread said to the owner: what it left out and what it was unsure of. Plain text, never markup. Erased once no draft is new. */
+  notes: string;
+  /** How many things the drafting thread reported that were not kept. */
+  skipped: number;
+  /** In the order the thread reported them. */
+  drafts: MeetingDraft[];
+  /** Up by one with every edit, confirmation or discard. Expiry does not raise it. */
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Where a meeting's text came from. */
+export type MeetingSource = "pasted" | "transcript" | "notes" | "transcriptAndNotes";
+
+/** What kind of record a draft would become. */
+export type DraftKind = "decision" | "expectation" | "question";
+
+/** One draft of a meeting. */
+export interface MeetingDraft {
+  id: MeetingDraftId;
+  kind: DraftKind;
+  /** What it proposes and the words it came from, while it is new. null once it is confirmed, discarded or expired: then it is erased. */
+  content: DraftContent | null;
+  /** True when the owner changed the proposal. */
+  edited: boolean;
+  state: MeetingDraftState;
+}
+
+export interface DraftContent {
+  proposal: DraftProposal;
+  /** The words it came from, copied from the meeting text. */
+  quote: string;
+  /** Who said them, as the meeting text names them. May be empty. */
+  saidBy: string;
+}
+
+/** Where a draft stands. Tagged by `state`. */
+export type MeetingDraftState =
+  | { state: "new" }
+  | { state: "confirmed"; record: RecordRef; at: string }
+  | { state: "discarded"; at: string }
+  /** Nobody confirmed or discarded it within 14 days. */
+  | { state: "expired"; at: string };
+
+/** The record a confirmed draft became. Tagged by `kind`. */
+export type RecordRef = { kind: "decision"; id: DecisionId } | { kind: "expectation"; id: ExpectationId } | { kind: "question"; id: QuestionId };
+
+/** What a draft proposes: the parts of a decision, an expectation or a question that a meeting can say. A person completes the rest before confirming. */
+export interface DraftProposal {
+  kind: DraftKind;
+  /** One line: the decision's question or the question (both end in a question mark), or what is expected. */
+  text: string;
+  /** Why it matters, what done means, or what the person asked needs to know. May be empty. */
+  detail: string;
+  /** The decider of a decision (a person only), whom an expectation is of, or whom a question is for. null when the meeting named nobody the register knows. */
+  who: NewParty | null;
+  /** That person as the meeting named them, such as "Bruno". May be empty. */
+  whoNamed: string;
+  /** By when, as a day (`2026-12-22`): an expectation's date, or when a decision's answer is needed. */
+  due: string | null;
+  /** A decision's options as the meeting named them, or a question's answers to pick. May be empty. */
+  options: string[];
+  project: Repo | null;
+}
+
+/** The record a person files from a draft, as they completed it. Tagged by `kind`, with the filing under `filing`. */
+export type DraftFiling =
+  | { kind: "decision"; filing: NewDecision }
+  | { kind: "expectation"; filing: NewExpectation }
+  | { kind: "question"; filing: NewQuestion };
+
+/** A meeting as an app hands it in after its drafting thread finished: no meeting text, only the drafts. The UI never sends one. */
+export interface NewMeeting {
+  title: string;
+  heldAt: string;
+  source: MeetingSource;
+  notes: string;
+  skipped: number;
+  drafts: NewMeetingDraft[];
+}
+
+export interface NewMeetingDraft {
+  proposal: DraftProposal;
+  quote: string;
+  saidBy: string;
+}
+
+// ---------------------------------------------------------------------------
 // Request and answer bodies (api/).
 // ---------------------------------------------------------------------------
 
@@ -1186,7 +1296,9 @@ export type ChangeEvent =
   /** A question was asked, one of the two made a move on it, or a computer took its answer to tell its threads. */
   | { subject: "question"; seq: number; at: string; question: QuestionId; version: number }
   /** The roadmap changed: an epic, a category, what belongs to an epic, or a run of the automatic grouping. `epic` is set when the change was to that one epic only. Read the roadmap again. */
-  | { subject: "roadmap"; seq: number; at: string; epic?: EpicId };
+  | { subject: "roadmap"; seq: number; at: string; epic?: EpicId }
+  /** One of the viewer's meetings was handed in, or a draft of it was edited, confirmed, discarded or expired. Sent only to its owner. */
+  | { subject: "meeting"; seq: number; at: string; meeting: MeetingId };
 
 export type ChangeKind =
   | "filed"
@@ -1643,6 +1755,64 @@ export interface CategoryResponse {
   category: Category;
 }
 
+/** A meeting as its owner sees it: drafts left for too long are shown expired, with what they held erased. */
+export interface MeetingView {
+  meeting: Meeting;
+  /** How many drafts still wait for the owner. */
+  newDrafts: number;
+  /** When the drafts still waiting expire. */
+  expiresAt: string;
+}
+
+/** `open`: with a draft that still waits for the owner. */
+export type MeetingFilter = "open" | "all";
+
+/** Sent as a query string. Answers with a `Page<MeetingView>` of the caller's own meetings, newest first. Open ones when `show` is not given. */
+export interface ListMeetingsQuery {
+  show?: MeetingFilter | null;
+  cursor?: string | null;
+  limit?: number | null;
+}
+
+export interface MeetingResponse {
+  meeting: MeetingView;
+}
+
+/** Replaces what a new draft proposes. Its kind stays. */
+export interface EditMeetingDraftRequest {
+  expectedVersion: number;
+  proposal: DraftProposal;
+}
+
+/** Confirms a new draft: the record is filed by the caller. Without `filing`, the draft's own proposal is filed as it stands, which an expectation or a question can be and a decision cannot. */
+export interface ConfirmMeetingDraftRequest {
+  expectedVersion: number;
+  filing?: DraftFiling | null;
+}
+
+export interface ConfirmMeetingDraftResponse {
+  meeting: MeetingView;
+  /** The record the draft became. */
+  record: RecordRef;
+  /** The decision, when the record is one. */
+  decision: DecisionView | null;
+}
+
+export interface DiscardMeetingDraftRequest {
+  expectedVersion: number;
+}
+
+/** Hands in a meeting with its drafts. Only the app on the owner's own computer sends it; the UI never does. */
+export interface FileMeetingRequest {
+  key: IdempotencyKey;
+  meeting: NewMeeting;
+}
+
+export interface FileMeetingResponse {
+  meeting: MeetingView;
+  alreadyExisted: boolean;
+}
+
 export type ErrorCode =
   | "not_found"
   | "version_conflict"
@@ -1873,6 +2043,70 @@ export interface RunnerSettings {
   gradeNewDecisions: boolean;
   /** "Group the roadmap on this computer". Off by default, and it does nothing while `enabled` is off. */
   groupRoadmap: boolean;
+  /** "Draft from meetings on this computer". Off by default, and it does nothing while `enabled` is off. */
+  draftMeetings: boolean;
+}
+
+/** Defined by the UI. Body of `decisions_bring_in_meeting`: pasted meeting text, kept on this computer until the runner drafts it. */
+export interface BringInMeetingRequest {
+  title: string;
+  /** RFC 3339. */
+  heldAt: string;
+  /** The transcript or notes. At most 200,000 characters. */
+  text: string;
+}
+
+/** Defined by the UI. Where a meeting on this computer stands before its drafts reach the register. */
+export type MeetingQueueState = "waiting" | "drafting" | "failed";
+
+/** Defined by the UI. A meeting whose text is on this computer: waiting to be drafted, being drafted, or whose drafting failed. */
+export interface MeetingQueueEntry {
+  /** A local id, such as `mq_3f2a`. */
+  id: string;
+  title: string;
+  heldAt: string;
+  source: MeetingSource;
+  /** The length of the text kept here. */
+  chars: number;
+  arrivedAt: string;
+  state: MeetingQueueState;
+  /** One sentence: why it waits ("Turn on …", "Today's cap of new threads is reached."), or why it failed. */
+  reason: string | null;
+  /** When its text is deleted from this computer at the latest: 24 hours after it arrived. */
+  forgetAt: string;
+}
+
+/** Defined by the UI. Answer of `decisions_meeting_queue`. */
+export interface MeetingQueue {
+  entries: MeetingQueueEntry[];
+}
+
+/**
+ * Defined by the UI. How reading Google Meet goes on this computer.
+ * `notAvailable`: this build cannot sign in to Google. `unavailable`: Google
+ * could not be reached or refused, said in `message`.
+ */
+export type GoogleMeetState = "notAvailable" | "signedOut" | "signedIn" | "unavailable";
+
+/** Defined by the UI. Which meetings are read from Google Meet. */
+export interface GoogleReadingSettings {
+  /** Read every meeting the person organizes. */
+  organized: boolean;
+  /** Meeting codes such as `abc-mnop-xyz`. The form also takes a Meet link and sends its code. */
+  series: string[];
+}
+
+/** Defined by the UI. Answer of the `decisions_google*` commands. */
+export interface GoogleMeetStatus {
+  state: GoogleMeetState;
+  /** Who is signed in. */
+  email: string | null;
+  /** True when Gemini notes can be read (the Drive permission was granted). */
+  notes: boolean;
+  reading: GoogleReadingSettings;
+  lastReadAt: string | null;
+  /** One plain sentence for `notAvailable` and `unavailable`. */
+  message: string | null;
 }
 
 /**

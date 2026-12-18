@@ -29,6 +29,9 @@
 //! - [`feed`]: a read-only view of the team's open and recently closed
 //!   decisions, questions and expectations for other tools, with whose
 //!   move each is and what waits on it.
+//! - [`meeting`]: what was said in a meeting, drafted by a thread into
+//!   decisions, expectations and questions for one person to confirm,
+//!   edit or throw away, and the strict check of what that thread returns.
 //! - [`api`], [`port`]: the body of every call, the paths, the error body,
 //!   and each call described as a type.
 //! - [`agent`]: what a token that a tool keeps in a file may do: an
@@ -58,6 +61,7 @@ pub mod inbox;
 pub mod job;
 pub mod limits;
 pub mod link;
+pub mod meeting;
 pub mod nudge;
 pub mod outcome;
 pub mod port;
@@ -81,13 +85,14 @@ pub use filing::NewDecision;
 pub use grading::{Grading, GradingEffort, GradingReport, Letter, Scores};
 pub use ids::{
     ActionId, CardId, CategoryName, CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId,
-    ExpectationId, GroupingRunId, IdempotencyKey, JobId, LinkId, Login, OptionId, QuestionId, Repo,
-    SlackUserId, StoreKind, TeamName, ThreadId,
+    ExpectationId, GroupingRunId, IdempotencyKey, JobId, LinkId, Login, MeetingDraftId, MeetingId,
+    OptionId, QuestionId, Repo, SlackUserId, StoreKind, TeamName, ThreadId,
 };
 pub use importance::{Frees, Register};
 pub use inbox::InboxDraft;
 pub use job::GradingJob;
 pub use link::{Direction, Link, LinkTarget, NewLink};
+pub use meeting::{Meeting, NewMeeting};
 pub use outcome::{Answer, Outcome};
 pub use question::{NewQuestion, Question};
 pub use roadmap::{Category, Epic, NewEpic};

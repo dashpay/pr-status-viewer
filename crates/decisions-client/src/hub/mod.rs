@@ -29,32 +29,34 @@ use decisions_core::api::{
     AddOptionRequest, AddPersonRequest, ApiError, CategoryResponse, ClaimGroupingRequest,
     ClaimGroupingResponse, ClaimJobResponse, ClaimQuestionNoticeResponse, ClaimRequest,
     CommentResponse, CompleteActionRequest, CompleteGroupingRequest, CompleteJobRequest,
-    CompleteJobResponse, ConfirmDraftRequest, ConfirmDraftResponse, ConfirmPlanRequest,
-    CreateDeviceRequest, CreateDeviceResponse, CreateEpicRequest, CreateEpicResponse,
-    DecisionResponse, DecisionView, DeferRequest, DeviceKind, DeviceToken, DevicesResponse,
-    DismissDraftRequest, DraftResponse, EditOptionRequest, Empty, EpicResponse, ErrorCode,
+    CompleteJobResponse, ConfirmDraftRequest, ConfirmDraftResponse, ConfirmMeetingDraftRequest,
+    ConfirmMeetingDraftResponse, ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse,
+    CreateEpicRequest, CreateEpicResponse, DecisionResponse, DecisionView, DeferRequest,
+    DeviceKind, DeviceToken, DevicesResponse, DiscardMeetingDraftRequest, DismissDraftRequest,
+    DraftResponse, EditMeetingDraftRequest, EditOptionRequest, Empty, EpicResponse, ErrorCode,
     ExpectationResponse, ExpectationView, FailGroupingRequest, FailRequest, FileDecisionRequest,
     FileDecisionResponse, FileDraftRequest, FileDraftResponse, FileExpectationRequest,
-    FileExpectationResponse, FileQuestionRequest, FileQuestionResponse, FindDecisionsQuery,
-    FindDecisionsResponse, GroupingResponse, JobResponse, JobsResponse, JoinEpicRequest,
-    JoinEpicResponse, LeaveEpicRequest, ListActionsQuery, ListDecisionsQuery, ListDevicesQuery,
-    ListDraftsQuery, ListEventsQuery, ListExpectationsQuery, ListJobsQuery, ListOrder,
-    ListQuestionsQuery, LogEntry, MeResponse, MoveExpectationRequest, MoveQuestionRequest,
-    NotADecisionRequest, NudgeSettingsView, Page, PeopleResponse, PersonResponse, PlanResponse,
-    PreviewPlanRequest, PutCategoryRequest, PutNudgeSettingsRequest, PutTeamRequest,
-    QuestionResponse, QuestionView, ReadFeedQuery, ReadRoadmapQuery, RecordOutcomeRequest,
-    RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest,
-    ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportPullRequestsRequest,
-    ReportPullRequestsResponse, ResumeRequest, RoadmapView, StatusFilter, TeamResponse,
-    TeamsResponse, UpdateDecisionRequest, UpdateEpicRequest, UpdateEpicResponse, VersionQuery,
-    WithdrawRequest,
+    FileExpectationResponse, FileMeetingRequest, FileMeetingResponse, FileQuestionRequest,
+    FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse, GroupingResponse, JobResponse,
+    JobsResponse, JoinEpicRequest, JoinEpicResponse, LeaveEpicRequest, ListActionsQuery,
+    ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListEventsQuery, ListExpectationsQuery,
+    ListJobsQuery, ListMeetingsQuery, ListOrder, ListQuestionsQuery, LogEntry, MeResponse,
+    MeetingResponse, MeetingView, MoveExpectationRequest, MoveQuestionRequest, NotADecisionRequest,
+    NudgeSettingsView, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
+    PutCategoryRequest, PutNudgeSettingsRequest, PutTeamRequest, QuestionResponse, QuestionView,
+    ReadFeedQuery, ReadRoadmapQuery, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest,
+    RegradeResponse, ReplaceRequest, ReportEpicIssuesRequest, ReportEpicIssuesResponse,
+    ReportPullRequestsRequest, ReportPullRequestsResponse, ResumeRequest, RoadmapView,
+    StatusFilter, TeamResponse, TeamsResponse, UpdateDecisionRequest, UpdateEpicRequest,
+    UpdateEpicResponse, VersionQuery, WithdrawRequest,
 };
 use decisions_core::decision::Visibility;
 use decisions_core::expectation::Trace;
 use decisions_core::feed::FeedPage;
 use decisions_core::ids::{
     ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, GroupingRunId,
-    IdempotencyKey, JobId, LinkId, Login, OptionId, QuestionId, StoreKind, TeamName,
+    IdempotencyKey, JobId, LinkId, Login, MeetingDraftId, MeetingId, OptionId, QuestionId,
+    StoreKind, TeamName,
 };
 use decisions_core::inbox::InboxDraft;
 use decisions_core::limits::{DEFAULT_FIND_LIMIT, MAX_PAGE_SIZE};
@@ -1415,6 +1417,65 @@ impl Hub {
         request: PutNudgeSettingsRequest,
     ) -> Result<NudgeSettingsView, HubError> {
         self.team::<port::PutNudgeSettings>(&(), &request).await
+    }
+
+    // ------------------------------------------------------------------
+    // Meetings: the team's service only, and only ever the caller's own.
+    // A meeting is handed in after its drafting thread finished, without
+    // the meeting text, and nothing of it waits in the outbox: a hand-in
+    // that could not be sent is tried again by the runner with the same
+    // key.
+
+    /// Hands in a meeting with the drafts a thread made of it. The caller
+    /// is its owner. The same key hands it in once.
+    pub async fn file_meeting(
+        &self,
+        request: FileMeetingRequest,
+    ) -> Result<FileMeetingResponse, HubError> {
+        self.team::<port::FileMeeting>(&(), &request).await
+    }
+
+    /// Lists the caller's own meetings, newest first, a page at a time.
+    pub async fn meetings(&self, query: ListMeetingsQuery) -> Result<Page<MeetingView>, HubError> {
+        self.team::<port::ListMeetings>(&(), &query).await
+    }
+
+    /// Reads one of the caller's meetings.
+    pub async fn meeting(&self, id: &MeetingId) -> Result<MeetingResponse, HubError> {
+        self.team::<port::ReadMeeting>(id, &Empty {}).await
+    }
+
+    /// Replaces what a new draft of a meeting proposes.
+    pub async fn edit_meeting_draft(
+        &self,
+        meeting: &MeetingId,
+        draft: &MeetingDraftId,
+        request: EditMeetingDraftRequest,
+    ) -> Result<MeetingResponse, HubError> {
+        self.team::<port::EditMeetingDraft>(&(meeting.clone(), draft.clone()), &request)
+            .await
+    }
+
+    /// Confirms a new draft: the caller files the record it proposes.
+    pub async fn confirm_meeting_draft(
+        &self,
+        meeting: &MeetingId,
+        draft: &MeetingDraftId,
+        request: ConfirmMeetingDraftRequest,
+    ) -> Result<ConfirmMeetingDraftResponse, HubError> {
+        self.team::<port::ConfirmMeetingDraft>(&(meeting.clone(), draft.clone()), &request)
+            .await
+    }
+
+    /// Throws a new draft away.
+    pub async fn discard_meeting_draft(
+        &self,
+        meeting: &MeetingId,
+        draft: &MeetingDraftId,
+        request: DiscardMeetingDraftRequest,
+    ) -> Result<MeetingResponse, HubError> {
+        self.team::<port::DiscardMeetingDraft>(&(meeting.clone(), draft.clone()), &request)
+            .await
     }
 
     // ------------------------------------------------------------------

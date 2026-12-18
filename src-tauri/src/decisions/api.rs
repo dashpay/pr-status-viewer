@@ -34,11 +34,15 @@ use decisions_core::api::{
     JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, RoadmapView,
     UpdateEpicRequest, UpdateEpicResponse,
 };
+use decisions_core::api::{
+    ConfirmMeetingDraftRequest, ConfirmMeetingDraftResponse, DiscardMeetingDraftRequest,
+    EditMeetingDraftRequest, ListMeetingsQuery, MeetingResponse, MeetingView,
+};
 use decisions_core::api::{NudgeSettingsView, PutNudgeSettingsRequest};
 use decisions_core::expectation::Trace;
 use decisions_core::ids::{
-    CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login, OptionId,
-    QuestionId, TeamName,
+    CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login,
+    MeetingDraftId, MeetingId, OptionId, QuestionId, TeamName,
 };
 use decisions_core::inbox::InboxDraft;
 use decisions_core::limits::MAX_PAGE_SIZE;
@@ -46,9 +50,11 @@ use tokio::time::Instant;
 
 use super::goals::{GoalsInput, build_goals, epics_in};
 use super::service::{Decisions, api, app_error, invalid, refusal};
+use super::source::OpenUrl;
 use super::source::{AppSide, HubBuilder};
 use super::types::{
-    ActionView, DecisionActionsResponse, EventsQuery, FollowUpRequest, GoalsView,
+    ActionView, BringInMeetingRequest, DecisionActionsResponse, EventsQuery, FollowUpRequest,
+    GoalsView, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry,
     MoveToTeamRequest, PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings,
     RunnerSettingsInput,
 };
@@ -68,6 +74,10 @@ const MSG_DESKTOP_ONLY_PREPARE: &str =
     "Having an agent prepare a question as a decision is only in PR Status on a desktop computer.";
 const MSG_DESKTOP_ONLY_GROUP: &str =
     "Grouping the roadmap is only started from PR Status on a desktop computer.";
+pub(crate) const MSG_DESKTOP_ONLY_MEETINGS: &str =
+    "Meetings are brought in and drafted only in PR Status on a desktop computer.";
+pub(crate) const MSG_DESKTOP_ONLY_GOOGLE: &str =
+    "Google Meet is read only by PR Status on a desktop computer.";
 
 fn same_text(a: Option<&str>, b: &str) -> bool {
     a.is_some_and(|a| a.trim().eq_ignore_ascii_case(b.trim()))
@@ -504,6 +514,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             max_starts_per_day: crate::config::starts_per_day(&runner),
             grade_new_decisions: runner.grade_new_decisions,
             group_roadmap: runner.group_roadmap,
+            draft_meetings: runner.draft_meetings,
         })
     }
 
@@ -541,6 +552,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
                 held.runner.max_starts_per_day = cap;
                 held.runner.grade_new_decisions = settings.grade_new_decisions;
                 held.runner.group_roadmap = settings.group_roadmap;
+                held.runner.draft_meetings = settings.draft_meetings;
             })
             .map_err(app_error)?;
         if was_on != settings.enabled {
@@ -830,5 +842,127 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             .put_nudge_settings(request)
             .await
             .map_err(api)
+    }
+}
+
+impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
+    // ---- Meetings ----
+    //
+    // A meeting's drafts live in the team's service and are the person's
+    // alone: reading and settling them is one call on the hub each, and
+    // works on a phone too. Bringing a meeting in and drafting it is the
+    // runner's, on a desktop only: the meeting text never leaves the
+    // computer it was brought in on.
+
+    pub async fn meetings(&self, query: ListMeetingsQuery) -> Result<Page<MeetingView>, ApiError> {
+        self.hub().await?.meetings(query).await.map_err(api)
+    }
+
+    pub async fn meeting(&self, id: MeetingId) -> Result<MeetingResponse, ApiError> {
+        self.hub().await?.meeting(&id).await.map_err(api)
+    }
+
+    pub async fn edit_meeting_draft(
+        &self,
+        meeting: MeetingId,
+        draft: MeetingDraftId,
+        request: EditMeetingDraftRequest,
+    ) -> Result<MeetingResponse, ApiError> {
+        self.hub()
+            .await?
+            .edit_meeting_draft(&meeting, &draft, request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn confirm_meeting_draft(
+        &self,
+        meeting: MeetingId,
+        draft: MeetingDraftId,
+        request: ConfirmMeetingDraftRequest,
+    ) -> Result<ConfirmMeetingDraftResponse, ApiError> {
+        self.hub()
+            .await?
+            .confirm_meeting_draft(&meeting, &draft, request)
+            .await
+            .map_err(api)
+    }
+
+    pub async fn discard_meeting_draft(
+        &self,
+        meeting: MeetingId,
+        draft: MeetingDraftId,
+        request: DiscardMeetingDraftRequest,
+    ) -> Result<MeetingResponse, ApiError> {
+        self.hub()
+            .await?
+            .discard_meeting_draft(&meeting, &draft, request)
+            .await
+            .map_err(api)
+    }
+
+    /// Keeps a pasted meeting on this computer until a thread drafts it.
+    /// Desktop only, and only while "This computer carries out decisions"
+    /// and "Draft from meetings on this computer" are on.
+    pub fn bring_in_meeting(
+        &self,
+        request: BringInMeetingRequest,
+    ) -> Result<MeetingQueueEntry, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_MEETINGS));
+        };
+        runner.bring_in_meeting(&request)
+    }
+
+    /// The meetings on this computer, without their text. Desktop only.
+    pub fn meeting_queue(&self) -> Result<MeetingQueue, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_MEETINGS));
+        };
+        Ok(runner.meeting_queue())
+    }
+
+    /// Deletes a meeting from this computer now. Desktop only.
+    pub fn forget_meeting(&self, id: &str) -> Result<Empty, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_MEETINGS));
+        };
+        runner.forget_meeting(id)?;
+        Ok(Empty {})
+    }
+
+    /// What Settings shows of Google Meet. Desktop only.
+    pub fn google(&self) -> Result<GoogleMeetStatus, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_GOOGLE));
+        };
+        Ok(runner.google_status())
+    }
+
+    /// Signs in to Google in the browser. Desktop only.
+    pub async fn google_sign_in(&self, open: OpenUrl) -> Result<GoogleMeetStatus, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_GOOGLE));
+        };
+        runner.google_sign_in(open).await
+    }
+
+    /// Signs out of Google. Desktop only.
+    pub async fn google_sign_out(&self) -> Result<GoogleMeetStatus, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_GOOGLE));
+        };
+        runner.google_sign_out().await
+    }
+
+    /// Saves which meetings are read from Google. Desktop only.
+    pub fn set_google_reading(
+        &self,
+        settings: GoogleReadingSettings,
+    ) -> Result<GoogleMeetStatus, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_GOOGLE));
+        };
+        runner.set_google_reading(&settings)
     }
 }

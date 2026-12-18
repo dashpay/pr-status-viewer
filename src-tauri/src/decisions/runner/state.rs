@@ -3,7 +3,8 @@
 //! which of them was already asked to hand its report in again), how many
 //! threads were started today, the actions it must not run again by itself,
 //! the threads it started for decisions, which threads it has told the
-//! answer to a question, and the grouping run of the roadmap it holds.
+//! answer to a question, the grouping run of the roadmap it holds, and
+//! which Google Meet conference records it has read.
 //!
 //! The file holds ids, times and counts, the key of a grouping claim that
 //! has no answer yet (random text of this computer's own making), and the
@@ -29,6 +30,9 @@ pub const STATE_FILE: &str = "decisions-runner.json";
 const KEEP_FOR: TimeDelta = TimeDelta::days(60);
 /// The most grading jobs remembered as not to be tried again.
 const MOST_STOPPED_JOBS: usize = 200;
+/// How long a Google Meet conference record read is remembered. Google
+/// keeps a transcript's entries for 30 days.
+pub const KEEP_SEEN_FOR: TimeDelta = TimeDelta::days(40);
 
 /// A grading thread that runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +182,17 @@ pub struct GroupingNote {
     pub run: Option<GroupingThread>,
 }
 
+/// What the runner remembers about reading meetings from Google Meet.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GoogleNote {
+    /// When Google was last asked, by this computer's clock.
+    pub last_read_at: Option<DateTime<Utc>>,
+    /// The conference records read, or found to hold nothing to read, and
+    /// when. Opaque ids such as `conferenceRecords/abc`: never a title.
+    pub seen: BTreeMap<String, DateTime<Utc>>,
+}
+
 /// Everything in the file.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -197,6 +212,8 @@ pub struct RunnerState {
     pub notices: BTreeMap<String, NoticeNote>,
     /// The automatic grouping of the roadmap.
     pub grouping: GroupingNote,
+    /// Reading meetings from Google Meet.
+    pub google: GoogleNote,
 }
 
 impl RunnerState {
@@ -250,6 +267,7 @@ impl RunnerState {
         // tried for ever: it stays until the answer changes.
         self.notices
             .retain(|_, note| fresh(note.at) || (!note.done && note.attempts > 0));
+        self.google.seen.retain(|_, at| now - *at < KEEP_SEEN_FOR);
         let extra = self.stopped_jobs.len().saturating_sub(MOST_STOPPED_JOBS);
         self.stopped_jobs.drain(..extra);
     }

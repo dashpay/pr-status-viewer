@@ -19,9 +19,17 @@
 //! - follows the grouping run of the roadmap it holds and hands in its
 //!   report; and, when "Group the roadmap on this computer" is on too,
 //!   takes a grouping run when one is due and starts ONE thread for it
-//!   (`grouping.rs`, with the brief in `grouping_brief.md`).
+//!   (`grouping.rs`, with the brief in `grouping_brief.md`);
+//! - follows the thread drafting a meeting and hands its drafts in; and,
+//!   when "Draft from meetings on this computer" is on too, starts ONE
+//!   thread for the oldest meeting that waits (`meetings.rs`, with the
+//!   brief in `meeting_brief.md`). The meeting text is kept on this
+//!   computer only, in its own file (`meeting_queue.rs`), and deleted
+//!   within a day whatever happens; a pass deletes what is due even with
+//!   the switch off.
 //!
-//! Outside a pass it does three things when the person asks: it sends
+//! Outside a pass it does four things when the person asks: it keeps a
+//! meeting they pasted until it is drafted (`meetings.rs`), it sends
 //! their follow-up question to the thread that graded a decision, it
 //! starts one thread that prepares a question for a teammate as a decision
 //! (`questions.rs`, with the brief in `question_brief.md`), and it takes
@@ -41,8 +49,11 @@
 mod actions;
 pub mod brief;
 mod follow;
+mod google;
 mod grading;
 mod grouping;
+pub mod meeting_queue;
+mod meetings;
 mod permit;
 pub mod projects;
 mod questions;
@@ -68,13 +79,17 @@ use serde_json::Value;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+pub use meeting_queue::{QUEUE_FILE, QueueFile};
 pub use permit::ActPermit;
 pub use projects::{ProjectSource, T3Projects};
 pub use state::{RunnerState, STATE_FILE, StateFile};
 
 use super::service::{Decisions, api, invalid, refusal};
-use super::source::{AppSide, Boxed, HubBuilder, RunnerSide};
-use super::types::PrepareQuestionRequest;
+use super::source::{AppSide, Boxed, HubBuilder, OpenUrl, RunnerSide};
+use super::types::{
+    BringInMeetingRequest, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue,
+    MeetingQueueEntry, PrepareQuestionRequest,
+};
 use crate::model::RunnerConfig;
 use crate::t3::actions::{ActFailure, T3Actions};
 
@@ -129,6 +144,9 @@ pub struct RunnerPaths {
     pub state_file: PathBuf,
     /// The app's cache folder, for the grading schema.
     pub cache_dir: PathBuf,
+    /// The file of the meetings on this computer, in the app's data
+    /// folder. The one place a meeting's text is kept.
+    pub meetings_file: PathBuf,
 }
 
 /// A thread that was asked to hand its report in again, and what came of
@@ -165,6 +183,16 @@ pub struct Runner<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> {
     /// Held while a grouping run is being started or looked at, so that a
     /// pass and "Group now" never both start one.
     grouping_gate: tokio::sync::Mutex<()>,
+    /// The meetings on this computer, as their file holds them.
+    meetings: Mutex<meeting_queue::MeetingQueueFile>,
+    meetings_file: QueueFile,
+    /// Why each meeting that waits is waiting, by id. Rebuilt on every
+    /// pass.
+    meeting_waits: Mutex<HashMap<String, String>>,
+    /// Held while a drafting thread is being started or looked at.
+    meetings_gate: tokio::sync::Mutex<()>,
+    /// The Google Meet client, once the app has given it one.
+    google: Mutex<Option<Arc<dyn crate::google::GoogleMeet>>>,
     wake: Notify,
 }
 
@@ -180,6 +208,16 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         let file = StateFile::new(paths.state_file);
         let mut state = file.load();
         state.prune(clock.now());
+        let meetings_file = QueueFile::new(paths.meetings_file);
+        let mut meetings = meetings_file.load();
+        if meetings.prune(clock.now()) > 0
+            && let Err(error) = meetings_file.save(&meetings)
+        {
+            log::warn!(
+                "decisions runner: {} could not be written: {error}",
+                meetings_file.path().display()
+            );
+        }
         Arc::new(Self {
             area,
             t3,
@@ -192,6 +230,11 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             resubmissions: Mutex::new(HashMap::new()),
             grouping_input: Mutex::new(None),
             grouping_gate: tokio::sync::Mutex::new(()),
+            meetings: Mutex::new(meetings),
+            meetings_file,
+            meeting_waits: Mutex::new(HashMap::new()),
+            meetings_gate: tokio::sync::Mutex::new(()),
+            google: Mutex::new(None),
             wake: Notify::new(),
         })
     }
@@ -286,6 +329,8 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
     /// in again, runs as a task of its own, which is why a pass needs the
     /// `Arc` (see `ask_again` in `grading.rs`).
     pub async fn pass(self: &Arc<Self>) {
+        // A meeting's text is deleted on time whatever the switches say.
+        self.forget_old_meetings();
         let settings = self.settings();
         if !settings.enabled {
             self.queued().clear();
@@ -307,6 +352,13 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         self.follow_grouping(&hub).await;
         if settings.group_roadmap {
             self.start_grouping_when_due(&hub).await;
+        }
+        // The same for meetings: the thread in flight is followed to its
+        // end, and a new one starts only while the second switch is on.
+        self.follow_meetings(&hub).await;
+        if settings.draft_meetings {
+            self.read_google(&settings).await;
+            self.start_drafting_when_due(&hub).await;
         }
     }
 
@@ -443,5 +495,42 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> RunnerSide for R
 
     fn group_roadmap_now<'a>(&'a self, hub: &'a Hub) -> Boxed<'a, Result<(), ApiError>> {
         Box::pin(self.group_now(hub))
+    }
+
+    fn bring_in_meeting(
+        &self,
+        request: &BringInMeetingRequest,
+    ) -> Result<MeetingQueueEntry, ApiError> {
+        self.bring_in(request)
+    }
+
+    fn meeting_queue(&self) -> MeetingQueue {
+        self.queue()
+    }
+
+    fn forget_meeting(&self, id: &str) -> Result<(), ApiError> {
+        self.forget(id)
+    }
+
+    fn google_status(&self) -> GoogleMeetStatus {
+        Runner::google_status(self)
+    }
+
+    fn google_sign_in<'a>(
+        &'a self,
+        open: OpenUrl,
+    ) -> Boxed<'a, Result<GoogleMeetStatus, ApiError>> {
+        Box::pin(Runner::google_sign_in(self, open))
+    }
+
+    fn google_sign_out<'a>(&'a self) -> Boxed<'a, Result<GoogleMeetStatus, ApiError>> {
+        Box::pin(Runner::google_sign_out(self))
+    }
+
+    fn set_google_reading(
+        &self,
+        settings: &GoogleReadingSettings,
+    ) -> Result<GoogleMeetStatus, ApiError> {
+        self.set_reading(settings)
     }
 }

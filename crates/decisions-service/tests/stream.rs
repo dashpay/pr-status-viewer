@@ -91,7 +91,8 @@ fn kind(change: &ChangeEvent) -> Option<ChangeKind> {
         ChangeEvent::Inbox { .. }
         | ChangeEvent::Expectation { .. }
         | ChangeEvent::Question { .. }
-        | ChangeEvent::Roadmap { .. } => None,
+        | ChangeEvent::Roadmap { .. }
+        | ChangeEvent::Meeting { .. } => None,
     }
 }
 

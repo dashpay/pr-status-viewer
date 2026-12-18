@@ -10,6 +10,7 @@ use crate::edit::RuleError;
 use crate::expectation::MoveError;
 use crate::ids::IdError;
 use crate::inbox::DraftSettled;
+use crate::meeting::MeetingError;
 use crate::nudge::NudgeError;
 use crate::question;
 use crate::roadmap::{EpicError, GroupingError};
@@ -324,6 +325,22 @@ impl From<ActionError> for ApiError {
         match error {
             ActionError::Claim(claim) => claim.into(),
             ActionError::WrongResult { .. } => Self::new(ErrorCode::InvalidInput, sentence(&error)),
+        }
+    }
+}
+
+impl From<MeetingError> for ApiError {
+    fn from(error: MeetingError) -> Self {
+        let message = sentence(&error);
+        match error {
+            MeetingError::VersionConflict { actual, .. } => Self {
+                current_version: Some(actual),
+                ..Self::new(ErrorCode::VersionConflict, message)
+            },
+            MeetingError::NoSuchDraft(_) => Self::new(ErrorCode::NotFound, message),
+            MeetingError::Settled { .. } => Self::new(ErrorCode::InvalidTransition, message),
+            MeetingError::WrongKind { .. } => Self::invalid(vec![Problem::new("filing", message)]),
+            MeetingError::Invalid(problems) => Self::invalid(problems),
         }
     }
 }

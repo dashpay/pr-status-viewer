@@ -30,8 +30,9 @@ use super::service::MSG_NO_LOGIN;
 use super::source::{Boxed, RunnerSide};
 use super::testing::{ADDRESS, Start, VIEWER, World, pr, settle, snapshot};
 use super::types::{
-    EVENT_DECISIONS_CHANGED, EventsQuery, FollowUpRequest, GoalKind, MoveToTeamRequest,
-    PrepareQuestionRequest, RunnerSettingsInput,
+    BringInMeetingRequest, EVENT_DECISIONS_CHANGED, EventsQuery, FollowUpRequest, GoalKind,
+    GoogleMeetState, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry,
+    MeetingQueueState, MoveToTeamRequest, PrepareQuestionRequest, RunnerSettingsInput,
 };
 use crate::github::decisions::GhPrLife;
 use crate::model::{NextActor, NextStep};
@@ -1603,6 +1604,8 @@ struct RunnerStandIn {
     /// What it answers when asked to group the roadmap now.
     grouping_refused: Mutex<Option<ApiError>>,
     woken: std::sync::atomic::AtomicUsize,
+    brought_in: Mutex<Vec<BringInMeetingRequest>>,
+    forgotten: Mutex<Vec<String>>,
 }
 
 impl RunnerSide for RunnerStandIn {
@@ -1647,6 +1650,301 @@ impl RunnerSide for RunnerStandIn {
         self.grouped.fetch_add(1, Ordering::SeqCst);
         let refused = self.grouping_refused.lock().unwrap().clone();
         Box::pin(async move { refused.map_or(Ok(()), Err) })
+    }
+
+    fn bring_in_meeting(
+        &self,
+        request: &BringInMeetingRequest,
+    ) -> Result<MeetingQueueEntry, ApiError> {
+        self.brought_in.lock().unwrap().push(request.clone());
+        Ok(MeetingQueueEntry {
+            id: "mq_1".to_owned(),
+            title: request.title.clone(),
+            held_at: request.held_at,
+            source: decisions_core::meeting::MeetingSource::Pasted,
+            chars: request.text.chars().count(),
+            arrived_at: request.held_at,
+            state: MeetingQueueState::Waiting,
+            reason: None,
+            forget_at: request.held_at,
+        })
+    }
+
+    fn meeting_queue(&self) -> MeetingQueue {
+        MeetingQueue {
+            entries: Vec::new(),
+        }
+    }
+
+    fn forget_meeting(&self, id: &str) -> Result<(), ApiError> {
+        self.forgotten.lock().unwrap().push(id.to_owned());
+        Ok(())
+    }
+
+    fn google_status(&self) -> GoogleMeetStatus {
+        google_status_of(GoogleMeetState::SignedOut)
+    }
+
+    fn google_sign_in<'a>(
+        &'a self,
+        open: super::source::OpenUrl,
+    ) -> Boxed<'a, Result<GoogleMeetStatus, ApiError>> {
+        // The browser is "opened" with a made-up page; nothing is called.
+        let opened = open("https://accounts.example.org/consent");
+        Box::pin(async move {
+            opened.map_err(|e| ApiError::new(ErrorCode::Unavailable, e.to_string()))?;
+            Ok(google_status_of(GoogleMeetState::SignedIn))
+        })
+    }
+
+    fn google_sign_out<'a>(&'a self) -> Boxed<'a, Result<GoogleMeetStatus, ApiError>> {
+        Box::pin(async { Ok(google_status_of(GoogleMeetState::SignedOut)) })
+    }
+
+    fn set_google_reading(
+        &self,
+        settings: &GoogleReadingSettings,
+    ) -> Result<GoogleMeetStatus, ApiError> {
+        let mut status = google_status_of(GoogleMeetState::SignedOut);
+        status.reading = settings.clone();
+        Ok(status)
+    }
+}
+
+fn google_status_of(state: GoogleMeetState) -> GoogleMeetStatus {
+    GoogleMeetStatus {
+        state,
+        email: None,
+        notes: false,
+        reading: GoogleReadingSettings::default(),
+        last_read_at: None,
+        message: None,
+    }
+}
+
+#[tokio::test]
+async fn should_read_and_settle_meeting_drafts_in_the_teams_service_on_any_device() {
+    use decisions_core::api::{
+        DiscardMeetingDraftRequest, EditMeetingDraftRequest, FileMeetingRequest, ListMeetingsQuery,
+    };
+    use decisions_core::meeting::{
+        DraftKind, DraftProposal, MeetingDraftState, MeetingSource, NewMeeting, NewMeetingDraft,
+    };
+
+    let world = World::signed_in();
+    // Handed in as the runner does it, after its thread drafted it.
+    let proposal = DraftProposal {
+        kind: DraftKind::Question,
+        text: "Does the light client ship in 5.2?".to_owned(),
+        detail: String::new(),
+        who: None,
+        who_named: "Ana".to_owned(),
+        due: None,
+        options: vec!["Yes".to_owned(), "No".to_owned()],
+        project: None,
+    };
+    let filed = world
+        .area
+        .hub()
+        .await
+        .unwrap()
+        .file_meeting(FileMeetingRequest {
+            key: decisions_client::fixtures::key("meeting"),
+            meeting: NewMeeting {
+                title: "Platform standup".to_owned(),
+                held_at: Utc::now(),
+                source: MeetingSource::Pasted,
+                notes: String::new(),
+                skipped: 0,
+                drafts: vec![NewMeetingDraft {
+                    proposal: proposal.clone(),
+                    quote: "We should ask Ana whether the light client ships in 5.2.".to_owned(),
+                    said_by: "Sam".to_owned(),
+                }],
+            },
+        })
+        .await
+        .unwrap();
+    let id = filed.meeting.meeting.id.clone();
+    let draft = filed.meeting.meeting.drafts[0].id.clone();
+    let listed = world
+        .area
+        .meetings(ListMeetingsQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(listed.items.len(), 1);
+    assert_eq!(listed.items[0].new_drafts, 1);
+
+    // Confirming as it stands is refused: nobody is named yet.
+    let refused = world
+        .area
+        .confirm_meeting_draft(
+            id.clone(),
+            draft.clone(),
+            decisions_core::api::ConfirmMeetingDraftRequest {
+                expected_version: 1,
+                filing: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
+    assert_eq!(refused.problems[0].field, "who");
+
+    let edited = world
+        .area
+        .edit_meeting_draft(
+            id.clone(),
+            draft.clone(),
+            EditMeetingDraftRequest {
+                expected_version: 1,
+                proposal: DraftProposal {
+                    detail: "Asked in the standup.".to_owned(),
+                    ..proposal
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited.meeting.meeting.version, 2);
+
+    // A phone reads and settles drafts too: they live in the team's
+    // service, and nothing about them is kept on a device.
+    let phone = World::start(Start {
+        desktop: false,
+        ..Start::default()
+    });
+    assert!(
+        phone
+            .area
+            .meetings(ListMeetingsQuery::default())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    let stale = world
+        .area
+        .discard_meeting_draft(
+            id.clone(),
+            draft.clone(),
+            DiscardMeetingDraftRequest {
+                expected_version: 1,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code, ErrorCode::VersionConflict);
+    let discarded = world
+        .area
+        .discard_meeting_draft(
+            id.clone(),
+            draft,
+            DiscardMeetingDraftRequest {
+                expected_version: 2,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(discarded.meeting.new_drafts, 0);
+    assert!(matches!(
+        discarded.meeting.meeting.drafts[0].state,
+        MeetingDraftState::Discarded { .. }
+    ));
+    assert!(discarded.meeting.meeting.drafts[0].content.is_none());
+    assert_eq!(world.area.meeting(id).await.unwrap().meeting.new_drafts, 0);
+}
+
+#[tokio::test]
+async fn should_hand_meetings_on_this_computer_to_the_runner_on_a_desktop_only() {
+    let request = || BringInMeetingRequest {
+        title: "Platform standup".to_owned(),
+        held_at: Utc::now(),
+        text: "Ana: Morning.".to_owned(),
+    };
+    let phone = World::start(Start {
+        desktop: false,
+        ..Start::default()
+    });
+    let runner = Arc::new(RunnerStandIn::default());
+    phone.area.set_runner(runner.clone());
+    let refused = phone.area.bring_in_meeting(request()).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::NotAllowed);
+    assert_eq!(
+        refused.message,
+        "Meetings are brought in and drafted only in PR Status on a desktop computer."
+    );
+    assert_eq!(
+        phone.area.meeting_queue().unwrap_err().code,
+        ErrorCode::NotAllowed
+    );
+    assert_eq!(
+        phone.area.forget_meeting("mq_1").unwrap_err().code,
+        ErrorCode::NotAllowed
+    );
+    assert!(runner.brought_in.lock().unwrap().is_empty());
+
+    let world = World::signed_in();
+    assert_eq!(
+        world.area.bring_in_meeting(request()).unwrap_err().code,
+        ErrorCode::NotAllowed,
+        "no runner"
+    );
+    let runner = Arc::new(RunnerStandIn::default());
+    world.area.set_runner(runner.clone());
+    let kept = world.area.bring_in_meeting(request()).unwrap();
+    assert_eq!(kept.chars, 13);
+    let brought_in = runner.brought_in.lock().unwrap().clone();
+    assert_eq!(brought_in.len(), 1);
+    assert_eq!(brought_in[0].title, "Platform standup");
+    assert!(world.area.meeting_queue().unwrap().entries.is_empty());
+    world.area.forget_meeting("mq_1").unwrap();
+    assert_eq!(*runner.forgotten.lock().unwrap(), vec!["mq_1".to_owned()]);
+
+    // Google Meet is the runner's too, on a desktop only.
+    assert_eq!(
+        world.area.google().unwrap().state,
+        GoogleMeetState::SignedOut
+    );
+    let signed_in = world
+        .area
+        .google_sign_in(Box::new(|_link: &str| Ok(())))
+        .await
+        .unwrap();
+    assert_eq!(signed_in.state, GoogleMeetState::SignedIn);
+    let reading = GoogleReadingSettings {
+        organized: true,
+        series: vec!["abc-mnop-xyz".to_owned()],
+    };
+    assert_eq!(
+        world
+            .area
+            .set_google_reading(reading.clone())
+            .unwrap()
+            .reading,
+        reading
+    );
+    assert_eq!(
+        world.area.google_sign_out().await.unwrap().state,
+        GoogleMeetState::SignedOut
+    );
+    let refusals = [
+        phone.area.google().map(drop),
+        phone.area.set_google_reading(reading).map(drop),
+        phone.area.google_sign_out().await.map(drop),
+        phone
+            .area
+            .google_sign_in(Box::new(|_link: &str| Ok(())))
+            .await
+            .map(drop),
+    ];
+    for refused in refusals {
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::NotAllowed);
+        assert_eq!(
+            refused.message,
+            "Google Meet is read only by PR Status on a desktop computer."
+        );
     }
 }
 
@@ -1863,6 +2161,7 @@ async fn should_refuse_on_a_phone_what_is_desktop_only_and_keep_no_register_ther
             max_starts_per_day: 5.0,
             grade_new_decisions: true,
             group_roadmap: false,
+            draft_meetings: false,
         })),
         ErrorCode::NotAllowed
     );
@@ -1962,7 +2261,8 @@ async fn should_keep_the_runner_settings_within_their_limits() {
             "enabled": false,
             "maxStartsPerDay": 5,
             "gradeNewDecisions": true,
-            "groupRoadmap": false
+            "groupRoadmap": false,
+            "draftMeetings": false
         })
     );
     for bad in [0.0, 51.0, 2.5, -1.0, f64::NAN] {
@@ -1973,6 +2273,7 @@ async fn should_keep_the_runner_settings_within_their_limits() {
                 max_starts_per_day: bad,
                 grade_new_decisions: true,
                 group_roadmap: false,
+                draft_meetings: false,
             })
             .unwrap_err();
         assert_eq!(refused.code, ErrorCode::InvalidInput, "{bad}");
@@ -1997,7 +2298,8 @@ async fn should_keep_the_runner_settings_within_their_limits() {
             "enabled": true,
             "maxStartsPerDay": 50,
             "gradeNewDecisions": false,
-            "groupRoadmap": false
+            "groupRoadmap": false,
+            "draftMeetings": false
         })
     );
     let held = world.app.settings.lock().unwrap().runner.clone();
@@ -2014,10 +2316,25 @@ async fn should_keep_the_runner_settings_within_their_limits() {
             max_starts_per_day: 50.0,
             grade_new_decisions: false,
             group_roadmap: true,
+            draft_meetings: false,
         })
         .unwrap();
     assert!(saved.group_roadmap);
     assert!(world.app.settings.lock().unwrap().runner.group_roadmap);
+    // "Draft from meetings on this computer" too.
+    assert!(!saved.draft_meetings);
+    let saved = world
+        .area
+        .set_runner_settings(RunnerSettingsInput {
+            enabled: true,
+            max_starts_per_day: 50.0,
+            grade_new_decisions: false,
+            group_roadmap: true,
+            draft_meetings: true,
+        })
+        .unwrap();
+    assert!(saved.draft_meetings);
+    assert!(world.app.settings.lock().unwrap().runner.draft_meetings);
     // A config file written before the setting loads, with it off.
     let old: crate::model::RunnerConfig = serde_json::from_value(json!({
         "enabled": true,
@@ -2030,6 +2347,12 @@ async fn should_keep_the_runner_settings_within_their_limits() {
     assert!(old.enabled && !old.group_roadmap);
     assert_eq!(old.max_starts_per_day, 7);
     assert!(!crate::model::RunnerConfig::default().group_roadmap);
+    assert!(!old.draft_meetings);
+    assert!(!crate::model::RunnerConfig::default().draft_meetings);
+    assert_eq!(
+        old.google_reading,
+        crate::model::GoogleReadingConfig::default()
+    );
 
     world.app.save_fails.store(true, Ordering::SeqCst);
     assert_eq!(
@@ -2038,6 +2361,7 @@ async fn should_keep_the_runner_settings_within_their_limits() {
             max_starts_per_day: 5.0,
             grade_new_decisions: true,
             group_roadmap: false,
+            draft_meetings: false,
         })),
         ErrorCode::Unavailable
     );

@@ -1,0 +1,25 @@
+{
+  "transcripts": [
+    {
+      "name": "conferenceRecords/rec-weekly/transcripts/t-2",
+      "state": "ENDED",
+      "startTime": "2026-12-17T09:20:00Z",
+      "endTime": "2026-12-17T09:31:40Z"
+    },
+    {
+      "name": "conferenceRecords/rec-weekly/transcripts/t-1",
+      "state": "FILE_GENERATED",
+      "startTime": "2026-12-17T09:00:10Z",
+      "endTime": "2026-12-17T09:19:00Z",
+      "docsDestination": {
+        "document": "doc-transcript-1",
+        "exportUri": "https://docs.google.com/document/d/doc-transcript-1"
+      }
+    },
+    {
+      "name": "conferenceRecords/other/transcripts/t-9",
+      "state": "FILE_GENERATED",
+      "startTime": "2026-12-17T09:00:00Z"
+    }
+  ]
+}

@@ -182,6 +182,31 @@ pub const MAX_DEVICES_PER_PERSON: usize = 50;
 pub const FEED_CLOSED_DAYS: u32 = 14;
 /// The most days back a reader of the feed can ask for closed ones.
 pub const MAX_FEED_CLOSED_DAYS: u32 = 90;
+/// Longest title of a meeting.
+pub const MAX_MEETING_TITLE_CHARS: usize = 120;
+/// Longest meeting text (a transcript, notes, or both) a drafting thread
+/// is given. Longer text is refused before any thread starts.
+pub const MAX_MEETING_TEXT_CHARS: usize = 200_000;
+/// Most drafts one meeting can hold, and one drafting report can give.
+pub const MAX_MEETING_DRAFTS: usize = 30;
+/// Longest quote a draft keeps: the words it came from.
+pub const MAX_MEETING_QUOTE_CHARS: usize = 1_000;
+/// Longest note the drafting thread leaves for the person.
+pub const MAX_MEETING_NOTES_CHARS: usize = 1_000;
+/// Longest one-line text of a draft: the question, or what is expected.
+pub const MAX_DRAFT_TEXT_CHARS: usize = 300;
+/// Longest detail of a draft: why it matters, or the context.
+pub const MAX_DRAFT_DETAIL_CHARS: usize = 2_000;
+/// Most options (of a decision) or answers to pick (of a question) a
+/// draft proposes.
+pub const MAX_DRAFT_OPTIONS: usize = 12;
+/// Longest option or answer a draft proposes.
+pub const MAX_DRAFT_OPTION_CHARS: usize = 120;
+/// Most people and most teams a drafting thread is given to name.
+pub const MAX_DRAFTING_PEOPLE: usize = 500;
+/// How many days a draft waits for its owner. After that it expires and
+/// what it held is erased.
+pub const MEETING_DRAFT_DAYS: i64 = 14;
 
 /// Rows in a page when the caller does not say.
 pub const DEFAULT_PAGE_SIZE: u32 = 50;

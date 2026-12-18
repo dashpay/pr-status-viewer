@@ -50,7 +50,11 @@ use AgentAccess::{Allowed, Denied, Limited};
 /// failing one (the thread that groups could reach a token in a file, and
 /// must never be able to hand in a grouping of its own), a person's own
 /// Slack nudge settings, reading them or changing them (where a person is
-/// messaged is theirs, and a token in a file is not them),
+/// messaged is theirs, and a token in a file is not them), everything
+/// about meetings and their drafts (what was said in a meeting is its
+/// owner's alone, and the thread that drafts it could reach a token in a
+/// file: only the owner's own computer hands a meeting in, and only the
+/// owner reads, edits, confirms or discards its drafts),
 /// changing teams, everything about people and devices, and the export. Limited: changing fields, where the decider and
 /// the importance set by hand stay a person's. Everything else is open:
 /// filing, finding, reading, describing, commenting, asking for a grading,
@@ -121,6 +125,12 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::FailGrouping::NAME, Denied),
     (port::ReadNudgeSettings::NAME, Denied),
     (port::PutNudgeSettings::NAME, Denied),
+    (port::FileMeeting::NAME, Denied),
+    (port::ListMeetings::NAME, Denied),
+    (port::ReadMeeting::NAME, Denied),
+    (port::EditMeetingDraft::NAME, Denied),
+    (port::ConfirmMeetingDraft::NAME, Denied),
+    (port::DiscardMeetingDraft::NAME, Denied),
     (port::ReportPullRequests::NAME, Allowed),
     (port::ReadFeed::NAME, Allowed),
     (port::ListEvents::NAME, Allowed),
@@ -304,6 +314,12 @@ mod tests {
             | "failGrouping"
             | "readNudgeSettings"
             | "putNudgeSettings" => Denied,
+            "fileMeeting"
+            | "listMeetings"
+            | "readMeeting"
+            | "editMeetingDraft"
+            | "confirmMeetingDraft"
+            | "discardMeetingDraft" => Denied,
             other => {
                 panic!("{other} has no class here: decide what an agent device may do with it")
             }

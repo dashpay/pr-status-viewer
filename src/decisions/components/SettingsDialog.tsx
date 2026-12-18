@@ -1,8 +1,10 @@
 // Settings for Decisions: the team's service (its address, how reaching it
 // goes, signing in with a device token), the desktop app's "This computer
-// carries out decisions" switch with its limits, the people who may sign in
-// (admins only), the teams an expectation can be of (an admin adds, edits and
-// removes them), the viewer's own Slack nudges and the viewer's devices.
+// carries out decisions" switch with its limits and what it may do (grade,
+// group the roadmap, draft from meetings), Google Meet, the people who may
+// sign in (admins only), the teams an expectation can be of (an admin adds,
+// edits and removes them), the viewer's own Slack nudges and the viewer's
+// devices.
 
 import { Suspense, lazy, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog } from "../../components/ui/Dialog";
@@ -13,6 +15,7 @@ import { toDecisionsError } from "../api";
 import { useDecisions } from "../state/store";
 import type { Device, DeviceKind, Person, Problem, RunnerSettings, Team } from "../types";
 import { CONNECTION_LABEL, sameLogin } from "../lib/text";
+import { GoogleMeetSection } from "./GoogleMeetSettings";
 import "./OptionFields.css";
 import "./SettingsDialog.css";
 
@@ -31,6 +34,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
       <div className="dialog-body dl-settings">
         <ServiceSection />
         {features.runner && !isPhone && <RunnerSection />}
+        {features.bringInMeeting && !isPhone && <GoogleMeetSection />}
         {connected && admin && <PeopleSection />}
         {connected && features.expectations && <TeamsSection admin={admin} />}
         {connected && (
@@ -177,6 +181,10 @@ function ServiceSection() {
   );
 }
 
+/** The one sentence under "Draft from meetings on this computer". */
+export const DRAFT_MEETINGS_EXPLAINED =
+  "Meetings you bring in, or that are read from Google Meet, are drafted here by an agent thread each, counted against the cap above. Their text stays on this computer and is deleted once drafted.";
+
 /** The one sentence under "Group the roadmap on this computer". */
 export const GROUP_ROADMAP_EXPLAINED =
   "By itself it starts at most one agent thread every 20 hours for the whole team, which puts issues, pull requests and decisions into epics, and each run costs money.";
@@ -191,6 +199,7 @@ function RunnerSection() {
   const explainId = useId();
   const capId = useId();
   const groupingId = useId();
+  const meetingsId = useId();
 
   useEffect(() => {
     if (!runner) void loadRunner();
@@ -207,7 +216,7 @@ function RunnerSection() {
       setError(message(e));
     }
   };
-  const current: RunnerSettings = runner ?? { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false };
+  const current: RunnerSettings = runner ?? { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false };
   const saveCap = () => {
     const n = Number(cap);
     if (Number.isInteger(n) && n !== current.maxStartsPerDay) void save({ ...current, maxStartsPerDay: n });
@@ -270,6 +279,18 @@ function RunnerSection() {
         </label>
         <p className="dl-settings__text dl-settings__note dim" id={groupingId}>
           {GROUP_ROADMAP_EXPLAINED}
+        </p>
+        <label className="dl-check">
+          <input
+            type="checkbox"
+            checked={current.draftMeetings}
+            aria-describedby={meetingsId}
+            onChange={(e) => void save({ ...current, draftMeetings: e.target.checked })}
+          />
+          <span>Draft from meetings on this computer</span>
+        </label>
+        <p className="dl-settings__text dl-settings__note dim" id={meetingsId}>
+          {DRAFT_MEETINGS_EXPLAINED}
         </p>
       </fieldset>
       {error && (

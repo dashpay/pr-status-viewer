@@ -29,7 +29,7 @@ describe("the web page", () => {
     expect(screen.queryByRole("button", { name: "New decision" })).toBeNull();
   });
 
-  it("should offer Needs me, Expectations, Questions, the Roadmap, the team log and the inbox, and nothing of the app's", async () => {
+  it("should offer Needs me, Expectations, Questions, the Roadmap, Meetings, the team log and the inbox, and nothing of the app's", async () => {
     await web();
     const nav = within(screen.getByRole("navigation", { name: "Decisions" }));
     expect(nav.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
@@ -37,6 +37,7 @@ describe("the web page", () => {
       "#/expectations",
       "#/questions",
       "#/roadmap",
+      "#/meetings",
       "#/log",
       "#/inbox",
     ]);
@@ -66,6 +67,26 @@ describe("the web page", () => {
     });
     await waitFor(() => expect(app.getState().decisionScreen).toEqual({ kind: "decision", id: "D-12", back: { kind: "log" } }));
     expect(await screen.findByRole("heading", { level: 2, name: "Should the SDK's fetch call be renamed before 5.2?" })).toBeInTheDocument();
+  });
+
+  it("should follow the hash to the Meetings list and to one meeting, where drafts are confirmed, edited and discarded, and nothing acts on a computer", async () => {
+    const user = userEvent.setup();
+    const { app } = await web();
+    const nav = within(screen.getByRole("navigation", { name: "Decisions" }));
+    await waitFor(() => expect(nav.getByRole("link", { name: /^Meetings/ })).toHaveAccessibleName(/^Meetings\s*5\s*drafts waiting$/));
+    act(() => {
+      window.location.hash = "#/meetings";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await waitFor(() => expect(app.getState().decisionScreen).toEqual({ kind: "meetings" }));
+    expect(await screen.findByRole("region", { name: "Meetings" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Bring in a meeting" })).toBeNull();
+    expect(screen.queryByRole("region", { name: /On this computer/ })).toBeNull();
+    await user.click(await shownRow("M-4"));
+    await waitFor(() => expect(window.location.hash).toBe("#/m/M-4"));
+    expect(await screen.findByRole("heading", { level: 2, name: "Platform standup" })).toBeInTheDocument();
+    const draft = await waitFor(() => document.querySelector<HTMLElement>("[data-draft='d1']")!);
+    for (const name of ["Confirm", "Edit", "Discard"]) expect(within(draft).getByRole("button", { name })).toBeInTheDocument();
   });
 
   it("should follow the hash to the Expectations list and to one expectation, and write it when one opens", async () => {

@@ -182,6 +182,29 @@ Neither format is ours: any surprise means "unavailable" (for the other
 computer, a state and one plain sentence in its sidebar line), never an
 error dialog.
 
+Google Meet (`google/`, desktop only, `#[cfg(not(mobile))]`): PR Status
+signs a person in to Google (OAuth for an installed app, PKCE, the same
+one-shot `127.0.0.1` listener as the T3 Code remote sign-in) and reads the
+transcripts and Gemini notes of meetings they organize, for the runner to
+draft from. Everything the app does with Google is behind the `GoogleMeet`
+trait; `GoogleClient` is the real one. The refresh token, the granted
+scopes and the email are one keychain item (service `org.dash.prstatus`,
+account `google`), read once per run, never in the config; the access
+token is in memory only. A sign-in is kept only when
+`meetings.space.readonly` was granted; `drive.meet.readonly` is optional
+and only ever used for the notes document. Every request goes over https
+to Google's own hosts (`google::net` refuses any other before sending),
+follows no redirect, and logs counts only, never a title, a meeting's
+text, a URL with a query or a token. Which meetings are read is the
+person's choice in Settings (`RunnerConfig::google_reading`: every meeting
+they organize, or chosen series by meeting code), from the time they made
+it, and nothing at all while "Draft from meetings on this computer" is
+off. The client id is built in (`PR_STATUS_GOOGLE_CLIENT_ID`, and
+`PR_STATUS_GOOGLE_CLIENT_SECRET`, at build time); without one the sign-in
+is not offered. Never run the Google sign-in, call Google, or touch the
+real keychain from tests, examples or scripts: it is exercised on fakes
+only (`google::fake::FakeGoogle`, and the HTTP fake its own tests use).
+
 Reading T3 Code is as it always was: the sync engine runs `thread list`
 and nothing else, and T3 Code on another computer is only ever read.
 Acting in T3 Code happens in exactly one place, the decisions runner
@@ -210,8 +233,12 @@ Acting in T3 Code happens in exactly one place, the decisions runner
   after core's claim); and a grouping run of the roadmap it claimed (ONE
   start, and one request to hand the report in again,
   `runner/grouping.rs`), only while "Group the roadmap on this computer"
-  (`RunnerConfig::group_roadmap`, off by default) is on as well. A new
-  reason to act is a change to this list.
+  (`RunnerConfig::group_roadmap`, off by default) is on as well; and a
+  meeting the person brought in (ONE start per meeting, one meeting at a
+  time, and one request to hand the report in again,
+  `runner/meetings.rs`), only while "Draft from meetings on this
+  computer" (`RunnerConfig::draft_meetings`, off by default) is on as
+  well. A new reason to act is a change to this list.
 
 `run/` builds a pull request's code and opens the project's iOS or Android
 example app on a simulator or emulator. It is separate from the sync engine:
@@ -272,8 +299,9 @@ owns:
   `schemas/expectation.schema.json`,
   `schemas/new-expectation.schema.json`, `schemas/question.schema.json`,
   `schemas/new-question.schema.json`, `schemas/epic.schema.json`,
-  `schemas/new-epic.schema.json`, `schemas/grouping.schema.json` and
-  `schemas/feed.schema.json` are generated from the types and committed. A test fails when they differ;
+  `schemas/new-epic.schema.json`, `schemas/grouping.schema.json`,
+  `schemas/feed.schema.json`, `schemas/meeting.schema.json` and
+  `schemas/drafting.schema.json` are generated from the types and committed. A test fails when they differ;
   regenerate them with
   `cargo run -p decisions-core --example write_schemas`. The grading schema
   is what a grading agent is held to, so the doc comments on `GradingReport`
@@ -284,7 +312,8 @@ owns:
   has a description. The grouping schema is what the thread that groups
   the roadmap is held to, in the same narrow form as the grading schema,
   so the doc comments on `GroupingReport` and the types inside it are that
-  agent's instructions too.
+  agent's instructions too. So is the drafting schema, for the thread
+  that drafts from a meeting (`DraftingReport`).
 - **Expectations** (`expectation/`): what one person expects of another
   person or of a team by a date (`E-<number>`). `mod.rs` is the record,
   who it is between (`Party`, `Team`), what it is about (`About`: epics,
@@ -448,6 +477,29 @@ owns:
   model's prompt with shell or file tools. Do not add a public or
   tokenless view of the feed, or a way to push it out, without a
   decision.
+- **Meetings** (`meeting/`): a meeting someone brought in (`M-<number>`)
+  and the drafts a thread made of it (`d<number>` within it). `mod.rs` is
+  the record and every way it changes (`Meeting::from_filing`, `edit`,
+  `confirm`, `discard`, `expire`), what a draft proposes
+  (`DraftProposal`, whose `filing` says whether it can be filed as it
+  stands: a decision never can) and what a person files from one
+  (`DraftFiling`). A meeting holds no meeting text, only drafts with short
+  quotes, and only its owner ever sees it: another person's meeting is
+  `not_found`. A settled draft's content is erased at once, and a draft
+  left `MEETING_DRAFT_DAYS` days expires and is erased (`expire`, which
+  never raises the version; `MeetingView::of` shows it expired before a
+  store has written it). `drafting.rs` is the thread that drafts:
+  `DraftingInput` (the meeting text as data, with the people, teams and
+  repositories a draft may name) and `DraftingReport`, held to the
+  drafting schema, whose doc comments are that agent's instructions, in
+  the same narrow form as the grading schema. `check_report` is the strict
+  check, run where the text is: a draft whose quote is not in the text is
+  dropped, and a person, team, date or repository the input does not hold
+  is left out, never trusted. Meetings are never restricted (the team's
+  service keeps them, for their owner alone), never graded, and an agent's
+  device can do nothing with them. Its JSON is pinned by
+  `tests/fixtures/meeting.json`, which `meeting/wire.rs` builds through
+  the rules, change by change.
 
 Rules for that crate: no I/O, no network, no async and no clock (the current
 time is always a parameter), so it builds for every target the app builds
@@ -551,6 +603,18 @@ Rules that must not be broken:
   when the sender starts, notes what a stop cut off as possibly sent. The
   text of a message is never stored. Removing a person from the list
   deletes their settings.
+- **Meetings are the team register's only, and their owner's alone.**
+  `engine/meetings.rs` refuses every meeting call on a local register,
+  answers another person's meeting as `not_found` (whether or not it
+  exists), and changes a meeting only through core's `Meeting` methods. A
+  confirmation files the record as the owner through the same code as the
+  record's own filing call (`file_decision_in`, `file_expectation_in`,
+  `file_question_in`), in the same transaction as `Meeting::confirm`, so
+  a refused record leaves the draft as it was. A change adds a change
+  event that names the meeting (`ChangeEvent::Meeting`), sent to its owner
+  only. Drafts that ran out of time are erased on the service's
+  once-a-minute tick (`expire_meetings`). Meetings are left out of the
+  export: what is in them is the owner's.
 - **Events are only ever added.** Every change gets the next number in the
   `events` table; the change stream and paging read from it. A change to a
   decision by a person raises its version; what a machine observes (a pull
@@ -725,7 +789,10 @@ Rules that must not be broken:
   computer's register is ever in it. The three grouping calls
   (`claim_grouping`, `complete_grouping`, `fail_grouping`) are among them.
   The `decide` tool makes none of them: an agent's device is refused all
-  three, and both nudge settings calls.
+  three, and both nudge settings calls. So are the six meeting calls
+  (`file_meeting`, `meetings`, `meeting`, `edit_meeting_draft`,
+  `confirm_meeting_draft`, `discard_meeting_draft`): a meeting is its
+  owner's alone, and an agent's device is refused every one.
 - **This crate never reads the system keychain** and does not link
   `keyring`. The app keeps its own token there and hands it in. The tool's
   token comes from `DECISIONS_TOKEN` or the file `agent-token`, which is
@@ -823,7 +890,8 @@ call and merges the two registers.
   unchanged; a failure rejects with core's `ApiError` body, never an
   `AppError` string. A test compares the command list with the TypeScript
   table and with the handler list in `lib.rs`: add a command in all three.
-  The six desktop-only commands answer `not_allowed` on a phone.
+  The commands whose contract entry says "Desktop only" answer
+  `not_allowed` on a phone.
 - `types.rs`: the types the UI defines itself (`ActionView`, `GoalsView`,
   `DecisionsConnection`, `RunnerSettings`, the `decisions-changed`
   payload). They mirror "Defined by the UI" in `src/decisions/types.ts`.
@@ -871,6 +939,15 @@ call and merges the two registers.
   `decisions_put_nudge_settings` are each one call on the hub, to the
   team's service only, on a desktop and a phone alike. The app sends no
   nudge: the team's service does.
+- Meetings: `decisions_meetings`, `decisions_meeting`,
+  `decisions_edit_meeting_draft`, `decisions_confirm_meeting_draft` and
+  `decisions_discard_meeting_draft` are each one call on the hub, to the
+  team's service only, on any device. `decisions_bring_in_meeting`,
+  `decisions_meeting_queue`, `decisions_forget_meeting` and the four
+  `decisions_google*` commands are desktop only: they hand the request to
+  the runner, which keeps the meeting text and the Google sign-in. There
+  is no command that hands a meeting in: only the runner does, after its
+  thread drafted it.
 - `goals.rs`: `build_goals`, a pure function from the open decisions, the
   snapshot and the epics' titles. Goals is its own screen and does not
   read the roadmap's records.
@@ -976,6 +1053,30 @@ call and merges the two registers.
   or the run is failed with one plain sentence that holds nothing the
   report said. No `send_message` is ever made for a grouping. The state
   file and the log hold no title and no report.
+  `meetings.rs` drafts from meetings, only while both
+  `RunnerConfig::enabled` and `RunnerConfig::draft_meetings` are on. A
+  meeting arrives pasted (`decisions_bring_in_meeting`) or read from
+  Google Meet on a pass, and waits in `meeting_queue.rs`: the ONE place a
+  meeting's text is kept, `decisions-meetings.json` in the app's data
+  folder, written owner-only (0600), never the state file, a register or
+  the log. On a pass, with no meeting being drafted: the day's cap, the T3
+  project of the first tracked project that has one, one cheap read that
+  the team's service can take drafts, the people and teams, then ONE
+  `start_thread` (the grader's provider and model, effort `high`, the
+  drafting schema as output schema, the brief in `meeting_brief.md` with
+  core's `DraftingInput` as JSON in one fenced block, written by
+  `brief::render_meeting` so that nothing in the text can end it). That
+  the thread is being started is noted in the queue file before T3 Code is
+  asked; one found after a restart with no thread is failed, never started
+  again. A start that certainly did not happen gives its place in the cap
+  back and is tried again after `ACTION_RETRY_AFTER`, three times in all.
+  The thread is followed through `follow.rs`. Its report is checked with
+  core's `check_report`; the text is deleted at that moment, and only the
+  checked drafts wait, in the queue file, until `file_meeting` (with the
+  meeting's own key, so a retry files it once) is taken. A meeting is
+  deleted, whatever became of it, `meeting_queue::KEEP_FOR` (a day) after
+  it arrived, on every pass, with the switches on or off. Its log lines
+  hold ids and counts, never a title, a quote or the text.
 
 Rules that must not be broken:
 
@@ -991,7 +1092,12 @@ Rules that must not be broken:
   a retry. A failed action or grading is tried three times in all.
 - **Every step of the runner is one plain line in the log**: ids only,
   never a message, a prompt, a report or a token.
-- **A phone keeps no register and writes no file for decisions.**
+- **A phone keeps no register and writes no file for decisions.** Nor
+  any meeting text: bringing a meeting in is desktop only.
+- **A meeting's text stays on the computer it was brought in on**, in
+  the queue file only, and is deleted within a day whatever happens. Only
+  checked drafts, each with its short quote, are ever sent, and only to
+  the team's service.
 - Tests build the hub over the real service run in process
   (`decisions::testing::FakeHubs`, on `decisions-client`'s `testing`
   feature) and fake the rest. They never reach a real decisions service,
@@ -1003,7 +1109,7 @@ Rules that must not be broken:
 - `api.ts` is the only file in the area that talks to a backend. It holds `DecisionsApi`, the Tauri command contract table (`TAURI_CONTRACT`, one `decisions_*` command per method, plus the `decisions-changed` event), the Tauri implementation, and the HTTP implementation for the web page (core's routes under `/api/v1` on the same origin, the cookie session, `EventSource` on the stream). `ROUTES` copies core's `api/routes.rs`; a test reads that file and fails when they differ. `backend.ts` chooses Tauri or the mock; `web/main.tsx` builds the HTTP backend.
 - The mock (`mock/`) is the backend in a browser and in tests. Its `engine.ts` copies core's rules; only the mock may use it. The UI shows what the backend's `DecisionView` says and never works out importance, order, letters, next statuses or a plan's summary itself.
 - State lives in `state/store.ts` (`useDecisions`); without a `DecisionsProvider` the hooks read an inert store, so screens and tests that do not wire the area in see nothing of it. Every edit passes the version the person was looking at; on `version_conflict` the store reads the decision again and keeps one sentence in `notices`.
-- Navigation is `decisionScreen` in the app store (`nav.ts`); the web page mirrors it into the hash (`#/needs-me`, `#/expectations`, `#/questions`, `#/roadmap`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`, `#/log`, `#/inbox`).
+- Navigation is `decisionScreen` in the app store (`nav.ts`); the web page mirrors it into the hash (`#/needs-me`, `#/expectations`, `#/questions`, `#/roadmap`, `#/meetings`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`, `#/m/M-4`, `#/log`, `#/inbox`).
 - Expectations: `types.ts` mirrors core's `expectation/` and `api/expectations.rs` name for name. The mock's rules are `mock/expectationEngine.ts`, a port of core's filing, `moves.rs`, `trace.rs` and `ExpectationView::of`; its test replays core's fixture move by move, so change it together with core. `mock/expectations.ts` holds the made-up data (built through those rules) and the calls; `mockApi.ts` loads it on first use, which keeps it out of the main chunk. The screens show the backend's `ExpectationView` as it is sent: `standing`, `waitsOn`, `criticalForMe`, `moves` and the trace are never worked out in the UI.
 - Expectation screens: `components/Expectations.tsx` (the list; its sections and the ↳ nesting are `lib/expectationList.ts`), `ExpectationRow.tsx`, `ExpectationPage.tsx`, `ExpectationMoves.tsx` ("Your move" and the form of each move that carries text or a date), `NewExpectationDialog.tsx`, "Expectations that need you" at the top of `NeedsMe.tsx`, and Teams in `SettingsDialog.tsx`. Their words are `lib/expectationText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `expectationList`, `needsMeExpectations`, `expectations`, `subExpectations`, `traces`; an `expectation` change event reads them again. When the team's service does not answer, the screens show the one line `EXPECTATIONS_NEED_SERVICE`, never a dialog.
 - Questions: `types.ts` mirrors core's `question/` and `api/questions.rs`, with `Question` in front of the names an expectation also has (`QuestionState`, `QuestionStep`, `QuestionMove`) and `QuestionAnswer` for core's `question::Answer`. The mock's rules are `mock/questionEngine.ts`, a port of core's asking, `moves.rs`, `notice.rs` and `QuestionView::of`; its test replays core's fixture move by move, so change it together with core. `mock/questions.ts` holds the made-up data and the calls, and `mockApi.ts` loads it on first use. The screens show the backend's `QuestionView` as it is sent: `waitsOn`, `needsMe` and `moves` are never worked out in the UI.
@@ -1014,9 +1120,11 @@ Rules that must not be broken:
 - Roadmap screens: `components/Roadmap.tsx` (one folding section per category, with Edit and Remove on its heading, then "No category"), `EpicRow.tsx` (the row opens the epic; its GitHub issue is a link beside the row, never inside the button), `EpicPage.tsx` ("In its way" as `DecisionRow`, `QuestionRow` and `ExpectationRow`; "What belongs to it" by kind, where an issue or a pull request is only its reference and opens on GitHub; "Add something"; "Move it here" when the refusal has a problem at `move`), and `EpicDialogs.tsx` (New epic, Edit, and a category's form). Their words are `lib/roadmapText.ts`; a test reads core's `EpicState::label` and fails when they differ. In the store: `roadmap`, `epics`, `epicNotices`, and `roadmapChanges`, which goes up on a `roadmap` change event and on every decision, question and expectation change; the Roadmap screen and an open epic's page read themselves again when it does, and nothing is read while neither shows. Without the team's service the screens show the one line `ROADMAP_NEEDS_SERVICE`. Goals (`Goals.tsx`) is another screen and is not built from these records.
 - Why an epic slipped: `components/WhyItSlipped.tsx`, on `EpicPage.tsx` above "In its way", shows `EpicView.slip` as it is sent: the level, the causes and their order, the waits and the events are never worked out in the UI, and the section is not shown when `slip` is absent. Its words are `lib/slipText.ts`; a test reads core's `SlipLevel::label` and `SlipLevel::sentence` and fails when they differ. The mock's rules are `mock/slipEngine.ts`, a port of core's `roadmap/slip.rs` (`oneEpicViewOf` is core's `EpicView::one`); its test replays core's `epic-slip.json`, so change it together with core. The tied rules it shares with "In its way" are `decisionIsTied`, `questionIsTied` and `expectationIsTied` in `mock/roadmapEngine.ts`. On a phone the id of each event keeps its touch height in a column of its own. `WhyItSlipped` is a lazy chunk of its own (it keeps the web page's main chunk under 500 kB), fetched as the page opens; when it cannot be fetched the section shows one line instead and the rest of the page stays (`EpicPage.notLoaded.test.tsx`). Nothing in the main chunk may import `lib/slipText.ts` or `WhyItSlipped.tsx`, or the split is lost.
 - Slack nudges: `types.ts` mirrors core's `nudge/` and `api/nudges.rs`, with `Nudge` in front of `Subject` (`NudgeSubject`). The viewer's own settings are "Slack nudges" in `SettingsDialog.tsx`, whose body is `components/NudgeSettings.tsx`, loaded as a chunk of its own so the web page stays under 500 kB; it shows on the desktop, a phone and the web page whenever the team's service is connected. It checks a member ID's form before sending (the service cannot read a body with a bad one), saves at the version read and reads the settings again on `version_conflict`. Its words are `lib/nudgeText.ts`; a test reads core's `NudgeKind::label` and `NudgeState::label` and fails when they differ. The mock's rules are `mock/nudges.ts`, a port of core's `NudgeSettings::apply`; its test makes core's fixture again.
+- Meetings: `types.ts` mirrors core's `meeting/` and `api/meetings.rs` (with `MeetingDraftState` for core's draft state, `DraftKind`, `DraftProposal`, `DraftFiling`), and defines `BringInMeetingRequest`, `MeetingQueue`, `MeetingQueueEntry`, `GoogleMeetStatus` and `GoogleReadingSettings` under "Defined by the UI" (mirrored in Rust's `types.rs`). The mock's rules are `mock/meetingEngine.ts`, a port of core's `meeting/mod.rs` (`from_filing`, `check_open`, `filing_for`, `edit`, `confirm`, `discard`, `expire`, `DraftProposal::filing`, `MeetingView::of`); its test rebuilds core's `meeting.json` change by change, so change it together with core. `mock/meetings.ts` holds the made-up data and calls, loaded on first use. Words are in `lib/meetingText.ts`; a test reads core's `label` functions of `MeetingSource`, `DraftKind` and `MeetingDraftState`. The screens show the backend's `MeetingView` as sent: whether a draft can be confirmed as it stands is the backend's `invalid_input`, never worked out in the UI, except that a decision always opens the completion form ("Complete and confirm") and is filed with `visibility: "team"`.
+- Meeting screens: `components/Meetings.tsx` (the list, "Waiting for you" and all; on the desktop "Bring in a meeting" and "On this computer", the queue in `MeetingQueue.tsx`, read again every 10 seconds while it shows), `MeetingRow.tsx`, `MeetingPage.tsx` (the drafting thread's notes as plain text, never markup), `MeetingDraftCard.tsx` (the kind in words, the proposal, the quote, Confirm or "Complete and confirm", Edit, Discard; a settled draft shows only where it ended), `DraftEditForm.tsx`, `CompleteDraftDialog.tsx` (builds the whole filing from the proposal), `BringInMeetingDialog.tsx`, and `GoogleMeetSettings.tsx` in Settings. Navigation `meetings` and `meeting` (`#/meetings`, `#/m/M-4`). In the store: `meetingList`, `meetingDrafts` (the sidebar count), `meetings`, `meetingNotices`, `meetingQueue`; a `meeting` change event reads them again. `features.meetings` shows the screens; `features.bringInMeeting` (desktop app only, never on a phone or the web page) shows bringing in, the queue and Google. Without the team's service the list shows the one line `MEETINGS_NEED_SERVICE`; on the desktop the queue stays below it, because it is on this computer.
 - Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
 - `L-` ids and `visibility: "restricted"` are "Only on this Mac": never offered for sharing, except "Move to the team register" on the desktop.
-- On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, a question's threads to tell, and "Group now".
+- On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, a question's threads to tell, "Group now", and bringing a meeting in, the meetings on this computer and Google Meet.
 - "Ask the grader" (`components/Questions.tsx`) is read from the history: a comment whose `detail.kind` is `question` or `reply` (core's `CommentKind`). The runner sends the question to the grading's thread and then records it; the grader replies with `decide comment <id> --reply -`. A register refuses a `question` from an agent's tool, and `decide` has no way to post one. The history shows one line for each and keeps their text in the panel.
 - The screens and dialogs are loaded lazily from `App.tsx`; keep the main chunk under 500 kB. The mock is loaded lazily too: `backend.ts` hands the app a stand-in that loads `mock/mockApi.ts` on its first call (`createLazyMockDecisionsApi`), so nothing in the app's own code may import `mock/` directly. Tests build the mock themselves.
 - Same UI rules as the rest: tokens only, one `.css` per component, every state in words, sentence case, tests beside the code.

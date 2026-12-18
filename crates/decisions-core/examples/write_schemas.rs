@@ -1,6 +1,6 @@
 //! Writes the files of `schemas/` at the top of the repository (the
 //! decision, grading, filing, expectation, new expectation, question, new
-//! question, epic, new epic, grouping and feed schemas)
+//! question, epic, new epic, grouping, feed, meeting and drafting schemas)
 //! from the types in this crate. Run it after
 //! changing a type or a doc comment that the schemas show:
 //!

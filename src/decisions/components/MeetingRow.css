@@ -1,0 +1,8 @@
+/* A meeting row: a decision row's frame (DecisionRow.css), with how many
+   drafts wait on the right. */
+.mt-row { grid-template-columns: minmax(0, 1fr) 190px; }
+.mt-row__title { font-weight: 600; }
+.mt-row__count { font-weight: 650; }
+
+:root[data-layout="phone"] .mt-row { grid-template-columns: minmax(0, 1fr); }
+:root[data-layout="phone"] .mt-row__waiting { font-size: 13px; }

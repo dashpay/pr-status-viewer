@@ -1,0 +1,54 @@
+/* One draft of a meeting: a card with its kind, what it proposes, the words
+   it came from and the three actions; one line once it is settled. */
+.mt-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  min-width: 0;
+}
+.mt-draft.settled { padding: 6px 12px; background: var(--secondary); }
+.mt-draft__head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; }
+.mt-draft__id { font-size: 11.5px; }
+.mt-draft__settled { font-weight: 600; }
+.mt-draft__when { font-size: 11px; }
+.mt-draft__text { margin: 0; font-size: 14px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.mt-draft__detail { margin: 0; font-size: 12.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.mt-draft__facts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 11.5px; }
+.mt-draft__facts > div { display: flex; gap: 4px; min-width: 0; }
+.mt-draft__facts dt { color: var(--dim); white-space: nowrap; }
+.mt-draft__facts dd { margin: 0; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+/* Said in words; the colour only repeats that the register does not know them. */
+.mt-draft__unmatched { color: var(--warning); }
+.mt-draft__quote { margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.mt-draft__quote blockquote {
+  margin: 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--border);
+  font-size: 12.5px;
+  font-style: italic;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mt-draft__quote figcaption { padding-left: 13px; font-size: 11px; }
+.mt-draft__as { margin: 0; font-size: 11.5px; }
+.mt-draft__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mt-draft__ask { font-size: 12px; font-weight: 600; }
+.mt-draft__error { margin: 0; }
+
+:root[data-layout="phone"] .mt-draft { gap: 8px; padding: 12px; }
+:root[data-layout="phone"] .mt-draft.settled { padding: 10px 12px; }
+:root[data-layout="phone"] .mt-draft__head { font-size: 14px; }
+:root[data-layout="phone"] .mt-draft__when,
+:root[data-layout="phone"] .mt-draft__id { font-size: 13px; }
+:root[data-layout="phone"] .mt-draft__text { font-size: 16px; }
+:root[data-layout="phone"] .mt-draft__detail,
+:root[data-layout="phone"] .mt-draft__quote blockquote { font-size: 15px; }
+:root[data-layout="phone"] .mt-draft__facts { flex-direction: column; font-size: 14px; }
+:root[data-layout="phone"] .mt-draft__quote figcaption,
+:root[data-layout="phone"] .mt-draft__as,
+:root[data-layout="phone"] .mt-draft__ask { font-size: 13px; }
+:root[data-layout="phone"] .mt-draft__actions .btn { flex: 1 1 auto; min-height: var(--touch); font-size: 15px; }

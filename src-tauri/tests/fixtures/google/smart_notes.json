@@ -1,0 +1,14 @@
+{
+  "smartNotes": [
+    {
+      "name": "conferenceRecords/rec-weekly/smartNotes/n-1",
+      "state": "FILE_GENERATED",
+      "startTime": "2026-12-17T09:00:05Z",
+      "endTime": "2026-12-17T09:31:40Z",
+      "docsDestination": {
+        "document": "doc-notes-1",
+        "exportUri": "https://docs.google.com/document/d/doc-notes-1"
+      }
+    }
+  ]
+}

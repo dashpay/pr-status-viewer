@@ -183,6 +183,7 @@ describe("words for the automatic grouping", () => {
     maxStartsPerDay: 5,
     gradeNewDecisions: true,
     groupRoadmap: true,
+    draftMeetings: false,
     ...extra,
   });
 

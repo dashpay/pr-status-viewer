@@ -107,6 +107,7 @@ describe("the app with decisions", () => {
       "Expectations",
       "Questions",
       "Roadmap",
+      "Meetings",
       "Goals",
       "Team log",
       "Inbox",
@@ -173,6 +174,7 @@ describe("the app with decisions", () => {
       "Go to Decisions: Expectations",
       "Go to Decisions: Questions",
       "Go to Decisions: Roadmap",
+      "Go to Decisions: Meetings",
       "Go to Decisions: Goals",
       "Go to Decisions: Team log",
       "Go to Decisions: Inbox (3)",
@@ -180,6 +182,7 @@ describe("the app with decisions", () => {
       "New expectation…",
       "Ask a question…",
       "New epic…",
+      "Bring in a meeting…",
       "Decisions settings…",
     ]) {
       expect(labels.some((l) => l.startsWith(label)), label).toBe(true);

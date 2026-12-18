@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use decisions_core::api::{ApiError, HealthResponse};
 use decisions_core::ids::{
     ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, GroupingRunId,
-    JobId, LinkId, Login, OptionId, QuestionId, TeamName,
+    JobId, LinkId, Login, MeetingDraftId, MeetingId, OptionId, QuestionId, TeamName,
 };
 use decisions_core::port::{self, Carries, Endpoint, Method};
 use decisions_register::{Caller, Register};
@@ -89,7 +89,8 @@ from_segment!(
     QuestionId,
     EpicId,
     CategoryName,
-    GroupingRunId
+    GroupingRunId,
+    MeetingId
 );
 
 impl FromSegments for (DecisionId, OptionId) {
@@ -106,6 +107,15 @@ impl FromSegments for (DecisionId, LinkId) {
         Ok((
             DecisionId::parse(segment(segments, 0)?)?,
             LinkId::parse(segment(segments, 1)?)?,
+        ))
+    }
+}
+
+impl FromSegments for (MeetingId, MeetingDraftId) {
+    fn from_segments(segments: &[&str]) -> Result<Self, ApiError> {
+        Ok((
+            MeetingId::parse(segment(segments, 0)?)?,
+            MeetingDraftId::parse(segment(segments, 1)?)?,
         ))
     }
 }
@@ -327,6 +337,17 @@ serve! {
 
     ReadNudgeSettings => |r, c, (), _, _now| r.read_nudge_settings(c);
     PutNudgeSettings => |r, c, (), q, now| r.put_nudge_settings(c, q, now);
+
+    FileMeeting [Filing] => |r, c, (), q, now| r.file_meeting(c, q, now);
+    ListMeetings => |r, c, (), q, now| r.list_meetings(c, q, now);
+    ReadMeeting => |r, c, id, _, now| r.read_meeting(c, &id, now);
+    EditMeetingDraft => |r, c, (id, draft), q, now| r.edit_meeting_draft(c, &id, &draft, q, now);
+    ConfirmMeetingDraft [Filing] => |r, c, (id, draft), q, now| {
+        r.confirm_meeting_draft(c, &id, &draft, q, now)
+    };
+    DiscardMeetingDraft => |r, c, (id, draft), q, now| {
+        r.discard_meeting_draft(c, &id, &draft, q, now)
+    };
 
     ReportPullRequests => |r, c, (), q, now| r.report_pull_requests(c, q, now);
     ListEvents => |r, c, (), q, _now| r.list_events(c, q);

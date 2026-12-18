@@ -8,6 +8,8 @@ import {
   EPIC_CHANGED_NOTICE,
   EXPECTATION_CHANGED_NOTICE,
   EXPECTATIONS_NEED_SERVICE,
+  MEETING_CHANGED_NOTICE,
+  MEETINGS_NEED_SERVICE,
   QUESTION_CHANGED_NOTICE,
   QUESTIONS_NEED_SERVICE,
   ROADMAP_NEEDS_SERVICE,
@@ -36,7 +38,7 @@ describe("the decisions store", () => {
     expect(s.needsMe.map((v) => v.decision.id)[0]).toBe("D-15");
     expect(s.open.every((v) => ["draft", "grading", "needsYou", "deferred"].includes(v.decision.status.state))).toBe(true);
     expect(s.inbox).toHaveLength(3);
-    expect(s.runner).toEqual({ enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false });
+    expect(s.runner).toEqual({ enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false });
   });
 
   it("should read a decision again when the backend says it changed, and the inbox on an inbox change", async () => {
@@ -88,7 +90,7 @@ describe("the decisions store", () => {
       throw new DecisionsError({ code: "invalid_input", message: "No." });
     };
     const before = store.getState().runner;
-    await expect(store.getState().setRunner({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(store.getState().setRunner({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false })).rejects.toMatchObject({ code: "invalid_input" });
     expect(store.getState().runner).toEqual(before);
   });
 
@@ -364,6 +366,65 @@ describe("the decisions store", () => {
       expect(store.getState().epicMissing["R-1"]).toBe(ROADMAP_NEEDS_SERVICE);
     }
     expect(ROADMAP_NEEDS_SERVICE).toBe("The roadmap needs the team's decisions service, which is not connected.");
+  });
+
+  it("should count the drafts that wait for the viewer, and read the meetings again when one changes", async () => {
+    const { api, store } = await loaded();
+    await vi.waitFor(() => expect(store.getState().meetingDrafts).toBe(5));
+    await store.getState().loadMeetings();
+    expect(store.getState().meetingList.items.map((v) => v.meeting.id)).toEqual(["M-4", "M-3"]);
+    await store.getState().loadMeeting("M-4");
+    const changes = store.getState().meetingChanges;
+    // Discarded in another window: the change event reads the count and the list again.
+    await api.discardMeetingDraft("M-3", "d3", { expectedVersion: 3 });
+    await vi.waitFor(() => expect(store.getState().meetingDrafts).toBe(4));
+    await vi.waitFor(() => expect(store.getState().meetingList.items.map((v) => v.meeting.id)).toEqual(["M-4"]));
+    expect(store.getState().meetingChanges).toBe(changes + 1);
+  });
+
+  it("should confirm a draft at the version that was shown, and list the record it became where its kind is listed", async () => {
+    const { store } = await loaded();
+    await store.getState().loadMeeting("M-4");
+    const result = await store.getState().confirmMeetingDraft("M-4", "d2", 1, null);
+    expect(result.record.kind).toBe("question");
+    expect(store.getState().meetings["M-4"].meeting.version).toBe(2);
+    expect(store.getState().meetings["M-4"].newDrafts).toBe(3);
+    await vi.waitFor(() => expect(store.getState().meetingDrafts).toBe(4));
+    const discarded = await store.getState().discardMeetingDraft("M-4", "d1", 2);
+    expect(discarded.meeting.drafts[0].state.state).toBe("discarded");
+  });
+
+  it("should say once that a meeting changed when a change loses to someone else's, and show the new version", async () => {
+    const { api, store } = await loaded();
+    await store.getState().loadMeeting("M-4");
+    (await api.meetingsMock()).simulateMeetingChange("M-4", false);
+    await expect(store.getState().discardMeetingDraft("M-4", "d1", 1)).rejects.toMatchObject({ code: "version_conflict", currentVersion: 2 });
+    expect(store.getState().meetingNotices["M-4"]).toBe(MEETING_CHANGED_NOTICE);
+    expect(store.getState().meetings["M-4"].meeting.version).toBe(2);
+    await store.getState().discardMeetingDraft("M-4", "d1", 2);
+    expect(store.getState().meetingNotices["M-4"]).toBeUndefined();
+  });
+
+  it("should hold no meetings, and say they need the service, while the team's service is out of reach", async () => {
+    const { store } = await loaded({ state: "unreachable" });
+    await store.getState().loadMeetings();
+    expect(store.getState().meetingList).toMatchObject({ loaded: true, unavailable: true, items: [] });
+    await store.getState().loadMeeting("M-4");
+    expect(store.getState().meetingMissing["M-4"]).toBe(MEETINGS_NEED_SERVICE);
+    expect(store.getState().meetingDrafts).toBe(0);
+    expect(MEETINGS_NEED_SERVICE).toBe("Meetings need the team's decisions service.");
+  });
+
+  it("should read the meetings on this computer and Google Meet, and keep what each answers", async () => {
+    const { store } = await loaded();
+    await store.getState().loadMeetingQueue();
+    expect(store.getState().meetingQueue.entries.map((e) => e.state)).toEqual(["drafting", "waiting", "failed"]);
+    await store.getState().forgetMeeting("mq_9b4c");
+    await vi.waitFor(() => expect(store.getState().meetingQueue.entries).toHaveLength(2));
+    await store.getState().loadGoogle();
+    expect(store.getState().google?.state).toBe("signedOut");
+    await store.getState().googleSignIn();
+    expect(store.getState().google?.state).toBe("signedIn");
   });
 
   it("should be inert where no provider wires the area in", () => {

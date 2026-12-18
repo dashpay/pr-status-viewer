@@ -15,6 +15,9 @@ pub mod error;
 pub mod feed;
 pub mod github;
 pub mod github_auth;
+/// Google Meet: the sign-in and the reading of meetings. Desktop only.
+#[cfg(not(mobile))]
+pub mod google;
 pub mod merge;
 pub mod model;
 pub mod platform;
@@ -78,6 +81,13 @@ pub fn run() {
             app.manage(github_token);
             tauri::async_runtime::spawn(Arc::clone(&engine).run());
 
+            // The Google Meet client, for the runner below. Desktop only.
+            #[cfg(not(mobile))]
+            let google = Arc::new(google::GoogleClient::new(
+                google::ReqwestHttp::new()?,
+                Arc::clone(&keychain),
+            ));
+
             // The Decisions area. Its hub is built once GitHub has said who
             // the viewer is; nothing is read from the keychain before then.
             let area: Arc<decisions::commands::AppDecisions> = decisions::Decisions::new(
@@ -105,10 +115,21 @@ pub fn run() {
                             .app_data_dir()?
                             .join(decisions::runner::STATE_FILE),
                         cache_dir: app.path().app_cache_dir()?,
+                        meetings_file: app
+                            .path()
+                            .app_data_dir()?
+                            .join(decisions::runner::QUEUE_FILE),
                     },
                 );
+                // The Google sign-in is read from the keychain once, off
+                // the async threads, before the runner first asks for it.
+                let preloaded = Arc::clone(&google);
+                runner.set_google(google);
                 area.set_runner(runner.clone());
-                tauri::async_runtime::spawn(runner.run());
+                tauri::async_runtime::spawn(async move {
+                    preloaded.preload().await;
+                    runner.run().await;
+                });
             }
 
             #[cfg(not(mobile))]
@@ -237,6 +258,18 @@ pub fn run() {
             decisions::commands::decisions_sign_out,
             decisions::commands::decisions_runner_settings,
             decisions::commands::decisions_set_runner_settings,
+            decisions::commands::decisions_meetings,
+            decisions::commands::decisions_meeting,
+            decisions::commands::decisions_edit_meeting_draft,
+            decisions::commands::decisions_confirm_meeting_draft,
+            decisions::commands::decisions_discard_meeting_draft,
+            decisions::commands::decisions_bring_in_meeting,
+            decisions::commands::decisions_meeting_queue,
+            decisions::commands::decisions_forget_meeting,
+            decisions::commands::decisions_google,
+            decisions::commands::decisions_google_sign_in,
+            decisions::commands::decisions_google_sign_out,
+            decisions::commands::decisions_set_google_reading,
             #[cfg(not(mobile))]
             commands::runner::run_targets,
             #[cfg(not(mobile))]

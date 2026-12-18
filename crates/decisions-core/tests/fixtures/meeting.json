@@ -1,0 +1,66 @@
+{
+  "id": "M-4",
+  "title": "Platform standup",
+  "heldAt": "2026-12-18T10:00:00Z",
+  "source": "pasted",
+  "owner": "sam",
+  "notes": "Two people spoke over each other at the end; I left that part out.",
+  "skipped": 1,
+  "drafts": [
+    {
+      "id": "d1",
+      "kind": "expectation",
+      "content": null,
+      "edited": true,
+      "state": {
+        "state": "confirmed",
+        "record": {
+          "kind": "expectation",
+          "id": "E-7"
+        },
+        "at": "2026-12-19T10:00:00Z"
+      }
+    },
+    {
+      "id": "d2",
+      "kind": "question",
+      "content": null,
+      "edited": false,
+      "state": {
+        "state": "discarded",
+        "at": "2026-12-19T10:00:00Z"
+      }
+    },
+    {
+      "id": "d3",
+      "kind": "decision",
+      "content": {
+        "proposal": {
+          "kind": "decision",
+          "text": "Which host runs the decisions service?",
+          "detail": "The team needs one place for it before January.",
+          "who": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "whoNamed": "Sam",
+          "due": null,
+          "options": [
+            "A small server",
+            "The build Mac"
+          ],
+          "project": null
+        },
+        "quote": "Sam will decide where the decisions service runs.",
+        "saidBy": "Ana"
+      },
+      "edited": false,
+      "state": {
+        "state": "new"
+      }
+    }
+  ],
+  "version": 4,
+  "createdAt": "2026-12-18T10:00:00Z",
+  "updatedAt": "2026-12-19T10:00:00Z"
+}

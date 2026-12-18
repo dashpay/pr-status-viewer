@@ -773,6 +773,182 @@ async fn should_keep_nudge_settings_in_the_teams_service_only() {
 }
 
 #[tokio::test]
+async fn should_keep_meetings_in_the_teams_service_for_their_owner_alone() {
+    use decisions_core::api::{
+        ConfirmMeetingDraftRequest, DiscardMeetingDraftRequest, EditMeetingDraftRequest,
+        FileMeetingRequest, ListMeetingsQuery, MeetingFilter,
+    };
+    use decisions_core::expectation::NewParty;
+    use decisions_core::meeting::{
+        DraftKind, DraftProposal, MeetingDraftState, MeetingSource, NewMeeting, NewMeetingDraft,
+        RecordRef,
+    };
+
+    let service = TestService::new(&["sam", "ana"]);
+    let sam = hub_of(&service, "sam", DeviceKind::Person);
+    let ana = hub_of(&service, "ana", DeviceKind::Person);
+    let proposal = |kind: DraftKind, text: &str| DraftProposal {
+        kind,
+        text: text.to_owned(),
+        detail: String::new(),
+        who: Some(NewParty::Person {
+            login: login("ana"),
+        }),
+        who_named: "Ana".to_owned(),
+        due: Some(chrono::NaiveDate::from_ymd_opt(2026, 12, 22).unwrap()),
+        options: Vec::new(),
+        project: None,
+    };
+    let handing_in = || FileMeetingRequest {
+        key: key("meeting"),
+        meeting: NewMeeting {
+            title: "Platform standup".to_owned(),
+            held_at: at(0),
+            source: MeetingSource::Pasted,
+            notes: String::new(),
+            skipped: 0,
+            drafts: vec![
+                NewMeetingDraft {
+                    proposal: proposal(DraftKind::Expectation, "The sync fix is merged"),
+                    quote: "Ana: I can have the sync fix merged by Tuesday.".to_owned(),
+                    said_by: "Ana".to_owned(),
+                },
+                NewMeetingDraft {
+                    proposal: proposal(DraftKind::Expectation, "The release notes are out"),
+                    quote: "Ana: and the release notes after that.".to_owned(),
+                    said_by: "Ana".to_owned(),
+                },
+            ],
+        },
+    };
+
+    // An agent's token can do nothing with a meeting.
+    let tool = hub_of(&service, "sam", DeviceKind::Agent);
+    let error = api(tool.file_meeting(handing_in()).await.unwrap_err());
+    assert!(error.message.starts_with("An agent's token cannot"));
+
+    let filed = sam.file_meeting(handing_in()).await.unwrap();
+    assert!(!filed.already_existed);
+    let id = filed.meeting.meeting.id.clone();
+    assert_eq!(id.as_str(), "M-1");
+    let again = sam.file_meeting(handing_in()).await.unwrap();
+    assert!(again.already_existed, "a retry hands it in once");
+    assert_eq!(again.meeting.meeting.id, id);
+    let error = api(tool
+        .meetings(ListMeetingsQuery::default())
+        .await
+        .unwrap_err());
+    assert!(error.message.starts_with("An agent's token cannot"));
+
+    // Only Sam sees it.
+    assert_eq!(
+        sam.meetings(ListMeetingsQuery::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    assert!(
+        ana.meetings(ListMeetingsQuery {
+            show: Some(MeetingFilter::All),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .items
+        .is_empty()
+    );
+    assert_eq!(
+        api(ana.meeting(&id).await.unwrap_err()).code,
+        ErrorCode::NotFound
+    );
+
+    let d1 = filed.meeting.meeting.drafts[0].id.clone();
+    let d2 = filed.meeting.meeting.drafts[1].id.clone();
+    let mut edited = proposal(
+        DraftKind::Expectation,
+        "The sync fix is merged and released",
+    );
+    edited.detail = "Done means it is in a release.".to_owned();
+    let after_edit = sam
+        .edit_meeting_draft(
+            &id,
+            &d1,
+            EditMeetingDraftRequest {
+                expected_version: 1,
+                proposal: edited,
+            },
+        )
+        .await
+        .unwrap()
+        .meeting;
+    assert_eq!(after_edit.meeting.version, 2);
+    let confirmed = sam
+        .confirm_meeting_draft(
+            &id,
+            &d1,
+            ConfirmMeetingDraftRequest {
+                expected_version: 2,
+                filing: None,
+            },
+        )
+        .await
+        .unwrap();
+    let RecordRef::Expectation { id: expectation } = &confirmed.record else {
+        panic!("not an expectation: {:?}", confirmed.record);
+    };
+    assert_eq!(
+        sam.expectation(expectation)
+            .await
+            .unwrap()
+            .expectation
+            .expectation
+            .what,
+        "The sync fix is merged and released"
+    );
+    let discarded = sam
+        .discard_meeting_draft(
+            &id,
+            &d2,
+            DiscardMeetingDraftRequest {
+                expected_version: 3,
+            },
+        )
+        .await
+        .unwrap()
+        .meeting;
+    assert_eq!(discarded.new_drafts, 0);
+    assert!(
+        discarded
+            .meeting
+            .drafts
+            .iter()
+            .all(|d| d.content.is_none() && d.state != MeetingDraftState::New)
+    );
+
+    // Every one of these went to the service, and none to this computer.
+    let calls = service.calls();
+    for call in [
+        "fileMeeting",
+        "listMeetings",
+        "readMeeting",
+        "editMeetingDraft",
+        "confirmMeetingDraft",
+        "discardMeetingDraft",
+    ] {
+        assert!(calls.contains(&call), "{call} did not reach the service");
+    }
+
+    // Without the service there are no meetings, and nothing waits in the
+    // outbox.
+    service.set_reachable(false);
+    unavailable(sam.file_meeting(handing_in()).await.unwrap_err());
+    unavailable(sam.meeting(&id).await.unwrap_err());
+    assert_eq!(sam.outbox().count().await.unwrap(), 0);
+}
+
+#[tokio::test]
 async fn should_refuse_a_restricted_decision_where_there_is_no_register_for_it() {
     let service = TestService::new(&["sam"]);
     let token = service.token("sam", "phone", DeviceKind::Person);

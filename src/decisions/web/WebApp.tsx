@@ -1,14 +1,14 @@
 // The web page's frame: a bar with the area's name, its views (Needs me,
-// Expectations, Questions, Roadmap, Team log, Inbox, with counts), New decision,
+// Expectations, Questions, Roadmap, Meetings, Team log, Inbox, with counts), New decision,
 // Settings and who is signed in; the area under it. The screen follows the
 // address's hash, written by hand: `#/needs-me`, `#/expectations`,
-// `#/questions`, `#/roadmap`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`,
-// `#/log`, `#/inbox`, so Back and links work.
+// `#/questions`, `#/roadmap`, `#/meetings`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`,
+// `#/r/R-3`, `#/m/M-4`, `#/log`, `#/inbox`, so Back and links work.
 
 import { useEffect, useRef } from "react";
 import { useApp } from "../../state/store";
 import { useDecisions } from "../state/store";
-import { EXPECTATIONS, hashToScreen, listOf, NEEDS_ME, QUESTIONS, ROADMAP, sameScreen, screenToHash, type DecisionListScreen } from "../nav";
+import { EXPECTATIONS, hashToScreen, listOf, MEETINGS, NEEDS_ME, QUESTIONS, ROADMAP, sameScreen, screenToHash, type DecisionListScreen } from "../nav";
 import { DecisionsArea } from "../components/DecisionsArea";
 import { DecisionsDialogs } from "../components/DecisionsDialogs";
 import "./WebApp.css";
@@ -18,6 +18,7 @@ const LINKS: { screen: DecisionListScreen; label: string }[] = [
   { screen: EXPECTATIONS, label: "Expectations" },
   { screen: QUESTIONS, label: "Questions" },
   { screen: ROADMAP, label: "Roadmap" },
+  { screen: MEETINGS, label: "Meetings" },
   { screen: { kind: "log" }, label: "Team log" },
   { screen: { kind: "inbox" }, label: "Inbox" },
 ];
@@ -61,6 +62,8 @@ export function WebApp() {
   const questions = useDecisions((s) => s.features.questions);
   const forYou = useDecisions((s) => s.needsMeQuestions.length);
   const roadmap = useDecisions((s) => s.features.roadmap);
+  const meetings = useDecisions((s) => s.features.meetings);
+  const waitingDrafts = useDecisions((s) => s.meetingDrafts);
   const setDialog = useDecisions((s) => s.setDialog);
   const current = screen ? listOf(screen).kind : "needsMe";
 
@@ -71,7 +74,11 @@ export function WebApp() {
         {ready && (
           <nav className="dw-nav" aria-label="Decisions">
             {LINKS.filter(
-              (l) => (l.screen.kind !== "expectations" || expectations) && (l.screen.kind !== "questions" || questions) && (l.screen.kind !== "roadmap" || roadmap),
+              (l) =>
+                (l.screen.kind !== "expectations" || expectations) &&
+                (l.screen.kind !== "questions" || questions) &&
+                (l.screen.kind !== "roadmap" || roadmap) &&
+                (l.screen.kind !== "meetings" || meetings),
             ).map(({ screen: s, label }) => {
               const count =
                 s.kind === "needsMe"
@@ -82,7 +89,9 @@ export function WebApp() {
                       ? needYou
                       : s.kind === "questions" && forYou > 0
                         ? forYou
-                        : null;
+                        : s.kind === "meetings" && waitingDrafts > 0
+                          ? waitingDrafts
+                          : null;
               return (
                 <a key={s.kind} className="dw-link" href={screenToHash(s)} aria-current={current === s.kind ? "page" : undefined}>
                   {label}
@@ -96,7 +105,11 @@ export function WebApp() {
                             ? " that need you"
                             : s.kind === "questions"
                               ? " that wait on you"
-                              : " waiting for you"}
+                              : s.kind === "meetings"
+                                ? waitingDrafts === 1
+                                  ? " draft waiting"
+                                  : " drafts waiting"
+                                : " waiting for you"}
                       </span>
                     </span>
                   )}

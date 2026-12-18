@@ -5,7 +5,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::event::{CommentKind, Event, EventKind};
-use crate::ids::{CommitSha, DecisionId, DraftId, EpicId, ExpectationId, Login, QuestionId, Repo};
+use crate::ids::{
+    CommitSha, DecisionId, DraftId, EpicId, ExpectationId, Login, MeetingId, QuestionId, Repo,
+};
 use crate::link::{PullRequestObserved, PullRequestState};
 
 /// Which events to list: the team log, or one decision's history. Sent as
@@ -133,6 +135,17 @@ pub enum ChangeEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         epic: Option<EpicId>,
     },
+    /// One of the owner's meetings changed: it was handed in, or a draft
+    /// of it was edited, confirmed, discarded or expired. Sent only to the
+    /// owner.
+    Meeting {
+        /// The number of this change.
+        seq: u64,
+        /// When it happened.
+        at: DateTime<Utc>,
+        /// The meeting that changed.
+        meeting: MeetingId,
+    },
 }
 
 impl ChangeEvent {
@@ -143,7 +156,8 @@ impl ChangeEvent {
             | ChangeEvent::Inbox { seq, .. }
             | ChangeEvent::Expectation { seq, .. }
             | ChangeEvent::Question { seq, .. }
-            | ChangeEvent::Roadmap { seq, .. } => *seq,
+            | ChangeEvent::Roadmap { seq, .. }
+            | ChangeEvent::Meeting { seq, .. } => *seq,
         }
     }
 }
@@ -330,6 +344,21 @@ mod tests {
             .unwrap(),
             roadmap
         );
+        let meeting = ChangeEvent::Meeting {
+            seq: 46,
+            at: at(4),
+            meeting: MeetingId::numbered(4),
+        };
+        assert_eq!(
+            serde_json::to_value(&meeting).unwrap(),
+            serde_json::json!({
+                "subject": "meeting",
+                "seq": 46,
+                "at": "2026-12-16T12:04:00Z",
+                "meeting": "M-4"
+            })
+        );
+        assert_eq!(meeting.seq(), 46);
     }
 
     #[test]

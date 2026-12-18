@@ -15,6 +15,7 @@ mod grading;
 mod grouping;
 mod inbox;
 mod log;
+mod meetings;
 mod nudges;
 mod questions;
 mod roadmap;
@@ -38,8 +39,8 @@ use decisions_core::expectation::Expectation;
 use decisions_core::filing::NewDecision;
 use decisions_core::grading::Grading;
 use decisions_core::ids::{
-    CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId, IdError, JobId, Login, Repo,
-    StoreKind,
+    CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId, IdError, JobId, Login, MeetingId,
+    Repo, StoreKind,
 };
 use decisions_core::importance::Register as Index;
 use decisions_core::job::GradingJob;
@@ -184,6 +185,8 @@ pub struct TickReport {
     pub resumed: Vec<DecisionId>,
     /// The decisions whose level by the rules changed.
     pub levels_changed: Vec<DecisionId>,
+    /// The meetings whose waiting drafts expired, and were erased.
+    pub meetings_expired: Vec<MeetingId>,
 }
 
 /// The decisions register: every call of the contract over one store.
@@ -445,6 +448,7 @@ impl<'c> Ctx<'c> {
                 question: None,
                 roadmap: false,
                 epic: None,
+                meeting: None,
                 only_for: None,
                 version: Some(version),
                 change: Some(change),
@@ -479,6 +483,7 @@ impl<'c> Ctx<'c> {
                 question: None,
                 roadmap: false,
                 epic: None,
+                meeting: None,
                 only_for: None,
                 version: Some(version),
                 change: Some(change),
@@ -512,6 +517,7 @@ impl<'c> Ctx<'c> {
                 question: None,
                 roadmap: false,
                 epic: None,
+                meeting: None,
                 only_for: Some(owner),
                 version: None,
                 change: None,
@@ -543,6 +549,7 @@ impl<'c> Ctx<'c> {
                 question: None,
                 roadmap: false,
                 epic: None,
+                meeting: None,
                 only_for: None,
                 version: Some(expectation.version),
                 change: None,
@@ -576,6 +583,7 @@ impl<'c> Ctx<'c> {
                 question: Some(&question.id),
                 roadmap: false,
                 epic: None,
+                meeting: None,
                 only_for: None,
                 version: Some(question.version),
                 change: None,
@@ -626,6 +634,7 @@ impl<'c> Ctx<'c> {
                 question: None,
                 roadmap: true,
                 epic,
+                meeting: None,
                 only_for: None,
                 version: None,
                 change: None,
@@ -639,6 +648,39 @@ impl<'c> Ctx<'c> {
                 epic: epic.cloned(),
             },
             only_for: None,
+        });
+        Ok(())
+    }
+
+    /// Announces a change to one of a person's meetings, to that person
+    /// only.
+    pub(crate) fn notify_meeting(&mut self, meeting: &MeetingId, owner: &Login) -> Run<()> {
+        let seq = self.next_seq()?;
+        rows::insert_event(
+            self.conn,
+            &NewEvent {
+                seq,
+                at: self.now,
+                decision: None,
+                draft: None,
+                expectation: None,
+                question: None,
+                roadmap: false,
+                epic: None,
+                meeting: Some(meeting),
+                only_for: Some(owner),
+                version: None,
+                change: None,
+                event: None,
+            },
+        )?;
+        self.changes.push(Change {
+            event: ChangeEvent::Meeting {
+                seq,
+                at: self.now,
+                meeting: meeting.clone(),
+            },
+            only_for: Some(owner.clone()),
         });
         Ok(())
     }

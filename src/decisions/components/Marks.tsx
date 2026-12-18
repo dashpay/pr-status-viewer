@@ -1,10 +1,11 @@
 // Small marks used across the Decisions area. Each says its state in words;
 // colour only repeats it.
 
-import type { EpicStateKind, Level, QuestionState, RoadmapSource, Standing, Status } from "../types";
+import type { DraftKind, EpicStateKind, Level, QuestionState, RoadmapSource, Standing, Status } from "../types";
 import { LEVEL_LABEL, RESTRICTED_LABEL, statusText } from "../lib/text";
 import { STANDING_LABEL } from "../lib/expectationText";
 import { QUESTION_STATE_LABEL } from "../lib/questionText";
+import { DRAFT_KIND_LABEL } from "../lib/meetingText";
 import { EPIC_STATE_LABEL, sourceTag } from "../lib/roadmapText";
 import "./Marks.css";
 
@@ -88,4 +89,9 @@ export function EpicSourceTag({ source }: { source: RoadmapSource }) {
       {tag}
     </span>
   );
+}
+
+/** What a meeting's draft would become, in core's words: "Decision", "Expectation", "Question". */
+export function DraftKindPill({ kind }: { kind: DraftKind }) {
+  return <span className={`pill dl-dkind ${kind}`}>{DRAFT_KIND_LABEL[kind]}</span>;
 }

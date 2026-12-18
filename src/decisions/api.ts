@@ -82,8 +82,22 @@ import type {
   ListEventsQuery,
   ListExpectationsQuery,
   ListQuestionsQuery,
+  ListMeetingsQuery,
   LogEntry,
   Login,
+  BringInMeetingRequest,
+  ConfirmMeetingDraftRequest,
+  ConfirmMeetingDraftResponse,
+  DiscardMeetingDraftRequest,
+  EditMeetingDraftRequest,
+  GoogleMeetStatus,
+  GoogleReadingSettings,
+  MeetingDraftId,
+  MeetingId,
+  MeetingQueue,
+  MeetingQueueEntry,
+  MeetingResponse,
+  MeetingView,
   MeResponse,
   MoveExpectationRequest,
   MoveQuestionRequest,
@@ -209,6 +223,27 @@ export interface TauriContract {
   decisions_group_roadmap_now: { args: Empty; result: Empty };
   decisions_nudge_settings: { args: Empty; result: NudgeSettingsView };
   decisions_put_nudge_settings: { args: { request: PutNudgeSettingsRequest }; result: NudgeSettingsView };
+  decisions_meetings: { args: { query: ListMeetingsQuery }; result: Page<MeetingView> };
+  decisions_meeting: { args: { id: MeetingId }; result: MeetingResponse };
+  decisions_edit_meeting_draft: {
+    args: { meeting: MeetingId; draft: MeetingDraftId; request: EditMeetingDraftRequest };
+    result: MeetingResponse;
+  };
+  decisions_confirm_meeting_draft: {
+    args: { meeting: MeetingId; draft: MeetingDraftId; request: ConfirmMeetingDraftRequest };
+    result: ConfirmMeetingDraftResponse;
+  };
+  decisions_discard_meeting_draft: {
+    args: { meeting: MeetingId; draft: MeetingDraftId; request: DiscardMeetingDraftRequest };
+    result: MeetingResponse;
+  };
+  decisions_bring_in_meeting: { args: { request: BringInMeetingRequest }; result: MeetingQueueEntry };
+  decisions_meeting_queue: { args: Empty; result: MeetingQueue };
+  decisions_forget_meeting: { args: { id: string }; result: Empty };
+  decisions_google: { args: Empty; result: GoogleMeetStatus };
+  decisions_google_sign_in: { args: Empty; result: GoogleMeetStatus };
+  decisions_google_sign_out: { args: Empty; result: GoogleMeetStatus };
+  decisions_set_google_reading: { args: { settings: GoogleReadingSettings }; result: GoogleMeetStatus };
   decisions_connection: { args: Empty; result: DecisionsConnection };
   decisions_set_address: { args: { address: string | null }; result: DecisionsConnection };
   decisions_sign_in: { args: { token: string }; result: DecisionsConnection };
@@ -554,6 +589,78 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
     errors: ["version_conflict", ...TEAM_WRITE],
     definedBy: "core",
   },
+  decisions_meetings: {
+    method: "meetings",
+    when: "The Meetings list (those with drafts that wait, or all of them) and the sidebar's count of waiting drafts. Core's `listMeetings`: the viewer's own meetings only, newest first, each as a `MeetingView`. Nobody else's meeting is ever listed.",
+    errors: [...TEAM_READ, "invalid_input"],
+    definedBy: "core",
+  },
+  decisions_meeting: {
+    method: "meeting",
+    when: "Opening a meeting, and again after a `meeting` change event. Core's `readMeeting`. Another person's meeting is `not_found`, as one that does not exist.",
+    errors: TEAM_READ,
+    definedBy: "core",
+  },
+  decisions_edit_meeting_draft: {
+    method: "editMeetingDraft",
+    when: "\"Save\" in a draft's Edit form on a meeting's page: the proposal as the person changed it, its kind unchanged, at the version the page shows. Core's `editMeetingDraft`. A draft no longer new is `invalid_transition`.",
+    errors: [...TEAM_WRITE, "version_conflict", "invalid_transition"],
+    definedBy: "core",
+  },
+  decisions_confirm_meeting_draft: {
+    method: "confirmMeetingDraft",
+    when: "\"Confirm\" on a draft (no `filing`: the proposal as it stands), and \"Complete and confirm\" (`filing` as the person completed it; a decision with `visibility: team`), at the version the page shows. Core's `confirmMeetingDraft`: the record is filed as the viewer through its usual rules, and the draft is erased. A proposal that cannot be filed as it stands is `invalid_input` with core's problems, and the UI then opens the completion form.",
+    errors: [...TEAM_WRITE, "version_conflict", "invalid_transition"],
+    definedBy: "core",
+  },
+  decisions_discard_meeting_draft: {
+    method: "discardMeetingDraft",
+    when: "\"Discard\" on a draft, at the version the page shows. Core's `discardMeetingDraft`. What the draft held is erased.",
+    errors: [...TEAM_WRITE, "version_conflict", "invalid_transition"],
+    definedBy: "core",
+  },
+  decisions_bring_in_meeting: {
+    method: "bringInMeeting",
+    when: "Desktop only. \"Bring in a meeting\" on the Meetings screen. Keeps the pasted text on this computer only (never in the config, an event or the log) until the runner drafts it with ONE T3 Code thread, and deletes it once drafted or 24 hours after it arrived at the latest. Only the drafts reach the team's service. `invalid_input` with problems at `text` (empty, or over 200,000 characters) or `title`; `not_allowed` on a phone, or while \"This computer carries out decisions\" or \"Draft from meetings on this computer\" is off.",
+    errors: ["not_allowed", "invalid_input", "unavailable"],
+    definedBy: "ui",
+  },
+  decisions_meeting_queue: {
+    method: "meetingQueue",
+    when: "Desktop only. The \"On this computer\" part of the Meetings screen, every 10 seconds while it shows and after bringing one in: meetings whose text is on this computer, waiting to be drafted, being drafted, or whose drafting failed, each with one sentence of why. `not_allowed` on a phone.",
+    errors: ["not_allowed", "unavailable"],
+    definedBy: "ui",
+  },
+  decisions_forget_meeting: {
+    method: "forgetMeeting",
+    when: "Desktop only. \"Delete now\" beside a meeting on this computer: deletes its text from this computer at once, and a drafting thread that is running for it is no longer waited on. `not_found` for an id that is gone already.",
+    errors: ["not_found", "not_allowed", "unavailable"],
+    definedBy: "ui",
+  },
+  decisions_google: {
+    method: "google",
+    when: "Desktop only. Settings, \"Google Meet\": whether this build can sign in to Google, who is signed in, whether Gemini notes can be read, and which meetings are read.",
+    errors: ["not_allowed", "unavailable"],
+    definedBy: "ui",
+  },
+  decisions_google_sign_in: {
+    method: "googleSignIn",
+    when: "Desktop only. Settings, \"Sign in with Google\": opens the browser and resolves once the person approved or it failed. The token is kept only in the system keychain, never in the config, an event or the log.",
+    errors: ["not_allowed", "unauthorized", "unavailable"],
+    definedBy: "ui",
+  },
+  decisions_google_sign_out: {
+    method: "googleSignOut",
+    when: "Desktop only. Settings, \"Sign out\" of Google: deletes the keychain token.",
+    errors: ["not_allowed", "unavailable"],
+    definedBy: "ui",
+  },
+  decisions_set_google_reading: {
+    method: "setGoogleReading",
+    when: "Desktop only. Settings, \"Read every meeting I organize\" and the chosen series (meeting codes; the form sends the code of a pasted Meet link). Only meetings the person organizes can be read, and nothing is read while \"Draft from meetings on this computer\" is off. `invalid_input` with problems at `series[i]` for a code that is not one.",
+    errors: ["not_allowed", "invalid_input", "unavailable"],
+    definedBy: "ui",
+  },
   decisions_connection: {
     method: "connection",
     when: "At start-up and in Settings: the service's address and how reaching it goes.",
@@ -586,7 +693,7 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_set_runner_settings: {
     method: "setRunnerSettings",
-    when: "Desktop only, Settings: the switch (off by default), the daily cap on new threads (1 to 50), \"Grade new decisions on this computer\" and \"Group the roadmap on this computer\" (off by default). Only with `enabled` may the app run `t3 thread send` and `t3 thread start`.",
+    when: "Desktop only, Settings: the switch (off by default), the daily cap on new threads (1 to 50), \"Grade new decisions on this computer\", \"Group the roadmap on this computer\" and \"Draft from meetings on this computer\" (both off by default). Only with `enabled` may the app run `t3 thread send` and `t3 thread start`.",
     errors: LOCAL,
     definedBy: "ui",
   },
@@ -621,6 +728,10 @@ export interface DecisionsFeatures {
   roadmap: boolean;
   /** "Group now": a grouping run of the roadmap started from this computer. */
   groupRoadmap: boolean;
+  /** Meetings and the drafts made of them, which live in the team's service only. */
+  meetings: boolean;
+  /** "Bring in a meeting", the meetings on this computer and Google Meet: a T3 Code thread drafts them on this computer. */
+  bringInMeeting: boolean;
 }
 
 export interface DecisionsApi {
@@ -711,6 +822,25 @@ export interface DecisionsApi {
   nudgeSettings(): Promise<NudgeSettingsView>;
   /** Changes the viewer's own Slack nudge settings, at the version they read. */
   putNudgeSettings(request: PutNudgeSettingsRequest): Promise<NudgeSettingsView>;
+  /** A page of the viewer's own meetings, newest first; those with drafts that wait unless `show` says otherwise. */
+  meetings(query: ListMeetingsQuery): Promise<Page<MeetingView>>;
+  meeting(id: MeetingId): Promise<MeetingView>;
+  /** Replaces what a new draft proposes, at the version the person was looking at. */
+  editMeetingDraft(meeting: MeetingId, draft: MeetingDraftId, request: EditMeetingDraftRequest): Promise<MeetingView>;
+  /** Files the record a draft proposes, as the viewer, and erases the draft. */
+  confirmMeetingDraft(meeting: MeetingId, draft: MeetingDraftId, request: ConfirmMeetingDraftRequest): Promise<ConfirmMeetingDraftResponse>;
+  discardMeetingDraft(meeting: MeetingId, draft: MeetingDraftId, request: DiscardMeetingDraftRequest): Promise<MeetingView>;
+  /** Keeps pasted meeting text on this computer until the runner drafts it. */
+  bringInMeeting(request: BringInMeetingRequest): Promise<MeetingQueueEntry>;
+  /** The meetings whose text is on this computer. */
+  meetingQueue(): Promise<MeetingQueueEntry[]>;
+  /** Deletes a queued meeting's text from this computer now. */
+  forgetMeeting(id: string): Promise<void>;
+  google(): Promise<GoogleMeetStatus>;
+  /** Opens the browser; resolves once the person approved or it failed. */
+  googleSignIn(): Promise<GoogleMeetStatus>;
+  googleSignOut(): Promise<GoogleMeetStatus>;
+  setGoogleReading(settings: GoogleReadingSettings): Promise<GoogleMeetStatus>;
   connection(): Promise<DecisionsConnection>;
   setAddress(address: string | null): Promise<DecisionsConnection>;
   /** Hands the token to the backend, which keeps it in the keychain. The UI forgets it at once. */
@@ -805,6 +935,8 @@ const ALL_FEATURES: DecisionsFeatures = {
   prepareQuestion: true,
   roadmap: true,
   groupRoadmap: true,
+  meetings: true,
+  bringInMeeting: true,
 };
 
 export function createTauriDecisionsApi(): DecisionsApi {
@@ -897,6 +1029,20 @@ export function createTauriDecisionsApi(): DecisionsApi {
     },
     nudgeSettings: () => call("decisions_nudge_settings", {}),
     putNudgeSettings: (request) => call("decisions_put_nudge_settings", { request }),
+    meetings: (query) => call("decisions_meetings", { query }),
+    meeting: async (id) => (await call("decisions_meeting", { id })).meeting,
+    editMeetingDraft: async (meeting, draft, request) => (await call("decisions_edit_meeting_draft", { meeting, draft, request })).meeting,
+    confirmMeetingDraft: (meeting, draft, request) => call("decisions_confirm_meeting_draft", { meeting, draft, request }),
+    discardMeetingDraft: async (meeting, draft, request) => (await call("decisions_discard_meeting_draft", { meeting, draft, request })).meeting,
+    bringInMeeting: (request) => call("decisions_bring_in_meeting", { request }),
+    meetingQueue: async () => (await call("decisions_meeting_queue", {})).entries,
+    forgetMeeting: async (id) => {
+      await call("decisions_forget_meeting", { id });
+    },
+    google: () => call("decisions_google", {}),
+    googleSignIn: () => call("decisions_google_sign_in", {}),
+    googleSignOut: () => call("decisions_google_sign_out", {}),
+    setGoogleReading: (settings) => call("decisions_set_google_reading", { settings }),
     connection: () => call("decisions_connection", {}),
     setAddress: (address) => call("decisions_set_address", { address }),
     signIn: (token) => call("decisions_sign_in", { token }),
@@ -973,6 +1119,11 @@ export const ROUTES = {
   ROADMAP_GROUPING_FAIL: "/api/v1/roadmap/grouping/{run}/fail",
   FEED: "/api/v1/feed",
   MY_NUDGES: "/api/v1/me/nudges",
+  MEETINGS: "/api/v1/meetings",
+  MEETING: "/api/v1/meetings/{meeting}",
+  MEETING_DRAFT: "/api/v1/meetings/{meeting}/drafts/{draft}",
+  MEETING_DRAFT_CONFIRM: "/api/v1/meetings/{meeting}/drafts/{draft}/confirm",
+  MEETING_DRAFT_DISCARD: "/api/v1/meetings/{meeting}/drafts/{draft}/discard",
   PULL_REQUESTS_OBSERVED: "/api/v1/pull-requests/observed",
   EVENTS: "/api/v1/events",
   STREAM: "/api/v1/stream",
@@ -1064,6 +1215,8 @@ const WEB_FEATURES: DecisionsFeatures = {
   prepareQuestion: false,
   roadmap: true,
   groupRoadmap: false,
+  meetings: true,
+  bringInMeeting: false,
 };
 
 function notOnTheWeb(what: string): Promise<never> {
@@ -1210,6 +1363,21 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
     groupRoadmapNow: () => notOnTheWeb("Grouping the roadmap"),
     nudgeSettings: () => get(ROUTES.MY_NUDGES),
     putNudgeSettings: (body) => request("PUT", ROUTES.MY_NUDGES, body),
+    meetings: (query) => get(ROUTES.MEETINGS, query),
+    meeting: async (id) => (await get<MeetingResponse>(fillRoute(ROUTES.MEETING, id))).meeting,
+    editMeetingDraft: async (meeting, draft, body) =>
+      (await request<MeetingResponse>("PUT", fillRoute(ROUTES.MEETING_DRAFT, meeting, draft), body)).meeting,
+    confirmMeetingDraft: (meeting, draft, body) => post(fillRoute(ROUTES.MEETING_DRAFT_CONFIRM, meeting, draft), body),
+    discardMeetingDraft: async (meeting, draft, body) =>
+      (await post<MeetingResponse>(fillRoute(ROUTES.MEETING_DRAFT_DISCARD, meeting, draft), body)).meeting,
+    // The meeting text is only ever on the owner's own computer, never on this page.
+    bringInMeeting: () => notOnTheWeb("Bringing in a meeting"),
+    meetingQueue: () => notOnTheWeb("Meetings on this computer"),
+    forgetMeeting: () => notOnTheWeb("Meetings on this computer"),
+    google: () => notOnTheWeb("Reading Google Meet"),
+    googleSignIn: () => notOnTheWeb("Reading Google Meet"),
+    googleSignOut: () => notOnTheWeb("Reading Google Meet"),
+    setGoogleReading: () => notOnTheWeb("Reading Google Meet"),
     connection,
     setAddress: () => notOnTheWeb("Setting the service's address"),
     signIn: () => notOnTheWeb("Signing in with a device token"),
