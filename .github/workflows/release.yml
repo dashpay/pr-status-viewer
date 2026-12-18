@@ -60,6 +60,18 @@ jobs:
             exit 1
           fi
 
+      # Said here, once, and not in each build job: a release built without
+      # the client id still works, with the GitHub CLI's sign-in only.
+      - name: Say whether the app will offer "Sign in with GitHub"
+        env:
+          CLIENT_ID: ${{ vars.PR_STATUS_GITHUB_CLIENT_ID }}
+        run: |
+          if [ -z "$CLIENT_ID" ]; then
+            echo "::warning::The Actions variable PR_STATUS_GITHUB_CLIENT_ID is not set, so this release offers no \"Sign in with GitHub\": people need the GitHub CLI signed in. See the README, \"Sign in with GitHub\"."
+          else
+            echo "The app is built with the OAuth App $CLIENT_ID."
+          fi
+
       # One release, created before the build jobs start, so the two build
       # jobs do not race to create it.
       - name: Create the draft release
@@ -128,6 +140,12 @@ jobs:
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # "Sign in with GitHub" in the app (README, "Sign in with GitHub"):
+          # the client id of the team's OAuth App, from the repository's
+          # Actions variable of this name. Public, not a secret. Left unset,
+          # the build offers no sign-in of its own and falls back to the
+          # GitHub CLI's, and the first job of this run says so.
+          PR_STATUS_GITHUB_CLIENT_ID: ${{ vars.PR_STATUS_GITHUB_CLIENT_ID }}
           # Code signing and notarisation are not set up yet, so the macOS
           # bundle is unsigned. To sign, add these repository secrets and
           # uncomment the lines below. See
