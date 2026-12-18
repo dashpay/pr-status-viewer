@@ -67,6 +67,7 @@ export const MOCK_CONFIRMED_AS = "Q-5";
 export const MOCK_QUEUE_RUNNER_OFF = "Turn on “This computer carries out decisions” in the Decisions settings to draft it.";
 export const MOCK_QUEUE_SWITCH_OFF = "Turn on “Draft from meetings on this computer” in the Decisions settings to draft it.";
 export const MOCK_QUEUE_CAP = "Today's cap of new threads is reached.";
+export const MOCK_QUEUE_PRESS_DRAFT_IT = "Read from Google Meet. Press “Draft it” to have a thread draft it, or delete it.";
 export const MOCK_QUEUE_FAILED = "The drafting thread handed in no report that could be checked. Bring the meeting in again to try once more.";
 /** Why bringing in a meeting is refused while a switch is off. */
 export const MOCK_BRING_IN_OFF =
@@ -224,21 +225,28 @@ interface QueueItem {
   text: string;
 }
 
-/** The made-up meetings on this computer: one waiting, one being drafted, one whose drafting failed. */
+/** The made-up meetings on this computer: one being drafted, one waiting, one whose drafting failed, and one read from Google that waits for "Draft it". */
 export function mockQueueData(now: number): MeetingQueueEntry[] {
   const at = (ago: number) => new Date(now - ago).toISOString();
-  const entry = (id: string, title: string, ago: number, rest: Pick<MeetingQueueEntry, "source" | "chars" | "state" | "reason">): MeetingQueueEntry => ({
+  const entry = (
+    id: string,
+    title: string,
+    ago: number,
+    rest: Pick<MeetingQueueEntry, "source" | "chars" | "state" | "reason"> & Partial<Pick<MeetingQueueEntry, "needsApproval">>,
+  ): MeetingQueueEntry => ({
     id,
     title,
     heldAt: at(ago + 30 * MINUTE),
     arrivedAt: at(ago),
     forgetAt: new Date(now - ago + DAY).toISOString(),
+    needsApproval: false,
     ...rest,
   });
   return [
     entry("mq_7d1e", "Design review", 10 * MINUTE, { source: "pasted", chars: 6210, state: "drafting", reason: null }),
     entry("mq_3f2a", "Mobile sync", 2 * HOUR, { source: "transcript", chars: 18_420, state: "waiting", reason: MOCK_QUEUE_CAP }),
     entry("mq_9b4c", "Release planning", 5 * HOUR, { source: "transcriptAndNotes", chars: 41_900, state: "failed", reason: MOCK_QUEUE_FAILED }),
+    entry("mq_5c8e", "Wallet review", 6 * HOUR, { source: "notes", chars: 9_870, state: "waiting", reason: null, needsApproval: true }),
   ];
 }
 
@@ -277,6 +285,7 @@ export type MockMeetingsApi = Pick<
   | "bringInMeeting"
   | "meetingQueue"
   | "forgetMeeting"
+  | "draftMeeting"
   | "google"
   | "googleSignIn"
   | "googleSignOut"
@@ -330,6 +339,7 @@ export function createMockMeetings(deps: MockMeetingsDeps): MockMeetingsApi {
     const runner = deps.runner();
     if (!runner.enabled) return MOCK_QUEUE_RUNNER_OFF;
     if (!runner.draftMeetings) return MOCK_QUEUE_SWITCH_OFF;
+    if (item.entry.needsApproval) return MOCK_QUEUE_PRESS_DRAFT_IT;
     return item.waitsFor;
   };
   const entryNow = (item: QueueItem): MeetingQueueEntry =>
@@ -431,6 +441,7 @@ export function createMockMeetings(deps: MockMeetingsDeps): MockMeetingsApi {
         chars: length,
         arrivedAt: new Date(arrived).toISOString(),
         state: "waiting",
+        needsApproval: false,
         reason: null,
         forgetAt: new Date(arrived + DAY).toISOString(),
       };
@@ -449,6 +460,19 @@ export function createMockMeetings(deps: MockMeetingsDeps): MockMeetingsApi {
       await wait();
       desktopOnly("Meetings on this computer");
       return queue.map(entryNow);
+    },
+
+    async draftMeeting(id) {
+      await wait();
+      desktopOnly("Meetings on this computer");
+      const runner = deps.runner();
+      if (!runner.enabled) throw new DecisionsError({ code: "not_allowed", message: MOCK_QUEUE_RUNNER_OFF });
+      if (!runner.draftMeetings) throw new DecisionsError({ code: "not_allowed", message: MOCK_QUEUE_SWITCH_OFF });
+      const item = queue.find((q) => q.entry.id === id);
+      if (!item) throw new DecisionsError({ code: "not_found", message: "That meeting's text is no longer on this computer." });
+      if (item.entry.state !== "waiting") throw new DecisionsError({ code: "invalid_transition", message: "That meeting is being drafted already, or its drafting failed." });
+      queue = queue.map((q) => (q.entry.id === id ? { ...q, entry: { ...q.entry, needsApproval: false } } : q));
+      return entryNow(queue.find((q) => q.entry.id === id)!);
     },
 
     async forgetMeeting(id) {

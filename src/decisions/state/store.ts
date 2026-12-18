@@ -422,6 +422,8 @@ export interface DecisionsState {
   bringInMeeting(request: BringInMeetingRequest): Promise<MeetingQueueEntry>;
   /** Deletes a meeting's text from this computer now. */
   forgetMeeting(id: string): Promise<void>;
+  /** "Draft it": a meeting read from Google Meet may be drafted now. */
+  draftMeeting(id: string): Promise<void>;
   googleSignIn(): Promise<void>;
   googleSignOut(): Promise<void>;
   setGoogleReading(settings: GoogleReadingSettings): Promise<void>;
@@ -1464,6 +1466,14 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
           await api.forgetMeeting(id);
         } finally {
           // Gone, or gone already: the list says which.
+          void get().loadMeetingQueue();
+        }
+      },
+
+      async draftMeeting(id) {
+        try {
+          await api.draftMeeting(id);
+        } finally {
           void get().loadMeetingQueue();
         }
       },

@@ -512,6 +512,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> RunnerSide for R
         self.forget(id)
     }
 
+    fn draft_meeting(&self, id: &str) -> Result<MeetingQueueEntry, ApiError> {
+        self.approve(id)
+    }
+
     fn google_status(&self) -> GoogleMeetStatus {
         Runner::google_status(self)
     }

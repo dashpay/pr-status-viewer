@@ -1606,6 +1606,7 @@ struct RunnerStandIn {
     woken: std::sync::atomic::AtomicUsize,
     brought_in: Mutex<Vec<BringInMeetingRequest>>,
     forgotten: Mutex<Vec<String>>,
+    approved: Mutex<Vec<String>>,
 }
 
 impl RunnerSide for RunnerStandIn {
@@ -1665,6 +1666,7 @@ impl RunnerSide for RunnerStandIn {
             chars: request.text.chars().count(),
             arrived_at: request.held_at,
             state: MeetingQueueState::Waiting,
+            needs_approval: false,
             reason: None,
             forget_at: request.held_at,
         })
@@ -1679,6 +1681,11 @@ impl RunnerSide for RunnerStandIn {
     fn forget_meeting(&self, id: &str) -> Result<(), ApiError> {
         self.forgotten.lock().unwrap().push(id.to_owned());
         Ok(())
+    }
+
+    fn draft_meeting(&self, id: &str) -> Result<MeetingQueueEntry, ApiError> {
+        self.approved.lock().unwrap().push(id.to_owned());
+        Err(ApiError::new(ErrorCode::NotFound, "Not here."))
     }
 
     fn google_status(&self) -> GoogleMeetStatus {
@@ -1900,6 +1907,15 @@ async fn should_hand_meetings_on_this_computer_to_the_runner_on_a_desktop_only()
     assert!(world.area.meeting_queue().unwrap().entries.is_empty());
     world.area.forget_meeting("mq_1").unwrap();
     assert_eq!(*runner.forgotten.lock().unwrap(), vec!["mq_1".to_owned()]);
+    assert_eq!(
+        world.area.draft_meeting("mq_2").unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(*runner.approved.lock().unwrap(), vec!["mq_2".to_owned()]);
+    assert_eq!(
+        phone.area.draft_meeting("mq_2").unwrap_err().code,
+        ErrorCode::NotAllowed
+    );
 
     // Google Meet is the runner's too, on a desktop only.
     assert_eq!(

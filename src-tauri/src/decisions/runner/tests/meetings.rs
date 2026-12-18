@@ -10,8 +10,8 @@ use crate::decisions::runner::meeting_queue::{
     KEEP_FOR, MAX_QUEUED, MeetingQueueFile, QUEUE_FILE, QueueFile,
 };
 use crate::decisions::runner::meetings::{
-    MSG_HANDING_IN_LATER, MSG_MEETING_BEFORE, MSG_MEETINGS_RUNNER_OFF, MSG_MEETINGS_SWITCH_OFF,
-    MSG_OTHER_PERSON, MSG_RESTARTED_WHILE_STARTING,
+    MSG_DRAFTED_ALREADY, MSG_HANDING_IN_LATER, MSG_MEETING_BEFORE, MSG_MEETINGS_RUNNER_OFF,
+    MSG_MEETINGS_SWITCH_OFF, MSG_OTHER_PERSON, MSG_PRESS_DRAFT_IT, MSG_RESTARTED_WHILE_STARTING,
 };
 use crate::decisions::types::{BringInMeetingRequest, MeetingQueueEntry, MeetingQueueState};
 
@@ -542,6 +542,83 @@ async fn should_hand_drafts_in_only_as_the_person_they_were_made_for() {
     assert_eq!(held[0].state, MeetingQueueState::Failed);
     assert_eq!(held[0].reason.as_deref(), Some(MSG_OTHER_PERSON));
     assert!(meetings(&bench).await.is_empty());
+}
+
+#[tokio::test]
+async fn should_draft_a_meeting_from_google_only_once_the_person_says_so() {
+    let bench = bench();
+    // A meeting read from Google, with a pasted one brought in after it.
+    let mut from_google = bench
+        .runner
+        .new_meeting(
+            "Mobile sync",
+            "2026-12-18T09:00:00Z".parse().unwrap(),
+            MeetingSource::Transcript,
+            TEXT.to_owned(),
+            Some("conferenceRecords/abc".to_owned()),
+        )
+        .unwrap();
+    from_google.needs_approval = true;
+    let google_id = from_google.id.clone();
+    bench
+        .runner
+        .change_meetings(|queue| queue.meetings.push(from_google));
+    let pasted = bring_in(&bench, "Platform standup");
+    // The one waiting for the person holds up nothing behind it.
+    bench.runner.pass().await;
+    let starts = bench.t3.starts();
+    assert_eq!(starts.len(), 1);
+    assert!(starts[0].message.contains("Platform standup"));
+    let held = queue(&bench);
+    assert_eq!(held[0].id, google_id);
+    assert!(held[0].needs_approval);
+    assert_eq!(held[0].reason.as_deref(), Some(MSG_PRESS_DRAFT_IT));
+    assert!(
+        !held[1].needs_approval,
+        "a pasted meeting is the person's own choice"
+    );
+    assert_eq!(held[1].id, pasted.id);
+
+    // "Draft it" only with both switches on, and only for a meeting that
+    // still waits.
+    bench.set_runner(|runner| runner.draft_meetings = false);
+    assert_eq!(
+        bench
+            .world
+            .area
+            .draft_meeting(&google_id)
+            .unwrap_err()
+            .message,
+        MSG_MEETINGS_SWITCH_OFF
+    );
+    bench.set_runner(|runner| runner.draft_meetings = true);
+    assert_eq!(
+        bench.world.area.draft_meeting("mq_gone").unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        bench
+            .world
+            .area
+            .draft_meeting(&pasted.id)
+            .unwrap_err()
+            .message,
+        MSG_DRAFTED_ALREADY
+    );
+    let approved = bench.world.area.draft_meeting(&google_id).unwrap();
+    assert!(!approved.needs_approval);
+    assert!(
+        queue_file(&bench)
+            .load()
+            .meetings
+            .iter()
+            .all(|meeting| !meeting.needs_approval),
+        "the approval is in the file"
+    );
+    // It waits its turn behind the one being drafted.
+    bench.runner.pass().await;
+    assert_eq!(bench.t3.starts().len(), 1);
+    assert_eq!(queue(&bench)[0].reason.as_deref(), Some(MSG_MEETING_BEFORE));
 }
 
 #[test]

@@ -72,6 +72,11 @@ pub(crate) const MSG_HANDING_IN_LATER: &str =
 pub(crate) const MSG_MEETINGS_OFF_BEFORE_ASKING_AGAIN: &str = "\"Draft from meetings on this computer\" was turned off before the drafting thread could be asked to hand its report in again.";
 pub(crate) const MSG_RESTARTED_WHILE_STARTING: &str = "PR Status was restarted while the drafting thread was being started. A thread may run in T3 Code. Nothing it returns is used.";
 pub(crate) const MSG_NO_SUCH_MEETING: &str = "That meeting is no longer on this computer.";
+pub(crate) const MSG_PRESS_DRAFT_IT: &str =
+    "Read from Google Meet. Press \"Draft it\" to have a thread draft it, or delete it.";
+pub(crate) const MSG_DRAFTED_ALREADY: &str = "That meeting is being drafted already.";
+pub(crate) const MSG_FAILED_ALREADY: &str =
+    "Drafting that meeting failed, and its text is deleted. Bring it in again to draft it.";
 pub(crate) const MSG_OTHER_PERSON: &str = "The drafts were made for the person PR Status read GitHub as then, and it reads GitHub as someone else now, so they were not handed in.";
 
 /// Random hex of `bytes` bytes, of this computer's own making. `Err` is
@@ -295,6 +300,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             key,
             record,
             owner: None,
+            needs_approval: false,
             drafting: None,
             drafted: None,
             attempts: 0,
@@ -319,6 +325,8 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                     Some(MSG_MEETINGS_RUNNER_OFF.to_owned())
                 } else if !settings.draft_meetings {
                     Some(MSG_MEETINGS_SWITCH_OFF.to_owned())
+                } else if meeting.needs_approval {
+                    Some(MSG_PRESS_DRAFT_IT.to_owned())
                 } else {
                     waits.get(&meeting.id).cloned()
                 };
@@ -326,6 +334,35 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             })
             .collect();
         MeetingQueue { entries }
+    }
+
+    /// The person pressed "Draft it" on a meeting read from Google Meet: it
+    /// may now be drafted, in its turn. Only while both switches are on.
+    pub(super) fn approve(&self, id: &str) -> Result<MeetingQueueEntry, ApiError> {
+        let settings = self.settings();
+        if !settings.enabled {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_MEETINGS_RUNNER_OFF));
+        }
+        if !settings.draft_meetings {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_MEETINGS_SWITCH_OFF));
+        }
+        self.forget_old_meetings();
+        let approved = self.change_meetings(|queue| {
+            let Some(meeting) = queue.get_mut(id) else {
+                return Err(refusal(ErrorCode::NotFound, MSG_NO_SUCH_MEETING));
+            };
+            if meeting.failed.is_some() {
+                return Err(refusal(ErrorCode::InvalidTransition, MSG_FAILED_ALREADY));
+            }
+            if !meeting.is_waiting() {
+                return Err(refusal(ErrorCode::InvalidTransition, MSG_DRAFTED_ALREADY));
+            }
+            meeting.needs_approval = false;
+            Ok(meeting.view(None))
+        })?;
+        log::info!("decisions runner: the person asked for meeting {id} to be drafted");
+        self.wake.notify_one();
+        Ok(approved)
     }
 
     /// Deletes a meeting from this computer now. A thread drafting it may
@@ -597,10 +634,12 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 .meetings
                 .iter()
                 .any(|meeting| meeting.failed.is_none() && meeting.drafting.is_some());
+            // A meeting that waits for the person to press "Draft it" is
+            // not in line at all, and holds up none behind it.
             let waiting: Vec<QueuedMeeting> = queue
                 .meetings
                 .iter()
-                .filter(|meeting| meeting.is_waiting())
+                .filter(|meeting| meeting.is_waiting() && !meeting.needs_approval)
                 .cloned()
                 .collect();
             (busy, waiting)

@@ -2070,6 +2070,8 @@ export interface MeetingQueueEntry {
   chars: number;
   arrivedAt: string;
   state: MeetingQueueState;
+  /** True for a meeting read from Google Meet that waits for the person to press "Draft it": text they did not choose reaches no thread before they say so. */
+  needsApproval: boolean;
   /** One sentence: why it waits ("Turn on …", "Today's cap of new threads is reached."), or why it failed. */
   reason: string | null;
   /** When its text is deleted from this computer at the latest: 24 hours after it arrived. */

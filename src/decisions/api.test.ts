@@ -187,6 +187,7 @@ function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknow
     bringInMeeting: () => api.bringInMeeting(BRING_IN),
     meetingQueue: () => api.meetingQueue(),
     forgetMeeting: () => api.forgetMeeting("mq_3f2a"),
+    draftMeeting: () => api.draftMeeting("mq_5c8e"),
     google: () => api.google(),
     googleSignIn: () => api.googleSignIn(),
     googleSignOut: () => api.googleSignOut(),
@@ -355,6 +356,9 @@ describe("the Tauri implementation", () => {
     expect(invoke).toHaveBeenLastCalledWith("decisions_meeting_queue", {});
     await api.forgetMeeting("mq_1");
     expect(invoke).toHaveBeenLastCalledWith("decisions_forget_meeting", { id: "mq_1" });
+    invoke.mockResolvedValue({ id: "mq_1", needsApproval: false });
+    expect(await api.draftMeeting("mq_1")).toEqual({ id: "mq_1", needsApproval: false });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_draft_meeting", { id: "mq_1" });
     await api.setGoogleReading({ organized: false, series: ["abc-mnop-xyz"] });
     expect(invoke).toHaveBeenLastCalledWith("decisions_set_google_reading", { settings: { organized: false, series: ["abc-mnop-xyz"] } });
     // The meetings and their drafts are core's calls; this computer's text and Google Meet are the UI's.
@@ -365,6 +369,7 @@ describe("the Tauri implementation", () => {
       "decisions_bring_in_meeting",
       "decisions_meeting_queue",
       "decisions_forget_meeting",
+      "decisions_draft_meeting",
       "decisions_google",
       "decisions_google_sign_in",
       "decisions_google_sign_out",
@@ -628,6 +633,7 @@ describe("the HTTP implementation", () => {
       api.bringInMeeting(BRING_IN),
       api.meetingQueue(),
       api.forgetMeeting("mq_1"),
+      api.draftMeeting("mq_1"),
       api.google(),
       api.googleSignIn(),
       api.googleSignOut(),

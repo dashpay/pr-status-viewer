@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { MEETINGS_NEED_SERVICE } from "../state/store";
-import { MOCK_QUEUE_FAILED, MOCK_QUEUE_RUNNER_OFF } from "../mock/meetings";
+import { MOCK_QUEUE_FAILED, MOCK_QUEUE_PRESS_DRAFT_IT, MOCK_QUEUE_RUNNER_OFF } from "../mock/meetings";
 import { PHONE, renderDecisions } from "../testUtils";
 import { DecisionsNav } from "./DecisionsNav";
 import { Meetings } from "./Meetings";
@@ -111,6 +111,22 @@ describe("bringing in a meeting and the meetings on this computer", () => {
     expect(queued("mq_9b4c")).toHaveTextContent(MOCK_QUEUE_FAILED);
     expect(queued("mq_3f2a")).toHaveTextContent("18,420 characters");
     expect(queued("mq_3f2a")).toHaveTextContent("Deleted from this computer by");
+  });
+
+  it("should offer Draft it only for a meeting read from Google, and draft it once pressed", async () => {
+    const user = userEvent.setup();
+    const { api } = await open();
+    await waitFor(() => expect(queued("mq_5c8e")).not.toBeNull());
+    for (const id of ["mq_7d1e", "mq_3f2a", "mq_9b4c"]) expect(within(queued(id)).queryByRole("button", { name: /^Draft it/ })).toBeNull();
+    // With the runner off, the backend says why in one sentence.
+    await user.click(within(queued("mq_5c8e")).getByRole("button", { name: "Draft it: Wallet review" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(MOCK_QUEUE_RUNNER_OFF);
+    await api.setRunnerSettings({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: true });
+    const draft = vi.spyOn(api, "draftMeeting");
+    await user.click(within(queued("mq_5c8e")).getByRole("button", { name: "Draft it: Wallet review" }));
+    expect(draft).toHaveBeenCalledWith("mq_5c8e");
+    await waitFor(() => expect(within(queued("mq_5c8e")).queryByRole("button", { name: /^Draft it/ })).toBeNull());
+    expect(queued("mq_5c8e")).not.toHaveTextContent(MOCK_QUEUE_PRESS_DRAFT_IT);
   });
 
   it("should delete a meeting's text from this computer now", async () => {

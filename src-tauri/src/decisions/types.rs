@@ -259,6 +259,10 @@ pub struct MeetingQueueEntry {
     pub chars: usize,
     pub arrived_at: DateTime<Utc>,
     pub state: MeetingQueueState,
+    /// True for a meeting read from Google Meet that waits for the person
+    /// to press "Draft it": text they did not choose reaches no thread
+    /// before they say so.
+    pub needs_approval: bool,
     /// One sentence: why it waits, or why drafting failed.
     pub reason: Option<String>,
     /// When it is deleted from this computer at the latest.
@@ -411,6 +415,7 @@ mod tests {
                 chars: 13,
                 arrived_at: at,
                 state: MeetingQueueState::Waiting,
+                needs_approval: true,
                 reason: Some("Today's limit of 5 started threads is reached.".into()),
                 forget_at: at,
             }],
@@ -425,6 +430,7 @@ mod tests {
                 "chars": 13,
                 "arrivedAt": "2026-12-18T09:00:00Z",
                 "state": "waiting",
+                "needsApproval": true,
                 "reason": "Today's limit of 5 started threads is reached.",
                 "forgetAt": "2026-12-18T09:00:00Z"
             }]})

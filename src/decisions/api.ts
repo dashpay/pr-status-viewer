@@ -240,6 +240,7 @@ export interface TauriContract {
   decisions_bring_in_meeting: { args: { request: BringInMeetingRequest }; result: MeetingQueueEntry };
   decisions_meeting_queue: { args: Empty; result: MeetingQueue };
   decisions_forget_meeting: { args: { id: string }; result: Empty };
+  decisions_draft_meeting: { args: { id: string }; result: MeetingQueueEntry };
   decisions_google: { args: Empty; result: GoogleMeetStatus };
   decisions_google_sign_in: { args: Empty; result: GoogleMeetStatus };
   decisions_google_sign_out: { args: Empty; result: GoogleMeetStatus };
@@ -637,6 +638,12 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
     errors: ["not_found", "not_allowed", "unavailable"],
     definedBy: "ui",
   },
+  decisions_draft_meeting: {
+    method: "draftMeeting",
+    when: "Desktop only. \"Draft it\" beside a meeting on this computer that was read from Google Meet: until the person presses it, no thread sees text they did not choose. The meeting is then drafted in its turn. Only while \"This computer carries out decisions\" and \"Draft from meetings on this computer\" are on. `not_found` for an id that is gone; `invalid_transition` for one that is being drafted or failed.",
+    errors: ["not_found", "not_allowed", "invalid_transition", "unavailable"],
+    definedBy: "ui",
+  },
   decisions_google: {
     method: "google",
     when: "Desktop only. Settings, \"Google Meet\": whether this build can sign in to Google, who is signed in, whether Gemini notes can be read, and which meetings are read.",
@@ -836,6 +843,8 @@ export interface DecisionsApi {
   meetingQueue(): Promise<MeetingQueueEntry[]>;
   /** Deletes a queued meeting's text from this computer now. */
   forgetMeeting(id: string): Promise<void>;
+  /** "Draft it": a meeting read from Google Meet may be drafted now. */
+  draftMeeting(id: string): Promise<MeetingQueueEntry>;
   google(): Promise<GoogleMeetStatus>;
   /** Opens the browser; resolves once the person approved or it failed. */
   googleSignIn(): Promise<GoogleMeetStatus>;
@@ -1036,6 +1045,7 @@ export function createTauriDecisionsApi(): DecisionsApi {
     discardMeetingDraft: async (meeting, draft, request) => (await call("decisions_discard_meeting_draft", { meeting, draft, request })).meeting,
     bringInMeeting: (request) => call("decisions_bring_in_meeting", { request }),
     meetingQueue: async () => (await call("decisions_meeting_queue", {})).entries,
+    draftMeeting: (id) => call("decisions_draft_meeting", { id }),
     forgetMeeting: async (id) => {
       await call("decisions_forget_meeting", { id });
     },
@@ -1374,6 +1384,7 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
     bringInMeeting: () => notOnTheWeb("Bringing in a meeting"),
     meetingQueue: () => notOnTheWeb("Meetings on this computer"),
     forgetMeeting: () => notOnTheWeb("Meetings on this computer"),
+    draftMeeting: () => notOnTheWeb("Meetings on this computer"),
     google: () => notOnTheWeb("Reading Google Meet"),
     googleSignIn: () => notOnTheWeb("Reading Google Meet"),
     googleSignOut: () => notOnTheWeb("Reading Google Meet"),

@@ -418,9 +418,9 @@ describe("the decisions store", () => {
   it("should read the meetings on this computer and Google Meet, and keep what each answers", async () => {
     const { store } = await loaded();
     await store.getState().loadMeetingQueue();
-    expect(store.getState().meetingQueue.entries.map((e) => e.state)).toEqual(["drafting", "waiting", "failed"]);
+    expect(store.getState().meetingQueue.entries.map((e) => e.state)).toEqual(["drafting", "waiting", "failed", "waiting"]);
     await store.getState().forgetMeeting("mq_9b4c");
-    await vi.waitFor(() => expect(store.getState().meetingQueue.entries).toHaveLength(2));
+    await vi.waitFor(() => expect(store.getState().meetingQueue.entries).toHaveLength(3));
     await store.getState().loadGoogle();
     expect(store.getState().google?.state).toBe("signedOut");
     await store.getState().googleSignIn();

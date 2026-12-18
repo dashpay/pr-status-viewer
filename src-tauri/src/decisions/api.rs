@@ -922,6 +922,15 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         Ok(runner.meeting_queue())
     }
 
+    /// "Draft it": a meeting read from Google Meet may now be drafted.
+    /// Desktop only.
+    pub fn draft_meeting(&self, id: &str) -> Result<MeetingQueueEntry, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_MEETINGS));
+        };
+        runner.draft_meeting(id)
+    }
+
     /// Deletes a meeting from this computer now. Desktop only.
     pub fn forget_meeting(&self, id: &str) -> Result<Empty, ApiError> {
         let Some(runner) = self.runner().filter(|_| self.desktop) else {

@@ -7,6 +7,7 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::decisions::runner::google::{MSG_NO_GOOGLE, READ_EVERY};
+use crate::decisions::runner::meetings::MSG_PRESS_DRAFT_IT;
 use crate::decisions::types::{GoogleMeetState, GoogleReadingSettings, MeetingQueueState};
 use crate::google::fake::{FAKE_LINK, FakeGoogle};
 use crate::google::{FetchOutcome, FetchedMeeting, GoogleState, MeetingCode};
@@ -80,11 +81,23 @@ async fn should_read_chosen_meetings_once_and_draft_them_like_pasted_ones() {
     assert_eq!(Some(asked[0].since), since);
     assert_eq!(asked[0].seen, 0);
     assert_eq!(asked[0].max_meetings, 10);
-    // The meeting waits like a pasted one, and its thread started in the
-    // same pass, with the transcript as data.
+    // The meeting waits for the person to press "Draft it": no thread
+    // sees text they did not choose before they say so.
     let held = bench.world.area.meeting_queue().unwrap().entries;
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].source, MeetingSource::Transcript);
+    assert_eq!(held[0].state, MeetingQueueState::Waiting);
+    assert!(held[0].needs_approval);
+    assert_eq!(held[0].reason.as_deref(), Some(MSG_PRESS_DRAFT_IT));
+    assert!(bench.t3.starts().is_empty());
+    bench.runner.pass().await;
+    assert!(bench.t3.starts().is_empty());
+    // Once they do, it is drafted like a pasted one, with the transcript
+    // as data.
+    let approved = bench.world.area.draft_meeting(&held[0].id).unwrap();
+    assert!(!approved.needs_approval);
+    bench.runner.pass().await;
+    let held = bench.world.area.meeting_queue().unwrap().entries;
     assert_eq!(held[0].state, MeetingQueueState::Drafting);
     let start = &bench.t3.starts()[0];
     let (_, data) = start.message.split_once("```json\n").unwrap();

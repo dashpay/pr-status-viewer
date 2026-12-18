@@ -9,7 +9,8 @@
 //! `decisions_ask_follow_up`, `decisions_prepare_question`,
 //! `decisions_group_roadmap_now`, `decisions_runner_settings`,
 //! `decisions_set_runner_settings`, `decisions_bring_in_meeting`,
-//! `decisions_meeting_queue`, `decisions_forget_meeting` and the four
+//! `decisions_meeting_queue`, `decisions_forget_meeting`,
+//! `decisions_draft_meeting` and the four
 //! `decisions_google*` commands) answer `not_allowed` on a phone: the
 //! runner behind them is not part of a phone build at all.
 
@@ -143,6 +144,7 @@ pub const COMMANDS: &[&str] = &[
     "decisions_bring_in_meeting",
     "decisions_meeting_queue",
     "decisions_forget_meeting",
+    "decisions_draft_meeting",
     "decisions_google",
     "decisions_google_sign_in",
     "decisions_google_sign_out",
@@ -716,6 +718,11 @@ pub fn decisions_bring_in_meeting(
 #[tauri::command]
 pub fn decisions_meeting_queue(area: Area<'_>) -> Result<MeetingQueue, ApiError> {
     area.meeting_queue()
+}
+
+#[tauri::command]
+pub fn decisions_draft_meeting(area: Area<'_>, id: String) -> Result<MeetingQueueEntry, ApiError> {
+    area.draft_meeting(&id)
 }
 
 #[tauri::command]

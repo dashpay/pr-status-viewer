@@ -230,6 +230,8 @@ pub trait RunnerSide: Send + Sync + 'static {
     fn meeting_queue(&self) -> MeetingQueue;
     /// Deletes a meeting from this computer now.
     fn forget_meeting(&self, id: &str) -> Result<(), ApiError>;
+    /// The person pressed "Draft it" on a meeting read from Google Meet.
+    fn draft_meeting(&self, id: &str) -> Result<MeetingQueueEntry, ApiError>;
     /// What Settings shows of Google Meet.
     fn google_status(&self) -> GoogleMeetStatus;
     /// Signs in to Google, opening its consent page with `open`.

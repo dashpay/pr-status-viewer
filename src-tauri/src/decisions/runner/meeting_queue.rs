@@ -53,6 +53,11 @@ pub struct QueuedMeeting {
     /// thread started. Its drafts are handed in as that person only.
     #[serde(default)]
     pub owner: Option<Login>,
+    /// Read from Google Meet and not yet approved: no thread drafts it
+    /// until the person presses "Draft it". Its text holds words of
+    /// whoever was in the meeting, which the person did not choose.
+    #[serde(default)]
+    pub needs_approval: bool,
     /// The thread that drafts it, once one is being started.
     #[serde(default)]
     pub drafting: Option<DraftingThread>,
@@ -141,6 +146,7 @@ impl QueuedMeeting {
             chars: self.chars(),
             arrived_at: self.arrived_at,
             state,
+            needs_approval: self.needs_approval && self.is_waiting(),
             reason,
             forget_at: self.forget_at(),
         }
@@ -297,6 +303,7 @@ mod tests {
             key: IdempotencyKey::parse("meeting-0001").unwrap(),
             record: None,
             owner: None,
+            needs_approval: false,
             drafting: None,
             drafted: None,
             attempts: 0,

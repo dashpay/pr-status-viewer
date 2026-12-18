@@ -1,8 +1,9 @@
 // "On this computer", under the Meetings list in the desktop app: the
 // meetings whose text is on this computer before a thread drafts them, each
 // with where it stands in words, why it waits or why its drafting failed, when
-// its text is deleted at the latest, and "Delete now". Read again every ten
-// seconds while it shows.
+// its text is deleted at the latest, "Draft it" for a meeting read from
+// Google Meet (no thread sees text the person did not choose before they say
+// so), and "Delete now". Read again every ten seconds while it shows.
 
 import { useEffect, useId, useState } from "react";
 import { toDecisionsError } from "../api";
@@ -16,6 +17,7 @@ export function MeetingQueue() {
   const queue = useDecisions((s) => s.meetingQueue);
   const load = useDecisions((s) => s.loadMeetingQueue);
   const forget = useDecisions((s) => s.forgetMeeting);
+  const draft = useDecisions((s) => s.draftMeeting);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const titleId = useId();
@@ -26,11 +28,11 @@ export function MeetingQueue() {
     return () => clearInterval(timer);
   }, [load]);
 
-  const deleteNow = async (id: string) => {
+  const act = async (id: string, action: (id: string) => Promise<void>) => {
     setBusy(id);
     setError(null);
     try {
-      await forget(id);
+      await action(id);
     } catch (e) {
       setError(toDecisionsError(e).message);
     } finally {
@@ -70,15 +72,28 @@ export function MeetingQueue() {
                 characters · Deleted from this computer by {exactLocal(entry.forgetAt) ?? entry.forgetAt} at the latest
               </p>
               {entry.reason && <p className="mt-queue__reason">{entry.reason}</p>}
-              <button
-                type="button"
-                className="btn mt-queue__delete"
-                aria-label={`Delete now: ${entry.title}`}
-                disabled={busy === entry.id}
-                onClick={() => void deleteNow(entry.id)}
-              >
-                {busy === entry.id ? "Deleting…" : "Delete now"}
-              </button>
+              <div className="mt-queue__actions">
+                {entry.needsApproval && (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    aria-label={`Draft it: ${entry.title}`}
+                    disabled={busy === entry.id}
+                    onClick={() => void act(entry.id, draft)}
+                  >
+                    Draft it
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn mt-queue__delete"
+                  aria-label={`Delete now: ${entry.title}`}
+                  disabled={busy === entry.id}
+                  onClick={() => void act(entry.id, forget)}
+                >
+                  {busy === entry.id ? "Working…" : "Delete now"}
+                </button>
+              </div>
             </li>
           ))}
         </ul>

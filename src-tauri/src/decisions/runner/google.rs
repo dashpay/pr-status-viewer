@@ -281,7 +281,11 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 found.text,
                 Some(found.record),
             ) {
-                Ok(meeting) => {
+                Ok(mut meeting) => {
+                    // Its text is whatever was said in the meeting, by
+                    // whoever was there: it waits for the person to press
+                    // "Draft it" before any thread sees it.
+                    meeting.needs_approval = true;
                     self.change_meetings(|queue| queue.meetings.push(meeting));
                     queued += 1;
                 }

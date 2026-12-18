@@ -205,7 +205,8 @@ on this computer" is off. A conference read is remembered by its record
 id in the runner's state file (`GoogleNote::seen`, ids and times only),
 and so is the record of every meeting in the queue, so none is read
 twice. The client id is built in (`PR_STATUS_GOOGLE_CLIENT_ID`, and
-`PR_STATUS_GOOGLE_CLIENT_SECRET`, at build time); without one the sign-in
+`PR_STATUS_GOOGLE_CLIENT_SECRET`, at build time; `release.yml` takes them
+from the repository's Actions variable and secret of those names); without one the sign-in
 is not offered. Never run the Google sign-in, call Google, or touch the
 real keychain from tests, examples or scripts: it is exercised on fakes
 only (`google::fake::FakeGoogle`, and the HTTP fake its own tests use).
@@ -239,11 +240,12 @@ Acting in T3 Code happens in exactly one place, the decisions runner
   start, and one request to hand the report in again,
   `runner/grouping.rs`), only while "Group the roadmap on this computer"
   (`RunnerConfig::group_roadmap`, off by default) is on as well; and a
-  meeting the person brought in (ONE start per meeting, one meeting at a
-  time, and one request to hand the report in again,
-  `runner/meetings.rs`), only while "Draft from meetings on this
-  computer" (`RunnerConfig::draft_meetings`, off by default) is on as
-  well. A new reason to act is a change to this list.
+  meeting the person pasted, or one read from Google Meet once the person
+  pressed "Draft it" (ONE start per meeting, one meeting at a time, and
+  one request to hand the report in again, `runner/meetings.rs`), only
+  while "Draft from meetings on this computer"
+  (`RunnerConfig::draft_meetings`, off by default) is on as well. A new
+  reason to act is a change to this list.
 
 `run/` builds a pull request's code and opens the project's iOS or Android
 example app on a simulator or emulator. It is separate from the sync engine:
@@ -952,8 +954,9 @@ call and merges the two registers.
   `decisions_edit_meeting_draft`, `decisions_confirm_meeting_draft` and
   `decisions_discard_meeting_draft` are each one call on the hub, to the
   team's service only, on any device. `decisions_bring_in_meeting`,
-  `decisions_meeting_queue`, `decisions_forget_meeting` and the four
-  `decisions_google*` commands are desktop only: they hand the request to
+  `decisions_meeting_queue`, `decisions_forget_meeting`,
+  `decisions_draft_meeting` and the four `decisions_google*` commands are
+  desktop only: they hand the request to
   the runner, which keeps the meeting text and the Google sign-in. There
   is no command that hands a meeting in: only the runner does, after its
   thread drafted it.
@@ -1065,7 +1068,11 @@ call and merges the two registers.
   `meetings.rs` drafts from meetings, only while both
   `RunnerConfig::enabled` and `RunnerConfig::draft_meetings` are on. A
   meeting arrives pasted (`decisions_bring_in_meeting`) or read from
-  Google Meet on a pass, and waits in `meeting_queue.rs`: the ONE place a
+  Google Meet on a pass. One from Google carries `needs_approval` and is
+  not in line at all until the person presses "Draft it"
+  (`decisions_draft_meeting`, `Runner::approve`): its text holds the words
+  of whoever was in the meeting, and the drafting thread has the tools
+  every T3 Code thread has. Each waits in `meeting_queue.rs`: the ONE place a
   meeting's text is kept, `decisions-meetings.json` in the app's data
   folder, written owner-only (0600) under the queue's lock, deleted when
   it cannot be read or written, never the state file, a register or the

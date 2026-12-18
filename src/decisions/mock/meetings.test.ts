@@ -7,7 +7,16 @@ import { DecisionsError } from "../api";
 import type { DraftFiling, NewDecision } from "../types";
 import { MOCK_VIEWER } from "./data";
 import { createMockDecisionsApi, type MockDecisionsOptions } from "./mockApi";
-import { MOCK_BRING_IN_OFF, MOCK_CONFIRMED_AS, MOCK_GOOGLE_EMAIL, MOCK_MEETING_PEOPLE, MOCK_QUEUE_CAP, MOCK_QUEUE_RUNNER_OFF, MOCK_QUEUE_SWITCH_OFF } from "./meetings";
+import {
+  MOCK_BRING_IN_OFF,
+  MOCK_CONFIRMED_AS,
+  MOCK_GOOGLE_EMAIL,
+  MOCK_MEETING_PEOPLE,
+  MOCK_QUEUE_CAP,
+  MOCK_QUEUE_PRESS_DRAFT_IT,
+  MOCK_QUEUE_RUNNER_OFF,
+  MOCK_QUEUE_SWITCH_OFF,
+} from "./meetings";
 
 const NOW = Date.UTC(2026, 11, 18, 12);
 const mock = (options: MockDecisionsOptions = {}) => createMockDecisionsApi({ latencyMs: 0, now: NOW, simulateRunner: false, ...options });
@@ -148,12 +157,26 @@ describe("this computer's meetings", () => {
   it("should say why a meeting waits, as the runner would now", async () => {
     const api = mock();
     const waiting = async () => (await api.meetingQueue()).find((e) => e.state === "waiting")?.reason;
-    expect((await api.meetingQueue()).map((e) => e.state)).toEqual(["drafting", "waiting", "failed"]);
+    expect((await api.meetingQueue()).map((e) => e.state)).toEqual(["drafting", "waiting", "failed", "waiting"]);
     expect(await waiting()).toBe(MOCK_QUEUE_RUNNER_OFF);
     await api.setRunnerSettings({ ...ON, draftMeetings: false });
     expect(await waiting()).toBe(MOCK_QUEUE_SWITCH_OFF);
     await api.setRunnerSettings(ON);
     expect(await waiting()).toBe(MOCK_QUEUE_CAP);
+  });
+
+  it("should draft a meeting read from Google only once the person presses Draft it", async () => {
+    const api = mock();
+    const google = async () => (await api.meetingQueue()).find((e) => e.id === "mq_5c8e")!;
+    expect(await google()).toMatchObject({ source: "notes", needsApproval: true, reason: MOCK_QUEUE_RUNNER_OFF });
+    await expect(refusal(api.draftMeeting("mq_5c8e"))).resolves.toMatchObject({ code: "not_allowed", message: MOCK_QUEUE_RUNNER_OFF });
+    await api.setRunnerSettings(ON);
+    expect((await google()).reason).toBe(MOCK_QUEUE_PRESS_DRAFT_IT);
+    // A pasted meeting is the person's own choice, and never waits for it.
+    expect((await api.meetingQueue()).filter((e) => e.needsApproval).map((e) => e.id)).toEqual(["mq_5c8e"]);
+    expect(await api.draftMeeting("mq_5c8e")).toMatchObject({ needsApproval: false, reason: null });
+    await expect(refusal(api.draftMeeting("mq_9b4c"))).resolves.toMatchObject({ code: "invalid_transition" });
+    await expect(refusal(api.draftMeeting("mq_gone"))).resolves.toMatchObject({ code: "not_found" });
   });
 
   it("should take pasted text only with both switches on, and only text within the limit", async () => {
@@ -166,7 +189,7 @@ describe("this computer's meetings", () => {
     const long = await refusal(api.bringInMeeting({ ...request, text: "x".repeat(200_001) }));
     expect(long.problems).toEqual([{ field: "text", message: "The text is 200001 characters long; the most is 200000." }]);
     const entry = await api.bringInMeeting(request);
-    expect(entry).toMatchObject({ title: "Design review", state: "waiting", chars: 29, source: "pasted" });
+    expect(entry).toMatchObject({ title: "Design review", state: "waiting", chars: 29, source: "pasted", needsApproval: false });
     expect(Date.parse(entry.forgetAt) - Date.parse(entry.arrivedAt)).toBe(24 * 3_600_000);
     expect((await api.meetingQueue())[0].id).toBe(entry.id);
     await api.forgetMeeting(entry.id);

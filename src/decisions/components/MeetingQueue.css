@@ -17,7 +17,7 @@
 .mt-queue__sub,
 .mt-queue__reason { grid-column: 1; margin: 0; font-size: 11px; overflow-wrap: anywhere; }
 .mt-queue__reason { color: var(--foreground); }
-.mt-queue__delete { grid-column: 2; grid-row: 1 / span 3; }
+.mt-queue__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; grid-column: 2; grid-row: 1 / span 3; }
 .mt-queue__error { margin: 0; padding: 6px 12px; }
 
 /* Where it stands: the pill carries the words; the tint repeats them. */

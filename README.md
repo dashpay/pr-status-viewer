@@ -844,8 +844,11 @@ decider.
 a meeting" takes a title, when it was held, and the transcript or notes as
 text, up to 200,000 characters. Or sign in to Google in the Decisions
 settings, and PR Status reads the meetings you organize by itself after they
-end (see Google Meet below). Both need "This computer carries out
-decisions" and "Draft from meetings on this computer" on.
+end (see Google Meet below). A meeting read from Google waits under "On
+this computer" until you press "Draft it", because its text holds the
+words of whoever was in the meeting: no thread sees it before you say so.
+Both ways need "This computer carries out decisions" and "Draft from
+meetings on this computer" on.
 
 **Drafting.** PR Status starts one thread for each meeting, one meeting at
 a time, in the project that is a clone of the first tracked repository, on
@@ -874,7 +877,8 @@ that thread in T3 Code to remove it.
 The drafting thread is an agent with the tools T3 Code gives every
 thread. It is told to use none and to treat the meeting text as data, and
 what it returns is checked as above, but the text can hold words of
-anyone who was in the meeting.
+anyone who was in the meeting. That is why a meeting read from Google is
+drafted only once you press "Draft it".
 
 **Confirming drafts.** Meetings is in the Decisions group of the sidebar,
 after Roadmap; on the service's web page it is in the bar, at `#/meetings`,
@@ -909,13 +913,39 @@ ended before you made the choice (when you add to it later, meetings of the
 three hours before may be read too, so that none already waiting for its
 transcript is lost), and nothing at all while "Draft from meetings on this
 computer" is off. A meeting is read once it has ended and
-its transcript or notes are ready, and it then waits to be drafted like a
-pasted one.
+its transcript or notes are ready. It then waits under "On this computer"
+until you press "Draft it", or is deleted a day after it was read.
 
 The sign-in is offered only in builds made with a Google OAuth client id
 (`PR_STATUS_GOOGLE_CLIENT_ID`, and `PR_STATUS_GOOGLE_CLIENT_SECRET` when
 Google issued one, at build time). Without one, Settings says Google Meet
 is not available in this build, and pasting still works.
+
+#### Setting up the Google client (a Workspace admin, once)
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create
+   a project that belongs to the team's Workspace organization.
+2. Under APIs & Services, enable the **Google Meet REST API** and the
+   **Google Drive API**.
+3. Under Google Auth Platform, set the audience to **Internal**. Then
+   only people in the team's Workspace can sign in, and Google does not
+   review the app, even for its restricted Drive scope.
+4. Under Data access, add the scopes `openid`, `email`,
+   `https://www.googleapis.com/auth/meetings.space.readonly` and
+   `https://www.googleapis.com/auth/drive.meet.readonly`.
+5. Under Clients, create an OAuth client of the type **Desktop app**. Its
+   sign-in comes back to `http://127.0.0.1` on a port of the app's
+   choosing, which Google allows for this type without listing it.
+6. If the Workspace limits which apps may use Drive, allow this one in
+   the Admin console: Security, Access and data control, API controls
+   (trust internal, domain-owned apps, or mark this app trusted).
+7. In this repository's settings, under Actions, add the client id as the
+   variable `PR_STATUS_GOOGLE_CLIENT_ID` and the client secret as the
+   secret `PR_STATUS_GOOGLE_CLIENT_SECRET`. `release.yml` builds them in.
+
+To try it before a release, run the app with both set:
+`PR_STATUS_GOOGLE_CLIENT_ID=… PR_STATUS_GOOGLE_CLIENT_SECRET=… npm run tauri dev`,
+then sign in from the Decisions settings.
 
 ## Decisions service
 

@@ -265,6 +265,7 @@ pub fn run() {
             decisions::commands::decisions_bring_in_meeting,
             decisions::commands::decisions_meeting_queue,
             decisions::commands::decisions_forget_meeting,
+            decisions::commands::decisions_draft_meeting,
             decisions::commands::decisions_google,
             decisions::commands::decisions_google_sign_in,
             decisions::commands::decisions_google_sign_out,

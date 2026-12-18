@@ -977,6 +977,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     bringInMeeting: async (request) => (await meetingsMock()).bringInMeeting(request),
     meetingQueue: async () => (await meetingsMock()).meetingQueue(),
     forgetMeeting: async (id) => (await meetingsMock()).forgetMeeting(id),
+    draftMeeting: async (id) => (await meetingsMock()).draftMeeting(id),
     google: async () => (await meetingsMock()).google(),
     googleSignIn: async () => (await meetingsMock()).googleSignIn(),
     googleSignOut: async () => (await meetingsMock()).googleSignOut(),
