@@ -1,14 +1,16 @@
 ---
 name: decide
-description: "Put a choice that is the person's to make in the decisions register with the `decide` tool, instead of asking in prose at the end of a reply. Use when you reach a design or product direction, a consensus or public-interface question, a trade-off with no clear winner, spending money or time on something nobody asked for, anything that cannot be undone, or anything the person said they want to decide; when you are about to write \"which do you prefer?\", \"waiting on you\" or \"needs your decision\"; and when the answer to a decision arrives in your thread. Also to read the team's expectations, questions and roadmap, such as which epic a pull request belongs to."
+description: "Put a consequential choice that is the person's to make in the decisions register with the `decide` tool, instead of asking in prose at the end of a reply, and ask a smaller one directly. Use when you reach a design or product direction, a consensus or public-interface question, a trade-off with no clear winner, spending money or time on something nobody asked for, anything that cannot be undone, or anything the person said they want to decide; when you are about to write \"which do you prefer?\", \"waiting on you\" or \"needs your decision\"; and when the answer to a decision arrives in your thread. Also to read the team's expectations, questions and roadmap, such as which epic a pull request belongs to."
 ---
 
 # Decide
 
-Some choices are not yours. When you reach one, file it in the register with
-`decide`, link it in your last message and end your turn. A question left at the
-end of a reply gets lost. A filed one is checked, ordered by what it frees, and
-answered from a desk or a phone, and the answer comes back to your thread.
+Some choices are not yours. When you reach a consequential one, file it in the
+register with `decide`, link it in your last message and end your turn. A
+question left at the end of a reply gets lost. A filed one is checked, ordered
+by what it frees, and answered from a desk or a phone, and the answer comes back
+to your thread. A smaller one you ask directly: the register is not for every
+choice, only for those worth the person's attention there.
 
 ## 1. What counts
 
@@ -22,8 +24,59 @@ structured, which test to write, how to fix a review comment. Take it, and repor
 it in one line with how to overrule it: "I named it `retry_budget`; say if you
 want another name."
 
-Unsure whether it is theirs? File it. They can mark it "not a decision", and that
-teaches the next sweep.
+Not every choice that is theirs belongs in the register. Rate it, hold it to the
+bar, and ask the rest directly.
+
+### How consequential is it?
+
+Rate the choice itself, not how much waits on it. The level the register shows
+is worked out from what a decision holds up, which is a different thing: a
+choice that holds up nothing can still be high.
+
+- **High**, when any one is true:
+  - it changes what nodes accept, what is stored, fees, or what a protocol
+    version contains;
+  - it cannot be taken back once released (mainnet data, a registered contract,
+    key derivation, a format others implement);
+  - it puts funds, keys or private data at risk;
+  - it changes a release's scope or date;
+  - it spends money, needs a new outside account or credential, or commits
+    another team to work.
+- **Medium**, when any one is true:
+  - someone outside the pull request would notice the change, but a later
+    version can change it back;
+  - it picks between designs in one component, and switching later costs more
+    than about two days;
+  - it sets a rule that will be applied again.
+- **Low:** it stays inside one pull request, and a follow-up could reverse it.
+
+### The bar
+
+- **Core repositories** (`dashpay/platform`, `dashpay/tenderdash`,
+  `dashpay/rs-tenderdash-abci`, `dashpay/rust-dashcore`, `dashpay/grovedb`,
+  `dashpay/dips` and the mobile wallets): file high. File medium only when it is
+  also worth a record, which means at least one of these holds:
+  - informed people would disagree, so there is no clear winner;
+  - someone other than the person needs the answer, or the person is not the
+    one who decides it;
+  - the same question will come up again;
+  - it holds up an epic or more than one pull request.
+- **Every other repository** (tools, example apps, personal projects): file
+  high only.
+- Torn between two levels: take the higher in a core repository and the lower
+  anywhere else.
+- Housekeeping is below the bar everywhere: which issues to close, what order to
+  work in, what to clean up.
+- Anything the person said they want in the register goes in, whatever its
+  level.
+
+### Below the bar
+
+Ask it directly. Put the question in your last message with the options, a line
+on each, and your pick. Finish what does not depend on the answer. When the
+answer comes, write it where the work is (the pull request's description or a
+comment on it), so it is not lost. Do not file it, and do not drop the question
+to avoid asking.
 
 ## 2. Before filing
 
@@ -151,6 +204,7 @@ A small, complete filing (replace `your-thread-id` with `$T3CODE_THREAD_ID`):
 - Run `decide setup` or handle a token. That is the person's step.
 - File a decision to get around an instruction, or to reopen one already answered.
 - Split one real decision into several small ones, or bundle unrelated ones.
+- File a choice that is below the bar in section 1. Ask it directly.
 
 ## 7. When the answer arrives
 

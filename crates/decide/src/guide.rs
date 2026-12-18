@@ -9,16 +9,31 @@ pub const GUIDE: &str = "\
 Filing a decision
 
 A decision goes in the register when the choice is the person's to make, not
-yours. File it, link it in your last message, and end your turn. Do not leave
-it as a paragraph at the end of a reply: nobody finds it there.
+yours, and it is consequential. File it, link it in your last message, and
+end your turn. Do not leave it as a paragraph at the end of a reply: nobody
+finds it there.
 
 When to file
 - The choice changes what the person asked for, what gets shipped, a public
   interface, a consensus rule, a fee, or what a teammate has to do.
-- You would otherwise stop and ask, or pick one and hope.
+- And it is at or above the bar. Rate the choice, not how much waits on it:
+  - High: it changes what nodes accept, what is stored, fees or a protocol
+    version; it cannot be taken back once released; it risks funds, keys or
+    private data; it moves a release; or it spends money, needs a new
+    outside account or credential, or commits another team. File it.
+  - Medium: someone outside the pull request would notice it, or switching
+    later costs more than about two days, or it sets a rule used again.
+    File it only in a core repository (dashpay's platform, tenderdash,
+    rs-tenderdash-abci, rust-dashcore, grovedb, dips, the mobile wallets),
+    and only when it is worth a record: informed people would disagree,
+    someone else needs the answer, it will come up again, or it holds up
+    an epic or more than one pull request.
+  - Low: it stays inside one pull request. Never file it.
 When not to file
 - The choice is inside your own remit (a name, a helper, the order of steps).
   Take it, and report it in one line with how to overrule it.
+- It is the person's but below the bar. Ask it in your last message, with
+  the options and your pick, and write the answer in the pull request.
 
 How to file
 1. Look first: decide find \"<a few words of the question>\" --include-closed
@@ -206,6 +221,10 @@ mod tests {
         // When to file, and when not to.
         assert!(GUIDE.contains("the person's to make"));
         assert!(GUIDE.contains("inside your own remit"));
+        // The bar: what is consequential enough, and what is asked directly.
+        assert!(GUIDE.contains("at or above the bar"));
+        assert!(GUIDE.contains("File it only in a core repository"));
+        assert!(GUIDE.contains("below the bar. Ask it in your last message"));
         // How: find first, then everything the filing must hold.
         assert!(GUIDE.contains("decide find"));
         for word in [
@@ -234,7 +253,7 @@ mod tests {
     #[test]
     fn should_keep_the_guide_short_and_plain() {
         let lines = GUIDE.lines().count();
-        assert!((35..=60).contains(&lines), "{lines} lines");
+        assert!((35..=80).contains(&lines), "{lines} lines");
         assert!(GUIDE.lines().all(|line| line.chars().count() <= 80));
         assert!(!GUIDE.contains('\u{2014}'));
         assert!(GUIDE.is_ascii());

@@ -6,7 +6,7 @@ leaving it as a question at the end of a reply.
 
 | Path | What it is |
 | --- | --- |
-| `rules/decisions.md` | The standing rule, about a dozen lines, for `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Every agent reads it in every thread. |
+| `rules/decisions.md` | The standing rule, about fifteen lines, for `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Every agent reads it in every thread. |
 | `skills/decide/SKILL.md` | The skill an agent loads when it reaches such a choice: what counts, looking first, a complete filing, team or restricted, what to do after filing and when the answer comes, and reading expectations, questions and the roadmap. |
 | `sweeper/` | A scheduled T3 Code task that reads the last message of recent threads and drafts the choices agents still left in prose. Its README says how to set it up. |
 | `backfill/prompt.md` | A one-time prompt that files the open decisions already written in notes, triage lists and epics. |
@@ -15,9 +15,10 @@ leaving it as a question at the end of a reply.
 ## How the pieces fit
 
 1. **The rule** makes agents file. It is always loaded, so it is short and works
-   on its own: it says what is and is not a decision, to look first, to give
-   every option with pros and cons and a pick, that unsure means restricted, and
-   to link the decision and end the turn.
+   on its own: it says what is and is not a decision, which ones are
+   consequential enough for the register, to look first, to give every option
+   with pros and cons and a pick, that unsure means restricted, and to link the
+   decision and end the turn.
 2. **The skill** says how, in full, when an agent needs it. Where the skill is
    not installed, `decide guide` gives the short version.
 3. **`decide`** files, finds and describes decisions. It cannot answer one, so
@@ -29,6 +30,30 @@ leaving it as a question at the end of a reply.
    Status's Inbox for the person to confirm or dismiss.
 5. **The backfill** runs once, to move the open decisions already written in
    notes, triage lists and epics into the register.
+
+## The bar
+
+The register is for consequential choices, not every choice that is the
+person's. An agent rates a choice by its consequence (high, medium or low; the
+skill's section 1 has the tests), then holds it to the bar for the repository:
+
+| Where | Filed |
+| --- | --- |
+| A core repository: `dashpay/platform`, `tenderdash`, `rs-tenderdash-abci`, `rust-dashcore`, `grovedb`, `dips` and the mobile wallets | High, and medium when it is worth a record |
+| Every other repository | High only |
+
+Everything else that is the person's is asked directly in the thread, with the
+options and the agent's pick, and the answer is written in the pull request.
+
+This is not the level the register shows. That one is worked out from what a
+decision holds up, so a choice that holds up nothing shows as low even when it
+is consequential.
+
+The bar is written out in four places, because each has to work on its own:
+`rules/decisions.md`, `skills/decide/SKILL.md`, `decide guide`
+(`crates/decide/src/guide.rs`) and `sweeper/prompt.md`. Change them together,
+then run `agent/install.sh`, paste the rule again, reinstall `decide`, and
+update the sweep's scheduled task with the new prompt.
 
 ## Install
 
@@ -64,8 +89,10 @@ stays where you pasted it until you remove it.
   `decide list --mine` shows it. Answer it in PR Status, with "This computer
   carries out decisions" on, and check that the thread wakes, reads it and
   comments on it. Then withdraw the test decision.
-- **Agents do not over-file:** few decisions marked "not a decision". Many
-  means the remit line in the rule is not landing.
+- **Agents do not over-file:** few decisions marked "not a decision", and few
+  that you would rather have been asked in the thread. Many of the first means
+  the remit line in the rule is not landing; many of the second means the bar
+  is not.
 - **Few misses:** the sweep's drafts per week fall over time, and most drafts it
   does file are confirmed, not dismissed (`sweeper/README.md` says how to read
   this).

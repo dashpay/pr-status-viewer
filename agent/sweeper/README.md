@@ -1,10 +1,12 @@
 # Decisions sweep
 
-Agents are told to file every choice that is the person's with `decide`. Some
-will still end a turn with "which do you prefer?". The sweep is a scheduled T3
-Code task that catches those. Every few hours it reads the last message of each
+Agents are told to file every consequential choice that is the person's with
+`decide`, and to ask smaller ones directly. Some will still end a turn with
+"which do you prefer?" on a consequential one. The sweep is a scheduled T3 Code
+task that catches those. Every few hours it reads the last message of each
 thread that ended a turn since its previous run, and puts each choice it finds
-in the Inbox as a draft. You confirm a draft into a decision or dismiss it.
+at or above the bar in the Inbox as a draft. You confirm a draft into a decision
+or dismiss it. A smaller choice asked directly is left alone.
 
 It never decides, never answers, never messages a thread and never changes
 code. It only reads threads and runs `decide status`, `decide list`,
