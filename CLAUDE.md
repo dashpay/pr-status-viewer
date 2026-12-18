@@ -212,16 +212,21 @@ most every `runner::google::TEAM_CLIENT_EVERY`, when Settings shows Google
 Meet, on a pass that reads meetings, and at once when the person presses
 "Sign in with Google". What the service handed out is kept in memory only
 (`TeamGoogle`): never in the config, the state file or the log. A service
-that cannot answer just now changes nothing, for
-`TEAM_CLIENT_KEPT_FOR` (a day) at most; one that refuses, that this
-computer is not signed in to, or that has none, leaves none, and Settings
-says which in one sentence. What was handed out belongs to one connection
-(the service's address and the viewer's login): signing out of the
+that cannot answer just now (`decisions_client::can_wait`, and nothing
+else) changes nothing, for `TEAM_CLIENT_KEPT_FOR` (a day) at most; one
+that refuses, that answers with something that is not the contract's or
+could not be a client (`GoogleClient::is_well_formed`, checked here as
+the service checks its setting), that this computer is not signed in to,
+or that has none, leaves none, and Settings says which in one sentence.
+Settings waits for the asking `decisions::api::GOOGLE_REFRESH_WAIT` at
+most; the asking goes on by itself. What was handed out belongs to one
+connection (the service's address and the viewer's login): signing out of the
 service, or another viewer or address, drops it at the next look, without
 asking. Askings are one at a time (`team_google_gate`), so a late answer
 never replaces a newer one. A sign-in that is still kept while there is no
-client (`GoogleMeet::keeps_sign_in`, `GoogleMeetStatus::sign_in_kept`) can
-always be ended: "Sign out of Google" needs no client and does not ask
+client (`GoogleMeet::keeps_sign_in`, from memory only, so it never reads
+the keychain itself; `GoogleMeetStatus::sign_in_kept`) can always be
+ended: "Sign out of Google" needs no client and does not ask
 the service first. The config can name
 a client of its own
 (`googleClientId` and `googleClientSecret` under `decisions.runner`,

@@ -7,7 +7,8 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::decisions::runner::google::{
-    MSG_GOOGLE_NOT_ASKED, MSG_NO_GOOGLE, READ_EVERY, TEAM_CLIENT_EVERY, TEAM_CLIENT_KEPT_FOR,
+    MSG_GOOGLE_NOT_ASKED, MSG_GOOGLE_NOT_HANDED_OUT, MSG_NO_GOOGLE, READ_EVERY, TEAM_CLIENT_EVERY,
+    TEAM_CLIENT_KEPT_FOR,
 };
 use crate::decisions::runner::meetings::MSG_PRESS_DRAFT_IT;
 use crate::decisions::types::{GoogleMeetState, GoogleReadingSettings, MeetingQueueState};
@@ -578,6 +579,38 @@ async fn should_say_why_there_is_no_google_client_to_sign_in_with() {
         .await
         .unwrap_err();
     assert_eq!(refused.message, MSG_GOOGLE_NOT_ASKED);
+}
+
+#[tokio::test]
+async fn should_not_use_a_google_client_from_the_service_that_could_not_be_one() {
+    // The service checks its own setting, and the app checks what it is
+    // sent all the same: a service that is not this build can send
+    // anything. A client that could not be Google's is not signed in as,
+    // and it takes the place of the one handed out before.
+    let (bench, google) = bench();
+    give_the_service_a_client(&bench);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+
+    bench.world.service.register().set_google_client(
+        decisions_core::api::GoogleClient::from_setting("two words", Some(TEAM_CLIENT_SECRET)),
+    );
+    bench.pass_time(TEAM_CLIENT_EVERY);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(google.app(), None, "an ill-formed client is in use");
+
+    // Settings says it was not handed out, not that the team has none.
+    let without = Arc::new(FakeGoogle::new(GoogleState::NotAvailable));
+    bench.runner.set_google(without.clone());
+    let status = bench.world.area.google().await.unwrap();
+    assert_eq!(status.message.as_deref(), Some(MSG_GOOGLE_NOT_HANDED_OUT));
+    assert_eq!(without.app(), None);
+
+    // A good one again is used again.
+    give_the_service_a_client(&bench);
+    bench.pass_time(TEAM_CLIENT_EVERY);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&without).as_deref(), Some(TEAM_CLIENT_ID));
 }
 
 #[tokio::test]

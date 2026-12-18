@@ -217,40 +217,52 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         self.team_google().asked_at = Some(at);
         match hub.google_client().await {
             Ok(client) => {
-                let app = client.and_then(|client| {
-                    OAuthApp::from_config(Some(&client.client_id), client.client_secret.as_deref())
-                });
+                // What a service hands out is checked like anything else
+                // that comes in: a client that could not be Google's (a
+                // space in it, say) is not used, whoever sent it.
+                let ill_formed = client
+                    .as_ref()
+                    .is_some_and(|client| !client.is_well_formed());
+                let app = client
+                    .filter(|client| client.is_well_formed())
+                    .and_then(|client| {
+                        OAuthApp::from_config(
+                            Some(&client.client_id),
+                            client.client_secret.as_deref(),
+                        )
+                    });
                 let mut held = self.team_google();
-                if held.app.is_some() != app.is_some() {
+                if ill_formed {
+                    log::warn!(
+                        "decisions runner: the team's service handed out a Google client that could not be one, so it is not used"
+                    );
+                } else if held.app.is_some() != app.is_some() {
                     log::info!(
-                        "decisions runner: the team's service {} a Google client",
+                        "decisions runner: the team's service {} Google client",
                         if app.is_some() {
-                            "handed out"
+                            "handed out a"
                         } else {
                             "has no"
                         }
                     );
                 }
-                held.why_none = NoTeamClient::HasNone;
+                held.why_none = if ill_formed {
+                    NoTeamClient::NotHandedOut
+                } else {
+                    NoTeamClient::HasNone
+                };
                 held.confirmed_at = app.is_some().then_some(at);
                 held.app = app;
             }
-            Err(decisions_client::HubError::Api(error))
-                if !matches!(error.code, ErrorCode::Unavailable | ErrorCode::RateLimited) =>
-            {
-                // Not the error's text. The service said no to this
-                // computer, or is older than this app and does not know
-                // the call: it signs nobody in as the team's client.
+            // `can_wait` is the one place that says which failures pass by
+            // themselves: the service out of reach or busy. Nothing was
+            // decided, so what it handed out before is kept.
+            Err(error) if decisions_client::can_wait(&error) => {
                 log::info!(
-                    "decisions runner: the team's service did not hand out the Google client"
+                    "decisions runner: the team's service could not be asked for the Google client just now"
                 );
-                let mut held = self.team_google();
-                held.why_none = NoTeamClient::NotHandedOut;
-                held.app = None;
             }
-            Err(decisions_client::HubError::Unavailable(unavailable))
-                if unavailable.state != decisions_client::ConnectionState::Unreachable =>
-            {
+            Err(decisions_client::HubError::Unavailable(_)) => {
                 // This computer is not signed in to the service, or has
                 // no address for it: whoever was taken off the list keeps
                 // no client either. Asked again as soon as it is asked
@@ -264,12 +276,17 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 held.asked_at = None;
             }
             Err(_) => {
-                // No answer from the service itself: out of reach, busy,
-                // or something in between answered in its place. Nothing
-                // was decided, so what it handed out before is kept.
+                // Not the error's text. The service said no to this
+                // computer, is older than this app and does not know the
+                // call, or answered with something that is not the
+                // contract's at all: it signs nobody in as the team's
+                // client.
                 log::info!(
-                    "decisions runner: the team's service could not be asked for the Google client just now"
+                    "decisions runner: the team's service did not hand out the Google client"
                 );
+                let mut held = self.team_google();
+                held.why_none = NoTeamClient::NotHandedOut;
+                held.app = None;
             }
         }
     }

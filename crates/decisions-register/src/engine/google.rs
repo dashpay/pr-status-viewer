@@ -24,8 +24,10 @@ impl Register {
             .unwrap_or_else(PoisonError::into_inner) = client;
     }
 
-    /// True when the register holds a Google client to hand out.
-    pub fn has_google_client(&self) -> bool {
+    /// True when the register holds a Google client to hand out. For this
+    /// crate's own tests: the service knows what it set.
+    #[cfg(test)]
+    pub(crate) fn has_google_client(&self) -> bool {
         self.google_client
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

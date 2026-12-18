@@ -1607,6 +1607,11 @@ struct RunnerStandIn {
     brought_in: Mutex<Vec<BringInMeetingRequest>>,
     forgotten: Mutex<Vec<String>>,
     approved: Mutex<Vec<String>>,
+    /// How many times it was asked to ask the service for the Google
+    /// client.
+    refreshes: std::sync::atomic::AtomicUsize,
+    /// The service never answers the asking for the Google client.
+    refresh_never_ends: std::sync::atomic::AtomicBool,
 }
 
 impl RunnerSide for RunnerStandIn {
@@ -1693,6 +1698,10 @@ impl RunnerSide for RunnerStandIn {
     }
 
     fn refresh_google<'a>(&'a self) -> Boxed<'a, ()> {
+        self.refreshes.fetch_add(1, Ordering::SeqCst);
+        if self.refresh_never_ends.load(Ordering::SeqCst) {
+            return Box::pin(std::future::pending());
+        }
         Box::pin(async {})
     }
 
@@ -1732,6 +1741,34 @@ fn google_status_of(state: GoogleMeetState) -> GoogleMeetStatus {
         message: None,
         sign_in_kept: state == GoogleMeetState::SignedIn,
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_show_google_meet_without_waiting_long_for_a_service_that_is_slow() {
+    // Settings asks the runner to ask the team's service for the Google
+    // client first. A service that does not answer holds it up for the
+    // short wait and no longer, and what is known already is shown.
+    let world = World::signed_in();
+    let runner = Arc::new(RunnerStandIn::default());
+    runner.refresh_never_ends.store(true, Ordering::SeqCst);
+    world.area.set_runner(runner.clone());
+    let asked = tokio::time::Instant::now();
+    let status = world.area.google().await.unwrap();
+    let waited = asked.elapsed();
+    assert_eq!(status.state, GoogleMeetState::SignedOut);
+    assert_eq!(runner.refreshes.load(Ordering::SeqCst), 1);
+    let wait = super::api::GOOGLE_REFRESH_WAIT;
+    assert!(
+        waited >= wait && waited < wait * 2,
+        "Settings waited {waited:?}"
+    );
+
+    // One that answers is not waited for beyond its answer.
+    runner.refresh_never_ends.store(false, Ordering::SeqCst);
+    let asked = tokio::time::Instant::now();
+    world.area.google().await.unwrap();
+    assert!(asked.elapsed() < wait, "an answer was waited out");
+    assert_eq!(runner.refreshes.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

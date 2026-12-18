@@ -976,7 +976,9 @@ sign in), but it is handled as one all the same.
 When there is no client, Settings says why in one sentence: the service
 has none, the app is not connected to the service, or the service did not
 hand it out. The last is what a service older than 0.4.0 answers, since it
-does not know the call: update the service first. If you were signed in to
+does not know the call: update the service first. It is also said when the
+service answered with something that could not be a client, which the app
+does not use. If you were signed in to
 Google when the client went away, Settings still offers "Sign out of
 Google". While the service is out of reach the app goes on using the
 client it was last handed, for a day at most.

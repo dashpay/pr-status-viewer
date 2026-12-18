@@ -168,8 +168,9 @@ pub trait GoogleMeet: Send + Sync + 'static {
     fn use_app(&self, app: Option<OAuthApp>);
     /// True when a sign-in is kept in the keychain, whether or not there
     /// is an OAuth client to use it with. With none, [`GoogleMeet::state`]
-    /// says "not available", and the person can still sign out. Cheap,
-    /// like `state`.
+    /// says "not available", and the person can still sign out. From
+    /// memory only: it never reads the keychain, so it says no until the
+    /// keychain was read this run ([`GoogleClient::preload`] at start).
     fn keeps_sign_in(&self) -> bool;
 }
 

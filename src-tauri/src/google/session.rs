@@ -142,10 +142,11 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
         }
     }
 
-    /// True when the keychain holds a sign-in, with or without an OAuth
-    /// client to use it with.
+    /// True when a sign-in read from the keychain is held, with or without
+    /// an OAuth client to use it with. From memory only: it never reads
+    /// the keychain, so it says no until [`Self::preload`] at start, a
+    /// state with a client, or a sign-in or sign-out has read it.
     pub(super) fn sign_in_kept(&self) -> bool {
-        self.read_once_here();
         self.lock().stored.is_some()
     }
 
@@ -711,8 +712,15 @@ mod tests {
         // known to be there, and signing out hands it back and deletes it.
         let keychain = keychain_with(Some(&stored(BOTH)));
         let client = GoogleClient::with_app(token_server(BOTH, true), Arc::clone(&keychain), None);
+        // Asking never reads the keychain itself: until the read at start
+        // it says no, and the keychain was not touched.
+        assert_eq!(client.state(), GoogleState::NotAvailable);
+        assert!(!client.keeps_sign_in());
+        assert_eq!(keychain.gets.load(Ordering::SeqCst), 0);
+        client.preload().await;
         assert_eq!(client.state(), GoogleState::NotAvailable);
         assert!(client.keeps_sign_in());
+        assert_eq!(keychain.gets.load(Ordering::SeqCst), 1);
         assert_eq!(client.sign_out().await.unwrap(), GoogleState::NotAvailable);
         let revoked = sent_to(&client.http, "/revoke");
         assert_eq!(revoked.len(), 1);
@@ -739,12 +747,14 @@ mod tests {
 
         // Nothing kept: nothing to say, with a client or without.
         let empty = GoogleClient::with_app(FakeHttp::new(), keychain_with(None), None);
+        empty.preload().await;
         assert!(!empty.keeps_sign_in());
         let signed_in = GoogleClient::with_app(
             FakeHttp::new(),
             keychain_with(Some(&stored(BOTH))),
             app(None),
         );
+        signed_in.preload().await;
         assert!(signed_in.keeps_sign_in());
     }
 
