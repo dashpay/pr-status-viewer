@@ -14,9 +14,11 @@ use std::time::Duration;
 use axum::extract::{Request, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
+use decisions_core::agent::check_call;
 use decisions_core::api::routes::STREAM_EVENT_NAME;
 use decisions_core::api::{ApiError, StreamQuery};
 use decisions_core::ids::Login;
+use decisions_core::port::{self, Endpoint};
 use decisions_register::Change;
 use futures_util::stream;
 use tokio::sync::broadcast::error::RecvError;
@@ -114,6 +116,12 @@ pub async fn stream(State(state): State<Arc<AppState>>, request: Request) -> Res
         Ok(caller) => caller,
         Err(error) => return refuse(error),
     };
+    // The stream is the one call no engine method answers, so the kind of
+    // device is checked here: a feed token reads the feed and nothing
+    // else.
+    if let Err(error) = check_call(caller.kind, port::ChangeStream::NAME) {
+        return refuse(error);
+    }
     let query: StreamQuery = match serde_urlencoded::from_str(parts.uri.query().unwrap_or("")) {
         Ok(query) => query,
         Err(error) => return refuse(ApiError::unreadable(error)),

@@ -41,15 +41,16 @@ use decisions_core::api::{
     ListDraftsQuery, ListEventsQuery, ListExpectationsQuery, ListJobsQuery, ListOrder,
     ListQuestionsQuery, LogEntry, MeResponse, MoveExpectationRequest, MoveQuestionRequest,
     NotADecisionRequest, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
-    PutCategoryRequest, PutTeamRequest, QuestionResponse, QuestionView, ReadRoadmapQuery,
-    RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest,
-    ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportPullRequestsRequest,
+    PutCategoryRequest, PutTeamRequest, QuestionResponse, QuestionView, ReadFeedQuery,
+    ReadRoadmapQuery, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
+    ReplaceRequest, ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportPullRequestsRequest,
     ReportPullRequestsResponse, ResumeRequest, RoadmapView, StatusFilter, TeamResponse,
     TeamsResponse, UpdateDecisionRequest, UpdateEpicRequest, UpdateEpicResponse, VersionQuery,
     WithdrawRequest,
 };
 use decisions_core::decision::Visibility;
 use decisions_core::expectation::Trace;
+use decisions_core::feed::FeedPage;
 use decisions_core::ids::{
     ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, GroupingRunId,
     IdempotencyKey, JobId, LinkId, Login, OptionId, QuestionId, StoreKind, TeamName,
@@ -1383,6 +1384,18 @@ impl Hub {
         request: FailGroupingRequest,
     ) -> Result<GroupingResponse, HubError> {
         self.team::<port::FailGrouping>(run, &request).await
+    }
+
+    // ------------------------------------------------------------------
+    // The feed: the team's service only. It is what other tools of the
+    // team's read of the team's register, so nothing of this computer's is
+    // ever in it.
+
+    /// One page of the feed: the team's open and recently closed
+    /// decisions, questions and expectations, with whose move each is and
+    /// what waits on it.
+    pub async fn feed(&self, query: ReadFeedQuery) -> Result<FeedPage, HubError> {
+        self.team::<port::ReadFeed>(&(), &query).await
     }
 
     // ------------------------------------------------------------------

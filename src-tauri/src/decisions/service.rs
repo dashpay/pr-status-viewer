@@ -581,15 +581,20 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
                     )
                 }
             })?;
-        if me
-            .device
-            .as_ref()
-            .is_some_and(|d| d.kind == DeviceKind::Agent)
-        {
-            return Err(invalid(
-                "token",
-                "That token belongs to an agent's device, which can file decisions but never answer one. PR Status must hold a person's token: make one for this computer on the service's page.",
-            ));
+        match me.device.as_ref().map(|d| d.kind) {
+            None | Some(DeviceKind::Person) => {}
+            Some(DeviceKind::Agent) => {
+                return Err(invalid(
+                    "token",
+                    "That token belongs to an agent's device, which can file decisions but never answer one. PR Status must hold a person's token: make one for this computer on the service's page.",
+                ));
+            }
+            Some(DeviceKind::Feed) => {
+                return Err(invalid(
+                    "token",
+                    "That token belongs to a tool that reads the feed, and can do nothing else. PR Status must hold a person's token: make one for this computer on the service's page.",
+                ));
+            }
         }
         if let Some(viewer) = self.viewer()
             && viewer != me.login

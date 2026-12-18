@@ -873,7 +873,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       guardService();
       const name = request.name.trim();
       if (!name) throw fail("invalid_input", "Give the device a name.", { problems: [{ field: "name", message: "Give the device a name." }] });
-      const device: Device = { id: `dev-${devices.length + 1}`, name, owner: MOCK_VIEWER, kind: "person", createdAt: iso(), lastSeenAt: null, revokedAt: null };
+      const device: Device = { id: `dev-${devices.length + 1}`, name, owner: MOCK_VIEWER, kind: request.kind ?? "person", createdAt: iso(), lastSeenAt: null, revokedAt: null };
       devices = [...devices, device];
       return { device, token: `dt_live_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 12)}` };
     },

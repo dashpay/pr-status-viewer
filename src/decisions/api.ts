@@ -949,6 +949,7 @@ export const ROUTES = {
   ROADMAP_GROUPING_CLAIM: "/api/v1/roadmap/grouping/claim",
   ROADMAP_GROUPING_COMPLETE: "/api/v1/roadmap/grouping/{run}/complete",
   ROADMAP_GROUPING_FAIL: "/api/v1/roadmap/grouping/{run}/fail",
+  FEED: "/api/v1/feed",
   PULL_REQUESTS_OBSERVED: "/api/v1/pull-requests/observed",
   EVENTS: "/api/v1/events",
   STREAM: "/api/v1/stream",

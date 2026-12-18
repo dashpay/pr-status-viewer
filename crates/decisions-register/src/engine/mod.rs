@@ -10,6 +10,7 @@ mod access;
 mod answer;
 mod decisions;
 mod expectations;
+mod feed;
 mod grading;
 mod grouping;
 mod inbox;

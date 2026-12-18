@@ -188,6 +188,9 @@ describe("Decisions settings", () => {
     await within(devices).findByText("Sam's iPhone");
     expect(within(devices).getByText("Revoked")).toBeInTheDocument();
     expect(within(devices).getByText(/\(this one\)/)).toBeInTheDocument();
+    // A tool's token says what it is.
+    expect(within(devices).getByText("Roadmap tool")).toBeInTheDocument();
+    expect(within(devices).getByText("(feed token, reads the feed only)")).toBeInTheDocument();
     await user.type(within(devices).getByRole("textbox", { name: "Add a device" }), "Work laptop");
     await user.click(within(devices).getByRole("button", { name: "Make a token" }));
     const token = await within(devices).findByRole("textbox", { name: "Token for Work laptop" });

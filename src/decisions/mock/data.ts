@@ -868,6 +868,7 @@ export function mockData(now: number): MockData {
     { id: "mac-studio", name: MOCK_COMPUTER, owner: MOCK_VIEWER, kind: "person", createdAt: at(-24 * 40), lastSeenAt: at(-0.02), revokedAt: null },
     { id: "iphone", name: "Sam's iPhone", owner: MOCK_VIEWER, kind: "person", createdAt: at(-24 * 20), lastSeenAt: at(-48), revokedAt: null },
     { id: "old-mbp", name: "Old MacBook", owner: MOCK_VIEWER, kind: "person", createdAt: at(-24 * 90), lastSeenAt: at(-24 * 35), revokedAt: at(-24 * 30) },
+    { id: "roadmap-tool", name: "Roadmap tool", owner: MOCK_VIEWER, kind: "feed", createdAt: at(-24 * 2), lastSeenAt: at(-3), revokedAt: null },
   ];
 
   return { decisions, actions, events, drafts, goals, people, devices };

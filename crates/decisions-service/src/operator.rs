@@ -40,9 +40,10 @@ pub enum PersonCommand {
 /// `device ...`
 #[derive(Debug, Clone, Subcommand)]
 pub enum DeviceCommand {
-    /// Make a token for a person's computer or phone, or for the tool
-    /// their agents use. The token is printed once, alone, on standard
-    /// output. It is not stored.
+    /// Make a token for a person's computer or phone, for the tool their
+    /// agents use, or for another tool of the team's that reads the feed.
+    /// The token is printed once, alone, on standard output. It is not
+    /// stored.
     Create {
         /// Whose device it is. They must be on the list.
         #[arg(long)]
@@ -53,8 +54,15 @@ pub enum DeviceCommand {
         /// Make the token for a tool that agents use and that keeps it in
         /// a file, such as `decide`. Such a token can file decisions and
         /// describe them, and can never answer one.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "feed")]
         agent: bool,
+        /// Make the token for another tool of the team's that reads the
+        /// feed (`GET /api/v1/feed`), such as a roadmap tool. Such a token
+        /// reads the feed and does nothing else. `--login` must be an
+        /// admin: the token is theirs, and taking them off the list
+        /// revokes it.
+        #[arg(long)]
+        feed: bool,
     },
     /// List every device, revoked ones included.
     List,
@@ -136,11 +144,16 @@ pub fn run(
                 )?;
             }
         }
-        Operator::Device(DeviceCommand::Create { login, name, agent }) => {
-            let kind = if agent {
-                DeviceKind::Agent
-            } else {
-                DeviceKind::Person
+        Operator::Device(DeviceCommand::Create {
+            login,
+            name,
+            agent,
+            feed,
+        }) => {
+            let kind = match (agent, feed) {
+                (true, _) => DeviceKind::Agent,
+                (false, true) => DeviceKind::Feed,
+                (false, false) => DeviceKind::Person,
             };
             let made = register.operator_create_device(&login, &name, kind, now)?;
             match made.device.kind {
@@ -152,6 +165,11 @@ pub fn run(
                 DeviceKind::Agent => writeln!(
                     notes,
                     "Made agent device {} for {} ({}). This is its token, shown once: give it to `decide setup`. It can file decisions and never answer one.",
+                    made.device.id, made.device.owner, made.device.name
+                )?,
+                DeviceKind::Feed => writeln!(
+                    notes,
+                    "Made feed token {} for {} ({}). This is its token, shown once: give it to the tool that reads the feed, which sends it as `Authorization: Bearer <token>`. It reads the feed and nothing else.",
                     made.device.id, made.device.owner, made.device.name
                 )?,
             }

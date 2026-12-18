@@ -313,6 +313,38 @@ async fn should_never_log_a_token_a_cookie_a_code_or_a_secret() {
         .send(app)
         .await;
 
+    // The feed, with a feed token: a read, a read that matched its tag,
+    // a query the engine refuses, and a call the token is refused. Its
+    // query string, which a reader fills in, is never logged either.
+    let feed = service
+        .state
+        .register()
+        .operator_create_device(
+            &login("sam"),
+            "Roadmap tool",
+            decisions_core::api::DeviceKind::Feed,
+            chrono::Utc::now(),
+        )
+        .unwrap()
+        .token
+        .expose()
+        .to_owned();
+    secrets.push(feed.clone());
+    let read = get("/api/v1/feed").bearer(&feed).send(app).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text());
+    let tag = read.header(header::ETAG).unwrap().to_owned();
+    get("/api/v1/feed")
+        .bearer(&feed)
+        .header(header::IF_NONE_MATCH, &tag)
+        .send(app)
+        .await;
+    get("/api/v1/feed?blocks=feed-query-secret")
+        .bearer(&feed)
+        .send(app)
+        .await;
+    secrets.push("feed-query-secret".to_owned());
+    get("/api/v1/stream").bearer(&feed).send(app).await;
+
     post("/auth/logout")
         .session(&session)
         .origin(ORIGIN)
@@ -341,6 +373,7 @@ async fn should_never_log_a_token_a_cookie_a_code_or_a_secret() {
         "/api/v1/epics/R-1/items",
         "/api/v1/roadmap/grouping/claim",
         "/api/v1/roadmap/grouping/g_1/complete",
+        "/api/v1/feed",
     ] {
         assert!(
             text.contains(expected),

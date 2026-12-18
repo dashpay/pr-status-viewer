@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 
 use crate::api::{self, Empty, Page, routes};
 use crate::expectation::Trace;
+use crate::feed::FeedPage;
 use crate::ids::{
     ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, GroupingRunId,
     JobId, LinkId, Login, OptionId, QuestionId, TeamName,
@@ -481,6 +482,13 @@ endpoints! {
     ChangeStream = "changeStream": Get routes::STREAM,
         (()) api::StreamQuery => api::ChangeEvent, streams;
 
+    /// Reads the feed: the team's open and recently closed decisions,
+    /// questions and expectations, with whose move each is and what waits
+    /// on it, a page at a time. For other tools; a feed token can make
+    /// this call and no other.
+    ReadFeed = "readFeed": Get routes::FEED,
+        (()) api::ReadFeedQuery => FeedPage;
+
     /// Says who the caller is.
     WhoAmI = "whoAmI": Get routes::ME,
         (()) Empty => api::MeResponse;
@@ -523,9 +531,10 @@ mod tests {
         DraftFilter, EpicFilter, ExpectationFilter, FindDecisionsQuery, ListActionsQuery,
         ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListEventsQuery,
         ListExpectationsQuery, ListJobsQuery, ListOrder, ListQuestionsQuery, QuestionFilter,
-        ReadRoadmapQuery, StatusFilter, StreamQuery, VersionQuery,
+        ReadFeedQuery, ReadRoadmapQuery, StatusFilter, StreamQuery, VersionQuery,
     };
     use crate::event::EventKind;
+    use crate::feed::FeedKind;
     use crate::status::StatusKind;
     use crate::testing::{at, login, option_id, repo};
 
@@ -570,6 +579,7 @@ mod tests {
         );
         assert_eq!(ReportEpicIssues::path(&()), "/api/v1/epics/observed");
         assert_eq!(ClaimGrouping::path(&()), "/api/v1/roadmap/grouping/claim");
+        assert_eq!(ReadFeed::path(&()), "/api/v1/feed");
         assert_eq!(
             CompleteGrouping::path(&GroupingRunId::parse("g_3").unwrap()),
             "/api/v1/roadmap/grouping/g_3/complete"
@@ -608,7 +618,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 72);
+        assert_eq!(ENDPOINTS.len(), 73);
     }
 
     #[test]
@@ -773,6 +783,16 @@ mod tests {
                 show: Some(EpicFilter::Closed),
             },
         );
+        assert_flat(
+            "ReadFeedQuery",
+            &ReadFeedQuery {
+                kind: Some(FeedKind::Decision),
+                blocks: Some("dashpay/platform#7020".to_owned()),
+                closed_within_days: Some(14),
+                cursor: Some("abc".to_owned()),
+                limit: Some(20),
+            },
+        );
         assert_flat("StreamQuery", &StreamQuery { after: Some(41) });
         assert_flat("ListDevicesQuery", &ListDevicesQuery { all: Some(true) });
         assert_flat("Empty", &Empty {});
@@ -803,6 +823,7 @@ mod tests {
             "ListExpectationsQuery",
             "ListQuestionsQuery",
             "ReadRoadmapQuery",
+            "ReadFeedQuery",
             "Empty",
         ];
         let query_calls = [
@@ -834,6 +855,7 @@ mod tests {
             request_of::<ReadRoadmap>(),
             request_of::<ReadEpic>(),
             request_of::<RemoveCategory>(),
+            request_of::<ReadFeed>(),
         ];
         for request in query_calls {
             assert!(covered.contains(&request), "{request} is not checked");

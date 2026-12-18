@@ -98,6 +98,10 @@ pub(crate) enum Cursor {
     /// Rows numbered below this one, newest first: events and drafts.
     #[serde(rename = "b")]
     Below(u64),
+    /// The feed's order: after this record, given as its kind (0 for
+    /// decisions, 1 for questions, 2 for expectations) and its number.
+    #[serde(rename = "f")]
+    Feed { kind: u8, number: u64 },
 }
 
 impl Cursor {

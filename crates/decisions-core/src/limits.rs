@@ -177,6 +177,12 @@ pub const GROUPING_LEASE_SECONDS: i64 = 3 * 3_600;
 /// not counted.
 pub const MAX_DEVICES_PER_PERSON: usize = 50;
 
+/// How many days a closed decision, question or expectation stays in the
+/// feed when the reader does not say.
+pub const FEED_CLOSED_DAYS: u32 = 14;
+/// The most days back a reader of the feed can ask for closed ones.
+pub const MAX_FEED_CLOSED_DAYS: u32 = 90;
+
 /// Rows in a page when the caller does not say.
 pub const DEFAULT_PAGE_SIZE: u32 = 50;
 /// Most rows in a page.

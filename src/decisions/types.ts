@@ -1264,8 +1264,12 @@ export interface PersonResponse {
   person: Person;
 }
 
-/** Who holds a device's token. An agent's token cannot answer a decision. */
-export type DeviceKind = "person" | "agent";
+/**
+ * Who holds a device's token. An agent's token cannot answer a decision. A
+ * feed token is another tool's, made by an admin: it reads the feed
+ * (`GET /api/v1/feed`) and does nothing else.
+ */
+export type DeviceKind = "person" | "agent" | "feed";
 
 export interface Device {
   id: DeviceId;

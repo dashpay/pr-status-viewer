@@ -97,6 +97,14 @@ impl Decision {
     pub fn is_open(&self) -> bool {
         self.status.is_open()
     }
+
+    /// Whose answer it waits on, when it waits on one: its decider, once
+    /// it is graded and in "needs you". A draft or a decision in grading
+    /// waits on its grading, a deferred one on its date or event, and a
+    /// closed one on nobody. "Needs me" lists a person's decisions by this.
+    pub fn waits_on(&self) -> Option<&Login> {
+        (self.status == Status::NeedsYou).then_some(&self.decider)
+    }
 }
 
 /// A person, and the T3 Code thread that acted for them when one did.
