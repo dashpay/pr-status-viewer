@@ -222,12 +222,17 @@ Settings waits for the asking `decisions::api::GOOGLE_REFRESH_WAIT` at
 most; the asking goes on by itself. What was handed out belongs to one
 connection (the service's address and the viewer's login): signing out of the
 service, or another viewer or address, drops it at the next look, without
-asking. Askings are one at a time (`team_google_gate`), so a late answer
-never replaces a newer one. A sign-in that is still kept while there is no
-client (`GoogleMeet::keeps_sign_in`, from memory only, so it never reads
-the keychain itself; `GoogleMeetStatus::sign_in_kept`) can always be
-ended: "Sign out of Google" needs no client and does not ask
-the service first. The config can name
+asking and without waiting for an asking that is still out. Askings are
+one at a time (`team_google_gate`), so a late answer never replaces a
+newer one, and an answer to an asking from before the connection changed
+is not taken (`TeamGoogle::take`). A sign-in that is still kept while
+there is no client (`GoogleMeet::keeps_sign_in`, from memory only, so it
+never reads the keychain itself: Settings awaits `GoogleMeet::read_kept`
+first, off the async threads; `GoogleMeetStatus::sign_in_kept`) can
+always be ended: "Sign out of Google" needs no client and does not ask
+the service first. Signing out deletes the keychain item first and
+revokes at Google only once it is gone, so a sign-in that could not be
+deleted is still a whole one. The config can name
 a client of its own
 (`googleClientId` and `googleClientSecret` under `decisions.runner`,
 `OAuthApp::from_config`), which is then used in its place and is only for

@@ -529,7 +529,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> RunnerSide for R
     }
 
     fn refresh_google<'a>(&'a self) -> Boxed<'a, ()> {
-        Box::pin(Runner::ask_team_google(self, false))
+        Box::pin(Runner::refresh_google(self))
     }
 
     fn google_sign_in<'a>(

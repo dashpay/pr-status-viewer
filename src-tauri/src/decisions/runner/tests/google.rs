@@ -685,6 +685,25 @@ async fn should_drop_the_teams_google_client_at_once_when_the_person_signs_out_o
 }
 
 #[tokio::test]
+async fn should_drop_the_teams_google_client_while_an_earlier_asking_is_still_out() {
+    let (bench, google) = bench();
+    give_the_service_a_client(&bench);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+
+    // An asking is out and has the turn, as with a service that is slow
+    // to answer, and the person signs out of the service meanwhile.
+    let out = bench.runner.team_google_gate.lock().await;
+    bench.world.area.sign_out().await.unwrap();
+
+    // The next look cannot have its turn, and drops the client all the
+    // same: what is known without asking does not wait for the answer.
+    bench.world.area.google().await.unwrap();
+    assert_eq!(google.app(), None, "the signed-out client is still in use");
+    drop(out);
+}
+
+#[tokio::test]
 async fn should_stop_using_the_teams_google_client_a_day_after_the_service_last_confirmed_it() {
     let (bench, google) = bench();
     give_the_service_a_client(&bench);
@@ -715,6 +734,9 @@ async fn should_let_the_person_sign_out_of_google_when_there_is_no_client_any_mo
     google.keep_sign_in();
     bench.runner.set_google(google.clone());
 
+    // Settings waits for the keychain to be read before it shows the
+    // state, so the kept sign-in shows the first time it is opened, also
+    // when the read at start has not finished.
     let status = bench.world.area.google().await.unwrap();
     assert_eq!(status.state, GoogleMeetState::NotAvailable);
     assert!(status.sign_in_kept, "the kept sign-in is not shown");

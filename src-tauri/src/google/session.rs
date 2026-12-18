@@ -340,10 +340,9 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
             session.access = None;
             session.stored.take()
         };
-        if let Some(stored) = &stored {
-            self.revoke(&Secret::new(stored.refresh_token.clone()))
-                .await;
-        }
+        // The keychain first, and Google only once the item is gone: a
+        // sign-in that could not be deleted is then still a whole one, not
+        // one that is shown as kept while Google has ended it.
         let store = Arc::clone(&self.keychain);
         let removed = tokio::task::spawn_blocking(move || oauth::remove(&*store))
             .await
@@ -357,10 +356,15 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
                 })
             });
         if let Err(error) = removed {
-            // The item is still in the keychain, so it is still kept here:
-            // signing out can be tried again, also without an OAuth client.
+            // The item is still in the keychain and was not handed back to
+            // Google, so it is still kept here as it was: signing out can
+            // be tried again, also without an OAuth client.
             self.lock().stored = stored;
             return Err(error);
+        }
+        if let Some(stored) = &stored {
+            self.revoke(&Secret::new(stored.refresh_token.clone()))
+                .await;
         }
         {
             let mut session = self.lock();
@@ -738,12 +742,16 @@ mod tests {
         let err = stuck.sign_out().await.unwrap_err();
         assert_eq!(err.to_string(), MSG_KEYCHAIN_REMOVE);
         assert!(stuck.keeps_sign_in());
+        // And it was not handed back to Google: what is still kept is
+        // still a sign-in Google honours.
+        assert!(sent_to(&stuck.http, "/revoke").is_empty());
         keychain
             .fail_delete
             .store(false, std::sync::atomic::Ordering::SeqCst);
         stuck.sign_out().await.unwrap();
         assert!(!stuck.keeps_sign_in());
         assert!(keychain.items.lock().unwrap().is_empty());
+        assert_eq!(sent_to(&stuck.http, "/revoke").len(), 1);
 
         // Nothing kept: nothing to say, with a client or without.
         let empty = GoogleClient::with_app(FakeHttp::new(), keychain_with(None), None);

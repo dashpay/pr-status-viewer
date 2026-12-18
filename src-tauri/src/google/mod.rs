@@ -156,8 +156,9 @@ pub trait GoogleMeet: Send + Sync + 'static {
     /// Signs in, opening Google's consent page with `open`. Dropping the
     /// future stops the sign-in.
     fn sign_in<'a>(&'a self, open: OpenBrowser) -> Boxed<'a, AppResult<GoogleState>>;
-    /// Revokes the sign-in at Google (best effort) and deletes it from the
-    /// keychain.
+    /// Deletes the sign-in from the keychain and then revokes it at Google
+    /// (best effort). One the keychain will not delete is not revoked, and
+    /// is still kept.
     fn sign_out<'a>(&'a self) -> Boxed<'a, AppResult<GoogleState>>;
     /// Reads the meetings `request` allows.
     fn fetch<'a>(&'a self, request: FetchRequest<'a>) -> Boxed<'a, AppResult<FetchOutcome>>;
@@ -170,8 +171,12 @@ pub trait GoogleMeet: Send + Sync + 'static {
     /// is an OAuth client to use it with. With none, [`GoogleMeet::state`]
     /// says "not available", and the person can still sign out. From
     /// memory only: it never reads the keychain, so it says no until the
-    /// keychain was read this run ([`GoogleClient::preload`] at start).
+    /// keychain was read this run ([`GoogleMeet::read_kept`]).
     fn keeps_sign_in(&self) -> bool;
+    /// Reads the keychain unless it was read this run, off the async
+    /// threads, so that `state` and `keeps_sign_in` answer from what is
+    /// kept. Run at start, and awaited by what shows the state.
+    fn read_kept<'a>(&'a self) -> Boxed<'a, ()>;
 }
 
 /// What the loopback page says during the Google sign-in. Google sends the
@@ -282,6 +287,10 @@ impl<H: RemoteHttp, K: SecretStore> GoogleMeet for GoogleClient<H, K> {
 
     fn keeps_sign_in(&self) -> bool {
         self.sign_in_kept()
+    }
+
+    fn read_kept<'a>(&'a self) -> Boxed<'a, ()> {
+        Box::pin(self.preload())
     }
 }
 

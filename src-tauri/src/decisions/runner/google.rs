@@ -98,13 +98,111 @@ pub(super) struct TeamGoogle {
     /// and the viewer's login. Another person or another service is
     /// another connection, and is handed nothing of this one's.
     connection: Option<(String, String)>,
+    /// Goes up each time everything is forgotten. An asking notes it
+    /// before it asks, so that an answer to an asking from before is told
+    /// apart and not taken.
+    turn: u64,
 }
 
 impl TeamGoogle {
     /// Forgets everything: there is no client, and the service is asked
-    /// again as soon as it can be.
+    /// again as soon as it can be. An asking that is still out was for
+    /// what is forgotten here, so its answer will not be taken.
     fn forget(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            turn: self.turn.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+
+    /// Takes the service's answer to an asking made at `at`, in `turn`.
+    ///
+    /// An answer to an asking from before something was forgotten (the
+    /// person signed out of the service meanwhile, or another viewer or
+    /// address took over) is not this connection's, and changes nothing.
+    fn take(
+        &mut self,
+        turn: u64,
+        answer: Result<Option<decisions_core::api::GoogleClient>, decisions_client::HubError>,
+        at: chrono::DateTime<chrono::Utc>,
+    ) {
+        if self.turn != turn {
+            log::info!(
+                "decisions runner: the connection to the team's service changed while it was asked for the Google client, so the answer is not used"
+            );
+            return;
+        }
+        match answer {
+            Ok(client) => {
+                // What a service hands out is checked like anything else
+                // that comes in: a client that could not be Google's (a
+                // space in it, say) is not used, whoever sent it.
+                let ill_formed = client
+                    .as_ref()
+                    .is_some_and(|client| !client.is_well_formed());
+                let app = client
+                    .filter(|client| client.is_well_formed())
+                    .and_then(|client| {
+                        OAuthApp::from_config(
+                            Some(&client.client_id),
+                            client.client_secret.as_deref(),
+                        )
+                    });
+                if ill_formed {
+                    log::warn!(
+                        "decisions runner: the team's service handed out a Google client that could not be one, so it is not used"
+                    );
+                } else if self.app.is_some() != app.is_some() {
+                    log::info!(
+                        "decisions runner: the team's service {} Google client",
+                        if app.is_some() {
+                            "handed out a"
+                        } else {
+                            "has no"
+                        }
+                    );
+                }
+                self.why_none = if ill_formed {
+                    NoTeamClient::NotHandedOut
+                } else {
+                    NoTeamClient::HasNone
+                };
+                self.confirmed_at = app.is_some().then_some(at);
+                self.app = app;
+            }
+            // `can_wait` is the one place that says which failures pass by
+            // themselves: the service out of reach or busy. Nothing was
+            // decided, so what it handed out before is kept.
+            Err(error) if decisions_client::can_wait(&error) => {
+                log::info!(
+                    "decisions runner: the team's service could not be asked for the Google client just now"
+                );
+            }
+            Err(decisions_client::HubError::Unavailable(_)) => {
+                // This computer is not signed in to the service, or has
+                // no address for it: whoever was taken off the list keeps
+                // no client either. Asked again as soon as it is asked
+                // for, so that connecting shows at once.
+                log::info!(
+                    "decisions runner: not connected to the team's service, so there is no Google client"
+                );
+                self.why_none = NoTeamClient::NotAsked;
+                self.app = None;
+                self.asked_at = None;
+            }
+            Err(_) => {
+                // Not the error's text. The service said no to this
+                // computer, is older than this app and does not know the
+                // call, or answered with something that is not the
+                // contract's at all: it signs nobody in as the team's
+                // client.
+                log::info!(
+                    "decisions runner: the team's service did not hand out the Google client"
+                );
+                self.why_none = NoTeamClient::NotHandedOut;
+                self.app = None;
+            }
+        }
     }
 }
 
@@ -164,17 +262,68 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
     /// connection is never used by another.
     ///
     /// One at a time: a second caller waits for the first, so an answer
-    /// that comes late never replaces a newer one.
+    /// that comes late never replaces a newer one. What is known without
+    /// asking (who is connected to which service) is looked at before
+    /// that wait, and an answer to an asking from before the connection
+    /// changed is not taken ([`TeamGoogle::take`]).
     pub(super) async fn ask_team_google(&self, now: bool) {
-        let _one_at_a_time = self.team_google_gate.lock().await;
         if self.configured_app().is_some() {
             return;
         }
-        // No hub before GitHub has said who the viewer is: then there is
-        // nobody to hold the team's client for.
+        // Before waiting for a turn: what is known without asking does not
+        // wait for an asking that is still out, so the client of a
+        // connection that is gone is dropped at once.
+        if self.team_connection().await.is_none() {
+            return;
+        }
+        let _one_at_a_time = self.team_google_gate.lock().await;
+        // And again with the turn taken: the wait may have been long.
+        let Some(hub) = self.team_connection().await else {
+            return;
+        };
+        let at = self.clock.now();
+        let turn = {
+            let mut held = self.team_google();
+            if !now
+                && held
+                    .asked_at
+                    .is_some_and(|asked| at - asked < TEAM_CLIENT_EVERY)
+            {
+                return;
+            }
+            held.asked_at = Some(at);
+            held.turn
+        };
+        let answer = hub.google_client().await;
+        self.team_google().take(turn, answer, at);
+    }
+
+    /// What Settings waits for before it shows Google Meet: the team's
+    /// service asked for the team's client, when it was not asked lately,
+    /// and the kept sign-in read from the keychain, when it was not read
+    /// this run. Side by side, so that a keychain that is slow to answer
+    /// does not hold the asking up.
+    pub(super) async fn refresh_google(&self) {
+        let google = self.google_slot().clone();
+        let read_kept = async {
+            if let Some(google) = &google {
+                google.read_kept().await;
+            }
+        };
+        tokio::join!(self.ask_team_google(false), read_kept);
+    }
+
+    /// Looks at the connection to the team's service as it is now, which
+    /// needs no asking, and drops what was handed to another one: another
+    /// viewer, another address, or this computer signed out of the service
+    /// (no address, no token, or a token the service turned down). The hub
+    /// to ask, or `None` when there is nobody to hold the team's client
+    /// for.
+    async fn team_connection(&self) -> Option<decisions_client::Hub> {
+        // No hub before GitHub has said who the viewer is.
         let Ok(hub) = self.area.hub().await else {
             self.team_google().forget();
-            return;
+            return None;
         };
         let connection = (
             hub.address()
@@ -182,113 +331,22 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 .unwrap_or_default(),
             hub.login().as_str().to_ascii_lowercase(),
         );
-        // Known without asking: no address, no token, or a token the
-        // service turned down. The client goes at once, not at the next
-        // time the service is asked.
         let signed_out = matches!(
             hub.connection_state(),
             decisions_client::ConnectionState::SignedOut
                 | decisions_client::ConnectionState::NotSetUp
         );
-        {
-            let mut held = self.team_google();
-            if signed_out || held.connection.as_ref() != Some(&connection) {
-                if held.app.is_some() {
-                    log::info!(
-                        "decisions runner: the connection to the team's service changed, so its Google client is dropped"
-                    );
-                }
-                held.forget();
-                held.connection = Some(connection);
-            }
-        }
-        if signed_out {
-            return;
-        }
-        let at = self.clock.now();
-        if !now
-            && self
-                .team_google()
-                .asked_at
-                .is_some_and(|asked| at - asked < TEAM_CLIENT_EVERY)
-        {
-            return;
-        }
-        self.team_google().asked_at = Some(at);
-        match hub.google_client().await {
-            Ok(client) => {
-                // What a service hands out is checked like anything else
-                // that comes in: a client that could not be Google's (a
-                // space in it, say) is not used, whoever sent it.
-                let ill_formed = client
-                    .as_ref()
-                    .is_some_and(|client| !client.is_well_formed());
-                let app = client
-                    .filter(|client| client.is_well_formed())
-                    .and_then(|client| {
-                        OAuthApp::from_config(
-                            Some(&client.client_id),
-                            client.client_secret.as_deref(),
-                        )
-                    });
-                let mut held = self.team_google();
-                if ill_formed {
-                    log::warn!(
-                        "decisions runner: the team's service handed out a Google client that could not be one, so it is not used"
-                    );
-                } else if held.app.is_some() != app.is_some() {
-                    log::info!(
-                        "decisions runner: the team's service {} Google client",
-                        if app.is_some() {
-                            "handed out a"
-                        } else {
-                            "has no"
-                        }
-                    );
-                }
-                held.why_none = if ill_formed {
-                    NoTeamClient::NotHandedOut
-                } else {
-                    NoTeamClient::HasNone
-                };
-                held.confirmed_at = app.is_some().then_some(at);
-                held.app = app;
-            }
-            // `can_wait` is the one place that says which failures pass by
-            // themselves: the service out of reach or busy. Nothing was
-            // decided, so what it handed out before is kept.
-            Err(error) if decisions_client::can_wait(&error) => {
+        let mut held = self.team_google();
+        if signed_out || held.connection.as_ref() != Some(&connection) {
+            if held.app.is_some() {
                 log::info!(
-                    "decisions runner: the team's service could not be asked for the Google client just now"
+                    "decisions runner: the connection to the team's service changed, so its Google client is dropped"
                 );
             }
-            Err(decisions_client::HubError::Unavailable(_)) => {
-                // This computer is not signed in to the service, or has
-                // no address for it: whoever was taken off the list keeps
-                // no client either. Asked again as soon as it is asked
-                // for, so that connecting shows at once.
-                log::info!(
-                    "decisions runner: not connected to the team's service, so there is no Google client"
-                );
-                let mut held = self.team_google();
-                held.why_none = NoTeamClient::NotAsked;
-                held.app = None;
-                held.asked_at = None;
-            }
-            Err(_) => {
-                // Not the error's text. The service said no to this
-                // computer, is older than this app and does not know the
-                // call, or answered with something that is not the
-                // contract's at all: it signs nobody in as the team's
-                // client.
-                log::info!(
-                    "decisions runner: the team's service did not hand out the Google client"
-                );
-                let mut held = self.team_google();
-                held.why_none = NoTeamClient::NotHandedOut;
-                held.app = None;
-            }
+            held.forget();
+            held.connection = Some(connection);
         }
+        (!signed_out).then_some(hub)
     }
 
     /// The client the team's service handed out, while it is still to be
@@ -571,6 +629,45 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_not_take_an_answer_to_an_asking_from_before_the_connection_changed() {
+        let at = chrono::DateTime::UNIX_EPOCH;
+        let client = || {
+            decisions_core::api::GoogleClient::from_setting(
+                "123-team.apps.googleusercontent.com",
+                None,
+            )
+        };
+        // An asking goes out in a turn, and its answer is taken.
+        let mut held = TeamGoogle::default();
+        let asked_in = held.turn;
+        held.take(asked_in, Ok(client()), at);
+        assert!(held.app.is_some());
+        assert_eq!(held.confirmed_at, Some(at));
+
+        // The person signs out of the service while a second asking is
+        // out: everything is forgotten, and that asking's answer, which is
+        // the old connection's, changes nothing. Not a client, and not a
+        // refusal either.
+        let asked_in = held.turn;
+        held.forget();
+        assert!(held.app.is_none());
+        held.take(asked_in, Ok(client()), at);
+        assert!(held.app.is_none(), "a late answer brought the client back");
+        assert_eq!(held.confirmed_at, None);
+        held.take(
+            asked_in,
+            Err(decisions_client::HubError::Failed("no".into())),
+            at,
+        );
+        assert_eq!(held.why_none, NoTeamClient::NotAsked);
+
+        // An asking made after that is taken again.
+        let asked_in = held.turn;
+        held.take(asked_in, Ok(client()), at);
+        assert!(held.app.is_some());
+    }
 
     #[test]
     fn should_give_each_reason_for_no_google_client_its_own_sentence() {
