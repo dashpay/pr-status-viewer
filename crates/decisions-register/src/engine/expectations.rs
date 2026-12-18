@@ -16,7 +16,8 @@ use decisions_core::api::{
     TeamResponse, TeamsResponse,
 };
 use decisions_core::expectation::{
-    About, Cause, Expectation, FilingContext, MoveContext, NewParty, Team, Trace, Tree,
+    About, Cause, Expectation, FilingContext, MoveContext, NewExpectation, NewParty, Team, Trace,
+    Tree,
 };
 use decisions_core::ids::{DecisionId, ExpectationId, Login, StoreKind, TeamName};
 use decisions_core::limits::{MAX_TRACE_DEPTH, page_size};
@@ -45,6 +46,72 @@ pub(super) fn not_on_the_list(conn: &Connection, who: &Login, field: &str) -> Ru
         field,
         format!("{who} is not on the list of people who may sign in, so could never answer."),
     )))
+}
+
+/// Files an expectation by `by` within a call that is already writing:
+/// looks up what core's rules ask about, checks the filing through them,
+/// stores it and announces it. Used by `fileExpectation` and by the
+/// confirmation of a meeting's draft.
+pub(super) fn file_expectation_in(
+    ctx: &mut Ctx<'_>,
+    all: &[Expectation],
+    by: &Login,
+    filing: NewExpectation,
+) -> Run<Expectation> {
+    let now = ctx.now;
+    let team = match &filing.expected_of {
+        NewParty::Team { team } => rows::team(ctx.conn, team)?,
+        NewParty::Person { .. } => None,
+    };
+    let parent = filing
+        .parent
+        .as_ref()
+        .and_then(|parent| all.iter().find(|found| &found.id == parent));
+    let context = FilingContext {
+        parent,
+        team: team.as_ref(),
+    };
+    let mut problems = filing.problems(by, &context, now);
+    if let NewParty::Person { login } = &filing.expected_of
+        && let Some(problem) = not_on_the_list(ctx.conn, login, "expectedOf")?
+    {
+        problems.push(problem);
+    }
+    if let Some(parent) = parent
+        && Tree::new(all).depth(&parent.id) + 1 >= MAX_TRACE_DEPTH
+    {
+        problems.push(Problem::new(
+            "parent",
+            format!(
+                "{} is already {} levels down. A chain of sub-expectations goes no \
+                 deeper.",
+                parent.id,
+                MAX_TRACE_DEPTH - 1
+            ),
+        ));
+    }
+    for (index, about) in filing.about.iter().enumerate() {
+        if let About::Decision { decision } = about
+            && let Some(problem) = ctx.decision_problem(decision)
+        {
+            problems.push(Problem::new(format!("about[{index}]"), problem));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(ApiError::invalid(problems).into());
+    }
+    let number = rows::next_number(ctx.conn, Numbered::Expectations)?;
+    let expectation = Expectation::from_filing(
+        filing,
+        ExpectationId::numbered(number),
+        by.clone(),
+        &context,
+        now,
+    )
+    .map_err(ApiError::invalid)?;
+    rows::insert_expectation(ctx.conn, number, &expectation)?;
+    ctx.notify_expectation(&expectation)?;
+    Ok(expectation)
 }
 
 impl Register {
@@ -94,58 +161,7 @@ impl Register {
                 }
                 None => {}
             }
-            let filing = request.expectation;
-            let team = match &filing.expected_of {
-                NewParty::Team { team } => rows::team(ctx.conn, team)?,
-                NewParty::Person { .. } => None,
-            };
-            let parent = filing
-                .parent
-                .as_ref()
-                .and_then(|parent| all.iter().find(|found| &found.id == parent));
-            let context = FilingContext {
-                parent,
-                team: team.as_ref(),
-            };
-            let mut problems = filing.problems(&caller.login, &context, now);
-            if let NewParty::Person { login } = &filing.expected_of
-                && let Some(problem) = not_on_the_list(ctx.conn, login, "expectedOf")?
-            {
-                problems.push(problem);
-            }
-            if let Some(parent) = parent
-                && Tree::new(&all).depth(&parent.id) + 1 >= MAX_TRACE_DEPTH
-            {
-                problems.push(Problem::new(
-                    "parent",
-                    format!(
-                        "{} is already {} levels down. A chain of sub-expectations goes no \
-                         deeper.",
-                        parent.id,
-                        MAX_TRACE_DEPTH - 1
-                    ),
-                ));
-            }
-            for (index, about) in filing.about.iter().enumerate() {
-                if let About::Decision { decision } = about
-                    && let Some(problem) = ctx.decision_problem(decision)
-                {
-                    problems.push(Problem::new(format!("about[{index}]"), problem));
-                }
-            }
-            if !problems.is_empty() {
-                return Err(ApiError::invalid(problems).into());
-            }
-            let number = rows::next_number(ctx.conn, Numbered::Expectations)?;
-            let expectation = Expectation::from_filing(
-                filing,
-                ExpectationId::numbered(number),
-                caller.login.clone(),
-                &context,
-                now,
-            )
-            .map_err(ApiError::invalid)?;
-            rows::insert_expectation(ctx.conn, number, &expectation)?;
+            let expectation = file_expectation_in(ctx, &all, &caller.login, request.expectation)?;
             rows::remember_filing(
                 ctx.conn,
                 &caller.login,
@@ -153,7 +169,6 @@ impl Register {
                 &Filed::Expectation(expectation.id.clone()),
                 now,
             )?;
-            ctx.notify_expectation(&expectation)?;
             all.push(expectation);
             let filed = &all[all.len() - 1];
             Ok(FileExpectationResponse {

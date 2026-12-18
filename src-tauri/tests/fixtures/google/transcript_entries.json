@@ -1,0 +1,36 @@
+{
+  "transcriptEntries": [
+    {
+      "name": "conferenceRecords/rec-weekly/transcripts/t-1/entries/e-1",
+      "participant": "conferenceRecords/rec-weekly/participants/p-ana",
+      "text": "Shall we ship the importer on Friday?",
+      "languageCode": "en-US",
+      "startTime": "2026-12-17T09:01:00Z",
+      "endTime": "2026-12-17T09:01:04Z"
+    },
+    {
+      "name": "conferenceRecords/rec-weekly/transcripts/t-1/entries/e-2",
+      "participant": "conferenceRecords/rec-weekly/participants/p-bruno",
+      "text": "Only if the\nmigration is ready.",
+      "languageCode": "en-US",
+      "startTime": "2026-12-17T09:01:05Z",
+      "endTime": "2026-12-17T09:01:08Z"
+    },
+    {
+      "name": "conferenceRecords/rec-weekly/transcripts/t-1/entries/e-3",
+      "participant": "conferenceRecords/rec-weekly/participants/p-ana",
+      "text": "Then Petra decides by Thursday.",
+      "languageCode": "en-US",
+      "startTime": "2026-12-17T09:01:09Z",
+      "endTime": "2026-12-17T09:01:12Z"
+    },
+    {
+      "name": "conferenceRecords/rec-weekly/transcripts/t-1/entries/e-4",
+      "text": "\u0007Agreed.",
+      "languageCode": "en-US",
+      "startTime": "2026-12-17T09:01:13Z",
+      "endTime": "2026-12-17T09:01:14Z"
+    }
+  ],
+  "nextPageToken": "entries-2"
+}

@@ -25,6 +25,13 @@
 // and with every decision, question and expectation change, because what is
 // in an epic's way comes from those; the Roadmap screen and an open epic's
 // page read themselves again when it does.
+//
+// Meetings live in the team's service only, and each is its owner's alone:
+// `meetingList` (the Meetings screen), `meetingDrafts` (how many drafts wait
+// for the viewer, for the sidebar), `meetings` (read one by one), and
+// `meetingChanges` for the open page. A `meeting` change event reads them
+// again. What is on this computer before it is drafted (`meetingQueue`) and
+// Google Meet (`google`) are the desktop app's own.
 
 import { createContext, createElement, useContext, type ReactNode } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
@@ -41,6 +48,16 @@ import type {
   DeferUntil,
   Device,
   CreateDeviceResponse,
+  BringInMeetingRequest,
+  ConfirmMeetingDraftResponse,
+  DraftFiling,
+  DraftProposal,
+  GoogleMeetStatus,
+  GoogleReadingSettings,
+  MeetingDraftId,
+  MeetingId,
+  MeetingQueueEntry,
+  MeetingView,
   EpicChange,
   EpicId,
   EpicItem,
@@ -102,6 +119,15 @@ export const EPIC_CHANGED_NOTICE = "This epic changed while you had it open, so 
 /** The one line shown where the roadmap cannot be read because the team's service does not answer. */
 export const ROADMAP_NEEDS_SERVICE = "The roadmap needs the team's decisions service, which is not connected.";
 
+/** What a meeting's page says after a change lost to someone else's. */
+export const MEETING_CHANGED_NOTICE = "This meeting changed while you had it open, so it now shows the latest version.";
+
+/** The one line shown where meetings cannot be read because the team's service does not answer. */
+export const MEETINGS_NEED_SERVICE = "Meetings need the team's decisions service.";
+
+/** How often the meetings on this computer are read again while the Meetings screen shows. */
+export const MEETING_QUEUE_POLL_MS = 10_000;
+
 /** True for a failure that means the team's service is not connected: away, not set up, or signed out. */
 export function needsTheService(e: unknown): boolean {
   const code = toDecisionsError(e).code;
@@ -144,6 +170,26 @@ export interface RoadmapState {
   error: string | null;
 }
 
+/** The Meetings screen's list: the viewer's own meetings. */
+export interface MeetingListState {
+  /** Those with drafts that wait for the viewer, or all of them. */
+  show: "open" | "all";
+  /** Newest first, as the backend lists them. */
+  items: MeetingView[];
+  loading: boolean;
+  loaded: boolean;
+  /** True when the team's service did not answer: there is no meeting without it. */
+  unavailable: boolean;
+  error: string | null;
+}
+
+/** The meetings whose text is on this computer: the desktop app's own. */
+export interface MeetingQueueState {
+  entries: MeetingQueueEntry[];
+  loaded: boolean;
+  error: string | null;
+}
+
 export interface LogFilters {
   person: string;
   project: string;
@@ -176,7 +222,9 @@ export type DecisionsDialog =
   /** Make an epic of the roadmap by hand. With `category`, it starts in that one. */
   | { kind: "newEpic"; category?: string }
   /** Make a category of the roadmap. With `category`, edit that one. */
-  | { kind: "category"; category?: Category };
+  | { kind: "category"; category?: Category }
+  /** Paste a meeting's transcript or notes, kept on this computer until a thread drafts it. Desktop only. */
+  | { kind: "bringInMeeting" };
 
 export interface DecisionsState {
   /** False in the inert store: the area is not wired in. */
@@ -249,6 +297,21 @@ export interface DecisionsState {
    * screen and an open epic's page read themselves again when it does.
    */
   roadmapChanges: number;
+  /** The Meetings screen. */
+  meetingList: MeetingListState;
+  /** How many drafts of the viewer's meetings wait for them, for the sidebar. */
+  meetingDrafts: number;
+  /** Meetings read one by one, by id. */
+  meetings: Record<MeetingId, MeetingView>;
+  /** Why a meeting could not be read, by id. */
+  meetingMissing: Record<MeetingId, string>;
+  meetingNotices: Record<MeetingId, string>;
+  /** Goes up with every `meeting` change event, and when the connection changes. The open page reads itself again when it does. */
+  meetingChanges: number;
+  /** The meetings whose text is on this computer. Desktop only. */
+  meetingQueue: MeetingQueueState;
+  /** How reading Google Meet goes on this computer. null until it is read. Desktop only. */
+  google: GoogleMeetStatus | null;
 
   init(): Promise<Unsubscribe>;
   /** Reads the connection, who the viewer is, Needs me, the open decisions and the inbox again. */
@@ -277,6 +340,15 @@ export interface DecisionsState {
   /** Reads one epic, and the questions and expectations in its way, so its page can show them as rows. Never rejects. */
   loadEpic(id: EpicId): Promise<void>;
   dismissEpicNotice(id: EpicId): void;
+  /** Reads the Meetings list: those with drafts that wait, or all. Never rejects. */
+  loadMeetings(show?: "open" | "all"): Promise<void>;
+  /** Reads one meeting. Never rejects. */
+  loadMeeting(id: MeetingId): Promise<void>;
+  dismissMeetingNotice(id: MeetingId): void;
+  /** Reads the meetings on this computer. Never rejects. */
+  loadMeetingQueue(): Promise<void>;
+  /** Reads how reading Google Meet goes. Never rejects. */
+  loadGoogle(): Promise<void>;
 
   // These reject with a `DecisionsError`.
   previewPlan(id: DecisionId, answer: Answer, note: string | null): Promise<PlanResponse>;
@@ -340,6 +412,21 @@ export interface DecisionsState {
   removeCategory(name: string): Promise<void>;
   /** "Group now": this computer takes a grouping run of the roadmap. Rejects with the one sentence that says why not. */
   groupRoadmapNow(): Promise<void>;
+  /** Replaces what a draft proposes, at the version the page showed. On a version conflict it reads the meeting again. */
+  editMeetingDraft(meeting: MeetingId, draft: MeetingDraftId, version: number, proposal: DraftProposal): Promise<MeetingView>;
+  /** Files the record a draft proposes, as the viewer: the proposal as it stands (`filing` null) or as completed. On a version conflict it reads the meeting again. */
+  confirmMeetingDraft(meeting: MeetingId, draft: MeetingDraftId, version: number, filing: DraftFiling | null): Promise<ConfirmMeetingDraftResponse>;
+  /** Throws a draft away, at the version the page showed. On a version conflict it reads the meeting again. */
+  discardMeetingDraft(meeting: MeetingId, draft: MeetingDraftId, version: number): Promise<MeetingView>;
+  /** Keeps pasted meeting text on this computer until a thread drafts it. */
+  bringInMeeting(request: BringInMeetingRequest): Promise<MeetingQueueEntry>;
+  /** Deletes a meeting's text from this computer now. */
+  forgetMeeting(id: string): Promise<void>;
+  /** "Draft it": a meeting read from Google Meet may be drafted now. */
+  draftMeeting(id: string): Promise<void>;
+  googleSignIn(): Promise<void>;
+  googleSignOut(): Promise<void>;
+  setGoogleReading(settings: GoogleReadingSettings): Promise<void>;
 }
 
 export type DecisionsStore = StoreApi<DecisionsState>;
@@ -355,6 +442,8 @@ const NO_FEATURES: DecisionsFeatures = {
   prepareQuestion: false,
   roadmap: false,
   groupRoadmap: false,
+  meetings: false,
+  bringInMeeting: false,
 };
 
 /** A list of the team's service that no screen has asked for yet. */
@@ -362,6 +451,12 @@ const NOT_READ = { show: "open", items: [], loading: false, loaded: false, unava
 const NO_EXPECTATIONS: ExpectationListState = { ...NOT_READ, items: [] };
 const NO_QUESTIONS: QuestionListState = { ...NOT_READ, items: [] };
 const NO_ROADMAP: RoadmapState = { show: "open", view: null, loading: false, loaded: false, unavailable: false, error: null };
+const NO_MEETINGS: MeetingListState = { show: "open", items: [], loading: false, loaded: false, unavailable: false, error: null };
+const NO_QUEUE: MeetingQueueState = { entries: [], loaded: false, error: null };
+
+function replaceMeeting(list: MeetingView[], view: MeetingView): MeetingView[] {
+  return list.map((v) => (v.meeting.id === view.meeting.id ? view : v));
+}
 
 /** The roadmap with `view` in place of the epic of the same id, wherever it is listed. */
 function replaceEpic(roadmap: RoadmapView | null, view: EpicView): RoadmapView | null {
@@ -656,13 +751,66 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       if (get().features.roadmap) set({ roadmapChanges: get().roadmapChanges + 1 });
     };
 
+    let meetingListRun = 0;
+    /** The latest read of each meeting: an answer to an earlier one is dropped. */
+    const meetingRuns = new Map<MeetingId, number>();
+    let meetingDraftsRun = 0;
+
+    /** Reads how many drafts wait for the viewer, over every one of their meetings that has one. */
+    const loadMeetingDrafts = async () => {
+      if (!get().features.meetings) return;
+      const run = ++meetingDraftsRun;
+      try {
+        const open = await everyPage((cursor) => api.meetings({ show: "open", cursor, limit: 200 }));
+        if (run === meetingDraftsRun) set({ meetingDrafts: open.reduce((n, v) => n + v.newDrafts, 0) });
+      } catch (e) {
+        // Away or signed out, nothing waits; any other failure keeps what is shown.
+        if (run === meetingDraftsRun && needsTheService(e)) set({ meetingDrafts: 0 });
+      }
+    };
+
+    /** Reads again what the screens hold of meetings. */
+    const refreshMeetings = () => {
+      if (!get().features.meetings) return;
+      void loadMeetingDrafts();
+      if (get().meetingList.loaded) void get().loadMeetings();
+    };
+
+    /** Shows a meeting the backend just answered with, everywhere it is listed. */
+    const acceptMeeting = (view: MeetingView) => {
+      const id = view.meeting.id;
+      const s = get();
+      set({
+        meetings: { ...s.meetings, [id]: view },
+        meetingMissing: without(s.meetingMissing, id),
+        meetingList: { ...s.meetingList, items: replaceMeeting(s.meetingList.items, view) },
+      });
+    };
+
+    /** Runs a change of one meeting's draft: on a version conflict, says so and reads the meeting again. */
+    const editMeeting = async <T>(id: MeetingId, run: () => Promise<T>): Promise<T> => {
+      try {
+        const result = await run();
+        set({ meetingNotices: without(get().meetingNotices, id) });
+        return result;
+      } catch (e) {
+        const error = toDecisionsError(e);
+        if (error.code === "version_conflict") {
+          set({ meetingNotices: { ...get().meetingNotices, [id]: MEETING_CHANGED_NOTICE } });
+          await get().loadMeeting(id);
+        }
+        throw error;
+      }
+    };
+
     const onChange = (change: DecisionsChange) => {
       if (change.subject === "connection") {
-        // An open expectation, question or epic reads itself again too: the service may be back, or gone.
+        // An open expectation, question, epic or meeting reads itself again too: the service may be back, or gone.
         set({
           connection: change.connection,
           expectationChanges: get().expectationChanges + 1,
           questionChanges: get().questionChanges + 1,
+          meetingChanges: get().meetingChanges + 1,
         });
         roadmapChanged();
         void get().reload();
@@ -670,6 +818,11 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       }
       if (change.subject === "roadmap") {
         roadmapChanged();
+        return;
+      }
+      if (change.subject === "meeting") {
+        set({ meetingChanges: get().meetingChanges + 1 });
+        refreshMeetings();
         return;
       }
       if (change.subject === "question") {
@@ -753,6 +906,14 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       epicMissing: {},
       epicNotices: {},
       roadmapChanges: 0,
+      meetingList: NO_MEETINGS,
+      meetingDrafts: 0,
+      meetings: {},
+      meetingMissing: {},
+      meetingNotices: {},
+      meetingChanges: 0,
+      meetingQueue: NO_QUEUE,
+      google: null,
 
       async init() {
         const unsubscribe = await api.onChange(onChange);
@@ -782,6 +943,7 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         if (get().features.runner) void get().loadRunner();
         refreshExpectations();
         refreshQuestions();
+        refreshMeetings();
       },
 
       async load(id) {
@@ -975,6 +1137,58 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       },
 
       dismissEpicNotice: (id) => set({ epicNotices: without(get().epicNotices, id) }),
+
+      async loadMeetings(show) {
+        const before = get().meetingList;
+        const wanted = show ?? before.show;
+        const run = ++meetingListRun;
+        // The other list starts empty; the same one keeps its rows meanwhile.
+        set({ meetingList: { ...before, show: wanted, items: wanted === before.show ? before.items : [], loading: true } });
+        let items: MeetingView[] = [];
+        let away = false;
+        let error: string | null = null;
+        try {
+          items = await everyPage((cursor) => api.meetings({ show: wanted, cursor, limit: 200 }));
+        } catch (e) {
+          away = needsTheService(e);
+          if (!away) error = toDecisionsError(e).message;
+        }
+        if (run === meetingListRun) set({ meetingList: { show: wanted, items, loading: false, loaded: true, unavailable: away, error } });
+      },
+
+      async loadMeeting(id) {
+        const run = (meetingRuns.get(id) ?? 0) + 1;
+        meetingRuns.set(id, run);
+        try {
+          const view = await api.meeting(id);
+          if (meetingRuns.get(id) === run) acceptMeeting(view);
+        } catch (e) {
+          if (meetingRuns.get(id) !== run) return;
+          const message = needsTheService(e) ? MEETINGS_NEED_SERVICE : toDecisionsError(e).message;
+          set({ meetingMissing: { ...get().meetingMissing, [id]: message } });
+        }
+      },
+
+      dismissMeetingNotice: (id) => set({ meetingNotices: without(get().meetingNotices, id) }),
+
+      async loadMeetingQueue() {
+        try {
+          set({ meetingQueue: { entries: await api.meetingQueue(), loaded: true, error: null } });
+        } catch (e) {
+          set({ meetingQueue: { ...get().meetingQueue, loaded: true, error: toDecisionsError(e).message } });
+        }
+      },
+
+      async loadGoogle() {
+        try {
+          set({ google: await api.google() });
+        } catch (e) {
+          const message = toDecisionsError(e).message;
+          set({
+            google: { state: "unavailable", email: null, notes: false, reading: { organized: false, series: [] }, lastReadAt: null, message },
+          });
+        }
+      },
 
       previewPlan: (id, answer, note) => api.previewPlan(id, { answer, note }),
 
@@ -1215,6 +1429,63 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
           // Started or refused, what the roadmap says of the last run may be different now.
           refreshRoadmap();
         }
+      },
+
+      async editMeetingDraft(meeting, draft, version, proposal) {
+        const view = await editMeeting(meeting, () => api.editMeetingDraft(meeting, draft, { expectedVersion: version, proposal }));
+        acceptMeeting(view);
+        return view;
+      },
+
+      async confirmMeetingDraft(meeting, draft, version, filing) {
+        const result = await editMeeting(meeting, () => api.confirmMeetingDraft(meeting, draft, { expectedVersion: version, filing }));
+        acceptMeeting(result.meeting);
+        refreshMeetings();
+        // The record it became is listed where records of its kind are.
+        if (result.decision) accept(result.decision);
+        if (result.record.kind === "expectation") refreshExpectations();
+        if (result.record.kind === "question") refreshQuestions();
+        return result;
+      },
+
+      async discardMeetingDraft(meeting, draft, version) {
+        const view = await editMeeting(meeting, () => api.discardMeetingDraft(meeting, draft, { expectedVersion: version }));
+        acceptMeeting(view);
+        refreshMeetings();
+        return view;
+      },
+
+      async bringInMeeting(request) {
+        const entry = await api.bringInMeeting(request);
+        void get().loadMeetingQueue();
+        return entry;
+      },
+
+      async forgetMeeting(id) {
+        try {
+          await api.forgetMeeting(id);
+        } finally {
+          // Gone, or gone already: the list says which.
+          void get().loadMeetingQueue();
+        }
+      },
+
+      async draftMeeting(id) {
+        try {
+          await api.draftMeeting(id);
+        } finally {
+          void get().loadMeetingQueue();
+        }
+      },
+
+      async googleSignIn() {
+        set({ google: await api.googleSignIn() });
+      },
+      async googleSignOut() {
+        set({ google: await api.googleSignOut() });
+      },
+      async setGoogleReading(settings) {
+        set({ google: await api.setGoogleReading(settings) });
       },
 
       async setRunner(settings) {

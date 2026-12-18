@@ -25,6 +25,8 @@ export const MOCK_APP_FEATURES: DecisionsFeatures = {
   prepareQuestion: true,
   roadmap: true,
   groupRoadmap: true,
+  meetings: true,
+  bringInMeeting: true,
 };
 
 /**

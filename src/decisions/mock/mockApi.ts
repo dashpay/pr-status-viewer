@@ -4,8 +4,9 @@
 // inbox, settings. Its rules come from `engine.ts`, a rough copy of core's.
 // Expectations and teams are in `expectations.ts`, on `expectationEngine.ts`;
 // questions are in `questions.ts`, on `questionEngine.ts`; the roadmap is in
-// `roadmap.ts`, on `roadmapEngine.ts`. Each loads when first asked for, so
-// that the mock's copy of their rules stays out of the app's main chunk.
+// `roadmap.ts`, on `roadmapEngine.ts`; meetings are in `meetings.ts`, on
+// `meetingEngine.ts`. Each loads when first asked for, so that the mock's copy
+// of their rules stays out of the app's main chunk.
 
 import type { DecisionsApi, DecisionsFeatures, Unsubscribe } from "../api";
 import { DecisionsError, SIGN_IN_PATH } from "../api";
@@ -34,6 +35,7 @@ import type {
 import { MOCK_ADDRESS, MOCK_COMPUTER, MOCK_VIEWER, mockData, type MockData } from "./data";
 import { actionsFrom, compareViews, freesMost, isOpenStatus, planFor, planSummary, viewOf } from "./engine";
 import type { MockExpectationsApi } from "./expectations";
+import type { MockMeetingsApi } from "./meetings";
 import type { MockQuestionsApi } from "./questions";
 import type { MockNudges } from "./nudges";
 import type { MockRoadmapApi } from "./roadmap";
@@ -56,6 +58,8 @@ export interface MockDecisionsOptions {
 export interface MockDecisionsApi extends DecisionsApi, Pick<MockExpectationsApi, "simulateExpectationMove"> {
   /** The roadmap's own mock, for what a test does that no screen can: another person's edit, an app's report, the machine's join, the end of a grouping run. */
   roadmapMock(): Promise<MockRoadmapApi>;
+  /** The meetings' own mock, for what a test does that no screen can: a change made in another window, the runner finishing a draft. */
+  meetingsMock(): Promise<MockMeetingsApi>;
   /** Someone else moves on a question: its version goes up by one. `notify: false` holds back the change event. */
   simulateQuestionMove(id: string, notify?: boolean): void;
   /** Someone else makes this move on a question, as the service would record it. */
@@ -82,6 +86,8 @@ const APP_FEATURES: DecisionsFeatures = {
   prepareQuestion: true,
   roadmap: true,
   groupRoadmap: true,
+  meetings: true,
+  bringInMeeting: true,
 };
 const WEB_FEATURES: DecisionsFeatures = {
   restricted: false,
@@ -94,6 +100,8 @@ const WEB_FEATURES: DecisionsFeatures = {
   prepareQuestion: false,
   roadmap: true,
   groupRoadmap: false,
+  meetings: true,
+  bringInMeeting: false,
 };
 
 /** Why "Group now" cannot run: the runner's own sentences (`runner/grouping.rs`). */
@@ -167,7 +175,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
   let seq = 100;
   let actionNo = 100;
   let eventNo = 1000;
-  let runner: RunnerSettings = { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false };
+  let runner: RunnerSettings = { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false };
   let connection: DecisionsConnection =
     state === "signedOut"
       ? { address: MOCK_ADDRESS, state: "signedOut", login: null, message: "The service did not accept this computer's token. Sign in again." }
@@ -438,6 +446,30 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       createMockNudges({ viewer: MOCK_VIEWER, now, wait, guard: guardService, delivery: true, linked: state !== "empty" }),
     );
     return nudgesLoading;
+  };
+  // Meetings: the team's service only, and only the viewer's own. This
+  // computer's queue and Google Meet are the desktop app's. Made on first use.
+  let meetingsLoading: Promise<MockMeetingsApi> | null = null;
+  const meetingsMock = (): Promise<MockMeetingsApi> => {
+    meetingsLoading ??= import("./meetings").then(({ createMockMeetings, mockMeetingData, mockQueueData }) =>
+      createMockMeetings({
+        data: state === "empty" ? [] : mockMeetingData(start, MOCK_VIEWER),
+        queue: state === "empty" || mode !== "app" ? [] : mockQueueData(start),
+        viewer: MOCK_VIEWER,
+        mode,
+        now,
+        wait,
+        guard: guardService,
+        runner: () => runner,
+        simulateRunner,
+        fileDecision: (filing) => view(fileDecision(filing)),
+        fileExpectation: async (request) => (await expectationsMock()).fileExpectation(request),
+        fileQuestion: async (request) => (await questionsMock()).fileQuestion(request),
+        nextSeq: () => ++seq,
+        emit,
+      }),
+    );
+    return meetingsLoading;
   };
   // The roadmap's module is fetched when the mock is made, not when the
   // Roadmap screen first asks, so the screen shows its rows without waiting
@@ -936,6 +968,20 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     leaveEpic: async (id, request) => (await roadmapMock()).leaveEpic(id, request),
     putCategory: async (category, request) => (await roadmapMock()).putCategory(category, request),
     removeCategory: async (category) => (await roadmapMock()).removeCategory(category),
+    meetingsMock,
+    meetings: async (query) => (await meetingsMock()).meetings(query),
+    meeting: async (id) => (await meetingsMock()).meeting(id),
+    editMeetingDraft: async (id, draft, request) => (await meetingsMock()).editMeetingDraft(id, draft, request),
+    confirmMeetingDraft: async (id, draft, request) => (await meetingsMock()).confirmMeetingDraft(id, draft, request),
+    discardMeetingDraft: async (id, draft, request) => (await meetingsMock()).discardMeetingDraft(id, draft, request),
+    bringInMeeting: async (request) => (await meetingsMock()).bringInMeeting(request),
+    meetingQueue: async () => (await meetingsMock()).meetingQueue(),
+    forgetMeeting: async (id) => (await meetingsMock()).forgetMeeting(id),
+    draftMeeting: async (id) => (await meetingsMock()).draftMeeting(id),
+    google: async () => (await meetingsMock()).google(),
+    googleSignIn: async () => (await meetingsMock()).googleSignIn(),
+    googleSignOut: async () => (await meetingsMock()).googleSignOut(),
+    setGoogleReading: async (settings) => (await meetingsMock()).setGoogleReading(settings),
     async groupRoadmapNow() {
       await wait();
       if (mode !== "app") throw fail("not_allowed", "Grouping the roadmap is only in the PR Status app.");

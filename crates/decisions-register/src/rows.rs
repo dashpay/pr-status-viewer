@@ -13,10 +13,11 @@ use decisions_core::expectation::{Expectation, Team};
 use decisions_core::grading::Grading;
 use decisions_core::ids::{
     ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, EventId, ExpectationId,
-    GroupingRunId, IdempotencyKey, JobId, Login, QuestionId, Repo, TeamName, ThreadId,
+    GroupingRunId, IdempotencyKey, JobId, Login, MeetingId, QuestionId, Repo, TeamName, ThreadId,
 };
 use decisions_core::inbox::{DraftState, InboxDraft};
 use decisions_core::job::{GradingJob, JobState};
+use decisions_core::meeting::Meeting;
 use decisions_core::nudge::{NudgeRecord, NudgeSettings};
 use decisions_core::question::Question;
 use decisions_core::roadmap::{Category, Epic, GroupingRun, IssueRef};
@@ -92,6 +93,7 @@ pub(crate) enum Numbered {
     Questions,
     Epics,
     GroupingRuns,
+    Meetings,
 }
 
 /// The number the next row of a table gets. Rows are never removed from
@@ -108,6 +110,7 @@ pub(crate) fn next_number(conn: &Connection, table: Numbered) -> Run<u64> {
         Numbered::Questions => "SELECT COALESCE(MAX(number), 0) + 1 FROM questions",
         Numbered::Epics => "SELECT COALESCE(MAX(number), 0) + 1 FROM epics",
         Numbered::GroupingRuns => "SELECT COALESCE(MAX(number), 0) + 1 FROM grouping_runs",
+        Numbered::Meetings => "SELECT COALESCE(MAX(number), 0) + 1 FROM meetings",
     };
     let next: i64 = conn.query_row(sql, [], |row| row.get(0))?;
     Ok(uint(next))
@@ -400,6 +403,8 @@ pub(crate) struct NewEvent<'a> {
     /// The epic a change to the roadmap is about, when it is about one
     /// epic only.
     pub(crate) epic: Option<&'a EpicId>,
+    /// The meeting a change is about.
+    pub(crate) meeting: Option<&'a MeetingId>,
     pub(crate) only_for: Option<&'a Login>,
     pub(crate) version: Option<u64>,
     pub(crate) change: Option<ChangeKind>,
@@ -426,8 +431,9 @@ pub(crate) fn insert_event(conn: &Connection, new: &NewEvent<'_>) -> Run<()> {
     conn.prepare_cached(
         "INSERT INTO events
              (seq, at, decision, draft, only_for, version, change, id, kind, who, thread,
-              summary, detail, expectation, question, roadmap, epic)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+              summary, detail, expectation, question, roadmap, epic, meeting)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                 ?18)",
     )?
     .execute(params![
         int(new.seq),
@@ -449,6 +455,7 @@ pub(crate) fn insert_event(conn: &Connection, new: &NewEvent<'_>) -> Run<()> {
         new.question.map(QuestionId::as_str),
         new.roadmap.then_some(1_i64),
         new.epic.map(EpicId::as_str),
+        new.meeting.map(MeetingId::as_str),
     ])?;
     Ok(())
 }
@@ -474,10 +481,11 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
         Option<String>,
         Option<i64>,
         Option<String>,
+        Option<String>,
     );
     let mut statement = conn.prepare_cached(
         "SELECT seq, at, decision, draft, only_for, version, change, expectation, question,
-                roadmap, epic
+                roadmap, epic, meeting
          FROM events WHERE seq > ?1 ORDER BY seq LIMIT ?2",
     )?;
     let rows: Vec<Raw> = statement
@@ -494,6 +502,7 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
                 row.get(8)?,
                 row.get(9)?,
                 row.get(10)?,
+                row.get(11)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
@@ -511,12 +520,23 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
                 question,
                 roadmap,
                 epic,
+                meeting,
             )| {
                 let seq = uint(seq);
                 let at = parse_ts(&at)?;
                 let only_for = only_for
                     .map(|login| parsed(Login::parse(&login)))
                     .transpose()?;
+                if let Some(meeting) = meeting {
+                    return Ok(Change {
+                        event: ChangeEvent::Meeting {
+                            seq,
+                            at,
+                            meeting: parsed(MeetingId::parse(&meeting))?,
+                        },
+                        only_for,
+                    });
+                }
                 if let Some(expectation) = expectation {
                     return Ok(Change {
                         event: ChangeEvent::Expectation {
@@ -1243,6 +1263,8 @@ pub(crate) enum Filed {
     Epic(EpicId),
     /// A run of the roadmap's automatic grouping a computer claimed.
     Grouping(GroupingRunId),
+    /// A meeting an app handed in.
+    Meeting(MeetingId),
 }
 
 pub(crate) fn filed_before(
@@ -1263,6 +1285,7 @@ pub(crate) fn filed_before(
         "question" => Ok(Filed::Question(parsed(QuestionId::parse(&target))?)),
         "epic" => Ok(Filed::Epic(parsed(EpicId::parse(&target))?)),
         "grouping" => Ok(Filed::Grouping(parsed(GroupingRunId::parse(&target))?)),
+        "meeting" => Ok(Filed::Meeting(parsed(MeetingId::parse(&target))?)),
         _ => Ok(Filed::Draft(parsed(DraftId::parse(&target))?)),
     })
     .transpose()
@@ -1282,6 +1305,7 @@ pub(crate) fn remember_filing(
         Filed::Question(id) => ("question", id.as_str()),
         Filed::Epic(id) => ("epic", id.as_str()),
         Filed::Grouping(id) => ("grouping", id.as_str()),
+        Filed::Meeting(id) => ("meeting", id.as_str()),
     };
     conn.execute(
         "INSERT INTO idempotency (login, key, kind, target, created_at)
@@ -1600,4 +1624,102 @@ pub(crate) fn session(conn: &Connection, id_hash: &[u8]) -> Run<Option<StoredSes
 
 pub(crate) fn delete_expired_sessions(conn: &Connection, now: DateTime<Utc>) -> Run<usize> {
     Ok(conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", [ts(now)])?)
+}
+
+// ----------------------------------------------------------------- meetings
+
+pub(crate) fn insert_meeting(conn: &Connection, number: u64, meeting: &Meeting) -> Run<()> {
+    conn.execute(
+        "INSERT INTO meetings (number, id, owner, open, erase, expires_at, updated_at, record)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            int(number),
+            meeting.id.as_str(),
+            meeting.owner.as_str(),
+            meeting.is_open(),
+            meeting.holds_content(),
+            ts(meeting.expires_at()),
+            ts(meeting.updated_at),
+            to_json(meeting)?,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn update_meeting(conn: &Connection, meeting: &Meeting) -> Run<()> {
+    conn.execute(
+        "UPDATE meetings SET open = ?2, erase = ?3, updated_at = ?4, record = ?5 WHERE id = ?1",
+        params![
+            meeting.id.as_str(),
+            meeting.is_open(),
+            meeting.holds_content(),
+            ts(meeting.updated_at),
+            to_json(meeting)?
+        ],
+    )?;
+    Ok(())
+}
+
+/// The meeting `id`, whoever owns it.
+pub(crate) fn meeting(conn: &Connection, id: &MeetingId) -> Run<Option<Meeting>> {
+    let record: Option<String> = conn
+        .query_row(
+            "SELECT record FROM meetings WHERE id = ?1",
+            params![id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    record
+        .map(|record| from_json(&record, "a meeting"))
+        .transpose()
+}
+
+/// One person's meetings, newest first: at most `limit` numbered below
+/// `before`, each with its number. With `open_only`, only those with a
+/// draft that still waited when they were last written.
+/// The meetings of `owner`, newest first. With `open_only`, those with a
+/// draft that still waits at `now`: a meeting whose time is up counts as
+/// expired here even before the tick has written it so.
+pub(crate) fn meetings_of(
+    conn: &Connection,
+    owner: &Login,
+    open_only: bool,
+    now: DateTime<Utc>,
+    before: Option<u64>,
+    limit: usize,
+) -> Run<Vec<(u64, Meeting)>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT number, record FROM meetings
+         WHERE owner = ?1 AND (?2 = 0 OR (open = 1 AND expires_at > ?5)) AND number < ?3
+         ORDER BY number DESC LIMIT ?4",
+    )?;
+    let rows: Vec<(i64, String)> = statement
+        .query_map(
+            params![
+                owner.as_str(),
+                open_only,
+                before.map_or(i64::MAX, int),
+                i64::try_from(limit).unwrap_or(i64::MAX),
+                ts(now)
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .collect::<Result<_, _>>()?;
+    rows.iter()
+        .map(|(number, record)| Ok((uint(*number), from_json(record, "a meeting")?)))
+        .collect()
+}
+
+/// The meetings whose waiting drafts have expired by `now`, as stored.
+pub(crate) fn meetings_due_to_expire(conn: &Connection, now: DateTime<Utc>) -> Run<Vec<Meeting>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT record FROM meetings WHERE erase = 1 AND expires_at <= ?1 ORDER BY number",
+    )?;
+    let records: Vec<String> = statement
+        .query_map(params![ts(now)], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    records
+        .iter()
+        .map(|record| from_json(record, "a meeting"))
+        .collect()
 }

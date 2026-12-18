@@ -20,10 +20,10 @@ use decisions_core::api::{
     ListQuestionsQuery, MoveQuestionRequest, Page, QuestionResponse, QuestionView,
 };
 use decisions_core::expectation::{About, NewParty};
-use decisions_core::ids::{QuestionId, StoreKind};
+use decisions_core::ids::{Login, QuestionId, StoreKind};
 use decisions_core::limits::page_size;
 use decisions_core::port::{self, Endpoint};
-use decisions_core::question::{FilingContext, Question};
+use decisions_core::question::{FilingContext, NewQuestion, Question};
 use decisions_core::validate::Problem;
 
 use super::expectations::not_on_the_list;
@@ -51,6 +51,52 @@ fn change_question<T>(
     rows::update_question(ctx.conn, &question)?;
     ctx.notify_question(&question)?;
     Ok((question, out))
+}
+
+/// Asks a question by `by` within a call that is already writing: looks
+/// up what core's rules ask about, checks the question through them,
+/// stores it and announces it. Used by `fileQuestion` and by the
+/// confirmation of a meeting's draft.
+pub(super) fn file_question_in(
+    ctx: &mut Ctx<'_>,
+    by: &Login,
+    filing: NewQuestion,
+) -> Run<Question> {
+    let team = match &filing.asked_of {
+        NewParty::Team { team } => rows::team(ctx.conn, team)?,
+        NewParty::Person { .. } => None,
+    };
+    let context = FilingContext {
+        team: team.as_ref(),
+    };
+    let mut problems = filing.problems(by, &context);
+    if let NewParty::Person { login } = &filing.asked_of
+        && let Some(problem) = not_on_the_list(ctx.conn, login, "askedOf")?
+    {
+        problems.push(problem);
+    }
+    for (index, blocked) in filing.blocks.iter().enumerate() {
+        if let About::Decision { decision } = blocked
+            && let Some(problem) = ctx.decision_problem(decision)
+        {
+            problems.push(Problem::new(format!("blocks[{index}]"), problem));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(ApiError::invalid(problems).into());
+    }
+    let number = rows::next_number(ctx.conn, Numbered::Questions)?;
+    let question = Question::from_filing(
+        filing,
+        QuestionId::numbered(number),
+        by.clone(),
+        &context,
+        ctx.now,
+    )
+    .map_err(ApiError::invalid)?;
+    rows::insert_question(ctx.conn, number, &question)?;
+    ctx.notify_question(&question)?;
+    Ok(question)
 }
 
 impl Register {
@@ -97,40 +143,7 @@ impl Register {
                 }
                 None => {}
             }
-            let filing = request.question;
-            let team = match &filing.asked_of {
-                NewParty::Team { team } => rows::team(ctx.conn, team)?,
-                NewParty::Person { .. } => None,
-            };
-            let context = FilingContext {
-                team: team.as_ref(),
-            };
-            let mut problems = filing.problems(&caller.login, &context);
-            if let NewParty::Person { login } = &filing.asked_of
-                && let Some(problem) = not_on_the_list(ctx.conn, login, "askedOf")?
-            {
-                problems.push(problem);
-            }
-            for (index, blocked) in filing.blocks.iter().enumerate() {
-                if let About::Decision { decision } = blocked
-                    && let Some(problem) = ctx.decision_problem(decision)
-                {
-                    problems.push(Problem::new(format!("blocks[{index}]"), problem));
-                }
-            }
-            if !problems.is_empty() {
-                return Err(ApiError::invalid(problems).into());
-            }
-            let number = rows::next_number(ctx.conn, Numbered::Questions)?;
-            let question = Question::from_filing(
-                filing,
-                QuestionId::numbered(number),
-                caller.login.clone(),
-                &context,
-                now,
-            )
-            .map_err(ApiError::invalid)?;
-            rows::insert_question(ctx.conn, number, &question)?;
+            let question = file_question_in(ctx, &caller.login, request.question)?;
             rows::remember_filing(
                 ctx.conn,
                 &caller.login,
@@ -138,7 +151,6 @@ impl Register {
                 &Filed::Question(question.id.clone()),
                 now,
             )?;
-            ctx.notify_question(&question)?;
             Ok(FileQuestionResponse {
                 question: QuestionView::of(&question, &caller.login, now),
                 already_existed: false,

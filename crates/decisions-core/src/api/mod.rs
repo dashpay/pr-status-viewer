@@ -16,6 +16,7 @@ mod feed;
 mod grouping;
 mod inbox;
 mod log;
+mod meetings;
 mod nudges;
 mod questions;
 mod roadmap;
@@ -55,6 +56,11 @@ pub use inbox::{
 pub use log::{
     AddCommentRequest, ChangeEvent, ChangeKind, CommentResponse, ListEventsQuery, LogEntry,
     PullRequestReport, ReportPullRequestsRequest, ReportPullRequestsResponse, StreamQuery,
+};
+pub use meetings::{
+    ConfirmMeetingDraftRequest, ConfirmMeetingDraftResponse, DiscardMeetingDraftRequest,
+    EditMeetingDraftRequest, FileMeetingRequest, FileMeetingResponse, ListMeetingsQuery,
+    MeetingFilter, MeetingResponse, MeetingView,
 };
 pub use nudges::{NudgeSettingsView, PutNudgeSettingsRequest};
 pub use questions::{

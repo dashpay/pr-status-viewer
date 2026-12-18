@@ -1,0 +1,479 @@
+{
+  "$defs": {
+    "DecisionId": {
+      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a restricted store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
+      "pattern": "^[DL]-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "DraftContent": {
+      "description": "What a new draft holds.",
+      "properties": {
+        "proposal": {
+          "$ref": "#/$defs/DraftProposal",
+          "description": "The record it proposes."
+        },
+        "quote": {
+          "description": "The words it came from, copied from the meeting text.",
+          "type": "string"
+        },
+        "saidBy": {
+          "description": "Who said them, as the meeting text names them. May be empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "proposal",
+        "quote",
+        "saidBy"
+      ],
+      "type": "object"
+    },
+    "DraftKind": {
+      "description": "What kind of record a draft would become.",
+      "oneOf": [
+        {
+          "const": "decision",
+          "description": "A decision only one person can take.",
+          "type": "string"
+        },
+        {
+          "const": "expectation",
+          "description": "Something one person expects of another person or a team by a date.",
+          "type": "string"
+        },
+        {
+          "const": "question",
+          "description": "A plain question to a person or a team.",
+          "type": "string"
+        }
+      ]
+    },
+    "DraftProposal": {
+      "description": "What a draft proposes: the parts of a decision, an expectation or a question that a meeting can say. A person completes the rest before confirming.",
+      "properties": {
+        "detail": {
+          "default": "",
+          "description": "Why it matters (a decision), why or what done means (an expectation), or what the person asked needs to know (a question). May be empty.",
+          "type": "string"
+        },
+        "due": {
+          "description": "By when: an expectation's date, or when a decision's answer is needed. `None` when the meeting gave no date.",
+          "format": "date",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/DraftKind",
+          "description": "The kind of record."
+        },
+        "options": {
+          "default": [],
+          "description": "A decision's options as the meeting named them, or a question's answers to pick, each a few words. May be empty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The repository it is about, when there is one."
+        },
+        "text": {
+          "description": "One line: the decision's question or the question (both end in a question mark), or what is expected.",
+          "type": "string"
+        },
+        "who": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NewParty"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who: the decider of a decision (a person only), whom an expectation is of, or whom a question is for. `None` when the meeting named nobody the register knows."
+        },
+        "whoNamed": {
+          "default": "",
+          "description": "That person as the meeting named them, such as \"Bruno\". May be empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ExpectationId": {
+      "description": "The id of an expectation: `E-<number>`. The number starts at 1 and has no leading zeros. An expectation is always between two parties, so it lives only in the team's service and has no local form.",
+      "pattern": "^E-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "Login": {
+      "description": "A GitHub login: 1 to 39 letters, digits or hyphens, not starting or ending with a hyphen. Two logins are equal when they differ only in letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$",
+      "type": "string"
+    },
+    "MeetingDraft": {
+      "description": "One draft of a meeting.",
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DraftContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it proposes and the words it came from, while it is new. `None` once it is confirmed, discarded or expired: then it is erased."
+        },
+        "edited": {
+          "description": "True when the owner changed the proposal.",
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/MeetingDraftId",
+          "description": "`d<number>`, from 1 within its meeting."
+        },
+        "kind": {
+          "$ref": "#/$defs/DraftKind",
+          "description": "The kind of record it proposes."
+        },
+        "state": {
+          "$ref": "#/$defs/MeetingDraftState",
+          "description": "Where it stands."
+        }
+      },
+      "required": [
+        "edited",
+        "id",
+        "kind",
+        "state"
+      ],
+      "type": "object"
+    },
+    "MeetingDraftId": {
+      "description": "The id of one draft within its meeting: `d<number>`, numbered from 1 in the order the drafting thread reported them.",
+      "pattern": "^d[1-9][0-9]{0,2}$",
+      "type": "string"
+    },
+    "MeetingDraftState": {
+      "description": "Where a draft stands. In JSON it is an object tagged by `state`.",
+      "oneOf": [
+        {
+          "description": "Waiting for its owner.",
+          "properties": {
+            "state": {
+              "const": "new",
+              "description": "Always `new`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The owner confirmed it, and it was filed as this record.",
+          "properties": {
+            "at": {
+              "description": "When it was confirmed.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "record": {
+              "$ref": "#/$defs/RecordRef",
+              "description": "The record it became."
+            },
+            "state": {
+              "const": "confirmed",
+              "description": "Always `confirmed`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "record",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The owner threw it away.",
+          "properties": {
+            "at": {
+              "description": "When it was thrown away.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "state": {
+              "const": "discarded",
+              "description": "Always `discarded`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nobody confirmed or discarded it within [`MEETING_DRAFT_DAYS`] days.",
+          "properties": {
+            "at": {
+              "description": "When it was found expired.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "state": {
+              "const": "expired",
+              "description": "Always `expired`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "MeetingId": {
+      "description": "The id of a meeting whose drafts wait for its owner: `M-<number>`. The number starts at 1 and has no leading zeros. A meeting lives only in the team's service and has no local form; only the person who brought it in sees it.",
+      "pattern": "^M-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "MeetingSource": {
+      "description": "Where a meeting's text came from.",
+      "oneOf": [
+        {
+          "const": "pasted",
+          "description": "A person pasted a transcript or notes.",
+          "type": "string"
+        },
+        {
+          "const": "transcript",
+          "description": "The meeting's transcript, read from Google Meet.",
+          "type": "string"
+        },
+        {
+          "const": "notes",
+          "description": "The meeting's notes taken by Gemini, read from Google Meet.",
+          "type": "string"
+        },
+        {
+          "const": "transcriptAndNotes",
+          "description": "Both the transcript and the notes, read from Google Meet.",
+          "type": "string"
+        }
+      ]
+    },
+    "NewParty": {
+      "description": "Who a new expectation is of. In JSON it is an object tagged by `kind`. For a team the store fills in who answers: the team's lead.",
+      "oneOf": [
+        {
+          "description": "One person.",
+          "properties": {
+            "kind": {
+              "const": "person",
+              "description": "Always `person`: it says which form this is.",
+              "type": "string"
+            },
+            "login": {
+              "$ref": "#/$defs/Login",
+              "description": "Their GitHub login."
+            }
+          },
+          "required": [
+            "kind",
+            "login"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A team in the register.",
+          "properties": {
+            "kind": {
+              "const": "team",
+              "description": "Always `team`: it says which form this is.",
+              "type": "string"
+            },
+            "team": {
+              "$ref": "#/$defs/TeamName",
+              "description": "The team's short name."
+            }
+          },
+          "required": [
+            "kind",
+            "team"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "QuestionId": {
+      "description": "The id of a question one person asks another: `Q-<number>`. The number starts at 1 and has no leading zeros. A question is always between two people, so it lives only in the team's service and has no local form.",
+      "pattern": "^Q-[1-9][0-9]*$",
+      "type": "string"
+    },
+    "RecordRef": {
+      "description": "The record a confirmed draft became. In JSON it is an object tagged by `kind`.",
+      "oneOf": [
+        {
+          "description": "A decision.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DecisionId",
+              "description": "The decision's id, such as `D-12`."
+            },
+            "kind": {
+              "const": "decision",
+              "description": "Always `decision`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An expectation.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/ExpectationId",
+              "description": "The expectation's id, such as `E-7`."
+            },
+            "kind": {
+              "const": "expectation",
+              "description": "Always `expectation`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A question.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/QuestionId",
+              "description": "The question's id, such as `Q-3`."
+            },
+            "kind": {
+              "const": "question",
+              "description": "Always `question`: it says which form this is.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Repo": {
+      "description": "A GitHub repository as `owner/name`, such as `dashpay/platform`. Equal without regard to letter case, as on GitHub.",
+      "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$",
+      "type": "string"
+    },
+    "TeamName": {
+      "description": "The short name of a team in the register, such as `mobile`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen.",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One meeting a person brought in, with the drafts a thread made of it.",
+  "properties": {
+    "createdAt": {
+      "description": "When it was handed in.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "drafts": {
+      "description": "The drafts, in the order the thread reported them.",
+      "items": {
+        "$ref": "#/$defs/MeetingDraft"
+      },
+      "type": "array"
+    },
+    "heldAt": {
+      "description": "When the meeting took place.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "id": {
+      "$ref": "#/$defs/MeetingId",
+      "description": "`M-<number>`, given by the team's service."
+    },
+    "notes": {
+      "description": "What the drafting thread said to the owner: what it left out and what it was unsure of. Erased once no draft is new.",
+      "type": "string"
+    },
+    "owner": {
+      "$ref": "#/$defs/Login",
+      "description": "Who brought it in. Only this person sees the meeting and its drafts, and only this person confirms, edits or discards them."
+    },
+    "skipped": {
+      "description": "How many things the drafting thread reported that were not kept, because their quote was not in the meeting text, or they were empty, too long or reported twice.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "source": {
+      "$ref": "#/$defs/MeetingSource",
+      "description": "Where its text came from."
+    },
+    "title": {
+      "description": "What the meeting was, as one line, such as \"Platform standup\".",
+      "type": "string"
+    },
+    "updatedAt": {
+      "description": "When it last changed.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "version": {
+      "description": "Goes up by one with every edit, confirmation or discard. A change names the version it was made against, so two cannot overwrite each other. Expiry does not raise it.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "createdAt",
+    "drafts",
+    "heldAt",
+    "id",
+    "notes",
+    "owner",
+    "skipped",
+    "source",
+    "title",
+    "updatedAt",
+    "version"
+  ],
+  "title": "Meeting (version 1)",
+  "type": "object"
+}

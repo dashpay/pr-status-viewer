@@ -8,7 +8,10 @@
 //! contract calls desktop only (`decisions_move_to_team`,
 //! `decisions_ask_follow_up`, `decisions_prepare_question`,
 //! `decisions_group_roadmap_now`, `decisions_runner_settings`,
-//! `decisions_set_runner_settings`) answer `not_allowed` on a phone: the
+//! `decisions_set_runner_settings`, `decisions_bring_in_meeting`,
+//! `decisions_meeting_queue`, `decisions_forget_meeting`,
+//! `decisions_draft_meeting` and the four
+//! `decisions_google*` commands) answer `not_allowed` on a phone: the
 //! runner behind them is not part of a phone build at all.
 
 use std::sync::Arc;
@@ -33,23 +36,30 @@ use decisions_core::api::{
     JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, RoadmapView,
     UpdateEpicRequest, UpdateEpicResponse,
 };
+use decisions_core::api::{
+    ConfirmMeetingDraftRequest, ConfirmMeetingDraftResponse, DiscardMeetingDraftRequest,
+    EditMeetingDraftRequest, ListMeetingsQuery, MeetingResponse, MeetingView,
+};
 use decisions_core::api::{NudgeSettingsView, PutNudgeSettingsRequest};
 use decisions_core::expectation::Trace;
 use decisions_core::ids::{
-    CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login, OptionId,
-    QuestionId, TeamName,
+    CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login,
+    MeetingDraftId, MeetingId, OptionId, QuestionId, TeamName,
 };
 use decisions_core::inbox::InboxDraft;
 use tauri::State;
 
 use super::service::Decisions;
+use super::source::OpenUrl;
 use super::source::RealHubs;
 use super::types::{
-    DecisionActionsResponse, DecisionsConnection, EventsQuery, FollowUpRequest, GoalsView,
-    MoveToTeamRequest, PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings,
-    RunnerSettingsInput,
+    BringInMeetingRequest, DecisionActionsResponse, DecisionsConnection, EventsQuery,
+    FollowUpRequest, GoalsView, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue,
+    MeetingQueueEntry, MoveToTeamRequest, PrepareQuestionRequest, PrepareQuestionResponse,
+    RunnerSettings, RunnerSettingsInput,
 };
 use crate::commands::AppEngine;
+use crate::error::AppError;
 
 /// The Decisions area as the app builds it.
 pub type AppDecisions = Decisions<AppEngine, RealHubs>;
@@ -126,6 +136,19 @@ pub const COMMANDS: &[&str] = &[
     "decisions_sign_out",
     "decisions_runner_settings",
     "decisions_set_runner_settings",
+    "decisions_meetings",
+    "decisions_meeting",
+    "decisions_edit_meeting_draft",
+    "decisions_confirm_meeting_draft",
+    "decisions_discard_meeting_draft",
+    "decisions_bring_in_meeting",
+    "decisions_meeting_queue",
+    "decisions_forget_meeting",
+    "decisions_draft_meeting",
+    "decisions_google",
+    "decisions_google_sign_in",
+    "decisions_google_sign_out",
+    "decisions_set_google_reading",
 ];
 
 #[tauri::command]
@@ -639,4 +662,103 @@ pub fn decisions_set_runner_settings(
     settings: RunnerSettingsInput,
 ) -> Result<RunnerSettings, ApiError> {
     area.set_runner_settings(settings)
+}
+
+#[tauri::command]
+pub async fn decisions_meetings(
+    area: Area<'_>,
+    query: ListMeetingsQuery,
+) -> Result<Page<MeetingView>, ApiError> {
+    area.meetings(query).await
+}
+
+#[tauri::command]
+pub async fn decisions_meeting(area: Area<'_>, id: MeetingId) -> Result<MeetingResponse, ApiError> {
+    area.meeting(id).await
+}
+
+#[tauri::command]
+pub async fn decisions_edit_meeting_draft(
+    area: Area<'_>,
+    meeting: MeetingId,
+    draft: MeetingDraftId,
+    request: EditMeetingDraftRequest,
+) -> Result<MeetingResponse, ApiError> {
+    area.edit_meeting_draft(meeting, draft, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_confirm_meeting_draft(
+    area: Area<'_>,
+    meeting: MeetingId,
+    draft: MeetingDraftId,
+    request: ConfirmMeetingDraftRequest,
+) -> Result<ConfirmMeetingDraftResponse, ApiError> {
+    area.confirm_meeting_draft(meeting, draft, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_discard_meeting_draft(
+    area: Area<'_>,
+    meeting: MeetingId,
+    draft: MeetingDraftId,
+    request: DiscardMeetingDraftRequest,
+) -> Result<MeetingResponse, ApiError> {
+    area.discard_meeting_draft(meeting, draft, request).await
+}
+
+#[tauri::command]
+pub fn decisions_bring_in_meeting(
+    area: Area<'_>,
+    request: BringInMeetingRequest,
+) -> Result<MeetingQueueEntry, ApiError> {
+    area.bring_in_meeting(request)
+}
+
+#[tauri::command]
+pub fn decisions_meeting_queue(area: Area<'_>) -> Result<MeetingQueue, ApiError> {
+    area.meeting_queue()
+}
+
+#[tauri::command]
+pub fn decisions_draft_meeting(area: Area<'_>, id: String) -> Result<MeetingQueueEntry, ApiError> {
+    area.draft_meeting(&id)
+}
+
+#[tauri::command]
+pub fn decisions_forget_meeting(area: Area<'_>, id: String) -> Result<Empty, ApiError> {
+    area.forget_meeting(&id)
+}
+
+#[tauri::command]
+pub fn decisions_google(area: Area<'_>) -> Result<GoogleMeetStatus, ApiError> {
+    area.google()
+}
+
+/// Opens Google's consent page in the browser and waits for the person.
+#[tauri::command]
+pub async fn decisions_google_sign_in(
+    app: tauri::AppHandle,
+    area: Area<'_>,
+) -> Result<GoogleMeetStatus, ApiError> {
+    use tauri_plugin_opener::OpenerExt;
+    let open: OpenUrl = Box::new(move |link: &str| {
+        app.opener()
+            .open_url(link, None::<&str>)
+            .map_err(|e| AppError::Other(format!("Could not open your browser: {e}")))
+    });
+    area.google_sign_in(open).await
+}
+
+#[tauri::command]
+pub async fn decisions_google_sign_out(area: Area<'_>) -> Result<GoogleMeetStatus, ApiError> {
+    area.google_sign_out().await
+}
+
+#[tauri::command]
+pub fn decisions_set_google_reading(
+    area: Area<'_>,
+    settings: GoogleReadingSettings,
+) -> Result<GoogleMeetStatus, ApiError> {
+    area.set_google_reading(settings)
 }

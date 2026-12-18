@@ -1,6 +1,7 @@
 // The Decisions area's dialogs that can open from anywhere (the sidebar, the
 // command palette, the inbox, a list's bar): New decision, New expectation,
-// Ask a question, New epic, a roadmap category's form, and Settings.
+// Ask a question, New epic, a roadmap category's form, Bring in a meeting, and
+// Settings.
 
 import { useDecisions } from "../state/store";
 import { NewDecisionDialog } from "./NewDecisionDialog";
@@ -8,6 +9,7 @@ import { NewExpectationDialog } from "./NewExpectationDialog";
 import { AskQuestionDialog } from "./AskQuestionDialog";
 import { CategoryDialog, NewEpicDialog } from "./EpicDialogs";
 import { SettingsDialog } from "./SettingsDialog";
+import { BringInMeetingDialog } from "./BringInMeetingDialog";
 
 export function DecisionsDialogs() {
   const dialog = useDecisions((s) => s.dialog);
@@ -27,6 +29,8 @@ export function DecisionsDialogs() {
     case "category":
       // Keyed by the category, so a form for another one starts with its own words.
       return <CategoryDialog key={dialog.category?.name ?? "new"} category={dialog.category} onClose={close} />;
+    case "bringInMeeting":
+      return <BringInMeetingDialog onClose={close} />;
     case "settings":
       return <SettingsDialog onClose={close} />;
   }

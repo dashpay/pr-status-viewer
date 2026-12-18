@@ -43,6 +43,9 @@ describe("the new-expectation form", () => {
       "lklimek",
       "shumkov",
       "octo-dev",
+      "ana",
+      "bruno",
+      "petra",
       "the mobile team (lklimek)",
       "the platform-sdk team (shumkov)",
     ]);

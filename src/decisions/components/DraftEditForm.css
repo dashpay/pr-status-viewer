@@ -1,0 +1,11 @@
+/* Edit on a meeting's draft: the proposal's fields in place of the card. */
+.mt-edit { display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+.mt-edit textarea.input { font-family: inherit; resize: vertical; }
+.mt-edit select.input { font-family: inherit; }
+.mt-edit__away { margin: 0; color: var(--warning); font-weight: 600; }
+.mt-edit__problems { display: flex; flex-direction: column; gap: 2px; }
+.mt-edit__actions { display: flex; justify-content: flex-end; gap: 6px; }
+
+:root[data-layout="phone"] .mt-edit { gap: 12px; font-size: 15px; }
+:root[data-layout="phone"] .mt-edit .input { font-size: var(--phone-input-font); }
+:root[data-layout="phone"] .mt-edit__actions .btn { flex: 1; min-height: var(--touch); font-size: 15px; }

@@ -3,6 +3,10 @@
 //! expected `state`, shows a short page saying the tab can be closed, and
 //! hands back the code. Anything else (a favicon request, an old tab) is
 //! answered and ignored.
+//!
+//! Where it listens and what it says belong to the server signing in
+//! ([`Provider`]): [`T3_CODE`] for T3 Code on another computer, and the
+//! Google sign-in (`crate::google`) has its own.
 
 use std::time::Duration;
 
@@ -25,6 +29,37 @@ const PAGE_DONE: &str =
     "PR Status has T3 Code's answer. You can close this tab and go back to PR Status.";
 const PAGE_STALE: &str = "This page belongs to an older sign-in. You can close this tab.";
 
+/// Where the listener answers and what it says, for one server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Provider {
+    /// The redirect's path. Empty: the redirect is the bare origin
+    /// (`http://127.0.0.1:<port>`), and the browser comes back to `/`.
+    pub path: &'static str,
+    /// Said when the user refused.
+    pub denied: &'static str,
+    /// Said when the server stopped the sign-in for another reason.
+    pub stopped: &'static str,
+    /// Said when the answer names another issuer.
+    pub other_server: &'static str,
+    /// The page shown once the answer is in.
+    pub done: &'static str,
+}
+
+impl Provider {
+    fn is_callback(&self, path: &str) -> bool {
+        path == self.path || (self.path.is_empty() && path == "/")
+    }
+}
+
+/// T3 Code on another computer.
+pub const T3_CODE: Provider = Provider {
+    path: CALLBACK_PATH,
+    denied: MSG_DENIED,
+    stopped: "T3 Code stopped the sign-in. Connect again to retry.",
+    other_server: MSG_OTHER_SERVER,
+    done: PAGE_DONE,
+};
+
 /// What one request to the listener means.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
@@ -38,8 +73,13 @@ pub enum Verdict {
     Refused(String),
 }
 
-/// Judges the head of one HTTP request. Pure.
+/// Judges the head of one HTTP request for T3 Code. Pure.
 pub fn judge(head: &str, expected_state: &str, issuer: &str) -> Verdict {
+    judge_for(&T3_CODE, head, expected_state, issuer)
+}
+
+/// Judges the head of one HTTP request for `provider`. Pure.
+pub fn judge_for(provider: &Provider, head: &str, expected_state: &str, issuer: &str) -> Verdict {
     let Some(line) = head.lines().next() else {
         return Verdict::NotOurs;
     };
@@ -48,7 +88,7 @@ pub fn judge(head: &str, expected_state: &str, issuer: &str) -> Verdict {
         return Verdict::NotOurs;
     };
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    if path != CALLBACK_PATH {
+    if !provider.is_callback(path) {
         return Verdict::NotOurs;
     }
     let mut state = None;
@@ -70,13 +110,13 @@ pub fn judge(head: &str, expected_state: &str, issuer: &str) -> Verdict {
     if let Some(iss) = iss
         && iss.trim_end_matches('/') != issuer.trim_end_matches('/')
     {
-        return Verdict::Refused(MSG_OTHER_SERVER.into());
+        return Verdict::Refused(provider.other_server.into());
     }
     if let Some(error) = error {
         return Verdict::Refused(if error == "access_denied" {
-            MSG_DENIED.into()
+            provider.denied.into()
         } else {
-            "T3 Code stopped the sign-in. Connect again to retry.".into()
+            provider.stopped.into()
         });
     }
     match code.filter(|c| !c.is_empty()) {
@@ -89,10 +129,17 @@ pub fn judge(head: &str, expected_state: &str, issuer: &str) -> Verdict {
 pub struct Callback {
     listener: TcpListener,
     port: u16,
+    provider: Provider,
 }
 
 impl Callback {
+    /// A listener for T3 Code.
     pub async fn bind() -> AppResult<Self> {
+        Self::bind_for(T3_CODE).await
+    }
+
+    /// A listener for `provider`.
+    pub async fn bind_for(provider: Provider) -> AppResult<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .map_err(|e| AppError::Other(format!("Could not wait for the sign-in: {e}")))?;
@@ -100,12 +147,16 @@ impl Callback {
             .local_addr()
             .map_err(|e| AppError::Other(format!("Could not wait for the sign-in: {e}")))?
             .port();
-        Ok(Self { listener, port })
+        Ok(Self {
+            listener,
+            port,
+            provider,
+        })
     }
 
-    /// Where T3 Code sends the browser back to.
+    /// Where the server sends the browser back to.
     pub fn redirect_uri(&self) -> String {
-        format!("http://127.0.0.1:{}{CALLBACK_PATH}", self.port)
+        format!("http://127.0.0.1:{}{}", self.port, self.provider.path)
     }
 
     /// Waits for the answer with `expected_state` and returns its code.
@@ -119,11 +170,11 @@ impl Callback {
                 Ok(Some(head)) => head,
                 _ => continue,
             };
-            match judge(&head, expected_state, issuer) {
+            match judge_for(&self.provider, &head, expected_state, issuer) {
                 Verdict::NotOurs => respond(&mut stream, 404, "Not found", "Nothing here.").await,
                 Verdict::Stale => respond(&mut stream, 400, "PR Status", PAGE_STALE).await,
                 Verdict::Code(code) => {
-                    respond(&mut stream, 200, "PR Status", PAGE_DONE).await;
+                    respond(&mut stream, 200, "PR Status", self.provider.done).await;
                     return Ok(code);
                 }
                 Verdict::Refused(why) => {
@@ -283,6 +334,65 @@ mod tests {
         assert!(done.starts_with("HTTP/1.1 200"));
         assert!(done.contains("You can close this tab"));
         assert!(!done.contains("the-code"));
+        assert_eq!(waiting.await.unwrap().unwrap(), "the-code");
+    }
+
+    const ROOT: Provider = Provider {
+        path: "",
+        denied: "Not approved at the root.",
+        stopped: "Stopped at the root.",
+        other_server: "Another server at the root.",
+        done: "Done at the root.",
+    };
+
+    #[test]
+    fn a_provider_without_a_path_answers_at_the_root_with_its_own_words() {
+        assert_eq!(
+            judge_for(&ROOT, &get("/?code=abc&state=S&scope=x"), "S", ISSUER),
+            Verdict::Code("abc".into())
+        );
+        assert_eq!(
+            judge_for(&ROOT, &get("/callback?code=abc&state=S"), "S", ISSUER),
+            Verdict::NotOurs
+        );
+        assert_eq!(
+            judge_for(&ROOT, &get("/favicon.ico"), "S", ISSUER),
+            Verdict::NotOurs
+        );
+        assert_eq!(
+            judge_for(&ROOT, &get("/?error=access_denied&state=S"), "S", ISSUER),
+            Verdict::Refused(ROOT.denied.into())
+        );
+        assert_eq!(
+            judge_for(&ROOT, &get("/?error=server_error&state=S"), "S", ISSUER),
+            Verdict::Refused(ROOT.stopped.into())
+        );
+        assert_eq!(
+            judge_for(
+                &ROOT,
+                &get("/?code=abc&state=S&iss=https%3A%2F%2Fevil.example.com"),
+                "S",
+                ISSUER
+            ),
+            Verdict::Refused(ROOT.other_server.into())
+        );
+        // T3 Code's own words are unchanged.
+        assert_eq!(
+            judge(&get("/callback?error=server_error&state=S"), "S", ISSUER),
+            Verdict::Refused("T3 Code stopped the sign-in. Connect again to retry.".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_root_listener_has_a_bare_redirect_and_shows_its_own_page() {
+        let callback = Callback::bind_for(ROOT).await.unwrap();
+        let uri = callback.redirect_uri();
+        assert_eq!(uri, format!("http://127.0.0.1:{}", callback.port));
+        let port = callback.port;
+        let waiting = tokio::spawn(async move { callback.wait("S", ISSUER).await });
+        let done = browser(port, "/?code=the-code&state=S").await;
+        assert!(done.starts_with("HTTP/1.1 200"));
+        assert!(done.contains("Done at the root."));
         assert_eq!(waiting.await.unwrap().unwrap(), "the-code");
     }
 

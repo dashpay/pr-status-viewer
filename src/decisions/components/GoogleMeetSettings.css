@@ -1,0 +1,10 @@
+/* "Google Meet" in the Decisions settings: the settings' own frame (SettingsDialog.css), with the state and the series. */
+.mt-google__state.signedIn { color: var(--success); }
+.mt-google__state.signedOut { color: var(--dim); }
+.mt-google__state.unavailable { color: var(--warning); }
+.mt-google__off { color: var(--warning); font-weight: 600; }
+.mt-google__series { display: flex; flex-direction: column; gap: 4px; }
+.mt-google__add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.mt-google__signin { align-self: flex-start; }
+
+:root[data-layout="phone"] .mt-google__add { grid-template-columns: minmax(0, 1fr); }

@@ -1,13 +1,15 @@
 // The Decisions area in the main pane: Needs me, Expectations, Questions,
-// Roadmap, Goals, Team log, Inbox, or one decision, one expectation, one
-// question or one epic (on a phone, a full screen over the list it came from). Above
+// Roadmap, Meetings, Goals, Team log, Inbox, or one decision, one expectation,
+// one question, one epic or one meeting (on a phone, a full screen over the
+// list it came from). Above
 // it, what keeps the team's service from answering: signed out, not
 // reachable, not set up. On the web page a signed-out visitor sees only the
 // way to sign in.
 
-import { useCallback } from "react";
+import { lazy, Suspense, useCallback } from "react";
 import { useDecisions } from "../state/store";
 import { useGo, useOpenDecision, useOpenExpectation, useOpenQuestion, useScreen } from "../useNav";
+import type { RecordRef } from "../types";
 import { isPage, LIST_TITLE, type DecisionListScreen } from "../nav";
 import { useIsPhone } from "../../lib/layout";
 import { CONNECTION_LABEL } from "../lib/text";
@@ -23,6 +25,19 @@ import { TeamLog } from "./TeamLog";
 import { Inbox } from "./Inbox";
 import { DecisionPage } from "./DecisionPage";
 import "./DecisionsArea.css";
+
+// The Meetings screens load when first shown, apart from the rest of the area.
+const Meetings = lazy(() => import("./Meetings").then((m) => ({ default: m.Meetings })));
+const MeetingPage = lazy(() => import("./MeetingPage").then((m) => ({ default: m.MeetingPage })));
+
+/** What shows while a screen that loads on its own arrives. */
+function Arriving() {
+  return (
+    <p className="dl-area__state" role="status" aria-busy="true">
+      Loading…
+    </p>
+  );
+}
 
 export function DecisionsArea() {
   const screen = useScreen();
@@ -46,6 +61,14 @@ export function DecisionsArea() {
   const openFromPage = useCallback((id: string) => openDecision(id, back ?? undefined), [openDecision, back]);
   const openExpectationFromPage = useCallback((id: string) => openExpectation(id, back ?? undefined), [openExpectation, back]);
   const openQuestionFromPage = useCallback((id: string) => openQuestion(id, back ?? undefined), [openQuestion, back]);
+  const openRecordFromPage = useCallback(
+    (record: RecordRef) => {
+      if (record.kind === "decision") openFromPage(record.id);
+      else if (record.kind === "expectation") openExpectationFromPage(record.id);
+      else openQuestionFromPage(record.id);
+    },
+    [openFromPage, openExpectationFromPage, openQuestionFromPage],
+  );
 
   if (status === "loading") {
     return (
@@ -131,6 +154,14 @@ export function DecisionsArea() {
         return features.questions ? <AskedQuestions /> : <NeedsMe />;
       case "roadmap":
         return features.roadmap ? <Roadmap /> : <NeedsMe />;
+      case "meetings":
+        return features.meetings ? (
+          <Suspense fallback={<Arriving />}>
+            <Meetings />
+          </Suspense>
+        ) : (
+          <NeedsMe />
+        );
       case "goals":
         return features.goals ? <Goals /> : <NeedsMe />;
       case "log":
@@ -146,6 +177,10 @@ export function DecisionsArea() {
         <DecisionPage key={screen.id} id={screen.id} backLabel={LIST_TITLE[screen.back.kind]} onBack={onBack} onOpenDecision={openFromPage} />
       ) : screen.kind === "question" ? (
         <QuestionPage key={screen.id} id={screen.id} backLabel={LIST_TITLE[screen.back.kind]} onBack={onBack} onOpenDecision={openFromPage} />
+      ) : screen.kind === "meeting" ? (
+        <Suspense fallback={<Arriving />}>
+          <MeetingPage key={screen.id} id={screen.id} backLabel={LIST_TITLE[screen.back.kind]} onBack={onBack} onOpenRecord={openRecordFromPage} />
+        </Suspense>
       ) : screen.kind === "epic" ? (
         <EpicPage
           key={screen.id}

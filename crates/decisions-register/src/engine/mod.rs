@@ -15,6 +15,7 @@ mod grading;
 mod grouping;
 mod inbox;
 mod log;
+mod meetings;
 mod nudges;
 mod questions;
 mod roadmap;
@@ -29,7 +30,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chrono::{DateTime, Utc};
 use decisions_core::action::Action;
-use decisions_core::agent::check_call;
+use decisions_core::agent::{check_call, sees_change};
 use decisions_core::api::{ApiError, ChangeEvent, ChangeKind, DecisionView, DeviceKind, ErrorCode};
 use decisions_core::decision::{Actor, Decision, Level, ReadAt};
 use decisions_core::edit::FieldChange;
@@ -38,8 +39,8 @@ use decisions_core::expectation::Expectation;
 use decisions_core::filing::NewDecision;
 use decisions_core::grading::Grading;
 use decisions_core::ids::{
-    CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId, IdError, JobId, Login, Repo,
-    StoreKind,
+    CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId, IdError, JobId, Login, MeetingId,
+    Repo, StoreKind,
 };
 use decisions_core::importance::Register as Index;
 use decisions_core::job::GradingJob;
@@ -175,6 +176,12 @@ impl Change {
     pub fn visible_to(&self, login: &Login) -> bool {
         self.only_for.as_ref().is_none_or(|owner| owner == login)
     }
+
+    /// True when `caller` may be told about this change: it is for them,
+    /// and core lets a caller on their kind of device see it.
+    pub fn visible_to_caller(&self, caller: &Caller) -> bool {
+        self.visible_to(&caller.login) && sees_change(caller.kind, &self.event)
+    }
 }
 
 /// What a [`Register::tick`] did.
@@ -184,6 +191,8 @@ pub struct TickReport {
     pub resumed: Vec<DecisionId>,
     /// The decisions whose level by the rules changed.
     pub levels_changed: Vec<DecisionId>,
+    /// The meetings whose waiting drafts expired, and were erased.
+    pub meetings_expired: Vec<MeetingId>,
 }
 
 /// The decisions register: every call of the contract over one store.
@@ -445,6 +454,7 @@ impl<'c> Ctx<'c> {
                 question: None,
                 roadmap: false,
                 epic: None,
+                meeting: None,
                 only_for: None,
                 version: Some(version),
                 change: Some(change),
@@ -479,6 +489,7 @@ impl<'c> Ctx<'c> {
                 question: None,
                 roadmap: false,
                 epic: None,
+                meeting: None,
                 only_for: None,
                 version: Some(version),
                 change: Some(change),
@@ -512,6 +523,7 @@ impl<'c> Ctx<'c> {
                 question: None,
                 roadmap: false,
                 epic: None,
+                meeting: None,
                 only_for: Some(owner),
                 version: None,
                 change: None,
@@ -543,6 +555,7 @@ impl<'c> Ctx<'c> {
                 question: None,
                 roadmap: false,
                 epic: None,
+                meeting: None,
                 only_for: None,
                 version: Some(expectation.version),
                 change: None,
@@ -576,6 +589,7 @@ impl<'c> Ctx<'c> {
                 question: Some(&question.id),
                 roadmap: false,
                 epic: None,
+                meeting: None,
                 only_for: None,
                 version: Some(question.version),
                 change: None,
@@ -626,6 +640,7 @@ impl<'c> Ctx<'c> {
                 question: None,
                 roadmap: true,
                 epic,
+                meeting: None,
                 only_for: None,
                 version: None,
                 change: None,
@@ -639,6 +654,39 @@ impl<'c> Ctx<'c> {
                 epic: epic.cloned(),
             },
             only_for: None,
+        });
+        Ok(())
+    }
+
+    /// Announces a change to one of a person's meetings, to that person
+    /// only.
+    pub(crate) fn notify_meeting(&mut self, meeting: &MeetingId, owner: &Login) -> Run<()> {
+        let seq = self.next_seq()?;
+        rows::insert_event(
+            self.conn,
+            &NewEvent {
+                seq,
+                at: self.now,
+                decision: None,
+                draft: None,
+                expectation: None,
+                question: None,
+                roadmap: false,
+                epic: None,
+                meeting: Some(meeting),
+                only_for: Some(owner),
+                version: None,
+                change: None,
+                event: None,
+            },
+        )?;
+        self.changes.push(Change {
+            event: ChangeEvent::Meeting {
+                seq,
+                at: self.now,
+                meeting: meeting.clone(),
+            },
+            only_for: Some(owner.clone()),
         });
         Ok(())
     }

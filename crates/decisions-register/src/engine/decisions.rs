@@ -15,7 +15,7 @@ use decisions_core::api::{
 use decisions_core::decision::{Actor, Decision};
 use decisions_core::edit::{FieldChange, RuleError};
 use decisions_core::event::{CommentKind, Event, EventKind};
-use decisions_core::ids::{DecisionId, LinkId, OptionId};
+use decisions_core::ids::{DecisionId, LinkId, OptionId, StoreKind};
 use decisions_core::limits::{
     DEFAULT_FIND_LIMIT, MAX_COMMENT_CHARS, MAX_PAGE_SIZE, MAX_SEARCH_CHARS, MAX_SHORT_REASON_CHARS,
     chars, page_size,
@@ -117,6 +117,12 @@ impl Register {
                     return Err(Fail::invalid(
                         "key",
                         "This key has already claimed a grouping run. Use a new key for a decision.",
+                    ));
+                }
+                Some(Filed::Meeting(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already handed in a meeting. Use a new key for a decision.",
                     ));
                 }
                 None => {}
@@ -677,8 +683,10 @@ impl Register {
     /// The periodic step a host runs, about once a minute: deferred
     /// decisions whose date has come are brought back, and the level the
     /// rules give each decision is worked out again (a due date draws
-    /// nearer as time passes). Nothing else expires here: a claim whose
-    /// lease has run out is simply free for the next computer that asks.
+    /// nearer as time passes). The drafts of a meeting left for too long
+    /// expire, and what they held is erased. Nothing else expires here: a
+    /// claim whose lease has run out is simply free for the next computer
+    /// that asks.
     pub fn tick(&self, now: DateTime<Utc>) -> Result<TickReport, ApiError> {
         self.write(now, |ctx| {
             let due: Vec<(DecisionId, Actor)> = ctx
@@ -703,6 +711,9 @@ impl Register {
                 report.resumed.push(id);
             }
             report.levels_changed = ctx.refresh_levels(true)?;
+            if ctx.kind == StoreKind::Service {
+                report.meetings_expired = ctx.expire_meetings()?;
+            }
             Ok(report)
         })
     }

@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { MOCK_BAD_TOKEN, createMockDecisionsApi } from "../mock/mockApi";
 import { PHONE, renderDecisions } from "../testUtils";
-import { GROUP_ROADMAP_EXPLAINED, SettingsDialog } from "./SettingsDialog";
+import { DRAFT_MEETINGS_EXPLAINED, GROUP_ROADMAP_EXPLAINED, SettingsDialog } from "./SettingsDialog";
+import { GOOGLE_EXPLAINED } from "./GoogleMeetSettings";
+import { MOCK_GOOGLE_EMAIL } from "../mock/meetings";
 
 const section = (name: string) => screen.getByRole("region", { name });
 
@@ -61,17 +63,110 @@ describe("Decisions settings", () => {
     await user.click(grouping);
     await waitFor(() => expect(decisions.getState().runner?.groupRoadmap).toBe(true));
     expect(grouping).toBeChecked();
-    expect(await api.runnerSettings()).toEqual({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: true });
+    expect(await api.runnerSettings()).toEqual({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: true, draftMeetings: false });
     // The other settings are left as they were.
     await user.click(grouping);
     await waitFor(() => expect(decisions.getState().runner?.groupRoadmap).toBe(false));
-    expect(await api.runnerSettings()).toEqual({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false });
+    expect(await api.runnerSettings()).toEqual({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false });
   });
 
   it("should not offer the runner on a phone", async () => {
     await renderDecisions(<SettingsDialog onClose={() => undefined} />, { appInfo: PHONE });
     await screen.findByRole("switch", { name: /Send me Slack nudges/ });
     expect(screen.queryByRole("switch", { name: /This computer carries out decisions/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Google Meet" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Draft from meetings on this computer" })).toBeNull();
+  });
+
+  it("should offer drafting from meetings off by default, say what it does, and keep it off while the runner is off", async () => {
+    const user = userEvent.setup();
+    const { decisions, api } = await renderDecisions(<SettingsDialog onClose={() => undefined} />);
+    const runner = section("This computer");
+    const drafting = await within(runner).findByRole("checkbox", { name: "Draft from meetings on this computer" });
+    await waitFor(() => expect(decisions.getState().runner).not.toBeNull());
+    expect(drafting).not.toBeChecked();
+    expect(drafting).toBeDisabled();
+    expect(drafting).toHaveAccessibleDescription(DRAFT_MEETINGS_EXPLAINED);
+    await user.click(within(runner).getByRole("switch", { name: /This computer carries out decisions/ }));
+    await waitFor(() => expect(drafting).toBeEnabled());
+    // Turning the runner on does not turn drafting on with it.
+    expect(decisions.getState().runner?.draftMeetings).toBe(false);
+    await user.click(drafting);
+    await waitFor(() => expect(decisions.getState().runner?.draftMeetings).toBe(true));
+    expect(await api.runnerSettings()).toMatchObject({ enabled: true, draftMeetings: true });
+  });
+
+  it("should sign in to Google Meet, say what can be read, and sign out again", async () => {
+    const user = userEvent.setup();
+    const { decisions } = await renderDecisions(<SettingsDialog onClose={() => undefined} />);
+    const google = await screen.findByRole("region", { name: "Google Meet" });
+    await within(google).findByText("Signed out");
+    expect(google).toHaveTextContent(GOOGLE_EXPLAINED);
+    expect(GOOGLE_EXPLAINED).toMatch(/only the meetings you organize/);
+    // Drafting from meetings is off, so nothing is read now, and it says so.
+    expect(google).toHaveTextContent("“Draft from meetings on this computer” is off, so nothing is read now.");
+    await user.click(within(google).getByRole("button", { name: "Sign in with Google" }));
+    await within(google).findByText("Signed in");
+    expect(google).toHaveTextContent(`Signed in as ${MOCK_GOOGLE_EMAIL}`);
+    expect(google).toHaveTextContent("Gemini notes: can be read");
+    const organized = within(google).getByRole("switch", { name: /Read every meeting I organize/ });
+    expect(organized).not.toBeChecked();
+    await user.click(organized);
+    await waitFor(() => expect(decisions.getState().google?.reading.organized).toBe(true));
+    await user.click(within(google).getByRole("button", { name: "Sign out of Google" }));
+    await within(google).findByText("Signed out");
+    expect(within(google).getByRole("button", { name: "Sign in with Google" })).toBeInTheDocument();
+  });
+
+  it("should say when Gemini notes cannot be read", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderDecisions(<SettingsDialog onClose={() => undefined} />);
+    const google = await screen.findByRole("region", { name: "Google Meet" });
+    const signedIn = await api.googleSignIn();
+    vi.spyOn(api, "googleSignIn").mockResolvedValue({ ...signedIn, notes: false });
+    await user.click(await within(google).findByRole("button", { name: "Sign in with Google" }));
+    await waitFor(() => expect(google).toHaveTextContent("Gemini notes: not allowed; only transcripts are read"));
+  });
+
+  it("should add a meeting series by its Meet link, keep its code, and remove it", async () => {
+    const user = userEvent.setup();
+    const { api, decisions } = await renderDecisions(<SettingsDialog onClose={() => undefined} />);
+    const google = await screen.findByRole("region", { name: "Google Meet" });
+    await user.click(await within(google).findByRole("button", { name: "Sign in with Google" }));
+    const add = await within(google).findByRole("textbox", { name: "Add a meeting series: a Meet link or code" });
+    expect(google).toHaveTextContent("None chosen.");
+    await user.type(add, "https://example.org/abc");
+    await user.click(within(google).getByRole("button", { name: "Add" }));
+    expect(within(google).getByText("Paste a Google Meet link, or a meeting code such as abc-mnop-xyz.")).toBeInTheDocument();
+    const save = vi.spyOn(api, "setGoogleReading");
+    await user.clear(add);
+    await user.type(add, "https://meet.google.com/abc-mnop-xyz?authuser=0");
+    await user.click(within(google).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(decisions.getState().google?.reading.series).toEqual(["abc-mnop-xyz"]));
+    expect(save).toHaveBeenCalledWith({ organized: false, series: ["abc-mnop-xyz"] });
+    expect(within(google).getByText("abc-mnop-xyz")).toBeInTheDocument();
+    expect(add).toHaveValue("");
+    await user.click(within(google).getByRole("button", { name: "Remove abc-mnop-xyz" }));
+    await waitFor(() => expect(decisions.getState().google?.reading.series).toEqual([]));
+    expect(within(google).queryByText("abc-mnop-xyz")).toBeNull();
+  });
+
+  it("should say only that Google Meet is not available where this build cannot sign in to Google", async () => {
+    const api = createMockDecisionsApi({ latencyMs: 0 });
+    vi.spyOn(api, "google").mockResolvedValue({
+      state: "notAvailable",
+      email: null,
+      notes: false,
+      reading: { organized: false, series: [] },
+      lastReadAt: null,
+      message: "This build of PR Status has no Google sign-in.",
+    });
+    await renderDecisions(<SettingsDialog onClose={() => undefined} />, { api });
+    const google = await screen.findByRole("region", { name: "Google Meet" });
+    await within(google).findByText("This build of PR Status has no Google sign-in.");
+    expect(within(google).queryByRole("button")).toBeNull();
+    expect(within(google).queryByRole("switch")).toBeNull();
+    expect(google).not.toHaveTextContent(GOOGLE_EXPLAINED);
   });
 
   it("should sign in with a device token pasted once, and forget it at once", async () => {

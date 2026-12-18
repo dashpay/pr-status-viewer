@@ -20,7 +20,7 @@ use crate::expectation::Trace;
 use crate::feed::FeedPage;
 use crate::ids::{
     ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, GroupingRunId,
-    JobId, LinkId, Login, OptionId, QuestionId, TeamName,
+    JobId, LinkId, Login, MeetingDraftId, MeetingId, OptionId, QuestionId, TeamName,
 };
 use crate::inbox::InboxDraft;
 
@@ -129,7 +129,9 @@ path_arg!(
     QuestionId,
     EpicId,
     CategoryName,
-    GroupingRunId
+    GroupingRunId,
+    MeetingId,
+    MeetingDraftId
 );
 
 impl<A: PathArg, B: PathArg> PathArgs for (A, B) {
@@ -479,6 +481,26 @@ endpoints! {
     /// on or off, the time zone and the quiet hours.
     PutNudgeSettings = "putNudgeSettings": Put routes::MY_NUDGES,
         (()) api::PutNudgeSettingsRequest => api::NudgeSettingsView;
+    /// Hands in a meeting with the drafts a thread made of it. The caller
+    /// is its owner, and only the owner ever sees it.
+    FileMeeting = "fileMeeting": Post routes::MEETINGS,
+        (()) api::FileMeetingRequest => api::FileMeetingResponse;
+    /// Lists the caller's own meetings, a page at a time.
+    ListMeetings = "listMeetings": Get routes::MEETINGS,
+        (()) api::ListMeetingsQuery => Page<api::MeetingView>;
+    /// Reads one of the caller's meetings.
+    ReadMeeting = "readMeeting": Get routes::MEETING,
+        (MeetingId) Empty => api::MeetingResponse;
+    /// Replaces what a new draft of a meeting proposes.
+    EditMeetingDraft = "editMeetingDraft": Put routes::MEETING_DRAFT,
+        ((MeetingId, MeetingDraftId)) api::EditMeetingDraftRequest => api::MeetingResponse;
+    /// Confirms a new draft: the caller files the record it proposes.
+    ConfirmMeetingDraft = "confirmMeetingDraft": Post routes::MEETING_DRAFT_CONFIRM,
+        ((MeetingId, MeetingDraftId)) api::ConfirmMeetingDraftRequest
+            => api::ConfirmMeetingDraftResponse;
+    /// Throws a new draft away.
+    DiscardMeetingDraft = "discardMeetingDraft": Post routes::MEETING_DRAFT_DISCARD,
+        ((MeetingId, MeetingDraftId)) api::DiscardMeetingDraftRequest => api::MeetingResponse;
 
     /// Reports what an app saw of linked pull requests.
     ReportPullRequests = "reportPullRequests": Post routes::PULL_REQUESTS_OBSERVED,
@@ -539,8 +561,9 @@ mod tests {
     use crate::api::{
         DraftFilter, EpicFilter, ExpectationFilter, FindDecisionsQuery, ListActionsQuery,
         ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListEventsQuery,
-        ListExpectationsQuery, ListJobsQuery, ListOrder, ListQuestionsQuery, QuestionFilter,
-        ReadFeedQuery, ReadRoadmapQuery, StatusFilter, StreamQuery, VersionQuery,
+        ListExpectationsQuery, ListJobsQuery, ListMeetingsQuery, ListOrder, ListQuestionsQuery,
+        MeetingFilter, QuestionFilter, ReadFeedQuery, ReadRoadmapQuery, StatusFilter, StreamQuery,
+        VersionQuery,
     };
     use crate::event::EventKind;
     use crate::feed::FeedKind;
@@ -598,6 +621,11 @@ mod tests {
             FailGrouping::path(&GroupingRunId::parse("g_3").unwrap()),
             "/api/v1/roadmap/grouping/g_3/fail"
         );
+        assert_eq!(ListMeetings::path(&()), "/api/v1/meetings");
+        assert_eq!(
+            ConfirmMeetingDraft::path(&(MeetingId::numbered(4), MeetingDraftId::numbered(2))),
+            "/api/v1/meetings/M-4/drafts/d2/confirm"
+        );
         assert_eq!(
             AddComment::path(&DecisionId::service(12)),
             "/api/v1/decisions/D-12/comments"
@@ -628,7 +656,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 75);
+        assert_eq!(ENDPOINTS.len(), 81);
     }
 
     #[test]
@@ -803,6 +831,14 @@ mod tests {
                 limit: Some(20),
             },
         );
+        assert_flat(
+            "ListMeetingsQuery",
+            &ListMeetingsQuery {
+                show: Some(MeetingFilter::All),
+                cursor: Some("abc".to_owned()),
+                limit: Some(20),
+            },
+        );
         assert_flat("StreamQuery", &StreamQuery { after: Some(41) });
         assert_flat("ListDevicesQuery", &ListDevicesQuery { all: Some(true) });
         assert_flat("Empty", &Empty {});
@@ -834,6 +870,7 @@ mod tests {
             "ListQuestionsQuery",
             "ReadRoadmapQuery",
             "ReadFeedQuery",
+            "ListMeetingsQuery",
             "Empty",
         ];
         let query_calls = [
@@ -867,6 +904,8 @@ mod tests {
             request_of::<RemoveCategory>(),
             request_of::<ReadFeed>(),
             request_of::<ReadNudgeSettings>(),
+            request_of::<ListMeetings>(),
+            request_of::<ReadMeeting>(),
         ];
         for request in query_calls {
             assert!(covered.contains(&request), "{request} is not checked");

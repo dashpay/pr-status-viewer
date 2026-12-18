@@ -1,0 +1,6 @@
+{
+  "name": "spaces/space-weekly",
+  "meetingUri": "https://meet.google.com/abc-mnop-xyz",
+  "meetingCode": "abc-mnop-xyz",
+  "config": { "accessType": "TRUSTED", "entryPointAccess": "ALL" }
+}

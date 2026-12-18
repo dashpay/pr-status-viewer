@@ -50,7 +50,9 @@ const PLATFORM: &str = "dashpay/platform";
 const PROJECT_ROOT: &str = "/src/platform";
 const DEFAULT_REF: &str = "origin/v5.1-dev";
 
+mod google;
 mod grouping;
+mod meetings;
 
 // ----------------------------------------------------------------------
 // The fakes.
@@ -326,6 +328,7 @@ impl Bench {
             RunnerPaths {
                 state_file: dir.path().join("data").join(STATE_FILE),
                 cache_dir: dir.path().join("cache"),
+                meetings_file: dir.path().join("data").join(super::QUEUE_FILE),
             },
         )
     }

@@ -1,0 +1,5 @@
+﻿Summary
+The team agreed to ship the importer once the migration is ready.
+
+Next steps
+- Petra decides on the release date by Thursday.

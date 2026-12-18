@@ -1,0 +1,4 @@
+/* The switch in the Meetings list's bar. */
+.mt-list__seg { flex: none; }
+
+:root[data-layout="phone"] .mt-list__seg > button { min-height: 32px; padding: 4px 14px; font-size: 14px; }

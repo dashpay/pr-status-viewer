@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXPECTATIONS, hashToScreen, isPage, listOf, NEEDS_ME, QUESTIONS, ROADMAP, sameScreen, screenTitle, screenToHash } from "./nav";
+import { EXPECTATIONS, hashToScreen, isPage, listOf, MEETINGS, NEEDS_ME, QUESTIONS, ROADMAP, sameScreen, screenTitle, screenToHash } from "./nav";
 
 describe("the web page's hash", () => {
   it("should name each screen and read it back", () => {
@@ -7,7 +7,18 @@ describe("the web page's hash", () => {
     expect(screenToHash({ kind: "log" })).toBe("#/log");
     expect(screenToHash({ kind: "inbox" })).toBe("#/inbox");
     expect(screenToHash({ kind: "decision", id: "D-12", back: NEEDS_ME })).toBe("#/d/D-12");
-    for (const hash of ["#/needs-me", "#/expectations", "#/questions", "#/roadmap", "#/log", "#/inbox", "#/goals"]) expect(screenToHash(hashToScreen(hash))).toBe(hash);
+    for (const hash of ["#/needs-me", "#/expectations", "#/questions", "#/roadmap", "#/meetings", "#/log", "#/inbox", "#/goals"]) expect(screenToHash(hashToScreen(hash))).toBe(hash);
+  });
+
+  it("should name the Meetings list and one meeting, and read them back", () => {
+    expect(screenToHash(MEETINGS)).toBe("#/meetings");
+    expect(hashToScreen("#/meetings")).toEqual({ kind: "meetings" });
+    expect(screenToHash({ kind: "meeting", id: "M-4", back: MEETINGS })).toBe("#/m/M-4");
+    expect(hashToScreen("#/m/M-4", MEETINGS)).toEqual({ kind: "meeting", id: "M-4", back: { kind: "meetings" } });
+    // Without a list to go back to, it is Needs me.
+    expect(hashToScreen("#/m/M-4")).toEqual({ kind: "meeting", id: "M-4", back: { kind: "needsMe" } });
+    expect(hashToScreen("#/m/")).toEqual(NEEDS_ME);
+    expect(hashToScreen("#/m/M-4/drafts")).toEqual(NEEDS_ME);
   });
 
   it("should name the Roadmap and one epic, and read them back", () => {
@@ -83,6 +94,15 @@ describe("screens", () => {
     expect(sameScreen({ kind: "epic", id: "E-1", back: NEEDS_ME }, { kind: "expectation", id: "E-1", back: NEEDS_ME })).toBe(false);
     expect(isPage({ kind: "epic", id: "R-1", back: NEEDS_ME })).toBe(true);
     expect(isPage(ROADMAP)).toBe(false);
+    expect(screenTitle(MEETINGS)).toBe("Meetings");
+    expect(screenTitle({ kind: "meeting", id: "M-4", back: MEETINGS })).toBe("Meeting M-4");
+    expect(listOf({ kind: "meeting", id: "M-4", back: MEETINGS })).toEqual({ kind: "meetings" });
+    expect(sameScreen({ kind: "meeting", id: "M-4", back: NEEDS_ME }, { kind: "meeting", id: "M-4", back: MEETINGS })).toBe(true);
+    expect(sameScreen({ kind: "meeting", id: "M-4", back: NEEDS_ME }, { kind: "meeting", id: "M-5", back: NEEDS_ME })).toBe(false);
+    // A meeting is never the same screen as a decision with the same text for an id.
+    expect(sameScreen({ kind: "meeting", id: "M-1", back: NEEDS_ME }, { kind: "decision", id: "M-1", back: NEEDS_ME })).toBe(false);
+    expect(isPage({ kind: "meeting", id: "M-1", back: NEEDS_ME })).toBe(true);
+    expect(isPage(MEETINGS)).toBe(false);
     expect(sameScreen(null, NEEDS_ME)).toBe(false);
     expect(sameScreen(null, null)).toBe(true);
   });

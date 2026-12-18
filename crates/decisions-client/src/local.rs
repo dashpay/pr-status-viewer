@@ -169,6 +169,15 @@ pub const NOT_LOCAL: &[&str] = &[
     // questions, which live only there.
     port::ReadNudgeSettings::NAME,
     port::PutNudgeSettings::NAME,
+    // A meeting's drafts are its owner's alone, and they live in the
+    // team's service so that the owner can confirm them from any device:
+    // there are none on this computer's register.
+    port::FileMeeting::NAME,
+    port::ListMeetings::NAME,
+    port::ReadMeeting::NAME,
+    port::EditMeetingDraft::NAME,
+    port::ConfirmMeetingDraft::NAME,
+    port::DiscardMeetingDraft::NAME,
 ];
 
 /// The restricted register on this computer.

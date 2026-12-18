@@ -1,0 +1,9 @@
+/* "Bring in a meeting": the new-decision form's frame (NewDecisionDialog.css), with a large box for the text. */
+.mt-bring__fields { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.mt-bring__fields:disabled { opacity: 0.55; }
+.mt-bring__text { min-height: 240px; font-family: var(--font-mono); font-size: 12px; }
+.mt-bring__count { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+/* Over the limit: said in words; the colour repeats it. */
+.mt-bring__count.over { color: var(--destructive); font-weight: 600; }
+.mt-bring__off { margin: 0; color: var(--warning); font-weight: 600; }
+.mt-bring__about { margin: 0; }

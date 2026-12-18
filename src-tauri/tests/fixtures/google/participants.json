@@ -1,0 +1,24 @@
+[
+  {
+    "name": "conferenceRecords/rec-weekly/participants/p-ana",
+    "earliestStartTime": "2026-12-17T09:00:03Z",
+    "latestEndTime": "2026-12-17T09:31:40Z",
+    "signedinUser": { "user": "users/100000000000000000002", "displayName": "Ana" }
+  },
+  {
+    "name": "conferenceRecords/rec-weekly/participants/p-petra",
+    "earliestStartTime": "2026-12-17T09:00:30Z",
+    "latestEndTime": "2026-12-17T09:31:40Z",
+    "anonymousUser": { "displayName": "Petra" }
+  },
+  {
+    "name": "conferenceRecords/rec-weekly/participants/p-bruno",
+    "earliestStartTime": "2026-12-17T09:00:40Z",
+    "latestEndTime": "2026-12-17T09:31:40Z",
+    "phoneUser": { "displayName": "Bruno" }
+  },
+  {
+    "name": "conferenceRecords/rec-weekly/participants/p-nameless",
+    "earliestStartTime": "2026-12-17T09:00:50Z"
+  }
+]

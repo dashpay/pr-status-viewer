@@ -51,6 +51,7 @@ fn example_path(route: &str) -> String {
         .replace("{epic}", "R-1")
         .replace("{category}", "pqai")
         .replace("{run}", "g_1")
+        .replace("{meeting}", "M-1")
 }
 
 fn score(value: u8) -> Score {
@@ -1419,6 +1420,119 @@ async fn should_group_the_roadmap_over_http_and_refuse_an_agents_token() {
     assert_eq!(export.grouping_runs.len(), 1);
     assert_eq!(export.grouping_runs[0].input, claimed.input);
     assert!(export.epic_imports.is_empty());
+}
+
+#[tokio::test]
+async fn should_keep_a_meeting_for_its_owner_alone_over_http() {
+    use decisions_core::api::{ConfirmMeetingDraftResponse, FileMeetingResponse, MeetingResponse};
+
+    let service = service(Options::default());
+    let app = &service.app;
+    let sam = service.token("sam", "Sam's Mac");
+    let ana = service.token("ana", "Ana's Mac");
+    let tool = service.agent_token("sam", "decide on Sam's Mac");
+
+    let meeting = serde_json::json!({
+        "key": "meeting-http-001",
+        "meeting": {
+            "title": "Platform standup",
+            "heldAt": "2026-12-18T10:00:00Z",
+            "source": "pasted",
+            "notes": "",
+            "skipped": 0,
+            "drafts": [{
+                "proposal": {
+                    "kind": "question",
+                    "text": "Do we ship the light client in 5.2?",
+                    "detail": "",
+                    "who": {"kind": "person", "login": "ana"},
+                    "whoNamed": "Ana",
+                    "due": null,
+                    "options": ["Yes", "No"],
+                    "project": null
+                },
+                "quote": "We should ask Ana whether the light client ships.",
+                "saidBy": "Sam"
+            }]
+        }
+    });
+    // An agent's token can neither hand a meeting in nor read one.
+    let reply = post("/api/v1/meetings")
+        .bearer(&tool)
+        .json(&meeting)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    let reply = get("/api/v1/meetings").bearer(&tool).send(app).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+
+    let filed: FileMeetingResponse = post("/api/v1/meetings")
+        .bearer(&sam)
+        .json(&meeting)
+        .send(app)
+        .await
+        .json();
+    let id = filed.meeting.meeting.id.clone();
+    assert_eq!(id.as_str(), "M-1");
+    assert_eq!(filed.meeting.new_drafts, 1);
+
+    // Ana cannot learn that it exists.
+    let reply = get("/api/v1/meetings/M-1").bearer(&ana).send(app).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let theirs: Page<decisions_core::api::MeetingView> = get("/api/v1/meetings?show=all")
+        .bearer(&ana)
+        .send(app)
+        .await
+        .json();
+    assert!(theirs.items.is_empty());
+
+    // Sam edits the draft, then confirms it as a question to Ana.
+    let edited: MeetingResponse = call(Method::PUT, "/api/v1/meetings/M-1/drafts/d1")
+        .bearer(&sam)
+        .json(&serde_json::json!({
+            "expectedVersion": 1,
+            "proposal": {
+                "kind": "question",
+                "text": "Does the light client ship in 5.2?",
+                "detail": "The release notes need it.",
+                "who": {"kind": "person", "login": "ana"},
+                "whoNamed": "Ana",
+                "due": null,
+                "options": ["Yes", "No"],
+                "project": null
+            }
+        }))
+        .send(app)
+        .await
+        .json();
+    assert_eq!(edited.meeting.meeting.version, 2);
+    let confirmed: ConfirmMeetingDraftResponse = post("/api/v1/meetings/M-1/drafts/d1/confirm")
+        .bearer(&sam)
+        .json(&serde_json::json!({"expectedVersion": 2}))
+        .send(app)
+        .await
+        .json();
+    assert_eq!(confirmed.record.id(), "Q-1");
+    assert_eq!(confirmed.meeting.new_drafts, 0);
+    assert_eq!(confirmed.meeting.meeting.drafts[0].content, None);
+    let question: decisions_core::api::QuestionResponse = get("/api/v1/questions/Q-1")
+        .bearer(&ana)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(
+        question.question.question.question,
+        "Does the light client ship in 5.2?"
+    );
+    assert_eq!(question.question.question.asked_by.as_str(), "sam");
+
+    // A settled draft cannot be thrown away.
+    let reply = post("/api/v1/meetings/M-1/drafts/d1/discard")
+        .bearer(&sam)
+        .json(&serde_json::json!({"expectedVersion": 3}))
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]

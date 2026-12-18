@@ -103,6 +103,12 @@
 /* Who made an epic, when no person did. The words say it; the dots repeat it. */
 .dl-esource.machine { border-style: dotted; color: var(--foreground); }
 
+/* What a meeting's draft would become: the pill carries the word; the tint repeats it. */
+.dl-dkind { --tone: var(--dim); flex: none; color: var(--tone); border-color: color-mix(in srgb, var(--tone) 40%, transparent); }
+.dl-dkind.decision { --tone: var(--warning); }
+.dl-dkind.expectation { --tone: var(--info); }
+.dl-dkind.question { --tone: var(--success); }
+
 .dl-overdue { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
 
 :root[data-layout="phone"] .dl-tag { font-size: 12px; line-height: 17px; padding: 1px 6px; }

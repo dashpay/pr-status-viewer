@@ -8,6 +8,7 @@ use decisions_core::edit::RuleError;
 use decisions_core::expectation::MoveError;
 use decisions_core::ids::IdError;
 use decisions_core::inbox::DraftSettled;
+use decisions_core::meeting::MeetingError;
 use decisions_core::question;
 use decisions_core::roadmap::{EpicError, GroupingError};
 use decisions_core::status::TransitionError;
@@ -96,5 +97,6 @@ from_core!(
     question::MoveError,
     question::NoticeError,
     EpicError,
-    GroupingError
+    GroupingError,
+    MeetingError
 );

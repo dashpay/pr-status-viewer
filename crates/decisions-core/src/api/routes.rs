@@ -122,6 +122,17 @@ pub const ROADMAP_GROUPING_FAIL: &str = "/api/v1/roadmap/grouping/{run}/fail";
 /// The feed: the team's open and recently closed decisions, questions and
 /// expectations, for other tools (GET).
 pub const FEED: &str = "/api/v1/feed";
+/// The caller's meetings: hand one in with its drafts (POST), list them
+/// (GET).
+pub const MEETINGS: &str = "/api/v1/meetings";
+/// One of the caller's meetings: read it (GET).
+pub const MEETING: &str = "/api/v1/meetings/{meeting}";
+/// One draft of a meeting: replace what it proposes (PUT).
+pub const MEETING_DRAFT: &str = "/api/v1/meetings/{meeting}/drafts/{draft}";
+/// Confirm a draft: file the record it proposes (POST).
+pub const MEETING_DRAFT_CONFIRM: &str = "/api/v1/meetings/{meeting}/drafts/{draft}/confirm";
+/// Throw a draft away (POST).
+pub const MEETING_DRAFT_DISCARD: &str = "/api/v1/meetings/{meeting}/drafts/{draft}/discard";
 
 /// The caller's own Slack nudges: read the settings and what was last
 /// sent (GET), change the settings (PUT).

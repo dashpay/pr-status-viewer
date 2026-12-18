@@ -1,0 +1,28 @@
+{
+  "transcriptEntries": [
+    {
+      "name": "conferenceRecords/rec-weekly/transcripts/t-1/entries/e-5",
+      "participant": "conferenceRecords/rec-weekly/participants/p-petra",
+      "text": "I will.",
+      "languageCode": "en-US",
+      "startTime": "2026-12-17T09:01:15Z",
+      "endTime": "2026-12-17T09:01:16Z"
+    },
+    {
+      "name": "conferenceRecords/rec-weekly/transcripts/t-1/entries/e-6",
+      "participant": "conferenceRecords/rec-weekly/participants/p-left",
+      "text": "Bye.",
+      "languageCode": "en-US",
+      "startTime": "2026-12-17T09:01:17Z",
+      "endTime": "2026-12-17T09:01:18Z"
+    },
+    {
+      "name": "conferenceRecords/rec-weekly/transcripts/t-1/entries/e-7",
+      "participant": "conferenceRecords/rec-weekly/participants/p-bruno",
+      "text": "See you.",
+      "languageCode": "en-US",
+      "startTime": "2026-12-17T09:01:19Z",
+      "endTime": "2026-12-17T09:01:20Z"
+    }
+  ]
+}

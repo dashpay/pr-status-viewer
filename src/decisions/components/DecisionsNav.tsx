@@ -1,11 +1,13 @@
 // The "Decisions" group in the app's sidebar (and the phone's drawer): Needs
 // me with its count, Expectations with a count of the ones that need the
 // viewer, Questions with a count of the ones that wait on the viewer, Roadmap,
-// Goals, Team log, Inbox with a count of new drafts, then New decision and Settings. Renders nothing where the area is not wired in.
+// Meetings with a count of the drafts that wait for the viewer, Goals, Team
+// log, Inbox with a count of new drafts, then New decision and Settings.
+// Renders nothing where the area is not wired in.
 
 import { useDecisions } from "../state/store";
 import { useApp } from "../../state/store";
-import { EXPECTATIONS, listOf, NEEDS_ME, QUESTIONS, ROADMAP, type DecisionListScreen } from "../nav";
+import { EXPECTATIONS, listOf, MEETINGS, NEEDS_ME, QUESTIONS, ROADMAP, type DecisionListScreen } from "../nav";
 import "./DecisionsNav.css";
 
 const ROWS: { screen: DecisionListScreen; label: string }[] = [
@@ -13,6 +15,7 @@ const ROWS: { screen: DecisionListScreen; label: string }[] = [
   { screen: EXPECTATIONS, label: "Expectations" },
   { screen: QUESTIONS, label: "Questions" },
   { screen: ROADMAP, label: "Roadmap" },
+  { screen: MEETINGS, label: "Meetings" },
   { screen: { kind: "goals" }, label: "Goals" },
   { screen: { kind: "log" }, label: "Team log" },
   { screen: { kind: "inbox" }, label: "Inbox" },
@@ -21,12 +24,13 @@ const ROWS: { screen: DecisionListScreen; label: string }[] = [
 /**
  * The rows that show a count: what one and what several of it are called,
  * whether the count is a badge, and whether it shows when it is zero.
- * Expectations and Questions show one only while some need the viewer.
+ * Expectations, Questions and Meetings show one only while some need the viewer.
  */
 const COUNTED: Partial<Record<DecisionListScreen["kind"], { unit: [string, string]; badge: boolean; atZero: boolean }>> = {
   needsMe: { unit: ["decision", "decisions"], badge: false, atZero: true },
   expectations: { unit: ["needs you", "need you"], badge: true, atZero: false },
   questions: { unit: ["waits on you", "wait on you"], badge: true, atZero: false },
+  meetings: { unit: ["draft waiting", "drafts waiting"], badge: true, atZero: false },
   inbox: { unit: ["draft", "drafts"], badge: true, atZero: true },
 };
 
@@ -41,12 +45,14 @@ export function DecisionsNav({ onAction }: { onAction?(): void }) {
   const questions = useDecisions((s) => s.features.questions);
   const forYou = useDecisions((s) => s.needsMeQuestions.length);
   const roadmap = useDecisions((s) => s.features.roadmap);
+  const meetings = useDecisions((s) => s.features.meetings);
+  const meetingDrafts = useDecisions((s) => s.meetingDrafts);
   const setDialog = useDecisions((s) => s.setDialog);
   const screen = useApp((s) => s.decisionScreen);
   const go = useApp((s) => s.setDecisionScreen);
   if (!enabled) return null;
   const current = screen ? listOf(screen).kind : null;
-  const counts: Partial<Record<DecisionListScreen["kind"], number>> = { needsMe, expectations: needYou, questions: forYou, inbox };
+  const counts: Partial<Record<DecisionListScreen["kind"], number>> = { needsMe, expectations: needYou, questions: forYou, meetings: meetingDrafts, inbox };
   const open = (dialog: Parameters<typeof setDialog>[0]) => {
     onAction?.();
     setDialog(dialog);
@@ -63,7 +69,8 @@ export function DecisionsNav({ onAction }: { onAction?(): void }) {
             (r.screen.kind !== "goals" || goals) &&
             (r.screen.kind !== "expectations" || expectations) &&
             (r.screen.kind !== "questions" || questions) &&
-            (r.screen.kind !== "roadmap" || roadmap),
+            (r.screen.kind !== "roadmap" || roadmap) &&
+            (r.screen.kind !== "meetings" || meetings),
         ).map(({ screen: s, label }) => {
           const on = current === s.kind;
           const counted = COUNTED[s.kind];

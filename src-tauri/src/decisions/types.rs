@@ -5,12 +5,14 @@
 //!
 //! JSON is camelCase; a Rust `Option` is `T | null`.
 
+use chrono::{DateTime, Utc};
 use decisions_client::ConnectionState;
 use decisions_core::Action;
 use decisions_core::api::{ChangeEvent, ListEventsQuery};
 use decisions_core::expectation::About;
 use decisions_core::ids::{DecisionId, Login, Repo, ThreadId};
 use decisions_core::link::PullRequestState;
+use decisions_core::meeting::MeetingSource;
 use serde::{Deserialize, Serialize};
 
 /// The Tauri event the backend emits on every change, with a
@@ -76,6 +78,9 @@ pub struct RunnerSettings {
     /// "Group the roadmap on this computer". Does nothing while `enabled`
     /// is off.
     pub group_roadmap: bool,
+    /// "Draft from meetings on this computer". Does nothing while
+    /// `enabled` is off.
+    pub draft_meetings: bool,
 }
 
 /// [`RunnerSettings`] as the UI sends it. The cap is read as any number so
@@ -90,6 +95,9 @@ pub struct RunnerSettingsInput {
     /// Off when a caller written before this setting leaves it out.
     #[serde(default)]
     pub group_roadmap: bool,
+    /// Off when a caller written before this setting leaves it out.
+    #[serde(default)]
+    pub draft_meetings: bool,
 }
 
 /// Core's `Action`, with why the runner on this computer is holding it
@@ -212,6 +220,102 @@ pub struct GoalPullRequest {
     pub state: PullRequestState,
 }
 
+/// The body of `decisions_bring_in_meeting`: a meeting's text the person
+/// pasted, kept on this computer until a thread has drafted it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BringInMeetingRequest {
+    /// What the meeting was, as one line.
+    pub title: String,
+    /// When it took place.
+    pub held_at: DateTime<Utc>,
+    /// The transcript or notes, as pasted.
+    pub text: String,
+}
+
+/// Where a meeting on this computer stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MeetingQueueState {
+    /// Waiting for a thread to draft it.
+    Waiting,
+    /// A thread is drafting it, or its drafts are being handed in.
+    Drafting,
+    /// Drafting failed. Its text is already deleted.
+    Failed,
+}
+
+/// A meeting on this computer: waiting to be drafted, being drafted, or
+/// whose drafting failed. Never its text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingQueueEntry {
+    /// This computer's own id for it, such as `mq_3f2a`.
+    pub id: String,
+    pub title: String,
+    pub held_at: DateTime<Utc>,
+    pub source: MeetingSource,
+    /// How long the text kept here is, in characters. 0 once deleted.
+    pub chars: usize,
+    pub arrived_at: DateTime<Utc>,
+    pub state: MeetingQueueState,
+    /// True for a meeting read from Google Meet that waits for the person
+    /// to press "Draft it": text they did not choose reaches no thread
+    /// before they say so.
+    pub needs_approval: bool,
+    /// One sentence: why it waits, or why drafting failed.
+    pub reason: Option<String>,
+    /// When it is deleted from this computer at the latest.
+    pub forget_at: DateTime<Utc>,
+}
+
+/// The answer of `decisions_meeting_queue`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingQueue {
+    pub entries: Vec<MeetingQueueEntry>,
+}
+
+/// Where the sign-in to Google stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GoogleMeetState {
+    /// This build has no Google sign-in.
+    NotAvailable,
+    SignedOut,
+    SignedIn,
+    /// Signed in, but Google or the keychain cannot be used just now.
+    Unavailable,
+}
+
+/// Which meetings are read from Google Meet.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoogleReadingSettings {
+    /// Every meeting the person organizes.
+    pub organized: bool,
+    /// Chosen recurring meetings, by meeting code (`abc-mnop-xyz`). The
+    /// form also takes a Meet link and sends its code.
+    #[serde(default)]
+    pub series: Vec<String>,
+}
+
+/// What Settings shows of Google Meet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoogleMeetStatus {
+    pub state: GoogleMeetState,
+    /// The address signed in as, when Google said.
+    pub email: Option<String>,
+    /// Gemini's notes can be read: the Drive permission was granted.
+    pub notes: bool,
+    pub reading: GoogleReadingSettings,
+    /// When meetings were last read from Google.
+    pub last_read_at: Option<DateTime<Utc>>,
+    /// One plain sentence for `notAvailable` and `unavailable`.
+    pub message: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
@@ -293,6 +397,72 @@ mod tests {
     }
 
     #[test]
+    fn should_write_the_meeting_queue_and_google_status_as_the_ui_reads_them() {
+        let at = "2026-12-18T09:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let request: BringInMeetingRequest = serde_json::from_value(json!({
+            "title": "Platform standup",
+            "heldAt": "2026-12-18T09:00:00Z",
+            "text": "Ana: Morning."
+        }))
+        .unwrap();
+        assert_eq!(request.held_at, at);
+        let queue = MeetingQueue {
+            entries: vec![MeetingQueueEntry {
+                id: "mq_3f2a".into(),
+                title: "Platform standup".into(),
+                held_at: at,
+                source: MeetingSource::TranscriptAndNotes,
+                chars: 13,
+                arrived_at: at,
+                state: MeetingQueueState::Waiting,
+                needs_approval: true,
+                reason: Some("Today's limit of 5 started threads is reached.".into()),
+                forget_at: at,
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(&queue).unwrap(),
+            json!({"entries": [{
+                "id": "mq_3f2a",
+                "title": "Platform standup",
+                "heldAt": "2026-12-18T09:00:00Z",
+                "source": "transcriptAndNotes",
+                "chars": 13,
+                "arrivedAt": "2026-12-18T09:00:00Z",
+                "state": "waiting",
+                "needsApproval": true,
+                "reason": "Today's limit of 5 started threads is reached.",
+                "forgetAt": "2026-12-18T09:00:00Z"
+            }]})
+        );
+        let status = GoogleMeetStatus {
+            state: GoogleMeetState::NotAvailable,
+            email: None,
+            notes: false,
+            reading: GoogleReadingSettings {
+                organized: true,
+                series: vec!["abc-mnop-xyz".into()],
+            },
+            last_read_at: None,
+            message: Some("This build has no Google sign-in.".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            json!({
+                "state": "notAvailable",
+                "email": null,
+                "notes": false,
+                "reading": {"organized": true, "series": ["abc-mnop-xyz"]},
+                "lastReadAt": null,
+                "message": "This build has no Google sign-in."
+            })
+        );
+        let reading: GoogleReadingSettings =
+            serde_json::from_value(json!({"organized": false})).unwrap();
+        assert!(reading.series.is_empty());
+    }
+
+    #[test]
     fn should_read_a_question_to_prepare_as_the_ui_sends_it() {
         let request: PrepareQuestionRequest = serde_json::from_value(json!({
             "question": "Are we using ML-DSA-44 for voting keys?",
@@ -328,6 +498,7 @@ mod tests {
             max_starts_per_day: 5,
             grade_new_decisions: true,
             group_roadmap: false,
+            draft_meetings: true,
         };
         assert_eq!(
             serde_json::to_value(settings).unwrap(),
@@ -335,15 +506,17 @@ mod tests {
                 "enabled": false,
                 "maxStartsPerDay": 5,
                 "gradeNewDecisions": true,
-                "groupRoadmap": false
+                "groupRoadmap": false,
+                "draftMeetings": true
             })
         );
-        // Sent without the newer setting, it is off.
+        // Sent without the newer settings, they are off.
         let input: RunnerSettingsInput = serde_json::from_value(
             json!({"enabled": true, "maxStartsPerDay": 5, "gradeNewDecisions": true}),
         )
         .unwrap();
         assert!(!input.group_roadmap);
+        assert!(!input.draft_meetings);
         let goals = GoalsView {
             goals: vec![Goal {
                 id: "milestone:dashpay/platform:v5.1.0".into(),

@@ -591,6 +591,73 @@ fn attempt(
                 now,
             )
             .map(drop),
+        "fileMeeting" => register
+            .file_meeting(
+                caller,
+                decisions_core::api::FileMeetingRequest {
+                    key: key("meeting-agent-00"),
+                    meeting: decisions_core::meeting::NewMeeting {
+                        title: "Standup".to_owned(),
+                        held_at: now,
+                        source: decisions_core::meeting::MeetingSource::Pasted,
+                        notes: String::new(),
+                        skipped: 0,
+                        drafts: Vec::new(),
+                    },
+                },
+                now,
+            )
+            .map(drop),
+        "listMeetings" => register
+            .list_meetings(caller, Default::default(), now)
+            .map(drop),
+        "readMeeting" => register
+            .read_meeting(caller, &"M-1".parse().unwrap(), now)
+            .map(drop),
+        "editMeetingDraft" => register
+            .edit_meeting_draft(
+                caller,
+                &"M-1".parse().unwrap(),
+                &"d1".parse().unwrap(),
+                decisions_core::api::EditMeetingDraftRequest {
+                    expected_version: 1,
+                    proposal: decisions_core::meeting::DraftProposal {
+                        kind: decisions_core::meeting::DraftKind::Question,
+                        text: "Do we ship it?".to_owned(),
+                        detail: String::new(),
+                        who: None,
+                        who_named: String::new(),
+                        due: None,
+                        options: Vec::new(),
+                        project: None,
+                    },
+                },
+                now,
+            )
+            .map(drop),
+        "confirmMeetingDraft" => register
+            .confirm_meeting_draft(
+                caller,
+                &"M-1".parse().unwrap(),
+                &"d1".parse().unwrap(),
+                decisions_core::api::ConfirmMeetingDraftRequest {
+                    expected_version: 1,
+                    filing: None,
+                },
+                now,
+            )
+            .map(drop),
+        "discardMeetingDraft" => register
+            .discard_meeting_draft(
+                caller,
+                &"M-1".parse().unwrap(),
+                &"d1".parse().unwrap(),
+                decisions_core::api::DiscardMeetingDraftRequest {
+                    expected_version: 1,
+                },
+                now,
+            )
+            .map(drop),
         // The two calls a transport answers without an engine call of
         // their own: neither takes a caller's request to the register.
         "health" | "changeStream" => Ok(()),

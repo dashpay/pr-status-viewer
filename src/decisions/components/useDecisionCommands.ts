@@ -3,7 +3,8 @@
 
 import { useApp } from "../../state/store";
 import { useDecisions } from "../state/store";
-import { EXPECTATIONS, NEEDS_ME, QUESTIONS, ROADMAP } from "../nav";
+import { useIsPhone } from "../../lib/layout";
+import { EXPECTATIONS, MEETINGS, NEEDS_ME, QUESTIONS, ROADMAP } from "../nav";
 
 export interface DecisionCommand {
   key: string;
@@ -18,6 +19,9 @@ export function useDecisionCommands(): DecisionCommand[] {
   const expectations = useDecisions((s) => s.features.expectations);
   const questions = useDecisions((s) => s.features.questions);
   const roadmap = useDecisions((s) => s.features.roadmap);
+  const meetings = useDecisions((s) => s.features.meetings);
+  const bringIn = useDecisions((s) => s.features.bringInMeeting);
+  const isPhone = useIsPhone();
   const top = useDecisions((s) => s.needsMe[0]);
   const inbox = useDecisions((s) => s.inbox.length);
   const setDialog = useDecisions((s) => s.setDialog);
@@ -30,6 +34,7 @@ export function useDecisionCommands(): DecisionCommand[] {
       : []),
     ...(questions ? [{ key: "decisions:questions", label: "Go to Decisions: Questions", hint: "Decisions", run: () => go(QUESTIONS) }] : []),
     ...(roadmap ? [{ key: "decisions:roadmap", label: "Go to Decisions: Roadmap", hint: "Decisions", run: () => go(ROADMAP) }] : []),
+    ...(meetings ? [{ key: "decisions:meetings", label: "Go to Decisions: Meetings", hint: "Decisions", run: () => go(MEETINGS) }] : []),
     ...(goals ? [{ key: "decisions:goals", label: "Go to Decisions: Goals", hint: "Decisions", run: () => go({ kind: "goals" }) }] : []),
     { key: "decisions:log", label: "Go to Decisions: Team log", hint: "Decisions", run: () => go({ kind: "log" }) },
     {
@@ -46,6 +51,9 @@ export function useDecisionCommands(): DecisionCommand[] {
       ? [{ key: "decisions:askQuestion", label: "Ask a question…", hint: "Decisions", run: () => setDialog({ kind: "askQuestion" }) }]
       : []),
     ...(roadmap ? [{ key: "decisions:newEpic", label: "New epic…", hint: "Decisions", run: () => setDialog({ kind: "newEpic" }) }] : []),
+    ...(bringIn && !isPhone
+      ? [{ key: "decisions:bringInMeeting", label: "Bring in a meeting…", hint: "Decisions", run: () => setDialog({ kind: "bringInMeeting" }) }]
+      : []),
   ];
   if (top) {
     commands.push({

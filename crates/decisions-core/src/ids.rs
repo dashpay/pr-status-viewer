@@ -438,6 +438,79 @@ impl EpicId {
     }
 }
 
+fn meeting_number(text: &str) -> Option<u64> {
+    let digits = text.strip_prefix("M-")?;
+    // Canonical decimal only, as for a decision id.
+    if digits.is_empty() || digits.starts_with('0') || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+fn is_meeting_id(text: &str) -> bool {
+    meeting_number(text).is_some()
+}
+
+text_id!(
+    /// The id of a meeting whose drafts wait for its owner: `M-<number>`.
+    /// The number starts at 1 and has no leading zeros. A meeting lives
+    /// only in the team's service and has no local form; only the person
+    /// who brought it in sees it.
+    MeetingId,
+    "meeting id",
+    "^M-[1-9][0-9]*$",
+    is_meeting_id
+);
+exact_eq!(MeetingId);
+
+impl MeetingId {
+    /// The id the team's service gives its `number`th meeting. Zero is
+    /// treated as one.
+    pub fn numbered(number: u64) -> Self {
+        Self(format!("M-{}", number.max(1)))
+    }
+
+    /// The number after the prefix.
+    pub fn number(&self) -> u64 {
+        meeting_number(&self.0).unwrap_or(1)
+    }
+}
+
+fn meeting_draft_number(text: &str) -> Option<u64> {
+    let digits = text.strip_prefix('d')?;
+    if digits.is_empty() || digits.starts_with('0') || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+fn is_meeting_draft_id(text: &str) -> bool {
+    meeting_draft_number(text).is_some_and(|number| number <= 999)
+}
+
+text_id!(
+    /// The id of one draft within its meeting: `d<number>`, numbered from
+    /// 1 in the order the drafting thread reported them.
+    MeetingDraftId,
+    "meeting draft id",
+    "^d[1-9][0-9]{0,2}$",
+    is_meeting_draft_id
+);
+exact_eq!(MeetingDraftId);
+
+impl MeetingDraftId {
+    /// The id of the `number`th draft of a meeting. Zero is treated as
+    /// one, and a number above 999 as 999.
+    pub fn numbered(number: u64) -> Self {
+        Self(format!("d{}", number.clamp(1, 999)))
+    }
+
+    /// The number after the prefix.
+    pub fn number(&self) -> u64 {
+        meeting_draft_number(&self.0).unwrap_or(1)
+    }
+}
+
 text_id!(
     /// The short name of a roadmap category, such as `pqai`: 1 to 39
     /// lower-case letters, digits or hyphens, not starting or ending with
@@ -723,6 +796,25 @@ mod tests {
         assert!(DecisionId::parse("R-1").is_err());
         assert!(ExpectationId::parse("R-1").is_err());
         assert!(QuestionId::parse("R-1").is_err());
+    }
+
+    #[test]
+    fn should_parse_meeting_and_meeting_draft_ids_in_one_spelling_only() {
+        assert_eq!(MeetingId::parse("M-4").unwrap(), MeetingId::numbered(4));
+        assert_eq!(MeetingId::numbered(0).as_str(), "M-1");
+        assert_eq!(MeetingId::numbered(12).number(), 12);
+        for bad in ["M-0", "M-04", "m-4", "M-", "M-4a", "D-4"] {
+            assert!(MeetingId::parse(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            MeetingDraftId::parse("d3").unwrap(),
+            MeetingDraftId::numbered(3)
+        );
+        assert_eq!(MeetingDraftId::numbered(0).as_str(), "d1");
+        assert_eq!(MeetingDraftId::numbered(5000).as_str(), "d999");
+        for bad in ["d0", "d03", "D3", "d", "d1000", "3"] {
+            assert!(MeetingDraftId::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -462,7 +462,7 @@ PR Status keeps a register of decisions only a person can take, with what each o
 - **Goals**, **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
 - **Only on this Mac**: restricted decisions are kept on this computer, never sent to the team's service; only you can move one to the team register.
-- **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer" under it (off by default too), people and devices.
+- **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer" and "Draft from meetings on this computer" under it (off by default too), Google Meet, people and devices.
 
 The decisions service also serves these screens as a web page for teammates who do not run PR Status (`npm run build:decisions-web`, see Development).
 
@@ -478,17 +478,18 @@ With it on, PR Status looks for work every 20 seconds and:
 - **Attaches the pull request** of a thread it started to the decision.
 - **Tells threads the answer to your questions**, and **starts a thread that prepares a question as a decision** when you ask for that in the ask form (see Questions below).
 - **Groups the roadmap**, only when "Group the roadmap on this computer" is on as well (see Roadmap below). It starts one thread, at most once every 20 hours for the whole team, and hands in what the thread returns.
+- **Drafts from meetings**, only when "Draft from meetings on this computer" is on as well (see Meetings below). It starts one thread for each meeting you bring in, one meeting at a time, and hands in the drafts for you to confirm.
 
 What it does not do: it never answers a decision, never runs what an answer starts before you confirmed it, never acts in T3 Code on another computer, and never changes T3 Code's settings or files. It uses only `t3 thread start`, `t3 thread send` and `t3 thread show`.
 
 Two limits hold back the threads an answer starts. The decision's page says which one a waiting start is held by.
 
 - **Five open pull requests.** A start waits while you have five or more open pull requests (drafts count) in that repository, among the pull requests PR Status lists.
-- **A daily cap.** At most "threads a day" new threads (5 unless you change it, 1 to 50) are started for answers on one day. A thread that prepares a question as a decision counts too, and so does a thread that groups the roadmap: when the cap is reached, no grouping run starts. Grading threads are not counted.
+- **A daily cap.** At most "threads a day" new threads (5 unless you change it, 1 to 50) are started for answers on one day. A thread that prepares a question as a decision counts too, and so does a thread that groups the roadmap or drafts from a meeting: when the cap is reached, no grouping run starts and meetings wait for the next day. Grading threads are not counted.
 
 If something fails, the decision's page shows the reason. A failed action is tried three times in all, a few minutes apart, then left until you press Retry. When T3 Code or GitHub gave no clear answer, so that the action may have happened anyway, it is not tried again by itself: look first, then press Retry. A failed grading is tried three times too; after that, ask for the decision to be graded again.
 
-It remembers the grading threads in flight, today's count, which threads it told the answer to a question, the grouping run it holds, and what it must not repeat in `decisions-runner.json`, in the app's data folder: `~/Library/Application Support/org.dash.prstatus/` on macOS, `~/.local/share/org.dash.prstatus/` on Linux. If the file is lost, a grading that was running is taken again once this computer's hold on it has run out, and today's count starts at zero. Every step is one line in the app's log, with ids only.
+It remembers the grading threads in flight, today's count, which threads it told the answer to a question, the grouping run it holds, which Google Meet conferences it has read (by id only), and what it must not repeat in `decisions-runner.json`, in the app's data folder: `~/Library/Application Support/org.dash.prstatus/` on macOS, `~/.local/share/org.dash.prstatus/` on Linux. If the file is lost, a grading that was running is taken again once this computer's hold on it has run out, and today's count starts at zero. Every step is one line in the app's log, with ids only.
 
 Grading threads run on the T3 Code provider `claudeAgent` with the model `claude-fable-5-2`, at effort `high`, or `xhigh` for a decision that cannot be undone or is critical. To use another provider instance or model, close PR Status and set `graderProvider` and `graderModel` under `decisions.runner` in `config.json`:
 
@@ -828,6 +829,123 @@ one epic is at `#/r/R-3`. Goals is a separate screen and works as before.
 
 The roadmap needs the team's service. Without it these screens say so in one
 line.
+
+## Meetings
+
+Decisions, expectations and questions are often said in a meeting and then
+lost. Bring the meeting in, and a T3 Code thread on your computer drafts
+each one it heard: what, who, by when, and the words it came from. You
+confirm, edit or throw away each draft. Nothing becomes a record until you
+confirm it, and then it is filed as you: an expectation is yours of whom it
+names, a question is yours to whom it names, and a decision is put to its
+decider.
+
+**Bringing a meeting in** (desktop only). On the Meetings screen, "Bring in
+a meeting" takes a title, when it was held, and the transcript or notes as
+text, up to 200,000 characters. Or sign in to Google in the Decisions
+settings, and PR Status reads the meetings you organize by itself after they
+end (see Google Meet below). A meeting read from Google waits under "On
+this computer" until you press "Draft it", because its text holds the
+words of whoever was in the meeting: no thread sees it before you say so.
+Both ways need "This computer carries out decisions" and "Draft from
+meetings on this computer" on.
+
+**Drafting.** PR Status starts one thread for each meeting, one meeting at
+a time, in the project that is a clone of the first tracked repository, on
+the grader's provider and model at effort `high`. Each thread counts
+against the daily cap of new threads. The thread is given the meeting as
+data, with the people and teams the register knows and the tracked
+repositories, and is told to use no tool and change nothing. What it
+returns is checked here before anything leaves this computer: a draft whose
+quote is not in the meeting text is dropped, and a person, team, date or
+repository the register does not know is left out of the draft rather than
+trusted. "On this computer" on the Meetings screen lists the meetings
+waiting to be drafted, being drafted, or whose drafting failed, with the
+reason, and "Delete now" for each.
+
+**Where the meeting text is kept.** Only on the computer it was brought in
+on, in `decisions-meetings.json` in the app's data folder, a file only you
+can read. It is deleted as soon as the thread's report is checked, when
+drafting fails, when you press "Delete now", and a day after it arrived at
+the latest, whatever happened. It never goes to the team's service, the
+runner's state file or the log. A phone keeps none: bringing a meeting in
+is desktop only. One more copy stays on this computer: the drafting thread
+in T3 Code holds the text in its first message, as every T3 Code thread
+keeps its messages, and PR Status never changes T3 Code's threads. Delete
+that thread in T3 Code to remove it.
+
+The drafting thread is an agent with the tools T3 Code gives every
+thread. It is told to use none and to treat the meeting text as data, and
+what it returns is checked as above, but the text can hold words of
+anyone who was in the meeting. That is why a meeting read from Google is
+drafted only once you press "Draft it".
+
+**Confirming drafts.** Meetings is in the Decisions group of the sidebar,
+after Roadmap; on the service's web page it is in the bar, at `#/meetings`,
+and one meeting is at `#/m/M-4`. A meeting (`M-4`) is kept in the team's
+service, and only you can see it: nobody else learns it exists, and an
+agent's token can do nothing with it. Each draft shows what it proposes and
+the quote it came from.
+
+- **Confirm** files it as it stands. An expectation needs whom it is of
+  and a date, a question whom it is for. A decision always needs its
+  options written out first, so its button is "Complete and confirm".
+- **Edit** changes what it proposes.
+- **Discard** throws it away.
+
+A confirmed or discarded draft keeps only where it ended ("Confirmed as
+E-7"); its quote and proposal are erased at once. A draft left for 14 days
+expires and is erased too. You can confirm, edit and discard from a phone
+or the web page; only bringing a meeting in needs the desktop.
+
+### Google Meet
+
+In the Decisions settings, "Sign in with Google" opens your browser. PR
+Status asks to read your Meet conference records and transcripts, and the
+Google Docs that Meet makes, which is where Gemini's "Take notes for me"
+notes are. You can untick the second; then only transcripts are read. The
+sign-in is kept in the system keychain, never in `config.json`.
+
+Google lets an app list only the meetings the signed-in person organized.
+Choose "Read every meeting I organize", or add recurring meetings one by
+one by their code or Meet link. Nothing else is ever read, nothing that
+ended before you made the choice (when you add to it later, meetings of the
+three hours before may be read too, so that none already waiting for its
+transcript is lost), and nothing at all while "Draft from meetings on this
+computer" is off. A meeting is read once it has ended and
+its transcript or notes are ready. It then waits under "On this computer"
+until you press "Draft it", or is deleted a day after it was read.
+
+The sign-in is offered only in builds made with a Google OAuth client id
+(`PR_STATUS_GOOGLE_CLIENT_ID`, and `PR_STATUS_GOOGLE_CLIENT_SECRET` when
+Google issued one, at build time). Without one, Settings says Google Meet
+is not available in this build, and pasting still works.
+
+#### Setting up the Google client (a Workspace admin, once)
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create
+   a project that belongs to the team's Workspace organization.
+2. Under APIs & Services, enable the **Google Meet REST API** and the
+   **Google Drive API**.
+3. Under Google Auth Platform, set the audience to **Internal**. Then
+   only people in the team's Workspace can sign in, and Google does not
+   review the app, even for its restricted Drive scope.
+4. Under Data access, add the scopes `openid`, `email`,
+   `https://www.googleapis.com/auth/meetings.space.readonly` and
+   `https://www.googleapis.com/auth/drive.meet.readonly`.
+5. Under Clients, create an OAuth client of the type **Desktop app**. Its
+   sign-in comes back to `http://127.0.0.1` on a port of the app's
+   choosing, which Google allows for this type without listing it.
+6. If the Workspace limits which apps may use Drive, allow this one in
+   the Admin console: Security, Access and data control, API controls
+   (trust internal, domain-owned apps, or mark this app trusted).
+7. In this repository's settings, under Actions, add the client id as the
+   variable `PR_STATUS_GOOGLE_CLIENT_ID` and the client secret as the
+   secret `PR_STATUS_GOOGLE_CLIENT_SECRET`. `release.yml` builds them in.
+
+To try it before a release, run the app with both set:
+`PR_STATUS_GOOGLE_CLIENT_ID=… PR_STATUS_GOOGLE_CLIENT_SECRET=… npm run tauri dev`,
+then sign in from the Decisions settings.
 
 ## Decisions service
 
