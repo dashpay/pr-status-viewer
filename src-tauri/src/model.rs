@@ -666,8 +666,8 @@ pub struct DecisionsSettings {
 }
 
 /// The runner's settings as the config file holds them. The first three have
-/// a place in Settings; the grader's provider and its two models are changed
-/// in the file.
+/// a place in Settings; the grader's provider and its two models, and the
+/// Google client, are changed in the file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunnerConfig {
@@ -701,6 +701,14 @@ pub struct RunnerConfig {
     /// The standard grading model: it grades everything else (Low and
     /// Medium decisions, and the ones filed as simple or trivial to grade).
     pub grader_standard_model: String,
+    /// The client id of the team's Google OAuth client (a Desktop app
+    /// client), for "Sign in with Google". Without one, Google Meet is not
+    /// set up on this computer and pasting meetings still works. Not a
+    /// secret.
+    pub google_client_id: Option<String>,
+    /// That client's secret, when Google issued one. Google does not treat
+    /// a desktop client's secret as secret, but it is never logged.
+    pub google_client_secret: Option<String>,
 }
 
 impl Default for RunnerConfig {
@@ -715,6 +723,8 @@ impl Default for RunnerConfig {
             grader_provider: crate::config::DEFAULT_GRADER_PROVIDER.to_owned(),
             grader_model: crate::config::DEFAULT_GRADER_MODEL.to_owned(),
             grader_standard_model: crate::config::DEFAULT_GRADER_STANDARD_MODEL.to_owned(),
+            google_client_id: None,
+            google_client_secret: None,
         }
     }
 }

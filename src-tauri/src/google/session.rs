@@ -34,7 +34,8 @@ pub const SIGN_IN_LIMIT: Duration = Duration::from_secs(10 * 60);
 const RENEW_BEFORE_SECONDS: i64 = 60;
 const FORM: &str = "application/x-www-form-urlencoded";
 
-pub const MSG_NOT_AVAILABLE: &str = "This build of PR Status cannot sign in to Google.";
+pub const MSG_NOT_AVAILABLE: &str =
+    "Google Meet is not set up on this computer: no Google client is set in PR Status's config.";
 pub const MSG_TIMED_OUT: &str =
     "The Google sign-in was not finished within 10 minutes. Sign in again to retry.";
 pub const MSG_EXCHANGE_FAILED: &str = "Google did not finish the sign-in. Sign in again to retry.";
@@ -126,7 +127,7 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
     }
 
     pub(super) fn current_state(&self) -> GoogleState {
-        if self.app.is_none() {
+        if self.app().is_none() {
             return GoogleState::NotAvailable;
         }
         if !self.lock().read {
@@ -150,9 +151,9 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
     /// An access token with at least a minute left, renewed when needed.
     pub(super) async fn access_token(&self) -> AppResult<Secret> {
         let app = self
-            .app
-            .as_ref()
+            .app()
             .ok_or_else(|| AppError::Other(MSG_NOT_AVAILABLE.into()))?;
+        let app = &app;
         let _io = self.io.lock().await;
         self.load_once().await;
         let now = self.now();
@@ -240,8 +241,7 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
 
     pub(super) async fn sign_in_now(&self, open: OpenBrowser) -> AppResult<GoogleState> {
         let app = self
-            .app
-            .clone()
+            .app()
             .ok_or_else(|| AppError::InvalidInput(MSG_NOT_AVAILABLE.into()))?;
         let callback = Callback::bind_for(CALLBACK).await?;
         let redirect_uri = callback.redirect_uri();

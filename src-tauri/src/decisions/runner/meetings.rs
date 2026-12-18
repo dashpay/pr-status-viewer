@@ -58,6 +58,7 @@ use crate::decisions::service::{api, refusal, sentence};
 use crate::decisions::source::{AppSide, HubBuilder};
 use crate::decisions::types::{BringInMeetingRequest, MeetingQueue, MeetingQueueEntry};
 use crate::t3::actions::{StartRequest, T3Actions};
+use decisions_core::grading::GraderTier;
 
 /// What the drafting thread does, for a sentence about it.
 const NOUN: &str = "drafting";
@@ -804,7 +805,8 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 return Ok(());
             }
         };
-        let (provider, model) = config::grader(&settings);
+        // Drafting runs on the top model, as preparing a question does.
+        let (provider, model) = config::grader(&settings, GraderTier::Top);
         let request = StartRequest {
             project: project.root.to_string_lossy().into_owned(),
             title: brief::MEETING_TITLE.to_owned(),

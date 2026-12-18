@@ -48,7 +48,7 @@ export const MEETING_QUEUE_STATE_LABEL: Record<MeetingQueueState, string> = {
 
 /** How reading Google Meet goes, in words. */
 export const GOOGLE_STATE_LABEL: Record<GoogleMeetState, string> = {
-  notAvailable: "Not available in this build",
+  notAvailable: "Not set up",
   signedOut: "Signed out",
   signedIn: "Signed in",
   unavailable: "Cannot be reached",

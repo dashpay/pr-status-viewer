@@ -131,6 +131,7 @@ export function CompleteDraftDialog({
           project: repo || null,
           area: null,
           cannotBeUndone,
+          gradingDepth: "full",
           options: options.map(optionFromDraft),
           authorPick: null,
           links: [],

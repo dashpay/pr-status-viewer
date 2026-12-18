@@ -35,6 +35,7 @@ struct Script {
     fetches: VecDeque<AppResult<FetchOutcome>>,
     seen: Vec<FetchSeen>,
     sign_outs: usize,
+    app: Option<crate::google::OAuthApp>,
 }
 
 pub struct FakeGoogle {
@@ -90,6 +91,11 @@ impl FakeGoogle {
     pub fn sign_outs(&self) -> usize {
         self.script().sign_outs
     }
+
+    /// The OAuth client last handed over.
+    pub fn app(&self) -> Option<crate::google::OAuthApp> {
+        self.script().app.clone()
+    }
 }
 
 impl GoogleMeet for FakeGoogle {
@@ -139,6 +145,10 @@ impl GoogleMeet for FakeGoogle {
                 .pop_front()
                 .unwrap_or_else(|| Ok(FetchOutcome::default()))
         })
+    }
+
+    fn use_app(&self, app: Option<crate::google::OAuthApp>) {
+        self.script().app = app;
     }
 }
 

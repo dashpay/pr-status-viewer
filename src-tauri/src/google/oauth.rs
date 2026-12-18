@@ -52,12 +52,19 @@ pub struct OAuthApp {
 }
 
 impl OAuthApp {
-    /// The build's client ([`super::client_id`], [`super::client_secret`]),
-    /// `None` without a client id.
-    pub fn built_in() -> Option<Self> {
-        super::client_id().map(|id| Self {
-            client_id: id.to_owned(),
-            client_secret: super::client_secret().map(str::to_owned),
+    /// The client the config names (`googleClientId`, `googleClientSecret`
+    /// under `decisions.runner`), `None` without a client id. Blank values
+    /// count as none.
+    pub fn from_config(client_id: Option<&str>, client_secret: Option<&str>) -> Option<Self> {
+        let given = |value: Option<&str>| {
+            value
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        given(client_id).map(|client_id| Self {
+            client_id,
+            client_secret: given(client_secret),
         })
     }
 }

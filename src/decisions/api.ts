@@ -646,7 +646,7 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_google: {
     method: "google",
-    when: "Desktop only. Settings, \"Google Meet\": whether this build can sign in to Google, who is signed in, whether Gemini notes can be read, and which meetings are read.",
+    when: "Desktop only. Settings, \"Google Meet\": whether a Google client is set in the config (`googleClientId` under `decisions.runner`), who is signed in, whether Gemini notes can be read, and which meetings are read.",
     errors: ["not_allowed", "unavailable"],
     definedBy: "ui",
   },

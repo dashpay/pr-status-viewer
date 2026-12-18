@@ -2096,7 +2096,7 @@ export interface MeetingQueue {
 
 /**
  * Defined by the UI. How reading Google Meet goes on this computer.
- * `notAvailable`: this build cannot sign in to Google. `unavailable`: Google
+ * `notAvailable`: no Google client is set in the app's config. `unavailable`: Google
  * could not be reached or refused, said in `message`.
  */
 export type GoogleMeetState = "notAvailable" | "signedOut" | "signedIn" | "unavailable";
