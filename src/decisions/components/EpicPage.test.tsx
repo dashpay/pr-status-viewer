@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { MOCK_LEAD, MOCK_SECOND, MOCK_THIRD } from "../mock/expectations";
 import { ROADMAP } from "../nav";
 import { EPIC_CHANGED_NOTICE, ROADMAP_NEEDS_SERVICE } from "../state/store";
 import { PHONE, renderDecisions } from "../testUtils";
@@ -93,6 +94,40 @@ describe("the epic page", () => {
     await waitFor(() => expect(inTheWay()).toEqual(["Q-1", "E-4"]));
     await user.click(region("In its way").querySelector<HTMLElement>("[data-dl-row='E-4']")!);
     expect(app.getState().decisionScreen).toEqual({ kind: "expectation", id: "E-4", back: { kind: "roadmap" } });
+  });
+
+  it("should say why it slipped: the level in words, where it slipped first with who waited on whom, who waits now, and what happened", async () => {
+    const { user, app } = await open("R-1");
+    const why = await screen.findByRole("region", { name: "Why it slipped" });
+    expect(within(why).getByText("At risk")).toHaveClass("pill");
+    expect(why).toHaveTextContent("Something it depends on is in trouble. It slipped first at E-3");
+    // The review three levels down first, then the decision its explanation named.
+    const causes = () => Array.from(why.querySelectorAll<HTMLElement>("[data-ws-cause]")).map((c) => c.dataset.wsCause);
+    expect(causes()).toEqual(["E-3", "D-15"]);
+    const review = why.querySelector<HTMLElement>("[data-ws-cause='E-3']")!;
+    expect(review).toHaveTextContent("The signer change is reviewed.");
+    expect(review).toHaveTextContent(`You waited on the mobile team (${MOCK_LEAD}), who waited on ${MOCK_SECOND}, who waited on ${MOCK_THIRD}.`);
+    expect(within(review).getByText("Late")).toHaveClass("pill");
+    expect(why.querySelector("[data-ws-cause='D-15']")).toHaveTextContent("Named as a cause on E-3.");
+    // Who waits on whom now, and what happened, oldest first.
+    const waits = within(within(why).getByRole("group", { name: "Who waits on whom" })).getAllByRole("listitem");
+    expect(waits.map((w) => w.dataset.wsWait)).toEqual(expect.arrayContaining(["D-15", "Q-5"]));
+    const happened = Array.from(why.querySelectorAll<HTMLElement>("[data-ws-event]")).map((e) => e.dataset.wsEvent);
+    expect(happened).toEqual(["dateMoved", "datePassed", "explained"]);
+    const moved = why.querySelector<HTMLElement>("[data-ws-event='dateMoved']")!;
+    expect(moved).toHaveTextContent(new RegExp(`Date moved from .+, 2 days later, before it was agreed\\. ${MOCK_LEAD} offered it and you accepted\\.`));
+    expect(moved).toHaveTextContent("“The signer lands two days later than that.”");
+    // Each id opens its page.
+    await user.click(within(review).getByRole("button", { name: "E-3" }));
+    expect(app.getState().decisionScreen).toEqual({ kind: "expectation", id: "E-3", back: { kind: "roadmap" } });
+  });
+
+  it("should say in words that an epic with nothing dated tied to it has no dates", async () => {
+    await open("R-5");
+    const why = await screen.findByRole("region", { name: "Why it slipped" });
+    expect(within(why).getByText("No dates")).toHaveClass("pill");
+    expect(why).toHaveTextContent("No expectation with a date is tied to it.");
+    expect(why.querySelectorAll("[data-ws-cause], [data-ws-event]")).toHaveLength(0);
   });
 
   it("should say that nothing is in its way when nothing is", async () => {
@@ -324,6 +359,10 @@ describe("the epic page", () => {
     await waitFor(() => expect(app.getState().appInfo.platform).toBe("phone"));
     expect(screen.getByRole("heading", { level: 2, name: "Epic: post-quantum identity keys" })).toBeInTheDocument();
     await waitFor(() => expect(inTheWay()).toEqual(["D-12", "D-15", "Q-5", "E-1"]));
+    // "Why it slipped" is a chunk of its own: wait for it.
+    const why = await screen.findByRole("region", { name: "Why it slipped" });
+    expect(why).toHaveTextContent("At risk");
+    expect(why.querySelector("[data-ws-cause='E-3']")).toBeInTheDocument();
     expect(belongs().map((g) => g[0])).toEqual(["Issues", "Pull requests", "Decisions"]);
     expect(region("Add something")).toBeInTheDocument();
   });

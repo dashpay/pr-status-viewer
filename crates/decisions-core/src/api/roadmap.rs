@@ -10,8 +10,8 @@ use crate::ids::{EpicId, IdempotencyKey, Repo};
 use crate::limits::MAX_EPIC_ISSUE_REPORTS;
 use crate::question::Question;
 use crate::roadmap::{
-    Category, Epic, EpicChange, GroupingRun, InTheWay, IssueRef, Item, NewEpic, Observed, Skipped,
-    SubIssues, in_the_way,
+    Category, Epic, EpicChange, EpicSlip, GroupingRun, InTheWay, IssueRef, Item, NewEpic, Observed,
+    Skipped, SubIssues, in_the_way,
 };
 use crate::validate::Problem;
 
@@ -53,8 +53,9 @@ impl<'a> RoadmapWorld<'a> {
     }
 }
 
-/// An epic with what is worked out about it: what is in its way, and how
-/// much belongs to it.
+/// An epic with what is worked out about it: what is in its way, how
+/// much belongs to it, and, in an answer about this one epic, why it
+/// slipped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EpicView {
@@ -66,6 +67,11 @@ pub struct EpicView {
     pub late_expectations: u32,
     /// How many issues and pull requests belong to it.
     pub counts: ItemCounts,
+    /// Why it slipped ([`EpicSlip`]). Only in an answer about this one
+    /// epic (reading, making or changing it); a list of epics leaves it
+    /// out, and so does a register older than it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slip: Option<EpicSlip>,
 }
 
 impl EpicView {
@@ -95,7 +101,23 @@ impl EpicView {
                 pull_requests: count(|item| matches!(item, Item::PullRequest { .. })),
             },
             epic: epic.clone(),
+            slip: None,
         }
+    }
+
+    /// The view of `epic` as an answer about that one epic gives it: with
+    /// why it slipped.
+    pub fn one(epic: &Epic, world: &RoadmapWorld<'_>, now: DateTime<Utc>) -> Self {
+        let mut view = Self::of(epic, world, now);
+        view.slip = Some(EpicSlip::of(
+            epic,
+            world.decisions,
+            world.questions,
+            world.expectations,
+            &world.tree,
+            now,
+        ));
+        view
     }
 }
 
@@ -547,7 +569,18 @@ mod tests {
             0
         );
 
+        // A list leaves out why it slipped; the answer about one epic has it.
+        assert_eq!(view.slip, None);
+        let one = EpicView::one(&epic, &world, noon(2026, 12, 22));
+        assert_eq!(
+            one.slip.as_ref().map(|slip| slip.level),
+            Some(crate::roadmap::SlipLevel::Late)
+        );
+        assert_eq!(one.in_the_way, view.in_the_way);
+
         let json = serde_json::to_value(&view).unwrap();
+        assert!(json.get("slip").is_none());
+        assert_eq!(serde_json::to_value(&one).unwrap()["slip"]["level"], "late");
         assert_eq!(json["epic"]["id"], "R-1");
         assert_eq!(json["inTheWay"]["decisions"], serde_json::json!(["D-1"]));
         assert_eq!(json["lateExpectations"], 1);

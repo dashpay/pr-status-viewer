@@ -12,6 +12,9 @@
 //! - [`change`]: every way an epic changes after it is made. Nothing
 //!   changes one except the functions there.
 //! - [`way`]: what is in an epic's way. Worked out, never stored.
+//! - [`slip`]: why an epic slipped: what tied to it was missed, is at
+//!   risk or held it up, and what happened, in time order. Worked out,
+//!   never stored.
 //! - [`grouping`]: the automatic grouping. What its thread is given, the
 //!   report it returns, what that report may do, and when a run may start.
 //!
@@ -37,6 +40,7 @@ use crate::validate::{Problem, Problems};
 
 pub mod change;
 pub mod grouping;
+pub mod slip;
 pub mod way;
 #[cfg(test)]
 mod wire;
@@ -45,7 +49,10 @@ pub use change::{EpicChange, EpicError, EpicField, Joined, Skipped, StateKind, j
 pub use grouping::{
     GroupingError, GroupingInput, GroupingOutcome, GroupingReport, GroupingRun, GroupingState,
 };
-pub use way::{InTheWay, in_the_way};
+pub use slip::{
+    EpicSlip, SlipCause, SlipDecision, SlipEvent, SlipExpectation, SlipLevel, SlipWait,
+};
+pub use way::{InTheWay, decision_is_tied, expectation_is_tied, in_the_way, question_is_tied};
 
 /// Who made an epic, a category or a join, or made a change. In JSON it is
 /// an object tagged by `kind`, for example `{"kind":"person","login":"sam"}`

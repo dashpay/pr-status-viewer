@@ -1,6 +1,7 @@
 // One epic of the roadmap: its title and where it stands; its category, its
 // project and who made it; its summary; its GitHub issue as a link, with
-// what an app last saw of it there. Then "In its way": the open decisions,
+// what an app last saw of it there. Then "Why it slipped" (`WhyItSlipped`):
+// the backend's slip, causes first. Then "In its way": the open decisions,
 // questions and expectations that hold it up, each as the row its own list
 // shows, opening its page. Then "What belongs to it", grouped by kind: an
 // issue or a pull request opens on GitHub, and only its reference is shown
@@ -12,7 +13,8 @@
 // view, and so is every refusal: when the register says an issue is in
 // another epic, the page offers "Move it here". Nothing is written to GitHub.
 
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useId, useState, type FormEvent } from "react";
+import type { WhyItSlippedProps } from "./WhyItSlipped";
 import { toDecisionsError } from "../api";
 import { useDecisions } from "../state/store";
 import type { EpicItem, EpicJoin, EpicView } from "../types";
@@ -57,6 +59,34 @@ interface EpicPageProps {
 
 type Opens = Pick<EpicPageProps, "onOpenDecision" | "onOpenQuestion" | "onOpenExpectation">;
 
+// "Why it slipped" is a chunk of its own, which keeps the web page's main
+// chunk under 500 kB. The page fetches it as it opens, while the epic is read.
+// When the chunk cannot be fetched (a web page left open across a release, or
+// no network), the section says so in one line and the rest of the page stays.
+const loadWhyItSlipped = () =>
+  import("./WhyItSlipped").then(
+    (m) => ({ default: m.WhyItSlipped }),
+    () => ({ default: SlipNotLoaded }),
+  );
+const WhyItSlipped = lazy(loadWhyItSlipped);
+
+/** What shows in place of "Why it slipped" when its code could not be fetched. */
+const SLIP_NOT_LOADED = "This part of the page could not be loaded. Reload the page to see it.";
+
+function SlipNotLoaded(_: WhyItSlippedProps) {
+  const titleId = useId();
+  return (
+    <section className="dl-section" aria-labelledby={titleId}>
+      <h3 className="dl-section__title" id={titleId}>
+        Why it slipped
+      </h3>
+      <p className="dim ex-none" role="status">
+        {SLIP_NOT_LOADED}
+      </p>
+    </section>
+  );
+}
+
 export function EpicPage({ id, backLabel, onBack, ...opens }: EpicPageProps) {
   const isPhone = useIsPhone();
   const load = useDecisions((s) => s.loadEpic);
@@ -72,6 +102,9 @@ export function EpicPage({ id, backLabel, onBack, ...opens }: EpicPageProps) {
     void load(id);
     void loadRoadmap();
   }, [id, load, loadRoadmap, changes]);
+  useEffect(() => {
+    void loadWhyItSlipped();
+  }, []);
 
   // Esc goes back, as on a decision's page, unless a dialog or a field has the keys.
   useEffect(() => {
@@ -194,6 +227,11 @@ function EpicBody({ view, ...opens }: { view: EpicView } & Opens) {
         </div>
       )}
 
+      {view.slip && (
+        <Suspense fallback={null}>
+          <WhyItSlipped slip={view.slip} me={me} now={now} {...opens} />
+        </Suspense>
+      )}
       <InTheWay view={view} me={me} now={now} {...opens} />
       <Belongs view={view} me={me} {...opens} />
       <AddSomething view={view} />

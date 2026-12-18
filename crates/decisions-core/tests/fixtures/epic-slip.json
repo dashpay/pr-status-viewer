@@ -1,0 +1,734 @@
+{
+  "now": "2027-01-20T12:00:00Z",
+  "epic": {
+    "id": "R-1",
+    "title": "Epic: post-quantum identity keys",
+    "summary": null,
+    "category": null,
+    "project": "dashpay/platform",
+    "anchor": {
+      "repo": "dashpay/platform",
+      "number": 7005
+    },
+    "items": [
+      {
+        "item": {
+          "kind": "decision",
+          "decision": "D-20"
+        },
+        "by": {
+          "kind": "person",
+          "login": "sam"
+        },
+        "at": "2026-12-18T12:00:00Z"
+      }
+    ],
+    "leftOut": [],
+    "state": {
+      "state": "open"
+    },
+    "madeBy": {
+      "kind": "import"
+    },
+    "held": {
+      "title": false,
+      "summary": false,
+      "category": false,
+      "state": false,
+      "project": false,
+      "anchor": false
+    },
+    "observed": {
+      "title": "Epic: post-quantum identity keys",
+      "open": true,
+      "milestone": "v5.2",
+      "subIssues": {
+        "total": 8,
+        "done": 3
+      },
+      "url": "https://github.com/dashpay/platform/issues/7005",
+      "observedAt": "2026-12-17T12:00:00Z"
+    },
+    "version": 2,
+    "createdAt": "2026-12-17T12:00:00Z",
+    "updatedAt": "2026-12-18T12:00:00Z"
+  },
+  "decisions": [
+    {
+      "id": "D-15",
+      "question": "Which key format should identities use?",
+      "whyItMatters": "It settles how number 15 is built.",
+      "decider": "sam",
+      "filedBy": {
+        "login": "ana",
+        "thread": "t-filer"
+      },
+      "project": "dashpay/platform",
+      "area": null,
+      "importance": {
+        "level": "low",
+        "overridden": null
+      },
+      "cannotBeUndone": false,
+      "options": [
+        {
+          "id": "A",
+          "title": "Option A",
+          "whatItMeans": "What A means.",
+          "pros": [
+            "Pro of A."
+          ],
+          "cons": [
+            "Con of A."
+          ],
+          "whatHappensNext": "Next for A.",
+          "effort": "small",
+          "canBeUndone": true,
+          "source": "filer"
+        },
+        {
+          "id": "B",
+          "title": "Option B",
+          "whatItMeans": "What B means.",
+          "pros": [
+            "Pro of B."
+          ],
+          "cons": [
+            "Con of B."
+          ],
+          "whatHappensNext": "Next for B.",
+          "effort": "small",
+          "canBeUndone": true,
+          "source": "filer"
+        }
+      ],
+      "authorPick": {
+        "option": "A",
+        "reason": "A is the least work."
+      },
+      "links": [],
+      "linkedDecisions": [],
+      "readAt": [],
+      "dueAt": "2027-01-05T12:00:00Z",
+      "visibility": "team",
+      "status": {
+        "state": "decided"
+      },
+      "outcome": {
+        "answer": {
+          "kind": "option",
+          "option": "A"
+        },
+        "note": null,
+        "decidedBy": "sam",
+        "decidedAt": "2027-01-12T12:00:00Z"
+      },
+      "grading": null,
+      "version": 1,
+      "createdAt": "2026-12-16T12:00:00Z",
+      "updatedAt": "2026-12-16T12:00:00Z"
+    },
+    {
+      "id": "D-20",
+      "question": "Should key rotation ship in the same release?",
+      "whyItMatters": "It settles how number 20 is built.",
+      "decider": "sam",
+      "filedBy": {
+        "login": "ana",
+        "thread": "t-filer"
+      },
+      "project": "dashpay/platform",
+      "area": null,
+      "importance": {
+        "level": "low",
+        "overridden": null
+      },
+      "cannotBeUndone": false,
+      "options": [
+        {
+          "id": "A",
+          "title": "Option A",
+          "whatItMeans": "What A means.",
+          "pros": [
+            "Pro of A."
+          ],
+          "cons": [
+            "Con of A."
+          ],
+          "whatHappensNext": "Next for A.",
+          "effort": "small",
+          "canBeUndone": true,
+          "source": "filer"
+        },
+        {
+          "id": "B",
+          "title": "Option B",
+          "whatItMeans": "What B means.",
+          "pros": [
+            "Pro of B."
+          ],
+          "cons": [
+            "Con of B."
+          ],
+          "whatHappensNext": "Next for B.",
+          "effort": "small",
+          "canBeUndone": true,
+          "source": "filer"
+        }
+      ],
+      "authorPick": {
+        "option": "A",
+        "reason": "A is the least work."
+      },
+      "links": [],
+      "linkedDecisions": [],
+      "readAt": [],
+      "dueAt": "2027-01-25T12:00:00Z",
+      "visibility": "team",
+      "status": {
+        "state": "needsYou"
+      },
+      "outcome": null,
+      "grading": null,
+      "version": 1,
+      "createdAt": "2026-12-16T12:00:00Z",
+      "updatedAt": "2026-12-16T12:00:00Z"
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q-1",
+      "question": "Can the review wait for the audit?",
+      "context": "",
+      "askedBy": "sam",
+      "askedOf": {
+        "kind": "person",
+        "login": "petra"
+      },
+      "choices": [
+        "Yes",
+        "No"
+      ],
+      "project": null,
+      "blocks": [
+        {
+          "kind": "epic",
+          "repo": "dashpay/platform",
+          "number": 7005
+        }
+      ],
+      "threads": [],
+      "state": {
+        "state": "asked"
+      },
+      "exchange": [
+        {
+          "kind": "asked",
+          "by": "sam",
+          "at": "2026-12-17T12:00:00Z",
+          "choice": null,
+          "text": null
+        }
+      ],
+      "answers": 0,
+      "told": null,
+      "version": 1,
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2026-12-17T12:00:00Z"
+    }
+  ],
+  "expectations": [
+    {
+      "id": "E-1",
+      "what": "Post-quantum identity keys ship in the SDK.",
+      "why": "",
+      "expectedBy": "sam",
+      "expectedOf": {
+        "kind": "person",
+        "login": "bruno"
+      },
+      "due": "2027-01-15",
+      "firstDue": "2027-01-15",
+      "parent": null,
+      "project": null,
+      "about": [
+        {
+          "kind": "epic",
+          "repo": "dashpay/platform",
+          "number": 7005
+        }
+      ],
+      "state": {
+        "state": "notMet"
+      },
+      "exchange": [
+        {
+          "kind": "proposed",
+          "by": "sam",
+          "at": "2026-12-17T12:00:00Z",
+          "due": "2027-01-15",
+          "note": null,
+          "because": null
+        },
+        {
+          "kind": "agreed",
+          "by": "bruno",
+          "at": "2026-12-18T12:00:00Z",
+          "due": "2027-01-15",
+          "note": null,
+          "because": null
+        },
+        {
+          "kind": "explained",
+          "by": "bruno",
+          "at": "2027-01-16T12:00:00Z",
+          "due": null,
+          "note": "We also waited on the key format.",
+          "because": {
+            "kind": "decision",
+            "decision": "D-15"
+          }
+        },
+        {
+          "kind": "missed",
+          "by": "sam",
+          "at": "2027-01-18T12:00:00Z",
+          "due": null,
+          "note": null,
+          "because": null
+        }
+      ],
+      "version": 4,
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2027-01-18T12:00:00Z"
+    },
+    {
+      "id": "E-2",
+      "what": "The new signer is merged.",
+      "why": "",
+      "expectedBy": "bruno",
+      "expectedOf": {
+        "kind": "person",
+        "login": "berenice"
+      },
+      "due": "2027-01-12",
+      "firstDue": "2027-01-06",
+      "parent": "E-1",
+      "project": null,
+      "about": [],
+      "state": {
+        "state": "agreed"
+      },
+      "exchange": [
+        {
+          "kind": "proposed",
+          "by": "bruno",
+          "at": "2026-12-18T12:00:00Z",
+          "due": "2027-01-06",
+          "note": null,
+          "because": null
+        },
+        {
+          "kind": "agreed",
+          "by": "berenice",
+          "at": "2026-12-18T12:00:00Z",
+          "due": "2027-01-06",
+          "note": null,
+          "because": null
+        },
+        {
+          "kind": "countered",
+          "by": "berenice",
+          "at": "2026-12-19T12:00:00Z",
+          "due": "2027-01-12",
+          "note": "The signer needs the new curve first.",
+          "because": null
+        },
+        {
+          "kind": "accepted",
+          "by": "bruno",
+          "at": "2026-12-19T12:00:00Z",
+          "due": "2027-01-12",
+          "note": null,
+          "because": null
+        },
+        {
+          "kind": "explained",
+          "by": "berenice",
+          "at": "2027-01-10T12:00:00Z",
+          "due": null,
+          "note": "The signer could not merge without the review.",
+          "because": {
+            "kind": "expectation",
+            "expectation": "E-3"
+          }
+        }
+      ],
+      "version": 5,
+      "createdAt": "2026-12-18T12:00:00Z",
+      "updatedAt": "2027-01-10T12:00:00Z"
+    },
+    {
+      "id": "E-3",
+      "what": "The signer has had its security review.",
+      "why": "",
+      "expectedBy": "berenice",
+      "expectedOf": {
+        "kind": "person",
+        "login": "petra"
+      },
+      "due": "2027-01-04",
+      "firstDue": "2027-01-04",
+      "parent": "E-2",
+      "project": null,
+      "about": [],
+      "state": {
+        "state": "met",
+        "on": "2027-01-09"
+      },
+      "exchange": [
+        {
+          "kind": "proposed",
+          "by": "berenice",
+          "at": "2026-12-18T12:00:00Z",
+          "due": "2027-01-04",
+          "note": null,
+          "because": null
+        },
+        {
+          "kind": "agreed",
+          "by": "petra",
+          "at": "2026-12-18T12:00:00Z",
+          "due": "2027-01-04",
+          "note": null,
+          "because": null
+        },
+        {
+          "kind": "delivered",
+          "by": "petra",
+          "at": "2027-01-09T12:00:00Z",
+          "due": null,
+          "note": null,
+          "because": null
+        },
+        {
+          "kind": "confirmed",
+          "by": "berenice",
+          "at": "2027-01-09T12:00:00Z",
+          "due": null,
+          "note": null,
+          "because": null
+        }
+      ],
+      "version": 4,
+      "createdAt": "2026-12-18T12:00:00Z",
+      "updatedAt": "2027-01-09T12:00:00Z"
+    },
+    {
+      "id": "E-4",
+      "what": "The iOS wallet registers post-quantum identities.",
+      "why": "",
+      "expectedBy": "bruno",
+      "expectedOf": {
+        "kind": "person",
+        "login": "ana"
+      },
+      "due": "2027-02-03",
+      "firstDue": "2027-02-01",
+      "parent": null,
+      "project": null,
+      "about": [
+        {
+          "kind": "epic",
+          "repo": "dashpay/platform",
+          "number": 7005
+        }
+      ],
+      "state": {
+        "state": "proposed"
+      },
+      "exchange": [
+        {
+          "kind": "proposed",
+          "by": "bruno",
+          "at": "2026-12-17T12:00:00Z",
+          "due": "2027-02-01",
+          "note": null,
+          "because": null
+        },
+        {
+          "kind": "proposed",
+          "by": "bruno",
+          "at": "2027-01-08T12:00:00Z",
+          "due": "2027-02-03",
+          "note": "Two more days for the iOS wallet.",
+          "because": null
+        }
+      ],
+      "version": 2,
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2027-01-08T12:00:00Z"
+    }
+  ],
+  "slip": {
+    "level": "late",
+    "causes": [
+      {
+        "kind": "expectation",
+        "expectation": "E-3",
+        "at": "2027-01-05T00:00:00Z",
+        "chain": [
+          "E-1",
+          "E-2",
+          "E-3"
+        ]
+      },
+      {
+        "kind": "decision",
+        "decision": "D-15",
+        "at": "2027-01-06T00:00:00Z"
+      }
+    ],
+    "waits": [
+      {
+        "about": {
+          "kind": "decision",
+          "decision": "D-20"
+        },
+        "what": "Should key rotation ship in the same release?",
+        "on": "sam",
+        "by": null,
+        "since": "2026-12-16T12:00:00Z",
+        "overdue": false
+      },
+      {
+        "about": {
+          "kind": "question",
+          "question": "Q-1"
+        },
+        "what": "Can the review wait for the audit?",
+        "on": "petra",
+        "by": "sam",
+        "since": "2026-12-17T12:00:00Z",
+        "overdue": true
+      },
+      {
+        "about": {
+          "kind": "expectation",
+          "expectation": "E-4"
+        },
+        "what": "The iOS wallet registers post-quantum identities.",
+        "on": "ana",
+        "by": "bruno",
+        "since": "2027-01-08T12:00:00Z",
+        "overdue": true
+      }
+    ],
+    "events": [
+      {
+        "kind": "dateMoved",
+        "expectation": "E-2",
+        "at": "2026-12-19T12:00:00Z",
+        "by": "bruno",
+        "offeredBy": "berenice",
+        "from": "2027-01-06",
+        "to": "2027-01-12",
+        "days": 6,
+        "agreed": true,
+        "reason": "The signer needs the new curve first."
+      },
+      {
+        "kind": "datePassed",
+        "expectation": "E-3",
+        "at": "2027-01-05T00:00:00Z",
+        "due": "2027-01-04",
+        "agreed": true
+      },
+      {
+        "kind": "decisionLate",
+        "decision": "D-15",
+        "at": "2027-01-06T00:00:00Z",
+        "neededBy": "2027-01-05T12:00:00Z"
+      },
+      {
+        "kind": "dateMoved",
+        "expectation": "E-4",
+        "at": "2027-01-08T12:00:00Z",
+        "by": "bruno",
+        "offeredBy": null,
+        "from": "2027-02-01",
+        "to": "2027-02-03",
+        "days": 2,
+        "agreed": false,
+        "reason": "Two more days for the iOS wallet."
+      },
+      {
+        "kind": "delivered",
+        "expectation": "E-3",
+        "at": "2027-01-09T12:00:00Z",
+        "by": "petra",
+        "daysLate": 5
+      },
+      {
+        "kind": "met",
+        "expectation": "E-3",
+        "at": "2027-01-09T12:00:00Z",
+        "by": "berenice",
+        "on": "2027-01-09",
+        "daysLate": 5
+      },
+      {
+        "kind": "explained",
+        "expectation": "E-2",
+        "at": "2027-01-10T12:00:00Z",
+        "by": "berenice",
+        "note": "The signer could not merge without the review.",
+        "because": {
+          "kind": "expectation",
+          "expectation": "E-3"
+        }
+      },
+      {
+        "kind": "decided",
+        "decision": "D-15",
+        "at": "2027-01-12T12:00:00Z",
+        "by": "sam",
+        "daysLate": 7
+      },
+      {
+        "kind": "datePassed",
+        "expectation": "E-2",
+        "at": "2027-01-13T00:00:00Z",
+        "due": "2027-01-12",
+        "agreed": true
+      },
+      {
+        "kind": "datePassed",
+        "expectation": "E-1",
+        "at": "2027-01-16T00:00:00Z",
+        "due": "2027-01-15",
+        "agreed": true
+      },
+      {
+        "kind": "explained",
+        "expectation": "E-1",
+        "at": "2027-01-16T12:00:00Z",
+        "by": "bruno",
+        "note": "We also waited on the key format.",
+        "because": {
+          "kind": "decision",
+          "decision": "D-15"
+        }
+      },
+      {
+        "kind": "notMet",
+        "expectation": "E-1",
+        "at": "2027-01-18T12:00:00Z",
+        "by": "sam",
+        "note": null
+      }
+    ],
+    "expectations": [
+      {
+        "id": "E-1",
+        "what": "Post-quantum identity keys ship in the SDK.",
+        "expectedBy": "sam",
+        "expectedOf": {
+          "kind": "person",
+          "login": "bruno"
+        },
+        "parent": null,
+        "tied": true,
+        "due": "2027-01-15",
+        "firstDue": "2027-01-15",
+        "standing": "notMet",
+        "daysLate": 3,
+        "troubles": [
+          "notMet"
+        ]
+      },
+      {
+        "id": "E-2",
+        "what": "The new signer is merged.",
+        "expectedBy": "bruno",
+        "expectedOf": {
+          "kind": "person",
+          "login": "berenice"
+        },
+        "parent": "E-1",
+        "tied": false,
+        "due": "2027-01-12",
+        "firstDue": "2027-01-06",
+        "standing": "late",
+        "daysLate": 8,
+        "troubles": [
+          "late",
+          "dateMoved"
+        ]
+      },
+      {
+        "id": "E-3",
+        "what": "The signer has had its security review.",
+        "expectedBy": "berenice",
+        "expectedOf": {
+          "kind": "person",
+          "login": "petra"
+        },
+        "parent": "E-2",
+        "tied": false,
+        "due": "2027-01-04",
+        "firstDue": "2027-01-04",
+        "standing": "metLate",
+        "daysLate": 5,
+        "troubles": [
+          "metLate"
+        ]
+      },
+      {
+        "id": "E-4",
+        "what": "The iOS wallet registers post-quantum identities.",
+        "expectedBy": "bruno",
+        "expectedOf": {
+          "kind": "person",
+          "login": "ana"
+        },
+        "parent": null,
+        "tied": true,
+        "due": "2027-02-03",
+        "firstDue": "2027-02-01",
+        "standing": "unanswered",
+        "daysLate": null,
+        "troubles": [
+          "dateMoved"
+        ]
+      }
+    ],
+    "decisions": [
+      {
+        "id": "D-15",
+        "question": "Which key format should identities use?",
+        "decider": "sam",
+        "open": false,
+        "inTheWay": false,
+        "namedBy": [
+          "E-1"
+        ],
+        "neededBy": "2027-01-05T12:00:00Z",
+        "decidedAt": "2027-01-12T12:00:00Z",
+        "daysLate": 7
+      },
+      {
+        "id": "D-20",
+        "question": "Should key rotation ship in the same release?",
+        "decider": "sam",
+        "open": true,
+        "inTheWay": true,
+        "namedBy": [],
+        "neededBy": "2027-01-25T12:00:00Z",
+        "decidedAt": null,
+        "daysLate": null
+      }
+    ],
+    "truncated": false
+  }
+}

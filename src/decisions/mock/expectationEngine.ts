@@ -127,14 +127,20 @@ export function waitsOn(e: Expectation): Login | null {
   }
 }
 
-function waitingSince(e: Expectation): number {
-  const last = e.exchange[e.exchange.length - 1];
-  return Date.parse(last ? last.at : e.createdAt);
+/** Core's `Expectation::waiting_since`: the time of the last step. */
+export function waitingSince(e: Expectation): string {
+  return e.exchange[e.exchange.length - 1]?.at ?? e.createdAt;
 }
 
 /** Core's `Expectation::response_overdue`. */
 export function responseOverdue(e: Expectation, now: number): boolean {
-  return waitsOn(e) != null && Math.trunc((now - waitingSince(e)) / DAY_MS) >= EXPECTATION_RESPONSE_DAYS;
+  return waitsOn(e) != null && Math.trunc((now - Date.parse(waitingSince(e))) / DAY_MS) >= EXPECTATION_RESPONSE_DAYS;
+}
+
+/** Core's `Expectation::is_commitment`: the two have agreed on it, whatever happened after. */
+export function isCommitment(e: Pick<Expectation, "state">): boolean {
+  const s = e.state;
+  return s.state === "agreed" || s.state === "delivered" || (s.state === "countered" && s.agreed) || s.state === "met" || s.state === "notMet";
 }
 
 const agreedNow = (state: State) => state.state === "agreed" || (state.state === "countered" && state.agreed);

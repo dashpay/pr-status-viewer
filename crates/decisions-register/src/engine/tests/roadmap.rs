@@ -13,7 +13,8 @@ use decisions_core::expectation::{About, Move as ExpectationMove};
 use decisions_core::ids::{CategoryName, EpicId, ExpectationId, QuestionId};
 use decisions_core::link::{LinkTarget, NewLink};
 use decisions_core::roadmap::{
-    EpicChange, EpicState, Held, IssueRef, Item, NewEpic, Source, StateKind, SubIssues,
+    EpicChange, EpicState, Held, IssueRef, Item, NewEpic, SlipCause, SlipLevel, Source, StateKind,
+    SubIssues,
 };
 use pretty_assertions::assert_eq;
 
@@ -191,6 +192,12 @@ fn should_make_an_epic_once_per_key_and_show_it_to_everyone() {
     assert_eq!(made.epic.state, EpicState::Open);
     assert!(made.epic.held.title);
     assert!(made.in_the_way.is_empty());
+    // Every answer about one epic says why it slipped: nothing with a date
+    // is tied to a new one.
+    assert_eq!(
+        made.slip.as_ref().map(|slip| slip.level),
+        Some(SlipLevel::NoDates)
+    );
 
     // The same key again makes nothing new, whatever it now says.
     let again = register
@@ -734,9 +741,32 @@ fn should_say_what_is_in_the_way_of_an_epic_through_its_github_issue() {
         vec![ExpectationId::numbered(1)]
     );
     assert_eq!(view.late_expectations, 1);
-    // The roadmap shows the same view.
+    // Why it slipped, in the answer about this one epic: the expectation
+    // agreed for the 19th, late from the start of the 20th. The decision
+    // and the question each wait on someone.
+    let slip = view.slip.clone().unwrap();
+    assert_eq!(slip.level, SlipLevel::Late);
+    assert_eq!(
+        slip.causes,
+        [SlipCause::Expectation {
+            expectation: ExpectationId::numbered(1),
+            at: Utc.with_ymd_and_hms(2026, 12, 20, 0, 0, 0).unwrap(),
+            chain: vec![ExpectationId::numbered(1)],
+        }]
+    );
+    assert_eq!(slip.decisions.len(), 1);
+    assert!(slip.decisions[0].in_the_way);
+    assert_eq!(slip.waits.len(), 2);
+    // The roadmap shows the same view, without why it slipped.
     let on_the_roadmap = &roadmap(&register, EpicFilter::Open).uncategorized[0];
-    assert_eq!(on_the_roadmap, &view);
+    assert_eq!(on_the_roadmap.slip, None);
+    assert_eq!(
+        on_the_roadmap,
+        &EpicView {
+            slip: None,
+            ..view.clone()
+        }
+    );
 
     // Once the question is answered it is out of the way.
     register

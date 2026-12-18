@@ -868,6 +868,106 @@ export interface InTheWay {
   expectations: ExpectationId[];
 }
 
+// Why an epic slipped (roadmap/slip.rs). Worked out by the backend, never
+// stored, and only in an answer about one epic.
+
+/** How an epic stands by the expectations tied to it. `SLIP_LEVEL_LABEL` has the words. */
+export type SlipLevel = "late" | "atRisk" | "metLate" | "onTrack" | "noDates";
+
+/** Why an epic is late or at risk: the causes first, then who waits on whom, then what happened in time order. */
+export interface EpicSlip {
+  level: SlipLevel;
+  /** Where it slipped first and what held it up, the earliest first. */
+  causes: SlipCause[];
+  /** Who waits on whose answer now, the longest wait first. */
+  waits: SlipWait[];
+  /** What happened, oldest first. */
+  events: SlipEvent[];
+  /** Every expectation the causes, the waits and the events name. */
+  expectations: SlipExpectation[];
+  /** The decisions in its way or that held it up, in the order filed. */
+  decisions: SlipDecision[];
+  /** True when a chain goes deeper than the trace follows, or the oldest events were left out. */
+  truncated: boolean;
+}
+
+export type SlipCause =
+  /** An expectation where it slipped first. `chain` runs from the one tied to the epic down to it. */
+  | { kind: "expectation"; expectation: ExpectationId; at: string; chain: ExpectationId[] }
+  /** A decision that held it up: named as a cause, answered late, or open past the day it was needed by. */
+  | { kind: "decision"; decision: DecisionId; at: string };
+
+export interface SlipExpectation {
+  id: ExpectationId;
+  what: string;
+  expectedBy: Login;
+  expectedOf: Party;
+  parent: ExpectationId | null;
+  /** True when it is tied to the epic itself, not only beneath one that is. */
+  tied: boolean;
+  due: string;
+  firstDue: string;
+  standing: Standing;
+  daysLate: number | null;
+  /** Seen from the expectation it serves; for one tied to the epic, by itself. */
+  troubles: Trouble[];
+}
+
+export interface SlipDecision {
+  id: DecisionId;
+  question: string;
+  decider: Login;
+  open: boolean;
+  /** Open, and joined to the epic or blocking its GitHub issue. */
+  inTheWay: boolean;
+  /** The expectations whose explanation named it as the cause. */
+  namedBy: ExpectationId[];
+  neededBy: string | null;
+  decidedAt: string | null;
+  /** Days after the day it was needed by that it was answered, or has been open. */
+  daysLate: number | null;
+}
+
+/** Someone who waits on someone else's answer. */
+export interface SlipWait {
+  /** An expectation, a question or a decision. */
+  about: EpicItem;
+  what: string;
+  on: Login;
+  /** null for a decision, which the epic waits on. */
+  by: Login | null;
+  since: string;
+  overdue: boolean;
+}
+
+/** One thing that happened. */
+export type SlipEvent =
+  | {
+      kind: "dateMoved";
+      expectation: ExpectationId;
+      at: string;
+      /** Who put the new date in force. */
+      by: Login;
+      /** Who offered the new date, when the other side offered it. */
+      offeredBy: Login | null;
+      from: string;
+      to: string;
+      /** Above zero when it moved later. */
+      days: number;
+      /** True when the two had agreed on the date before. */
+      agreed: boolean;
+      reason: string | null;
+    }
+  | { kind: "datePassed"; expectation: ExpectationId; at: string; due: string; agreed: boolean }
+  | { kind: "declined"; expectation: ExpectationId; at: string; by: Login; reason: string | null }
+  | { kind: "delivered"; expectation: ExpectationId; at: string; by: Login; daysLate: number | null }
+  | { kind: "notYet"; expectation: ExpectationId; at: string; by: Login; reason: string | null }
+  | { kind: "met"; expectation: ExpectationId; at: string; by: Login; on: string; daysLate: number | null }
+  | { kind: "notMet"; expectation: ExpectationId; at: string; by: Login; note: string | null }
+  | { kind: "explained"; expectation: ExpectationId; at: string; by: Login; note: string; because: Cause | null }
+  | { kind: "decisionLate"; decision: DecisionId; at: string; neededBy: string }
+  | { kind: "decided"; decision: DecisionId; at: string; by: Login; daysLate: number | null };
+
 // ---------------------------------------------------------------------------
 // Request and answer bodies (api/).
 // ---------------------------------------------------------------------------
@@ -1319,6 +1419,8 @@ export interface EpicView {
   /** How many of the expectations in its way are late or at risk today. */
   lateExpectations: number;
   counts: ItemCounts;
+  /** Why it slipped. Only in an answer about this one epic; a list leaves it out, and so does an older register. */
+  slip?: EpicSlip;
 }
 
 export interface CategoryView {
