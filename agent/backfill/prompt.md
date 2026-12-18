@@ -56,6 +56,8 @@ Then put it in exactly one group:
   decision lacks, add it (`decide option add`, `decide link add`) and say so.
 - **Answered or overtaken:** skip it, with the link that shows it.
 - **Not a decision:** it was inside an agent's own remit. Skip it, with why.
+- **Below the bar:** it is the person's, but not consequential enough for the
+  register (section 1 of the skill). Skip it, with its level and why.
 - **Could not verify:** you cannot tell whether it is open, or the facts behind
   its options cannot be checked. Do not file it. Say what is missing.
 
@@ -123,6 +125,7 @@ End with one table, every item accounted for:
 | Already in the register | `D-7` | ... |
 | Skipped: answered | | [#123](https://github.com/owner/name/pull/123) merged option B |
 | Skipped: not a decision | | ... |
+| Skipped: below the bar | | ... and its level |
 | Could not verify | | ... and what is missing |
 
 Write every pull request and issue as a clickable Markdown link.
