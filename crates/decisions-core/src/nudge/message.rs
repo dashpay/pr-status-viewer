@@ -4,7 +4,8 @@
 //! now, then (with [`Detail::Full`]) the words of the record itself, then
 //! where to open it. Text a person typed is cut to one line of at most
 //! [`MAX_NUDGE_QUOTE_CHARS`] and has Slack's three control characters
-//! escaped, so it can neither mention anyone nor make a link. No message
+//! escaped, so it can mention nobody and cannot hide a link behind other
+//! words (Slack still shows a bare web address as a link). No message
 //! names a channel or asks Slack to notify anyone but its reader.
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -128,7 +129,9 @@ fn you_or_team(party: &Party) -> String {
     }
 }
 
-/// The message for a nudge of `kind` about `source`, to `to`.
+/// The message for a nudge of `kind` about `source`, to `to`, at `now`,
+/// when it is `today` where the reader is: "in 3 days" is counted in their
+/// own days.
 pub(crate) fn text(
     kind: NudgeKind,
     source: Source<'_>,
@@ -136,11 +139,12 @@ pub(crate) fn text(
     detail: Detail,
     origin: Option<&str>,
     now: DateTime<Utc>,
+    today: NaiveDate,
 ) -> String {
     match source {
         Source::Welcome(settings) => welcome(settings, origin),
         Source::Expectation(expectation) => {
-            expectation_text(kind, expectation, to, detail, origin, now)
+            expectation_text(kind, expectation, to, detail, origin, now, today)
         }
         Source::Question(question) => question_text(kind, question, detail, origin, now),
     }
@@ -168,8 +172,8 @@ fn expectation_text(
     detail: Detail,
     origin: Option<&str>,
     now: DateTime<Utc>,
+    today: NaiveDate,
 ) -> String {
-    let today = now.date_naive();
     let by = &expectation.expected_by;
     let them = expectation.expected_of.answers();
     let due = date(expectation.due);
@@ -219,7 +223,7 @@ fn expectation_text(
         },
         NudgeKind::AnswerOverdue => format!(
             "It has waited on your answer for {}.",
-            days((now - expectation.waiting_since()).num_days())
+            days((now - super::plan::turn_since(expectation)).num_days())
         ),
         NudgeKind::DueSoon if waits_on_answer => format!(
             "It is due {} and still waits on your answer.",
@@ -229,10 +233,9 @@ fn expectation_text(
         NudgeKind::Overdue if waits_on_answer => {
             "It is late, and still waits on your answer.".to_owned()
         }
-        NudgeKind::Overdue => format!(
-            "It is late: it was due {}.",
-            relative(expectation.due, today)
-        ),
+        // A date is over when its day ends in UTC, which can still be that
+        // day where the reader is: the date is in the first sentence.
+        NudgeKind::Overdue => "It is late.".to_owned(),
         NudgeKind::Welcome => String::new(),
     };
     let mut lines = vec![
@@ -332,6 +335,18 @@ mod tests {
         decision_exists: false,
     };
     const ORIGIN: Option<&str> = Some("https://decisions.example.org");
+
+    /// The message for a reader in UTC.
+    fn text(
+        kind: NudgeKind,
+        source: Source<'_>,
+        to: &Login,
+        detail: Detail,
+        origin: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> String {
+        super::text(kind, source, to, detail, origin, now, now.date_naive())
+    }
 
     #[test]
     fn should_escape_what_slack_reads_as_markup() {
@@ -442,7 +457,9 @@ mod tests {
             utc(2027, 1, 11, 9, 0),
         );
         assert!(
-            late.starts_with("*E-7* · You agreed to deliver this to ana by Fri 8 Jan 2027. It is late: it was due 3 days ago."),
+            late.starts_with(
+                "*E-7* · You agreed to deliver this to ana by Fri 8 Jan 2027. It is late."
+            ),
             "{late}"
         );
         let waiting = expectation(8, "ana", "bruno", day(2026, 12, 18));
@@ -458,6 +475,17 @@ mod tests {
             overdue.contains("It has waited on your answer for 2 days."),
             "{overdue}"
         );
+        // Where the reader's day is still the 4th, it is due in 4 days.
+        let west = super::text(
+            NudgeKind::DueSoon,
+            Source::Expectation(&e7),
+            &login("bruno"),
+            Detail::Brief,
+            ORIGIN,
+            utc(2027, 1, 5, 2, 0),
+            day(2027, 1, 4),
+        );
+        assert!(west.contains("It is due in 4 days."), "{west}");
         assert_eq!(relative(day(2027, 1, 8), day(2027, 1, 8)), "today");
         assert_eq!(relative(day(2027, 1, 9), day(2027, 1, 8)), "tomorrow");
         assert_eq!(relative(day(2027, 1, 7), day(2027, 1, 8)), "yesterday");

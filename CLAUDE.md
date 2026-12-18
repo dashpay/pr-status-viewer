@@ -398,13 +398,21 @@ owns:
   (`Outcome`). `plan.rs` is every rule of who is nudged about what and
   when (`plan`): only people on the list with nudges on, nothing from
   before they turned them on, nothing in their quiet hours in their own
-  time zone (`Zones`; core has no zone database), nothing stale, at most
-  `MAX_NUDGES_PER_DAY`, one message for several reasons about one thing,
-  and never twice: every nudge has a key, and a key that was sent, is
-  being sent or may have been is never planned again (`is_settled`).
-  `message.rs` is the wording; what a person typed is cut to one line and
-  has Slack's `&`, `<` and `>` escaped, so it can mention nobody and make
-  no link. `Detail::Brief` leaves every word of the record out. Only the
+  time zone (`Zones`; core has no zone database, and `apply_in` refuses a
+  zone the service does not know), nothing stale, at most
+  `MAX_NUDGES_PER_DAY` with the welcome counted, one message for several
+  reasons about one thing (what it stood for waits with it when it is
+  tried again), the welcome before anything else and never stale (a store
+  hands `plan` its record however old, `welcome_key`), a turn that an
+  explanation does not restart (`turn_since`), and never twice: every
+  nudge has a key, and a key that was sent, is being sent or may have
+  been is never planned again (`is_settled`). A released try is taken
+  back, keeping the tries before it. `message.rs` is the wording, with
+  "in 3 days" counted in the reader's own days; what a person typed is
+  cut to one line and has Slack's `&`, `<` and `>` escaped, so it can
+  mention nobody and hide no link behind other words (a bare web address
+  still shows as one). `Detail::Brief` leaves every word of the record
+  out. Only the
   team's service sends nudges, and nothing of a restricted decision is
   ever in one. Its JSON is pinned by `tests/fixtures/nudge-settings.json`,
   which `nudge/wire.rs` builds through the rules.
@@ -533,12 +541,16 @@ Rules that must not be broken:
 - **Nudges are the team register's only**, as expectations are.
   `engine/nudges.rs` refuses every nudge call on a local register. A
   person reads and changes only their own settings (`readNudgeSettings`,
-  `putNudgeSettings`, both `Denied` to an agent's device). For the
-  service's sender, `claim_nudges` loads what core's `plan` looks at and
-  stores every planned nudge as "sending" in the same transaction, before
-  anything is sent; `finish_nudge` notes how the try ended (a released one
-  is deleted, as if never planned). The text of a message is never
-  stored. Removing a person from the list deletes their settings.
+  `putNudgeSettings`, both `Denied` to an agent's device), against the
+  time zones the service set (`set_time_zones`). For the service's
+  sender, `claim_nudges` loads what core's `plan` looks at (the recent
+  records and every current welcome's) and stores every planned nudge as
+  "sending" in the same transaction, before anything is sent;
+  `finish_nudge` notes how the try ended through core (`finish`, `note`;
+  a released first try is deleted). `settle_interrupted_nudges`, run once
+  when the sender starts, notes what a stop cut off as possibly sent. The
+  text of a message is never stored. Removing a person from the list
+  deletes their settings.
 - **Events are only ever added.** Every change gets the next number in the
   `events` table; the change stream and paging read from it. A change to a
   decision by a person raises its version; what a machine observes (a pull
@@ -603,10 +615,13 @@ transport around the engine and holds no rule about decisions.
   is Slack's Web API as nudges need it: `conversations.open`, then
   `chat.postMessage`, with the bot token (scopes `chat:write` and
   `im:write`), no redirect followed, and every failure told apart by
-  whether the message could have gone out. A post with no clear answer is
-  `Unknown` and never tried again. Nudges are off until
-  `DECISIONS_SLACK_TOKEN_FILE` (or `DECISIONS_SLACK_TOKEN`) holds a bot
-  token (`xoxb-`).
+  whether the message could have gone out. A post with no clear answer,
+  or one Slack says may have partly run (`internal_error`,
+  `fatal_error`), is `Unknown` and never tried again. Nudges are off
+  until `DECISIONS_SLACK_TOKEN_FILE` (or `DECISIONS_SLACK_TOKEN`) holds a
+  bot token (`xoxb-`); an empty token file leaves them off, so that a
+  Slack problem never stops the register. `serve` gives the register the
+  zone database (`nudge::IanaZones`).
 
 Rules that must not be broken:
 

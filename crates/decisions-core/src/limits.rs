@@ -211,8 +211,10 @@ pub const CRITICAL_HELD_UP: u32 = 5;
 /// Holding up this many pull requests and threads makes a decision High.
 pub const HIGH_HELD_UP: u32 = 2;
 
-/// Most nudges one person gets in any 24 hours, the welcome not counted.
-/// What is over waits for the next day, or is dropped once it is stale.
+/// Most nudges one person gets in any 24 hours, the welcome included, so
+/// that turning nudges off and on again cannot make the app message an
+/// account more often. What is over waits for the next day, or is dropped
+/// once it is stale.
 pub const MAX_NUDGES_PER_DAY: usize = 5;
 /// Most nudges the service sends in one pass, for everyone together.
 pub const MAX_NUDGES_PER_PASS: usize = 20;

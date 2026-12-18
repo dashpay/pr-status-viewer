@@ -226,6 +226,101 @@ fn should_give_a_released_nudge_back_and_never_retry_one_that_may_have_gone() {
 }
 
 #[test]
+fn should_never_welcome_twice_however_long_ago_the_welcome_was() {
+    let register = team();
+    turn_on(&register, "bob", "U0BOB", 0, utc(16, 9));
+    let welcome = claim(&register, utc(16, 10)).remove(0);
+    register
+        .finish_nudge(&welcome.record.key, &Outcome::Sent, utc(16, 10))
+        .unwrap();
+    // Weeks later the welcome is far older than what a pass reads by its
+    // time, and still counts as done with.
+    let later = Utc.with_ymd_and_hms(2027, 1, 20, 10, 0, 0).unwrap();
+    assert_eq!(claim(&register, later), vec![]);
+}
+
+#[test]
+fn should_keep_a_retrys_earlier_tries_when_it_is_given_back() {
+    let register = team();
+    turn_on(&register, "bob", "U0BOB", 0, utc(16, 9));
+    let first = claim(&register, utc(16, 10)).remove(0);
+    let refused_by_slack = Outcome::Failed {
+        reason: "Slack refused it (msg_too_long).".to_owned(),
+    };
+    register
+        .finish_nudge(&first.record.key, &refused_by_slack, utc(16, 10))
+        .unwrap();
+    let retry = claim(&register, utc(16, 11)).remove(0);
+    assert_eq!(retry.record.attempts, 2);
+    register
+        .finish_nudge(&retry.record.key, &Outcome::Released, utc(16, 11))
+        .unwrap();
+    let recent = register.read_nudge_settings(&person("bob")).unwrap().recent;
+    assert_eq!(
+        (recent[0].state, recent[0].attempts),
+        (NudgeState::Failed, 1)
+    );
+    // It waits the usual time again, then is the second try once more.
+    let minutes = |m: i64| utc(16, 11) + chrono::TimeDelta::minutes(m);
+    assert_eq!(claim(&register, minutes(5)), vec![]);
+    assert_eq!(claim(&register, minutes(10)).remove(0).record.attempts, 2);
+}
+
+#[test]
+fn should_settle_what_was_being_sent_when_the_service_stopped() {
+    let register = team();
+    turn_on(&register, "bob", "U0BOB", 0, utc(16, 9));
+    turn_on(&register, "ana", "U0ANA", 0, utc(16, 9));
+    let claimed = claim(&register, utc(16, 10));
+    assert_eq!(claimed.len(), 2);
+    register
+        .finish_nudge(&claimed[0].record.key, &Outcome::Sent, utc(16, 10))
+        .unwrap();
+    // The service stops before it hears how the second ended.
+    assert_eq!(register.settle_interrupted_nudges(utc(16, 11)).unwrap(), 1);
+    assert_eq!(register.settle_interrupted_nudges(utc(16, 11)).unwrap(), 0);
+    let who = claimed[1].record.to.as_str().to_owned();
+    let recent = register.read_nudge_settings(&person(&who)).unwrap().recent;
+    assert_eq!(recent[0].state, NudgeState::Unknown);
+    assert_eq!(claim(&register, utc(16, 12)), vec![]);
+}
+
+#[test]
+fn should_refuse_a_time_zone_the_service_does_not_know() {
+    struct OnlyBerlin;
+    impl decisions_core::nudge::Zones for OnlyBerlin {
+        fn offset(&self, zone: &str, _: DateTime<Utc>) -> Option<chrono::FixedOffset> {
+            (zone == "Europe/Berlin")
+                .then(|| chrono::FixedOffset::east_opt(3600))
+                .flatten()
+        }
+    }
+    let register = team();
+    let change = |zone: &str| PutNudgeSettingsRequest {
+        expected_version: 0,
+        change: NudgeChange {
+            slack_user: Some(member("U0BOB")),
+            on: true,
+            time_zone: zone.to_owned(),
+            quiet: QuietHours::default(),
+        },
+    };
+    // Before the service says which zones there are, a name is taken.
+    register
+        .put_nudge_settings(&person("ana"), change("Mars/Olympus"), utc(16, 9))
+        .unwrap();
+    register.set_time_zones(std::sync::Arc::new(OnlyBerlin));
+    let error = refused(
+        register.put_nudge_settings(&person("bob"), change("europe/berlin"), utc(16, 9)),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(error.problems[0].field, "timeZone");
+    register
+        .put_nudge_settings(&person("bob"), change("Europe/Berlin"), utc(16, 9))
+        .unwrap();
+}
+
+#[test]
 fn should_show_why_slack_cannot_reach_someone_until_it_can() {
     let register = team();
     turn_on(&register, "bob", "U0BOB", 0, utc(16, 9));

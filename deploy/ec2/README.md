@@ -225,15 +225,22 @@ accounts.
    installs it. Copy its bot token (`xoxb-...`).
 2. Put the token in the parameter store as `/decisions/slack-bot-token`, a
    SecureString, in the console.
-3. Run `user-data.sh` again with the parameter named:
+3. Let the instance role read it. [iam-policy.json](iam-policy.json)
+   names `/decisions/slack-bot-token`; a role made before nudges existed
+   needs that line added. With another parameter name, change both.
+4. Set `SLACK_TOKEN_PARAMETER=/decisions/slack-bot-token` at the top of
+   `user-data.sh` on the instance, and run it again:
 
    ```sh
-   sudo SLACK_TOKEN_PARAMETER=/decisions/slack-bot-token /var/lib/cloud/instance/scripts/part-001
+   sudoedit /var/lib/cloud/instance/scripts/part-001
+   sudo /var/lib/cloud/instance/scripts/part-001
    ```
 
-   `SLACK_DETAIL=brief` leaves the words of expectations and questions out
-   of each message; `full` (the default) puts them in.
-4. People link their own Slack accounts in PR Status or on the page
+   Set it in the file, not only on the command line: a run without it
+   turns nudges off again. `SLACK_DETAIL=brief` leaves the words of
+   expectations and questions out of each message; `full` (the default)
+   puts them in. Its log says whether nudges are on.
+5. People link their own Slack accounts in PR Status or on the page
    (Decisions settings, "Slack nudges"). An admin can link one for them:
 
    ```sh
@@ -242,9 +249,11 @@ accounts.
    ```
 
 `journalctl -u decisions` has one line per nudge: its key and how it
-ended, never the message or the token. To change the token, update the
-parameter, then `sudo systemctl restart decisions`. To turn nudges off for
-everyone, run `user-data.sh` again with `SLACK_TOKEN_PARAMETER=` (empty).
+ended, never the message or the token. When the token cannot be read the
+service still starts, without nudges, and the journal says why. To change
+the token, update the parameter, then `sudo systemctl restart decisions`.
+To turn nudges off for everyone, empty `SLACK_TOKEN_PARAMETER` at the top
+of `part-001` and run it again.
 
 ## How a deploy happens
 

@@ -271,7 +271,9 @@ pub struct SlackConfig {
 }
 
 impl SlackArgs {
-    /// `None` when nudges are off: no token is set.
+    /// `None` when nudges are off: no token is set, or its file is empty
+    /// (as a deploy leaves it when it could not fetch one, so that a Slack
+    /// problem never stops the register).
     pub fn resolve(&self) -> Result<Option<SlackConfig>, ConfigError> {
         let token = match (&self.slack_token_file, &self.slack_token) {
             (Some(_), Some(_)) => {
@@ -285,6 +287,9 @@ impl SlackArgs {
                 let raw = std::fs::read_to_string(path).map_err(|error| {
                     ConfigError(format!("reading {}: {}", path.display(), error.kind()))
                 })?;
+                if raw.trim().is_empty() {
+                    return Ok(None);
+                }
                 Secret::new(raw.trim())
             }
             (None, Some(token)) => Secret::new(token.expose().trim()),
@@ -508,6 +513,10 @@ mod tests {
             file.resolve().unwrap().unwrap().token.expose(),
             "xoxb-1234-5678-fromthefile"
         );
+        // An empty file leaves nudges off.
+        std::fs::write(&path, "\n").unwrap();
+        assert!(file.resolve().unwrap().is_none());
+        std::fs::write(&path, "xoxb-1234-5678-fromthefile\n").unwrap();
         let mut both = slack(Some("xoxb-1234-5678-abcdefghij"));
         both.slack_token_file = Some(path);
         assert!(both.resolve().unwrap_err().0.contains("not both"));

@@ -150,6 +150,8 @@ async fn serve(config: ServeConfig, db: std::path::PathBuf) -> Result<(), Comman
         );
     }
     tokio::spawn(keep_time(state.clone()));
+    // People's quiet hours are in time zones this service knows by name.
+    state.register().set_time_zones(Arc::new(nudge::IanaZones));
     match slack {
         Some(slack) => {
             tracing::info!(detail = slack.detail.as_str(), "Slack nudges on");
@@ -161,7 +163,9 @@ async fn serve(config: ServeConfig, db: std::path::PathBuf) -> Result<(), Comman
             );
             tokio::spawn(nudge::run(state.clone(), nudger));
         }
-        None => tracing::info!("Slack nudges off: DECISIONS_SLACK_TOKEN_FILE not set"),
+        None => tracing::info!(
+            "Slack nudges off: no Slack bot token (DECISIONS_SLACK_TOKEN_FILE is not set, or empty)"
+        ),
     }
 
     let mut router = app::router(state.clone());

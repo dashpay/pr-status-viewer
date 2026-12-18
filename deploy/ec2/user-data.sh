@@ -48,7 +48,8 @@ umask 022
 : "${SIGNIN_SECRET_PARAMETER:=/decisions/signin-client-secret}"
 : "${BACKUP_RECIPIENT_PARAMETER:=/decisions/backup-age-recipient}"
 # Slack nudges: the parameter with the Slack app's bot token (SecureString),
-# or empty for none. SLACK_DETAIL: full or brief, what a nudge carries.
+# or empty for none. SLACK_DETAIL: full or brief, what a nudge carries. Set
+# them here, not only for one run: a run without them turns nudges off.
 : "${SLACK_TOKEN_PARAMETER:=}"
 : "${SLACK_DETAIL:=full}"
 # Where the encrypted nightly copies go: s3://BACKUP_BUCKET/BACKUP_PREFIX/.
@@ -288,7 +289,12 @@ EOF
 # token are files in memory, mounted by decisions.service. The service
 # takes true or false for DECISIONS_TRUSTED_PROXY.
 slack_env=""
-[ -z "$SLACK_TOKEN_PARAMETER" ] || slack_env=DECISIONS_SLACK_TOKEN_FILE=/run/secrets/slack-bot-token
+if [ -n "$SLACK_TOKEN_PARAMETER" ]; then
+  slack_env=DECISIONS_SLACK_TOKEN_FILE=/run/secrets/slack-bot-token
+  log "Slack nudges: on, with the token in $SLACK_TOKEN_PARAMETER ($SLACK_DETAIL)."
+else
+  log "Slack nudges: off (SLACK_TOKEN_PARAMETER is empty)."
+fi
 write_file /etc/decisions/decisions.env 0600 <<EOF
 # Written by user-data.sh, for the decisions container. Run user-data.sh
 # again to change it.

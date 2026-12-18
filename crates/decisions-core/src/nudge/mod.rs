@@ -31,7 +31,7 @@ pub mod plan;
 mod wire;
 
 pub use message::Detail;
-pub use plan::{PlanOptions, Planned, UtcOnly, World, Zones, plan};
+pub use plan::{PlanOptions, Planned, UtcOnly, World, Zones, plan, welcome_key};
 
 /// The time zone a person has until they pick one.
 pub const DEFAULT_TIME_ZONE: &str = "UTC";
@@ -180,10 +180,24 @@ impl NudgeSettings {
     /// nudges on, or linking another Slack account while they are on,
     /// starts them afresh: nothing before `now` is nudged about, and a
     /// welcome goes to the account. A change clears the problem noted.
+    /// Any time zone that reads as a name is taken: see
+    /// [`NudgeSettings::apply_in`].
     pub fn apply(
         &mut self,
         change: NudgeChange,
         expected_version: u64,
+        now: DateTime<Utc>,
+    ) -> Result<(), NudgeError> {
+        self.apply_in(change, expected_version, &UtcOnly, now)
+    }
+
+    /// [`NudgeSettings::apply`], refusing a time zone that `zones` does not
+    /// know, so that quiet hours are never quietly kept in UTC instead.
+    pub fn apply_in(
+        &mut self,
+        change: NudgeChange,
+        expected_version: u64,
+        zones: &dyn Zones,
         now: DateTime<Utc>,
     ) -> Result<(), NudgeError> {
         if expected_version != self.version {
@@ -192,7 +206,7 @@ impl NudgeSettings {
                 actual: self.version,
             });
         }
-        let problems = change.problems();
+        let problems = change.problems_in(zones, now);
         if !problems.is_empty() {
             return Err(NudgeError::Invalid(problems));
         }
@@ -242,11 +256,23 @@ impl NudgeChange {
     /// name, an hour that is not one of the day's, or nudges on without a
     /// Slack account.
     pub fn problems(&self) -> Vec<Problem> {
+        self.problems_in(&UtcOnly, DateTime::UNIX_EPOCH)
+    }
+
+    /// [`NudgeChange::problems`], and a time zone that `zones` does not
+    /// know at `now`.
+    pub fn problems_in(&self, zones: &dyn Zones, now: DateTime<Utc>) -> Vec<Problem> {
         let mut problems = Problems::default();
-        if !is_time_zone(self.time_zone.trim()) {
+        let zone = self.time_zone.trim();
+        if !is_time_zone(zone) {
             problems.add(
                 "timeZone",
                 "The time zone must be a name such as Europe/Berlin or UTC.",
+            );
+        } else if zones.offset(zone, now).is_none() {
+            problems.add(
+                "timeZone",
+                format!("There is no time zone named {zone}. Use a name such as Europe/Berlin, with its capitals."),
             );
         }
         if self.quiet.from > 23 {
@@ -432,8 +458,8 @@ pub enum Outcome {
         reason: String,
     },
     /// Nothing was sent, and it is not this nudge's fault: the service's
-    /// token, Slack's rate limit, Slack out of reach. The nudge is given
-    /// back as if it had never been set out, and comes again on a later
+    /// token, Slack's rate limit, Slack out of reach. The try is given back
+    /// as if it had never been made, and the nudge comes again on a later
     /// pass while it is still due.
     Released,
 }
@@ -471,20 +497,78 @@ impl NudgeRecord {
         )
     }
 
-    /// Notes how the try ended. `Released` is not noted here: the store
-    /// removes the record instead. Answers true when the person's settings
-    /// should show the reason, because Slack cannot reach them.
-    pub fn finish(&mut self, outcome: &Outcome, now: DateTime<Utc>) -> bool {
+    /// Notes how the try ended. A released try is taken back: the record
+    /// is as it was after the try before, a failure that waits the usual
+    /// time from now, or, when this was the first try, nothing at all
+    /// ([`NudgeRecord::is_forgotten`]), and the store removes it.
+    pub fn finish(&mut self, outcome: &Outcome, now: DateTime<Utc>) {
         self.finished_at = Some(now);
         let (state, reason) = match outcome {
-            Outcome::Sent | Outcome::Released => (NudgeState::Sent, None),
-            Outcome::Unreachable { reason } => (NudgeState::Unreachable, Some(reason)),
-            Outcome::Failed { reason } => (NudgeState::Failed, Some(reason)),
-            Outcome::Unknown { reason } => (NudgeState::Unknown, Some(reason)),
+            Outcome::Sent => (NudgeState::Sent, None),
+            Outcome::Unreachable { reason } => (NudgeState::Unreachable, Some(reason.as_str())),
+            Outcome::Failed { reason } => (NudgeState::Failed, Some(reason.as_str())),
+            Outcome::Unknown { reason } => (NudgeState::Unknown, Some(reason.as_str())),
+            Outcome::Released => {
+                self.attempts = self.attempts.saturating_sub(1);
+                (NudgeState::Failed, Some(RELEASED_REASON))
+            }
         };
         self.state = state;
         self.reason = reason.map(|reason| reason.chars().take(MAX_FAILURE_CHARS).collect());
-        state == NudgeState::Unreachable
+    }
+
+    /// True when a released first try left nothing to keep: the store
+    /// forgets the nudge, and it comes again while it is due.
+    pub fn is_forgotten(&self) -> bool {
+        self.attempts == 0
+    }
+
+    /// Notes that the service stopped while this nudge was being sent. It
+    /// may have gone out, so it stays done with, and says so. Answers true
+    /// when it was being sent.
+    pub fn interrupted(&mut self, now: DateTime<Utc>) -> bool {
+        if self.state != NudgeState::Sending {
+            return false;
+        }
+        self.state = NudgeState::Unknown;
+        self.finished_at = Some(now);
+        self.reason = Some(INTERRUPTED_REASON.to_owned());
+        true
+    }
+}
+
+/// Why a retry waits again after its try was given back.
+pub const RELEASED_REASON: &str = "Slack could not be asked; it is tried again later.";
+
+/// Why a nudge that was being sent when the service stopped is not sent
+/// again.
+pub const INTERRUPTED_REASON: &str =
+    "The service stopped while sending it, so it may have gone out.";
+
+impl NudgeSettings {
+    /// Notes what a finished try says about reaching this person: why Slack
+    /// cannot, or that it can again. A try set out before the person last
+    /// changed their settings says nothing about the settings they have
+    /// now, and changes nothing. Answers true when the settings changed;
+    /// that is a machine's observation and does not raise the version.
+    pub fn note(&mut self, record: &NudgeRecord, outcome: &Outcome) -> bool {
+        if self.updated_at.is_some_and(|at| at > record.claimed_at) {
+            return false;
+        }
+        let problem = match outcome {
+            Outcome::Unreachable { reason } => {
+                Some(unreachable_problem(self.slack_user.as_ref(), reason))
+            }
+            Outcome::Sent => None,
+            Outcome::Failed { .. } | Outcome::Unknown { .. } | Outcome::Released => {
+                return false;
+            }
+        };
+        if problem == self.problem {
+            return false;
+        }
+        self.problem = problem;
+        true
     }
 }
 
@@ -720,13 +804,12 @@ mod tests {
         assert!(record.is_settled());
         assert!(record.went_out());
 
-        let unreachable = record.finish(
+        record.finish(
             &Outcome::Failed {
                 reason: "msg_blocks_too_long".to_owned(),
             },
             now,
         );
-        assert!(!unreachable);
         assert_eq!(record.state, NudgeState::Failed);
         assert!(!record.is_settled());
         assert!(!record.went_out());
@@ -736,12 +819,13 @@ mod tests {
         assert!(record.is_settled());
         assert!(!record.may_retry(now + chrono::TimeDelta::hours(1)));
 
-        assert!(record.finish(
+        record.finish(
             &Outcome::Unreachable {
-                reason: "user_not_found".to_owned()
+                reason: "user_not_found".to_owned(),
             },
-            now
-        ));
+            now,
+        );
+        assert_eq!(record.state, NudgeState::Unreachable);
         assert!(record.is_settled());
         record.finish(
             &Outcome::Unknown {
@@ -755,6 +839,101 @@ mod tests {
         record.finish(&Outcome::Sent, now);
         assert_eq!(record.state, NudgeState::Sent);
         assert_eq!(record.reason, None);
+    }
+
+    fn sending(attempts: u32, at: DateTime<Utc>) -> NudgeRecord {
+        NudgeRecord {
+            key: "Q-3:arrived:bruno:x".to_owned(),
+            to: login("bruno"),
+            kind: NudgeKind::Arrived,
+            about: None,
+            state: NudgeState::Sending,
+            covers: Vec::new(),
+            claimed_at: at,
+            finished_at: None,
+            attempts,
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn should_take_back_a_released_try_and_keep_the_ones_before() {
+        let now = utc(2026, 12, 14, 10, 0);
+        // A first try given back leaves nothing to keep.
+        let mut first = sending(1, now);
+        first.finish(&Outcome::Released, now);
+        assert!(first.is_forgotten());
+        // A retry given back is a failure again, with its earlier tries,
+        // and waits the usual time from now.
+        let mut retry = sending(2, now);
+        retry.finish(&Outcome::Released, now);
+        assert!(!retry.is_forgotten());
+        assert_eq!((retry.state, retry.attempts), (NudgeState::Failed, 1));
+        assert!(!retry.may_retry(now + chrono::TimeDelta::minutes(5)));
+        assert!(retry.may_retry(now + chrono::TimeDelta::minutes(NUDGE_RETRY_MINUTES)));
+    }
+
+    #[test]
+    fn should_show_a_nudge_cut_off_by_a_stop_as_one_that_may_have_gone() {
+        let now = utc(2026, 12, 14, 10, 0);
+        let mut cut = sending(1, now);
+        assert!(cut.interrupted(now));
+        assert_eq!(cut.state, NudgeState::Unknown);
+        assert!(cut.is_settled());
+        assert_eq!(cut.reason.as_deref(), Some(INTERRUPTED_REASON));
+        let mut sent = sending(1, now);
+        sent.finish(&Outcome::Sent, now);
+        assert!(!sent.interrupted(now));
+        assert_eq!(sent.state, NudgeState::Sent);
+    }
+
+    #[test]
+    fn should_note_why_slack_cannot_reach_someone_only_for_the_settings_they_have() {
+        let start = utc(2026, 12, 14, 10, 0);
+        let mut settings = on("bruno", "U012AB3CD", start);
+        let claimed = sending(1, start + chrono::TimeDelta::hours(1));
+        let refused = Outcome::Unreachable {
+            reason: "user_not_found".to_owned(),
+        };
+        assert!(settings.note(&claimed, &refused));
+        assert!(settings.problem.as_deref().unwrap().contains("U012AB3CD"));
+        assert_eq!(settings.version, 1);
+        assert!(!settings.note(&claimed, &refused));
+        assert!(settings.note(&claimed, &Outcome::Sent));
+        assert_eq!(settings.problem, None);
+        // A try set out before the person changed their settings says
+        // nothing about the account they have now.
+        let mut change = NudgeChange {
+            slack_user: Some(slack("U099ZZ")),
+            on: true,
+            time_zone: "UTC".to_owned(),
+            quiet: QuietHours::default(),
+        };
+        settings
+            .apply(change.clone(), 1, start + chrono::TimeDelta::hours(2))
+            .unwrap();
+        assert!(!settings.note(&claimed, &refused));
+        assert_eq!(settings.problem, None);
+        // A zone the service does not know is refused, not kept as UTC.
+        struct OnlyBerlin;
+        impl Zones for OnlyBerlin {
+            fn offset(&self, zone: &str, _: DateTime<Utc>) -> Option<chrono::FixedOffset> {
+                (zone == "Europe/Berlin")
+                    .then(|| chrono::FixedOffset::east_opt(3600))
+                    .flatten()
+            }
+        }
+        change.time_zone = "europe/berlin".to_owned();
+        let Err(NudgeError::Invalid(problems)) = settings.apply_in(change, 2, &OnlyBerlin, start)
+        else {
+            panic!("an unknown zone was taken");
+        };
+        assert_eq!(problems[0].field, "timeZone");
+        assert!(
+            problems[0]
+                .message
+                .contains("no time zone named europe/berlin")
+        );
     }
 
     #[test]

@@ -644,12 +644,15 @@ It is meant to be polite:
   "Copy member ID". An admin can link it for you with `nudge link`. The
   first message is a welcome that says how to turn them off, and to tell
   an admin if the account is not yours.
-- Nothing about what happened before you turned them on.
+- Nothing about what happened before you turned them on, and nothing
+  before the welcome, however long that waits for Slack to be set up.
 - Nothing in your quiet hours, in your own time zone: 19:00 to 09:00 and
   at weekends until you change them. What falls due then waits until they
   are over; four days after its moment it is dropped instead.
-- At most five a day, and one message when several reasons about the same
-  thing come at once.
+- At most five a day, the welcome included, and one message when several
+  reasons about the same thing come at once. "In 3 days" is counted in
+  your own days; a date is over when its day ends in UTC, as everywhere
+  in the register.
 - Never twice for the same thing. Each nudge is recorded before it is
   sent, so a restart does not send it again, and one that may have gone
   out (Slack gave no clear answer) is never tried again. One that Slack
@@ -935,8 +938,10 @@ A browser session that changes anything must come from the page at
 
 Slack nudges ("Slack nudges", above) are off until a bot token is set. The
 service refuses to start with a token that is not a bot token (`xoxb-`),
-or with both the file and the token set. A user's token (`xoxp-`) would
-send as that person, and is refused. Once a minute the service sends the
+or with both the file and the token set; an empty token file leaves
+nudges off. A user's token (`xoxp-`) would send as that person, and is
+refused. A time zone a person gives must be one the service knows by
+name, with its capitals (`Europe/Berlin`). Once a minute the service sends the
 nudges that are due, through two calls of Slack's Web API,
 `conversations.open` and `chat.postMessage`, and nothing else. The token
 is never stored in the database or written to the log, and each nudge is

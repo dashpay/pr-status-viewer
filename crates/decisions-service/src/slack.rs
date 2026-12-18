@@ -196,6 +196,11 @@ impl SlackApi for SlackClient {
                 .await;
             match posted {
                 Ok(_) => Ok(()),
+                // Slack says part of the call may have run before it
+                // failed: the message may have gone out.
+                Err(SlackError::Refused(code)) if may_have_posted(&code) => {
+                    Err(SlackError::Unknown(format!("Slack answered {code}")))
+                }
                 // Slack answered, and said no: nothing went out.
                 Err(
                     error @ (SlackError::Unreachable(_)
@@ -262,6 +267,15 @@ fn classify(code: &str, wait: Duration) -> SlackError {
         "ratelimited" | "rate_limited" => SlackError::RateLimited(wait),
         other => SlackError::Refused(other.to_owned()),
     }
+}
+
+/// Slack's error codes after which, it says, some of the call may have
+/// run: from `chat.postMessage`, the message may have been posted.
+fn may_have_posted(code: &str) -> bool {
+    matches!(
+        code,
+        "internal_error" | "fatal_error" | "service_unavailable" | "request_timeout"
+    )
 }
 
 /// How long Slack asks to wait, from its `Retry-After` header.
@@ -477,6 +491,41 @@ mod tests {
             slack.send(&bruno(), "hello").await,
             Err(SlackError::Refused("unrecognised".into()))
         );
+    }
+
+    #[tokio::test]
+    async fn should_call_a_post_slack_may_have_half_run_unknown_and_an_open_it_failed_refused() {
+        // Slack says some of the call may have run: the post may be out.
+        for code in [
+            r#"{"ok":false,"error":"internal_error"}"#,
+            r#"{"ok":false,"error":"fatal_error"}"#,
+        ] {
+            let (slack, _) = client(Arc::new(move |path: &str| {
+                if path.ends_with("/conversations.open") {
+                    json(r#"{"ok":true,"channel":{"id":"D0BRUNO"}}"#)
+                } else {
+                    json(code)
+                }
+            }))
+            .await;
+            assert!(
+                matches!(
+                    slack.send(&bruno(), "hello").await,
+                    Err(SlackError::Unknown(_))
+                ),
+                "{code}"
+            );
+        }
+        // The same from opening the direct message: nothing was posted.
+        let (slack, seen) = client(Arc::new(|_: &str| {
+            json(r#"{"ok":false,"error":"internal_error"}"#)
+        }))
+        .await;
+        assert_eq!(
+            slack.send(&bruno(), "hello").await,
+            Err(SlackError::Refused("internal_error".into()))
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

@@ -14,15 +14,16 @@
 //! - **Late** ([`NudgeKind::Overdue`]): the date has passed and it still
 //!   waits on them. Once per date.
 //! - **Welcome** ([`NudgeKind::Welcome`]): once when nudges are turned on
-//!   for a Slack account, so its owner sees where they come from.
+//!   for a Slack account, so its owner sees where they come from. Nothing
+//!   else goes to them before it is done with, however long it waits.
 //!
 //! And it is polite: nothing about what happened before nudges were turned
 //! on, nothing in someone's quiet hours (it waits until they are over),
 //! nothing stale (more than [`NUDGE_STALE_HOURS`] after the moment it is
-//! about), at most [`MAX_NUDGES_PER_DAY`] a person a day, one message for
-//! several reasons about the same thing at once, and never twice for one
-//! thing: every nudge has a key, and a key that was sent, or may have
-//! been, is never sent again.
+//! about; the welcome excepted), at most [`MAX_NUDGES_PER_DAY`] a person
+//! a day (the welcome included), one message for several reasons about the
+//! same thing at once, and never twice for one thing: every nudge has a
+//! key, and a key that was sent, or may have been, is never sent again.
 
 use std::collections::{HashMap, HashSet};
 
@@ -69,7 +70,9 @@ pub struct World<'a> {
     /// Every question.
     pub questions: &'a [Question],
     /// The nudges set out since at least [`NUDGE_STALE_HOURS`] plus a day
-    /// before now. Older ones can no longer be due again.
+    /// before now, which are all that can be due again, and the welcome of
+    /// each person's current settings however old it is
+    /// ([`welcome_key`]), since a welcome never goes stale.
     pub records: &'a [NudgeRecord],
 }
 
@@ -147,6 +150,32 @@ impl Candidate<'_> {
     }
 }
 
+/// The key of the welcome for these settings, the one nudge that never
+/// goes stale: `None` while nudges cannot go to them. A store hands its
+/// record to [`plan`] however old it is.
+pub fn welcome_key(settings: &NudgeSettings) -> Option<String> {
+    settings.reachable()?;
+    let since = settings.since?;
+    Some(format!(
+        "welcome:{}:{}",
+        settings.login.as_str().to_ascii_lowercase(),
+        stamp(since)
+    ))
+}
+
+/// Since when an expectation has waited on whoever's turn it is: the time
+/// of the last step that passed the turn. An explanation of why it is late
+/// passes nothing on, so it does not start the turn again (as context does
+/// not for a question).
+pub(crate) fn turn_since(expectation: &Expectation) -> DateTime<Utc> {
+    expectation
+        .exchange
+        .iter()
+        .rev()
+        .find(|step| step.kind != expectation::StepKind::Explained)
+        .map_or(expectation.created_at, |step| step.at)
+}
+
 fn key(id: &str, kind: NudgeKind, to: &Login, marker: &str) -> String {
     format!(
         "{id}:{}:{}:{marker}",
@@ -178,7 +207,7 @@ fn expectation_candidates<'a>(
         return;
     }
     let id = expectation.id.as_str();
-    let since = expectation.waiting_since();
+    let since = turn_since(expectation);
     let source = Source::Expectation(expectation);
     if expectation.waits_on() == Some(to) {
         out.push(Candidate {
@@ -251,14 +280,19 @@ pub fn plan(world: &World<'_>, options: &PlanOptions<'_>, now: DateTime<Utc>) ->
     // failed for good, and every key such a message stood for.
     let mut settled: HashSet<&str> = HashSet::new();
     // Keys that failed and may be tried again: how many tries so far, and
-    // whether they may be tried now.
+    // whether they may be tried now. The keys such a message stood for wait
+    // with it, so that they go out together again and not alone before it.
     let mut retry: HashMap<&str, (u32, bool)> = HashMap::new();
     for record in world.records {
         if record.is_settled() {
             settled.insert(&record.key);
             settled.extend(record.covers.iter().map(String::as_str));
         } else if record.state == NudgeState::Failed {
-            retry.insert(&record.key, (record.attempts, record.may_retry(now)));
+            let may = record.may_retry(now);
+            retry.insert(&record.key, (record.attempts, may));
+            for covered in &record.covers {
+                retry.entry(covered.as_str()).or_insert((0, may));
+            }
         }
     }
     let day_ago = now - TimeDelta::hours(24);
@@ -287,32 +321,34 @@ pub fn plan(world: &World<'_>, options: &PlanOptions<'_>, now: DateTime<Utc>) ->
             continue;
         }
 
+        let welcome = welcome_key(settings).unwrap_or_default();
+        let welcomed = settled.contains(welcome.as_str());
         let mut candidates = vec![Candidate {
             kind: NudgeKind::Welcome,
             source: Source::Welcome(settings),
-            key: format!(
-                "welcome:{}:{}",
-                to.as_str().to_ascii_lowercase(),
-                stamp(since)
-            ),
+            key: welcome,
             moment: since,
         }];
-        for expectation in world.expectations {
-            expectation_candidates(expectation, to, &mut candidates);
-        }
-        for question in world.questions {
-            question_candidates(question, to, &mut candidates);
+        // Nothing else before the welcome is done with: the first message
+        // a Slack account gets says where they come from.
+        if welcomed {
+            for expectation in world.expectations {
+                expectation_candidates(expectation, to, &mut candidates);
+            }
+            for question in world.questions {
+                question_candidates(question, to, &mut candidates);
+            }
         }
 
         // Due now: its moment has come, after nudges were turned on, not
-        // so long ago that it is stale, and its key not done with nor
-        // waiting to be tried again.
+        // so long ago that it is stale (a welcome never is), and its key
+        // not done with nor waiting to be tried again.
         let mut due: Vec<Candidate<'_>> = candidates
             .into_iter()
             .filter(|candidate| {
                 candidate.moment <= now
                     && candidate.moment >= since
-                    && now - candidate.moment <= stale
+                    && (candidate.kind == NudgeKind::Welcome || now - candidate.moment <= stale)
                     && !settled.contains(candidate.key.as_str())
                     && retry
                         .get(candidate.key.as_str())
@@ -341,24 +377,15 @@ pub fn plan(world: &World<'_>, options: &PlanOptions<'_>, now: DateTime<Utc>) ->
         }
         messages.sort_by_key(|(candidate, _)| candidate.moment);
 
-        // The day's cap. The welcome does not count against it.
-        let mut sent_today = world
+        // The day's cap, the welcome included: turning nudges off and on
+        // again cannot make the app message an account more often.
+        let sent_today = world
             .records
             .iter()
-            .filter(|record| {
-                &record.to == to
-                    && record.kind != NudgeKind::Welcome
-                    && record.went_out()
-                    && record.claimed_at > day_ago
-            })
+            .filter(|record| &record.to == to && record.went_out() && record.claimed_at > day_ago)
             .count();
-        for (candidate, covers) in messages {
-            if candidate.kind != NudgeKind::Welcome {
-                if sent_today >= MAX_NUDGES_PER_DAY {
-                    continue;
-                }
-                sent_today += 1;
-            }
+        let room = MAX_NUDGES_PER_DAY.saturating_sub(sent_today);
+        for (candidate, covers) in messages.into_iter().take(room) {
             let attempts = retry
                 .get(candidate.key.as_str())
                 .map_or(0, |(attempts, _)| *attempts);
@@ -369,6 +396,7 @@ pub fn plan(world: &World<'_>, options: &PlanOptions<'_>, now: DateTime<Utc>) ->
                 options.detail,
                 options.origin,
                 now,
+                local.date_naive(),
             );
             chosen.push((
                 candidate.moment,
@@ -772,7 +800,9 @@ mod tests {
         // A day later the rest go.
         assert_eq!(setup.send(utc(2026, 12, 18, 13, 1)).len(), 2);
         // And the pass's own limit.
-        setup.records.clear();
+        setup
+            .records
+            .retain(|record| record.kind == NudgeKind::Welcome);
         assert_eq!(
             setup
                 .plan_with(utc(2026, 12, 17, 13, 0), Detail::Full, 2)
@@ -824,6 +854,143 @@ mod tests {
             .retain(|record| record.kind == NudgeKind::Welcome);
         setup.records.push(unknown);
         assert_eq!(setup.plan(now + TimeDelta::hours(1)), vec![]);
+    }
+
+    #[test]
+    fn should_hold_what_a_refused_message_stood_for_until_it_is_tried_again() {
+        let mut setup = Setup::new();
+        setup.send(utc(2026, 12, 16, 10, 0));
+        // Filed on the 17th for the 21st: from the 18th it is due soon.
+        setup.expectations.push(e7(day(2026, 12, 21)));
+        let now = utc(2026, 12, 18, 9, 0);
+        let mut nudge = setup.plan(now).remove(0);
+        assert_eq!(nudge.record.covers.len(), 1);
+        nudge.record.finish(
+            &Outcome::Failed {
+                reason: "Slack refused it (msg_too_long).".to_owned(),
+            },
+            now,
+        );
+        setup.records.push(nudge.record);
+        // The due-soon reminder does not go alone in the meantime.
+        assert_eq!(setup.plan(now + TimeDelta::minutes(1)), vec![]);
+        // Both go again as one message, after the wait.
+        let again = setup.plan(now + TimeDelta::minutes(10));
+        assert_eq!(kinds(&again), vec![NudgeKind::Arrived]);
+        assert_eq!(again[0].record.attempts, 2);
+        assert_eq!(
+            again[0].record.covers,
+            vec!["E-7:dueSoon:bruno:2026-12-21".to_owned()]
+        );
+    }
+
+    #[test]
+    fn should_welcome_first_however_late_and_nothing_before_it() {
+        let mut setup = Setup::new();
+        // Nudges went on a week before anything could be sent, and an
+        // expectation landed meanwhile.
+        setup.expectations.push(e7(day(2027, 1, 15)));
+        let now = utc(2026, 12, 23, 10, 0);
+        assert_eq!(setup.send(now), vec![(NudgeKind::Welcome, String::new())]);
+        // The rest only once the welcome is done with.
+        assert_eq!(
+            setup.send(now + TimeDelta::minutes(1)),
+            vec![(NudgeKind::AnswerOverdue, "E-7".to_owned())]
+        );
+        // A welcome that failed holds everything else until it goes.
+        let mut setup = Setup::new();
+        setup.expectations.push(e7(day(2027, 1, 15)));
+        let now = utc(2026, 12, 17, 13, 0);
+        let mut welcome = setup.plan(now).remove(0);
+        assert_eq!(welcome.record.kind, NudgeKind::Welcome);
+        welcome.record.finish(
+            &Outcome::Failed {
+                reason: "Slack refused it (internal).".to_owned(),
+            },
+            now,
+        );
+        setup.records.push(welcome.record);
+        assert_eq!(setup.plan(now + TimeDelta::minutes(5)), vec![]);
+        assert_eq!(
+            kinds(&setup.plan(now + TimeDelta::minutes(10))),
+            vec![NudgeKind::Welcome]
+        );
+    }
+
+    #[test]
+    fn should_count_the_welcome_against_the_days_cap() {
+        let mut setup = Setup::new();
+        let member = setup.settings[0].slack_user.clone();
+        let mut version = 1;
+        let mut at = utc(2026, 12, 16, 10, 0);
+        let mut welcomes = 0;
+        // Turning nudges off and on again over and over.
+        for _ in 0..8 {
+            for on in [false, true] {
+                setup.settings[0]
+                    .apply(
+                        NudgeChange {
+                            slack_user: member.clone(),
+                            on,
+                            time_zone: "UTC".to_owned(),
+                            quiet: QuietHours::default(),
+                        },
+                        version,
+                        at,
+                    )
+                    .unwrap();
+                version += 1;
+            }
+            welcomes += setup.send(at + TimeDelta::minutes(1)).len();
+            at += TimeDelta::minutes(30);
+        }
+        assert_eq!(welcomes, MAX_NUDGES_PER_DAY);
+    }
+
+    #[test]
+    fn should_not_take_an_explanation_for_a_new_turn() {
+        let mut setup = Setup::new();
+        setup
+            .settings
+            .push(on("ana", "U0ANA", utc(2026, 12, 16, 9, 0)));
+        setup.send(utc(2026, 12, 16, 10, 0));
+        setup.expectations.push(e7(day(2027, 1, 15)));
+        let mut at = utc(2026, 12, 17, 13, 0);
+        for (number, movement) in [
+            Move::Agree,
+            Move::Deliver {
+                note: Some("Shipped in the 7.1 build.".to_owned()),
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            setup.expectations[0]
+                .apply(
+                    movement,
+                    &login("bruno"),
+                    number as u64 + 1,
+                    &NO_CONTEXT,
+                    at,
+                )
+                .unwrap();
+            at += TimeDelta::minutes(5);
+        }
+        // It waits on ana to confirm.
+        assert_eq!(setup.send(at), vec![(NudgeKind::Arrived, "E-7".to_owned())]);
+        setup.expectations[0]
+            .apply(
+                Move::Explain {
+                    note: "It waited on the SDK release.".to_owned(),
+                    because: None,
+                },
+                &login("bruno"),
+                3,
+                &NO_CONTEXT,
+                at + TimeDelta::minutes(5),
+            )
+            .unwrap();
+        assert_eq!(setup.send(at + TimeDelta::minutes(10)), vec![]);
     }
 
     #[test]

@@ -1003,6 +1003,16 @@ pub(crate) fn nudges_of(conn: &Connection, login: &Login, limit: usize) -> Run<V
     )
 }
 
+/// The nudges still noted as being sent.
+pub(crate) fn nudges_sending(conn: &Connection) -> Run<Vec<NudgeRecord>> {
+    nudge_records(
+        conn,
+        "SELECT record FROM nudges WHERE json_extract(record, '$.state') = 'sending'
+         ORDER BY claimed_at, key",
+        &[],
+    )
+}
+
 /// Every nudge, oldest first.
 pub(crate) fn all_nudges(conn: &Connection) -> Run<Vec<NudgeRecord>> {
     nudge_records(

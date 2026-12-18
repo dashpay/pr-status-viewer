@@ -198,6 +198,8 @@ pub struct Register {
     subscribers: Mutex<Vec<Sender<Change>>>,
     /// True when the service behind the register sends Slack nudges.
     nudge_delivery: AtomicBool,
+    /// The time zones a person's nudge settings may name.
+    time_zones: nudges::TimeZones,
 }
 
 impl Register {
@@ -214,6 +216,7 @@ impl Register {
             store: Mutex::new(store),
             subscribers: Mutex::new(Vec::new()),
             nudge_delivery: AtomicBool::new(false),
+            time_zones: nudges::TimeZones::default(),
         })
     }
 

@@ -198,8 +198,26 @@ impl Nudger {
     }
 }
 
-/// Sends nudges for as long as the service runs.
+/// Sends nudges for as long as the service runs. First it notes what was
+/// still being sent when the service last stopped as possibly sent: it is
+/// never sent again.
 pub async fn run(state: Arc<AppState>, nudger: Nudger) {
+    let now = Utc::now();
+    match state
+        .run(move |register| register.settle_interrupted_nudges(now))
+        .await
+    {
+        Ok(Ok(0)) => {}
+        Ok(Ok(count)) => {
+            tracing::warn!(
+                count,
+                "nudges cut off by the last stop are noted as possibly sent"
+            )
+        }
+        Err(error) | Ok(Err(error)) => {
+            tracing::error!(reason = %error.message, "nudges cut off by the last stop could not be noted")
+        }
+    }
     loop {
         let wait = match nudger.pass(&state, Utc::now()).await {
             Ok(report) => {

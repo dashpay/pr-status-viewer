@@ -139,6 +139,26 @@ async fn should_let_a_person_set_their_own_nudges_and_never_an_agents_token() {
         .send(app)
         .await;
     assert_eq!(bad.error().code, ErrorCode::InvalidInput, "{}", bad.text());
+    // With the service's zone database, as `serve` sets it, a zone it does
+    // not know is refused rather than kept as UTC.
+    service
+        .state
+        .register()
+        .set_time_zones(Arc::new(decisions_service::nudge::IanaZones));
+    let unknown = call(Method::PUT, "/api/v1/me/nudges")
+        .bearer(&token)
+        .json(&serde_json::json!({
+            "expectedVersion": 1,
+            "slackUser": "U0BOB",
+            "on": true,
+            "timeZone": "europe/berlin",
+            "quiet": {"from": 19, "to": 9, "weekends": true}
+        }))
+        .send(app)
+        .await;
+    let refusal = unknown.error();
+    assert_eq!(refusal.code, ErrorCode::InvalidInput);
+    assert_eq!(refusal.problems[0].field, "timeZone");
 
     // An agent's token reads and changes nothing here, even its owner's.
     let agent = service.agent_token("bob", "decide on Bob's Mac");
@@ -267,7 +287,7 @@ async fn should_try_again_later_what_slack_refused() {
     let slack = FakeSlack::default();
     let nudger = nudger(&slack);
     turn_on(register, "bob", "U0BOB", utc(16, 9, 0));
-    slack.answer(Err(SlackError::Refused("internal_error".into())));
+    slack.answer(Err(SlackError::Refused("msg_too_long".into())));
     let report = nudger.pass(&service.state, utc(16, 10, 0)).await.unwrap();
     assert_eq!(report.failed, 1);
     let report = nudger.pass(&service.state, utc(16, 10, 5)).await.unwrap();

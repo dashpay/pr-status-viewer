@@ -254,6 +254,11 @@ fi
 # its owner only; the token itself is never put in the LaunchAgent.
 if [ -f "$SLACK_TOKEN_FILE" ]; then
   chmod 600 "$SLACK_TOKEN_FILE"
+  # The service refuses to start with anything but a bot token, so check
+  # it here, without printing it.
+  if ! tr -d '[:space:]' <"$SLACK_TOKEN_FILE" | grep -Eq '^xoxb-[A-Za-z0-9-]{10,250}$'; then
+    die "$SLACK_TOKEN_FILE does not hold a Slack bot token (xoxb-...). Put the bot token in it, or delete it to leave Slack nudges off."
+  fi
   slack_args=(EnvironmentVariables.DECISIONS_SLACK_TOKEN_FILE "$SLACK_TOKEN_FILE")
   say "Slack nudges are on: the service reads the bot token from $SLACK_TOKEN_FILE."
 else

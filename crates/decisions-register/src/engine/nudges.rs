@@ -16,13 +16,14 @@
 //! [`NudgeRecord::finish`]: decisions_core::nudge::NudgeRecord::finish
 
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use decisions_core::api::{ApiError, ErrorCode, NudgeSettingsView, PutNudgeSettingsRequest};
 use decisions_core::ids::{Login, SlackUserId, StoreKind};
 use decisions_core::limits::{MAX_NUDGES_SHOWN, NUDGE_STALE_HOURS};
 use decisions_core::nudge::{
-    NudgeSettings, Outcome, PlanOptions, Planned, World, plan, unreachable_problem,
+    NudgeSettings, Outcome, PlanOptions, Planned, UtcOnly, World, Zones, plan, welcome_key,
 };
 use decisions_core::port::{self, Endpoint};
 use rusqlite::Connection;
@@ -30,6 +31,17 @@ use rusqlite::Connection;
 use super::{Caller, Register};
 use crate::fail::{Fail, Run};
 use crate::rows;
+
+/// The time zones a person's settings may name, as the service set them.
+/// Until it does, any name of the right form is taken.
+#[derive(Default)]
+pub(crate) struct TimeZones(Mutex<Option<Arc<dyn Zones + Send + Sync>>>);
+
+impl std::fmt::Debug for TimeZones {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TimeZones")
+    }
+}
 
 /// A person's settings, or the defaults when they never set any.
 fn settings_of(conn: &Connection, login: &Login) -> Run<NudgeSettings> {
@@ -68,6 +80,27 @@ impl Register {
         self.nudge_delivery.load(Ordering::Relaxed)
     }
 
+    /// Sets the time zones a person's settings may name: a change that
+    /// names one they do not know is refused, rather than its quiet hours
+    /// quietly kept in UTC. The service sets the zone database it plans
+    /// with.
+    pub fn set_time_zones(&self, zones: Arc<dyn Zones + Send + Sync>) {
+        *self
+            .time_zones
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(zones);
+    }
+
+    fn time_zones(&self) -> Arc<dyn Zones + Send + Sync> {
+        self.time_zones
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_else(|| Arc::new(UtcOnly))
+    }
+
     fn nudge_view(&self, conn: &Connection, login: &Login) -> Run<NudgeSettingsView> {
         Ok(NudgeSettingsView {
             settings: settings_of(conn, login)?,
@@ -94,10 +127,11 @@ impl Register {
     ) -> Result<NudgeSettingsView, ApiError> {
         caller.gate(port::PutNudgeSettings::NAME)?;
         self.nudges_are_the_teams()?;
+        let zones = self.time_zones();
         self.plain_write(|conn| {
             let mut settings = settings_of(conn, &caller.login)?;
             settings
-                .apply(request.change, request.expected_version, now)
+                .apply_in(request.change, request.expected_version, &*zones, now)
                 .map_err(ApiError::from)?;
             rows::put_nudge_settings(conn, &settings)?;
             self.nudge_view(conn, &caller.login)
@@ -128,7 +162,17 @@ impl Register {
                 .collect();
             let expectations = rows::load_expectations(conn)?;
             let questions = rows::load_questions(conn)?;
-            let records = rows::nudges_since(conn, now - TimeDelta::hours(NUDGE_STALE_HOURS + 24))?;
+            let mut records =
+                rows::nudges_since(conn, now - TimeDelta::hours(NUDGE_STALE_HOURS + 24))?;
+            // A welcome never goes stale, so each one's record is read
+            // however old it is: none is ever sent twice.
+            for key in settings.iter().filter_map(welcome_key) {
+                if !records.iter().any(|record| record.key == key)
+                    && let Some(record) = rows::nudge(conn, &key)?
+                {
+                    records.push(record);
+                }
+            }
             let planned = plan(
                 &World {
                     settings: &settings,
@@ -147,10 +191,10 @@ impl Register {
         })
     }
 
-    /// Notes how the try to send the nudge `key` ended. A nudge Slack
-    /// cannot deliver shows why in its person's settings; one that got
-    /// through clears that. A released one is removed, as if it had never
-    /// been set out.
+    /// Notes how the try to send the nudge `key` ended, by core's rules: a
+    /// released first try is forgotten, a released retry waits again, and
+    /// the person's settings show why Slack cannot reach them, or stop
+    /// showing it once a nudge gets through.
     pub fn finish_nudge(
         &self,
         key: &str,
@@ -162,26 +206,36 @@ impl Register {
             let Some(mut record) = rows::nudge(conn, key)? else {
                 return Err(Fail::not_found(format!("nudge {key}")));
             };
-            if *outcome == Outcome::Released {
+            record.finish(outcome, now);
+            if record.is_forgotten() {
                 return rows::delete_nudge(conn, key);
             }
-            let unreachable = record.finish(outcome, now);
             rows::put_nudge(conn, &record)?;
             // What a machine observes does not raise the settings' version.
-            if let Some(mut settings) = rows::nudge_settings(conn, &record.to)? {
-                let problem = match outcome {
-                    Outcome::Unreachable { reason } if unreachable => {
-                        Some(unreachable_problem(settings.slack_user.as_ref(), reason))
-                    }
-                    Outcome::Sent => None,
-                    _ => settings.problem.clone(),
-                };
-                if problem != settings.problem {
-                    settings.problem = problem;
-                    rows::put_nudge_settings(conn, &settings)?;
-                }
+            if let Some(mut settings) = rows::nudge_settings(conn, &record.to)?
+                && settings.note(&record, outcome)
+            {
+                rows::put_nudge_settings(conn, &settings)?;
             }
             Ok(())
+        })
+    }
+
+    /// Notes every nudge still being sent as one that may have gone out:
+    /// the service stopped before it heard how its sending ended. Called
+    /// once when the sender starts, before its first pass, so none of them
+    /// is in flight. Answers how many there were.
+    pub fn settle_interrupted_nudges(&self, now: DateTime<Utc>) -> Result<usize, ApiError> {
+        self.nudges_are_the_teams()?;
+        self.plain_write(|conn| {
+            let mut count = 0;
+            for mut record in rows::nudges_sending(conn)? {
+                if record.interrupted(now) {
+                    rows::put_nudge(conn, &record)?;
+                    count += 1;
+                }
+            }
+            Ok(count)
         })
     }
 
