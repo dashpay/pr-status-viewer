@@ -731,8 +731,8 @@ pub fn decisions_forget_meeting(area: Area<'_>, id: String) -> Result<Empty, Api
 }
 
 #[tauri::command]
-pub fn decisions_google(area: Area<'_>) -> Result<GoogleMeetStatus, ApiError> {
-    area.google()
+pub async fn decisions_google(area: Area<'_>) -> Result<GoogleMeetStatus, ApiError> {
+    area.google().await
 }
 
 /// Opens Google's consent page in the browser and waits for the person.

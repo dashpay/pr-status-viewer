@@ -666,8 +666,9 @@ pub struct DecisionsSettings {
 }
 
 /// The runner's settings as the config file holds them. The first three have
-/// a place in Settings; the grader's provider and its two models, and the
-/// Google client, are changed in the file.
+/// a place in Settings; the grader's provider and its two models are
+/// changed in the file, and so is a Google client of this computer's own,
+/// which is normally not set (the team's service hands the team's out).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunnerConfig {
@@ -701,13 +702,13 @@ pub struct RunnerConfig {
     /// The standard grading model: it grades everything else (Low and
     /// Medium decisions, and the ones filed as simple or trivial to grade).
     pub grader_standard_model: String,
-    /// The client id of the team's Google OAuth client (a Desktop app
-    /// client), for "Sign in with Google". Without one, Google Meet is not
-    /// set up on this computer and pasting meetings still works. Not a
-    /// secret.
+    /// A Google OAuth client id (a Desktop app client) to sign in to
+    /// Google with on this computer, in place of the team's. Normally not
+    /// set: the team's decisions service hands the team's client to the
+    /// app, so nobody copies it into this file. Set it only to try a
+    /// client before the service has it.
     pub google_client_id: Option<String>,
-    /// That client's secret, when Google issued one. Google does not treat
-    /// a desktop client's secret as secret, but it is never logged.
+    /// That client's secret, when Google issued one. Never logged.
     pub google_client_secret: Option<String>,
 }
 

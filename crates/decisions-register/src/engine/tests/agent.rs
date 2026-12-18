@@ -576,6 +576,7 @@ fn attempt(
             .read_feed(caller, decisions_core::api::ReadFeedQuery::default(), now)
             .map(drop),
         "readNudgeSettings" => register.read_nudge_settings(caller).map(drop),
+        "readGoogleClient" => register.read_google_client(caller).map(drop),
         "putNudgeSettings" => register
             .put_nudge_settings(
                 caller,

@@ -737,6 +737,35 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
 }
 
 #[tokio::test]
+async fn should_ask_the_teams_service_for_the_google_client_and_keep_none_here() {
+    use decisions_core::api::GoogleClient;
+
+    let service = TestService::new(&["sam"]);
+    let sam = hub_of(&service, "sam", DeviceKind::Person);
+    let tool = hub_of(&service, "sam", DeviceKind::Agent);
+
+    // The service was given none: the answer says so, and is no error.
+    assert_eq!(sam.google_client().await.unwrap(), None);
+
+    let client = GoogleClient::from_setting(
+        "123-abc.apps.googleusercontent.com",
+        Some("GOCSPX-not-a-real-secret"),
+    );
+    service.register().set_google_client(client.clone());
+    assert_eq!(sam.google_client().await.unwrap(), client);
+
+    // A tool for agents is never given it.
+    let error = api(tool.google_client().await.unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotAllowed);
+
+    // It is the team's service's to hand out: nothing of it is on this
+    // computer, so without the service there is none to be had.
+    service.set_reachable(false);
+    unavailable(sam.google_client().await.unwrap_err());
+    assert_eq!(sam.outbox().count().await.unwrap(), 0);
+}
+
+#[tokio::test]
 async fn should_keep_nudge_settings_in_the_teams_service_only() {
     use decisions_core::api::PutNudgeSettingsRequest;
     use decisions_core::nudge::{NudgeChange, QuietHours};

@@ -1,8 +1,10 @@
 // "Google Meet" in the Decisions settings (desktop app only): how reading it
 // goes, in words; signing in with Google and out again; whether Gemini notes
 // can be read; "Read every meeting I organize"; and the chosen meeting series,
-// added by code or by a Meet link. Where no Google client is set in the
-// app's config, only the one sentence that says so.
+// added by code or by a Meet link. Where there is no Google client (the
+// team's service hands none out, and the app's config names none), only the
+// one sentence that says why, and "Sign out of Google" while a sign-in is
+// still kept.
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { toDecisionsError } from "../api";
@@ -76,7 +78,19 @@ export function GoogleMeetSection() {
       </p>
     );
   } else if (google.state === "notAvailable") {
-    body = <p className="dl-settings__text">{google.message ?? "Google Meet is not set up on this computer."}</p>;
+    body = (
+      <>
+        <p className="dl-settings__text">{google.message ?? "Google Meet is not set up for the team yet."}</p>
+        {google.signInKept && (
+          <>
+            <p className="dl-settings__text">A Google sign-in is still kept on this computer. Nothing is read with it now.</p>
+            <button type="button" className="btn dl-settings__signout" disabled={busy} onClick={() => void act(signOut)}>
+              Sign out of Google
+            </button>
+          </>
+        )}
+      </>
+    );
   } else {
     const signedIn = google.state === "signedIn";
     body = (

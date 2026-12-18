@@ -36,6 +36,8 @@ struct Script {
     seen: Vec<FetchSeen>,
     sign_outs: usize,
     app: Option<crate::google::OAuthApp>,
+    /// Set by a test: a sign-in is kept whatever the state says.
+    kept: bool,
 }
 
 pub struct FakeGoogle {
@@ -96,6 +98,12 @@ impl FakeGoogle {
     pub fn app(&self) -> Option<crate::google::OAuthApp> {
         self.script().app.clone()
     }
+
+    /// A sign-in is kept in the keychain although the state does not say
+    /// "signed in": as when there is no OAuth client to use it with.
+    pub fn keep_sign_in(&self) {
+        self.script().kept = true;
+    }
 }
 
 impl GoogleMeet for FakeGoogle {
@@ -125,8 +133,14 @@ impl GoogleMeet for FakeGoogle {
         Box::pin(async move {
             let mut script = self.script();
             script.sign_outs += 1;
-            script.state = Some(GoogleState::SignedOut);
-            Ok(GoogleState::SignedOut)
+            script.kept = false;
+            // Without an OAuth client the real one stays "not available".
+            let after = match script.state {
+                Some(GoogleState::NotAvailable) => GoogleState::NotAvailable,
+                _ => GoogleState::SignedOut,
+            };
+            script.state = Some(after.clone());
+            Ok(after)
         })
     }
 
@@ -149,6 +163,11 @@ impl GoogleMeet for FakeGoogle {
 
     fn use_app(&self, app: Option<crate::google::OAuthApp>) {
         self.script().app = app;
+    }
+
+    fn keeps_sign_in(&self) -> bool {
+        let script = self.script();
+        script.kept || matches!(script.state, Some(GoogleState::SignedIn { .. }))
     }
 }
 

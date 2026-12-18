@@ -1692,6 +1692,10 @@ impl RunnerSide for RunnerStandIn {
         google_status_of(GoogleMeetState::SignedOut)
     }
 
+    fn refresh_google<'a>(&'a self) -> Boxed<'a, ()> {
+        Box::pin(async {})
+    }
+
     fn google_sign_in<'a>(
         &'a self,
         open: super::source::OpenUrl,
@@ -1726,6 +1730,7 @@ fn google_status_of(state: GoogleMeetState) -> GoogleMeetStatus {
         reading: GoogleReadingSettings::default(),
         last_read_at: None,
         message: None,
+        sign_in_kept: state == GoogleMeetState::SignedIn,
     }
 }
 
@@ -1919,7 +1924,7 @@ async fn should_hand_meetings_on_this_computer_to_the_runner_on_a_desktop_only()
 
     // Google Meet is the runner's too, on a desktop only.
     assert_eq!(
-        world.area.google().unwrap().state,
+        world.area.google().await.unwrap().state,
         GoogleMeetState::SignedOut
     );
     let signed_in = world
@@ -1945,7 +1950,7 @@ async fn should_hand_meetings_on_this_computer_to_the_runner_on_a_desktop_only()
         GoogleMeetState::SignedOut
     );
     let refusals = [
-        phone.area.google().map(drop),
+        phone.area.google().await.map(drop),
         phone.area.set_google_reading(reading).map(drop),
         phone.area.google_sign_out().await.map(drop),
         phone

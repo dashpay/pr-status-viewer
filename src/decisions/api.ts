@@ -646,7 +646,7 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_google: {
     method: "google",
-    when: "Desktop only. Settings, \"Google Meet\": whether a Google client is set in the config (`googleClientId` under `decisions.runner`), who is signed in, whether Gemini notes can be read, and which meetings are read.",
+    when: "Desktop only. Settings, \"Google Meet\": whether the team's service hands out a Google client (the app asks it, at most every ten minutes), who is signed in, whether Gemini notes can be read, and which meetings are read.",
     errors: ["not_allowed", "unavailable"],
     definedBy: "ui",
   },
@@ -1129,6 +1129,7 @@ export const ROUTES = {
   ROADMAP_GROUPING_FAIL: "/api/v1/roadmap/grouping/{run}/fail",
   FEED: "/api/v1/feed",
   MY_NUDGES: "/api/v1/me/nudges",
+  GOOGLE_CLIENT: "/api/v1/google-client",
   MEETINGS: "/api/v1/meetings",
   MEETING: "/api/v1/meetings/{meeting}",
   MEETING_DRAFT: "/api/v1/meetings/{meeting}/drafts/{draft}",

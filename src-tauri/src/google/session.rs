@@ -34,8 +34,7 @@ pub const SIGN_IN_LIMIT: Duration = Duration::from_secs(10 * 60);
 const RENEW_BEFORE_SECONDS: i64 = 60;
 const FORM: &str = "application/x-www-form-urlencoded";
 
-pub const MSG_NOT_AVAILABLE: &str =
-    "Google Meet is not set up on this computer: no Google client is set in PR Status's config.";
+pub const MSG_NOT_AVAILABLE: &str = "Google Meet is not set up for the team yet: the team's decisions service hands out no Google client.";
 pub const MSG_TIMED_OUT: &str =
     "The Google sign-in was not finished within 10 minutes. Sign in again to retry.";
 pub const MSG_EXCHANGE_FAILED: &str = "Google did not finish the sign-in. Sign in again to retry.";
@@ -130,12 +129,24 @@ impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
         if self.app().is_none() {
             return GoogleState::NotAvailable;
         }
+        self.read_once_here();
+        self.lock().state()
+    }
+
+    /// Reads the keychain unless it was read this run. For the callers
+    /// that are not async; [`Self::preload`] at start makes it a no-op.
+    fn read_once_here(&self) {
         if !self.lock().read {
-            // Not preloaded: read here, once.
             let loaded = oauth::load(&*self.keychain);
             self.lock().settle(loaded);
         }
-        self.lock().state()
+    }
+
+    /// True when the keychain holds a sign-in, with or without an OAuth
+    /// client to use it with.
+    pub(super) fn sign_in_kept(&self) -> bool {
+        self.read_once_here();
+        self.lock().stored.is_some()
     }
 
     /// Drive was granted, so notes are read.
@@ -682,6 +693,32 @@ mod tests {
         let err = client.sign_in(Box::new(|_| Ok(()))).await.unwrap_err();
         assert_eq!(err.to_string(), MSG_NOT_AVAILABLE);
         assert!(client.http.sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_kept_sign_in_can_be_ended_without_a_client() {
+        // The client was taken away while a sign-in was kept: it is still
+        // known to be there, and signing out hands it back and deletes it.
+        let keychain = keychain_with(Some(&stored(BOTH)));
+        let client = GoogleClient::with_app(token_server(BOTH, true), Arc::clone(&keychain), None);
+        assert_eq!(client.state(), GoogleState::NotAvailable);
+        assert!(client.keeps_sign_in());
+        assert_eq!(client.sign_out().await.unwrap(), GoogleState::NotAvailable);
+        let revoked = sent_to(&client.http, "/revoke");
+        assert_eq!(revoked.len(), 1);
+        assert_eq!(form(&revoked[0])["token"], "1//kept-refresh-token");
+        assert!(keychain.items.lock().unwrap().is_empty());
+        assert!(!client.keeps_sign_in());
+
+        // Nothing kept: nothing to say, with a client or without.
+        let empty = GoogleClient::with_app(FakeHttp::new(), keychain_with(None), None);
+        assert!(!empty.keeps_sign_in());
+        let signed_in = GoogleClient::with_app(
+            FakeHttp::new(),
+            keychain_with(Some(&stored(BOTH))),
+            app(None),
+        );
+        assert!(signed_in.keeps_sign_in());
     }
 
     #[tokio::test]

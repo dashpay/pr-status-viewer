@@ -6,7 +6,9 @@ use decisions_core::meeting::{DraftingInput, MeetingSource};
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::decisions::runner::google::{MSG_NO_GOOGLE, READ_EVERY};
+use crate::decisions::runner::google::{
+    MSG_GOOGLE_NOT_ASKED, MSG_NO_GOOGLE, READ_EVERY, TEAM_CLIENT_EVERY, TEAM_CLIENT_KEPT_FOR,
+};
 use crate::decisions::runner::meetings::MSG_PRESS_DRAFT_IT;
 use crate::decisions::types::{GoogleMeetState, GoogleReadingSettings, MeetingQueueState};
 use crate::google::fake::{FAKE_LINK, FakeGoogle};
@@ -172,11 +174,11 @@ async fn should_show_when_meetings_were_last_read_not_last_asked() {
     )));
     bench.runner.pass().await;
     assert_eq!(google.fetches().len(), 1);
-    assert_eq!(bench.world.area.google().unwrap().last_read_at, None);
+    assert_eq!(bench.world.area.google().await.unwrap().last_read_at, None);
     bench.pass_time(READ_EVERY);
     bench.runner.pass().await;
     assert_eq!(
-        bench.world.area.google().unwrap().last_read_at,
+        bench.world.area.google().await.unwrap().last_read_at,
         Some(bench.runner.clock.now())
     );
 }
@@ -337,7 +339,7 @@ async fn should_save_the_choice_with_codes_and_start_the_time_again_when_it_grow
 #[tokio::test]
 async fn should_show_the_google_state_in_words_and_sign_in_and_out_on_the_fake() {
     let (bench, google) = bench();
-    let status = bench.world.area.google().unwrap();
+    let status = bench.world.area.google().await.unwrap();
     assert_eq!(status.state, GoogleMeetState::SignedIn);
     assert_eq!(status.email.as_deref(), Some("sam@example.com"));
     assert!(status.notes);
@@ -369,7 +371,7 @@ async fn should_show_the_google_state_in_words_and_sign_in_and_out_on_the_fake()
     google.set_state(GoogleState::Unavailable {
         message: "The keychain could not be read.".to_owned(),
     });
-    let status = bench.world.area.google().unwrap();
+    let status = bench.world.area.google().await.unwrap();
     assert_eq!(status.state, GoogleMeetState::Unavailable);
     assert_eq!(
         status.message.as_deref(),
@@ -380,7 +382,7 @@ async fn should_show_the_google_state_in_words_and_sign_in_and_out_on_the_fake()
 #[tokio::test]
 async fn should_say_google_is_not_available_without_a_client() {
     let bench = Bench::new();
-    let status = bench.world.area.google().unwrap();
+    let status = bench.world.area.google().await.unwrap();
     assert_eq!(status.state, GoogleMeetState::NotAvailable);
     assert_eq!(status.message.as_deref(), Some(MSG_NO_GOOGLE));
     let refused = bench
@@ -395,7 +397,7 @@ async fn should_say_google_is_not_available_without_a_client() {
         .runner
         .set_google(Arc::new(FakeGoogle::new(GoogleState::NotAvailable)));
     assert_eq!(
-        bench.world.area.google().unwrap().state,
+        bench.world.area.google().await.unwrap().state,
         GoogleMeetState::NotAvailable
     );
     assert_eq!(
@@ -410,17 +412,262 @@ async fn should_say_google_is_not_available_without_a_client() {
     );
 }
 
+const TEAM_CLIENT_ID: &str = "123-team.apps.googleusercontent.com";
+const TEAM_CLIENT_SECRET: &str = "GOCSPX-the-teams-not-real-secret";
+
+/// The operator sets the team's Google client on the team's service.
+fn give_the_service_a_client(bench: &Bench) {
+    bench.world.service.register().set_google_client(
+        decisions_core::api::GoogleClient::from_setting(TEAM_CLIENT_ID, Some(TEAM_CLIENT_SECRET)),
+    );
+}
+
+fn client_id_in_use(google: &FakeGoogle) -> Option<String> {
+    google.app().map(|app| app.client_id)
+}
+
+#[tokio::test]
+async fn should_sign_in_as_the_google_client_the_teams_service_hands_out() {
+    let (bench, google) = bench();
+    // The service has none yet, and the config names none: none is used.
+    bench.world.area.google().await.unwrap();
+    assert_eq!(google.app(), None);
+
+    // The operator sets it on the service. It is asked again only after
+    // the pause, and then the app signs in as that client, secret and all.
+    give_the_service_a_client(&bench);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(google.app(), None, "asked again within the pause");
+    bench.pass_time(TEAM_CLIENT_EVERY);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(
+        google.app(),
+        Some(crate::google::OAuthApp {
+            client_id: TEAM_CLIENT_ID.to_owned(),
+            client_secret: Some(TEAM_CLIENT_SECRET.to_owned()),
+        })
+    );
+
+    // A client the config names is used in its place, and the service is
+    // not asked while it does.
+    bench.world.service.forget_seen();
+    bench.set_runner(|runner| {
+        runner.google_client_id = Some("456-mine.apps.googleusercontent.com".to_owned());
+    });
+    bench.pass_time(TEAM_CLIENT_EVERY);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(
+        client_id_in_use(&google).as_deref(),
+        Some("456-mine.apps.googleusercontent.com")
+    );
+    assert!(
+        !bench.world.service.calls().contains(&"readGoogleClient"),
+        "{:?}",
+        bench.world.service.calls()
+    );
+    bench.set_runner(|runner| runner.google_client_id = None);
+
+    // The service away: what it handed out is kept (for a day at most).
+    bench.world.service.set_reachable(false);
+    bench.pass_time(TEAM_CLIENT_EVERY);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+    bench.world.service.set_reachable(true);
+
+    // Taken away on the service: the app signs nobody in as it any more.
+    bench.world.service.register().set_google_client(None);
+    bench.pass_time(TEAM_CLIENT_EVERY);
+    let status = bench.world.area.google().await.unwrap();
+    assert_eq!(google.app(), None);
+    // (The fake says "signed in" whatever client it holds; the real client
+    // answers "not available" without one, which its own tests hold.)
+    assert_eq!(status.state, GoogleMeetState::SignedIn);
+}
+
+#[tokio::test]
+async fn should_ask_the_service_for_the_google_client_at_once_on_a_sign_in_and_on_a_pass() {
+    let (bench, google) = bench();
+    bench.world.area.google().await.unwrap();
+    assert_eq!(google.app(), None);
+
+    // Pressing "Sign in with Google" does not wait for the pause.
+    give_the_service_a_client(&bench);
+    google.push_sign_in(Ok(GoogleState::SignedIn {
+        email: None,
+        notes: false,
+    }));
+    bench
+        .world
+        .area
+        .google_sign_in(Box::new(|_link: &str| Ok(())))
+        .await
+        .unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+
+    // A pass that reads meetings asks too, once the pause is over.
+    bench.world.service.register().set_google_client(None);
+    read_organized(&bench);
+    bench.pass_time(TEAM_CLIENT_EVERY);
+    bench.runner.pass().await;
+    assert_eq!(google.app(), None);
+}
+
+#[tokio::test]
+async fn should_keep_the_teams_google_client_in_memory_only() {
+    let (bench, google) = bench();
+    give_the_service_a_client(&bench);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+    read_organized(&bench);
+    bench.runner.pass().await;
+
+    // Not in the config: nobody's file names the team's client.
+    let settings = bench.world.app.settings.lock().unwrap().runner.clone();
+    assert_eq!(settings.google_client_id, None);
+    assert_eq!(settings.google_client_secret, None);
+    // Not in any file the runner writes.
+    fn files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(&path, found);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    let mut written = Vec::new();
+    files(bench.dir.path(), &mut written);
+    assert!(!written.is_empty(), "the runner wrote no file at all");
+    for path in written {
+        let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+        assert!(
+            !text.contains("GOCSPX") && !text.contains(TEAM_CLIENT_ID),
+            "{} holds the team's Google client",
+            path.display()
+        );
+    }
+}
+
+#[tokio::test]
+async fn should_say_why_there_is_no_google_client_to_sign_in_with() {
+    let not_available = |bench: &Bench| {
+        bench
+            .runner
+            .set_google(Arc::new(FakeGoogle::new(GoogleState::NotAvailable)))
+    };
+
+    // The service answered, and has none.
+    let bench = Bench::new();
+    not_available(&bench);
+    let status = bench.world.area.google().await.unwrap();
+    assert_eq!(status.message.as_deref(), Some(MSG_NO_GOOGLE));
+
+    // The service never answered: it says to connect, not that the team
+    // has none.
+    let bench = Bench::new();
+    not_available(&bench);
+    bench.world.service.set_reachable(false);
+    let status = bench.world.area.google().await.unwrap();
+    assert_eq!(status.state, GoogleMeetState::NotAvailable);
+    assert_eq!(status.message.as_deref(), Some(MSG_GOOGLE_NOT_ASKED));
+    let refused = bench
+        .world
+        .area
+        .google_sign_in(Box::new(|_link: &str| Ok(())))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.message, MSG_GOOGLE_NOT_ASKED);
+}
+
+#[tokio::test]
+async fn should_drop_the_teams_google_client_when_this_computer_is_signed_out_of_the_service() {
+    let (bench, google) = bench();
+    give_the_service_a_client(&bench);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+
+    // This computer's token is revoked, as when its owner is taken off the
+    // list: the next time it asks, it keeps no client.
+    let register = bench.world.service.register();
+    for device in register.operator_devices().unwrap() {
+        register
+            .operator_revoke_device(&device.id, bench.runner.clock.now())
+            .unwrap();
+    }
+    bench.pass_time(TEAM_CLIENT_EVERY);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(google.app(), None);
+
+    // Connected again with a new token: the service is asked at once, with
+    // no pause to wait out, so Settings shows the sign-in straight away.
+    let token = bench
+        .world
+        .service
+        .token(
+            VIEWER,
+            "this computer again",
+            decisions_core::api::DeviceKind::Person,
+        )
+        .expose()
+        .to_owned();
+    bench.world.area.sign_in(token).await.unwrap();
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+}
+
+#[tokio::test]
+async fn should_stop_using_the_teams_google_client_a_day_after_the_service_last_confirmed_it() {
+    let (bench, google) = bench();
+    give_the_service_a_client(&bench);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+
+    // The service out of reach: what it handed out is used for a day.
+    bench.world.service.set_reachable(false);
+    bench.pass_time(TEAM_CLIENT_KEPT_FOR - TimeDelta::minutes(1));
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+    // And no longer: a computer that cannot ask does not go on using it.
+    bench.pass_time(TimeDelta::minutes(2));
+    bench.world.area.google().await.unwrap();
+    assert_eq!(google.app(), None);
+
+    // In reach again: it is handed out again.
+    bench.world.service.set_reachable(true);
+    bench.pass_time(TEAM_CLIENT_EVERY);
+    bench.world.area.google().await.unwrap();
+    assert_eq!(client_id_in_use(&google).as_deref(), Some(TEAM_CLIENT_ID));
+}
+
+#[tokio::test]
+async fn should_let_the_person_sign_out_of_google_when_there_is_no_client_any_more() {
+    let bench = Bench::new();
+    let google = Arc::new(FakeGoogle::new(GoogleState::NotAvailable));
+    google.keep_sign_in();
+    bench.runner.set_google(google.clone());
+
+    let status = bench.world.area.google().await.unwrap();
+    assert_eq!(status.state, GoogleMeetState::NotAvailable);
+    assert!(status.sign_in_kept, "the kept sign-in is not shown");
+
+    let after = bench.world.area.google_sign_out().await.unwrap();
+    assert_eq!(google.sign_outs(), 1);
+    assert_eq!(after.state, GoogleMeetState::NotAvailable);
+    assert!(!after.sign_in_kept);
+}
+
 #[tokio::test]
 async fn should_sign_in_as_the_google_client_the_config_names_as_it_is_now() {
     let (bench, google) = bench();
     // Nothing in the config: no client is handed over.
-    bench.world.area.google().unwrap();
+    bench.world.area.google().await.unwrap();
     assert_eq!(google.app(), None);
     bench.set_runner(|runner| {
         runner.google_client_id = Some(" 123.apps.googleusercontent.com ".to_owned());
         runner.google_client_secret = Some("GOCSPX-fake".to_owned());
     });
-    bench.world.area.google().unwrap();
+    bench.world.area.google().await.unwrap();
     assert_eq!(
         google.app(),
         Some(crate::google::OAuthApp {
@@ -430,6 +677,6 @@ async fn should_sign_in_as_the_google_client_the_config_names_as_it_is_now() {
     );
     // Taken out of the config again: none.
     bench.set_runner(|runner| runner.google_client_id = None);
-    bench.world.area.google().unwrap();
+    bench.world.area.google().await.unwrap();
     assert_eq!(google.app(), None);
 }

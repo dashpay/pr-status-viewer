@@ -234,6 +234,10 @@ pub trait RunnerSide: Send + Sync + 'static {
     fn draft_meeting(&self, id: &str) -> Result<MeetingQueueEntry, ApiError>;
     /// What Settings shows of Google Meet.
     fn google_status(&self) -> GoogleMeetStatus;
+    /// Asks the team's service for the team's Google client when it was
+    /// not asked lately, so that what Settings shows next is current. It
+    /// never fails: a service that is away changes nothing.
+    fn refresh_google<'a>(&'a self) -> Boxed<'a, ()>;
     /// Signs in to Google, opening its consent page with `open`.
     fn google_sign_in<'a>(&'a self, open: OpenUrl)
     -> Boxed<'a, Result<GoogleMeetStatus, ApiError>>;

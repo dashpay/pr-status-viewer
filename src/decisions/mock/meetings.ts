@@ -304,6 +304,7 @@ const SIGNED_OUT: GoogleMeetStatus = {
   reading: { organized: false, series: [] },
   lastReadAt: null,
   message: null,
+  signInKept: false,
 };
 
 const MEET_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
@@ -491,14 +492,14 @@ export function createMockMeetings(deps: MockMeetingsDeps): MockMeetingsApi {
     async googleSignIn() {
       await wait();
       desktopOnly("Reading Google Meet");
-      google = { ...google, state: "signedIn", email: MOCK_GOOGLE_EMAIL, notes: true, message: null };
+      google = { ...google, state: "signedIn", email: MOCK_GOOGLE_EMAIL, notes: true, message: null, signInKept: true };
       return google;
     },
 
     async googleSignOut() {
       await wait();
       desktopOnly("Reading Google Meet");
-      google = { ...google, state: "signedOut", email: null, notes: false, lastReadAt: null, message: null };
+      google = { ...google, state: "signedOut", email: null, notes: false, lastReadAt: null, message: null, signInKept: false };
       return google;
     },
 

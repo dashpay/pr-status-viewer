@@ -138,6 +138,10 @@ pub const MEETING_DRAFT_DISCARD: &str = "/api/v1/meetings/{meeting}/drafts/{draf
 /// sent (GET), change the settings (PUT).
 pub const MY_NUDGES: &str = "/api/v1/me/nudges";
 
+/// The team's Google OAuth client, for a person's own app to sign them in
+/// to Google with (GET).
+pub const GOOGLE_CLIENT: &str = "/api/v1/google-client";
+
 /// Report what an app saw of linked pull requests (POST).
 pub const PULL_REQUESTS_OBSERVED: &str = "/api/v1/pull-requests/observed";
 

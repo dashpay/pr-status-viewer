@@ -169,6 +169,9 @@ pub const NOT_LOCAL: &[&str] = &[
     // questions, which live only there.
     port::ReadNudgeSettings::NAME,
     port::PutNudgeSettings::NAME,
+    // The team's Google client is set once on the team's service, which
+    // hands it out. This computer's register holds none.
+    port::ReadGoogleClient::NAME,
     // A meeting's drafts are its owner's alone, and they live in the
     // team's service so that the owner can confirm them from any device:
     // there are none on this computer's register.

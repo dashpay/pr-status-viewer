@@ -481,6 +481,12 @@ endpoints! {
     /// on or off, the time zone and the quiet hours.
     PutNudgeSettings = "putNudgeSettings": Put routes::MY_NUDGES,
         (()) api::PutNudgeSettingsRequest => api::NudgeSettingsView;
+    /// Reads the team's Google OAuth client, which a person's own app
+    /// signs them in to Google with to read their meetings. The operator
+    /// sets it once, on the service; the answer holds none when the
+    /// service was given none. For a person's own device only.
+    ReadGoogleClient = "readGoogleClient": Get routes::GOOGLE_CLIENT,
+        (()) Empty => api::GoogleClientView;
     /// Hands in a meeting with the drafts a thread made of it. The caller
     /// is its owner, and only the owner ever sees it.
     FileMeeting = "fileMeeting": Post routes::MEETINGS,
@@ -611,6 +617,7 @@ mod tests {
         );
         assert_eq!(ReportEpicIssues::path(&()), "/api/v1/epics/observed");
         assert_eq!(ReadNudgeSettings::path(&()), "/api/v1/me/nudges");
+        assert_eq!(ReadGoogleClient::path(&()), "/api/v1/google-client");
         assert_eq!(ClaimGrouping::path(&()), "/api/v1/roadmap/grouping/claim");
         assert_eq!(ReadFeed::path(&()), "/api/v1/feed");
         assert_eq!(
@@ -656,7 +663,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 81);
+        assert_eq!(ENDPOINTS.len(), 82);
     }
 
     #[test]
@@ -904,6 +911,7 @@ mod tests {
             request_of::<RemoveCategory>(),
             request_of::<ReadFeed>(),
             request_of::<ReadNudgeSettings>(),
+            request_of::<ReadGoogleClient>(),
             request_of::<ListMeetings>(),
             request_of::<ReadMeeting>(),
         ];

@@ -385,6 +385,27 @@ async fn should_never_log_a_token_a_cookie_a_code_or_a_secret() {
     let messages = slack.sent();
     assert!(!messages.is_empty(), "no nudge was sent");
 
+    // The team's Google client: handed to a person's own device, refused
+    // to an agent's token and to a browser session. Its secret is never
+    // logged, whoever asks.
+    let google_secret = "GOCSPX-the-google-client-secret";
+    secrets.push(google_secret.to_owned());
+    service
+        .state
+        .register()
+        .set_google_client(decisions_core::api::GoogleClient::from_setting(
+            "123-abc.apps.googleusercontent.com",
+            Some(google_secret),
+        ));
+    let handed = get("/api/v1/google-client").bearer(&token).send(app).await;
+    assert_eq!(handed.status, StatusCode::OK, "{}", handed.text());
+    assert!(handed.text().contains(google_secret));
+    get("/api/v1/google-client").bearer(&agent).send(app).await;
+    get("/api/v1/google-client")
+        .session(&session)
+        .send(app)
+        .await;
+
     post("/auth/logout")
         .session(&session)
         .origin(ORIGIN)
@@ -415,6 +436,7 @@ async fn should_never_log_a_token_a_cookie_a_code_or_a_secret() {
         "/api/v1/roadmap/grouping/g_1/complete",
         "/api/v1/feed",
         "/api/v1/me/nudges",
+        "/api/v1/google-client",
         "Slack refused the service's token",
         "result=\"sent\"",
     ] {

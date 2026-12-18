@@ -940,11 +940,14 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         Ok(Empty {})
     }
 
-    /// What Settings shows of Google Meet. Desktop only.
-    pub fn google(&self) -> Result<GoogleMeetStatus, ApiError> {
+    /// What Settings shows of Google Meet. Desktop only. The team's
+    /// service is asked for the team's Google client first, when it was
+    /// not asked lately.
+    pub async fn google(&self) -> Result<GoogleMeetStatus, ApiError> {
         let Some(runner) = self.runner().filter(|_| self.desktop) else {
             return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_GOOGLE));
         };
+        runner.refresh_google().await;
         Ok(runner.google_status())
     }
 

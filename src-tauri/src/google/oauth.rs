@@ -6,8 +6,8 @@
 //! `accounts.google.com`, a loopback redirect on a random port, PKCE (S256),
 //! `access_type=offline` for a refresh token, and `prompt=consent` so that
 //! one is given every time. A desktop client's `client_secret` is not
-//! secret, but the token endpoint may ask for it: it is sent only when one
-//! was built in.
+//! secret, but the token endpoint may ask for it: it is sent only when the
+//! client came with one.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -52,8 +52,9 @@ pub struct OAuthApp {
 }
 
 impl OAuthApp {
-    /// The client the config names (`googleClientId`, `googleClientSecret`
-    /// under `decisions.runner`), `None` without a client id. Blank values
+    /// A client from its two values as they were given: by the team's
+    /// service, or by the config (`googleClientId`, `googleClientSecret`
+    /// under `decisions.runner`). `None` without a client id. Blank values
     /// count as none.
     pub fn from_config(client_id: Option<&str>, client_secret: Option<&str>) -> Option<Self> {
         let given = |value: Option<&str>| {

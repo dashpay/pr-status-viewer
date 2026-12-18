@@ -338,6 +338,8 @@ serve! {
     ReadNudgeSettings => |r, c, (), _, _now| r.read_nudge_settings(c);
     PutNudgeSettings => |r, c, (), q, now| r.put_nudge_settings(c, q, now);
 
+    ReadGoogleClient => |r, c, (), _, _now| r.read_google_client(c);
+
     FileMeeting [Filing] => |r, c, (), q, now| r.file_meeting(c, q, now);
     ListMeetings => |r, c, (), q, now| r.list_meetings(c, q, now);
     ReadMeeting => |r, c, id, _, now| r.read_meeting(c, &id, now);

@@ -193,6 +193,9 @@ pub struct Runner<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> {
     meetings_gate: tokio::sync::Mutex<()>,
     /// The Google Meet client, once the app has given it one.
     google: Mutex<Option<Arc<dyn crate::google::GoogleMeet>>>,
+    /// The team's Google OAuth client, as the team's service last handed
+    /// it out. In memory only.
+    team_google: Mutex<google::TeamGoogle>,
     wake: Notify,
 }
 
@@ -235,6 +238,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             meeting_waits: Mutex::new(HashMap::new()),
             meetings_gate: tokio::sync::Mutex::new(()),
             google: Mutex::new(None),
+            team_google: Mutex::new(google::TeamGoogle::default()),
             wake: Notify::new(),
         })
     }
@@ -518,6 +522,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> RunnerSide for R
 
     fn google_status(&self) -> GoogleMeetStatus {
         Runner::google_status(self)
+    }
+
+    fn refresh_google<'a>(&'a self) -> Boxed<'a, ()> {
+        Box::pin(Runner::ask_team_google(self, false))
     }
 
     fn google_sign_in<'a>(

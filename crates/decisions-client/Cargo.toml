@@ -1,6 +1,6 @@
 [package]
 name = "decisions-client"
-version = "0.3.0"
+version = "0.4.0"
 description = "The client side of the decisions register: the service over HTTP, the restricted register on this computer, an outbox, and the one hub the app and the decide tool both use"
 authors = ["QuantumExplorer"]
 license = "MIT"

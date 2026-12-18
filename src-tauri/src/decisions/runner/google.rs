@@ -43,7 +43,58 @@ pub const MAX_SERIES: usize = 20;
 /// within it may still wait to be read, and is not lost.
 pub const GROWN_CHOICE_REACHES_BACK: TimeDelta = TimeDelta::hours(3);
 
-pub(crate) const MSG_NO_GOOGLE: &str = "Google Meet is not set up on this computer: set googleClientId under decisions.runner in PR Status's config.json. Until then, paste a meeting's text instead.";
+/// The team's service is asked for the Google client at most this often,
+/// except when the person presses "Sign in with Google".
+pub const TEAM_CLIENT_EVERY: TimeDelta = TimeDelta::minutes(10);
+/// How long a client the service handed out is used while the service
+/// cannot be asked again. After that it is dropped until the service
+/// answers: a computer that has lost its way to the service does not go on
+/// using the team's client on trust.
+pub const TEAM_CLIENT_KEPT_FOR: TimeDelta = TimeDelta::hours(24);
+
+pub(crate) const MSG_NO_GOOGLE: &str = "Google Meet is not set up for the team yet: the team's decisions service hands out the Google client, and it has none. Whoever runs the service sets it there once. Until then, paste a meeting's text instead.";
+pub(crate) const MSG_GOOGLE_NOT_ASKED: &str = "PR Status could not ask the team's decisions service for the Google client. Connect to the team's service in the Decisions settings, then open this again. Until then, paste a meeting's text instead.";
+pub(crate) const MSG_GOOGLE_NOT_HANDED_OUT: &str = "The team's decisions service did not hand out the Google client. The service may be older than this app. Until then, paste a meeting's text instead.";
+
+/// Why the team's service handed out no Google client.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum NoTeamClient {
+    /// It was never asked, or never gave an answer.
+    #[default]
+    NotAsked,
+    /// It said it has none.
+    HasNone,
+    /// It refused, or does not know the call (an older service).
+    NotHandedOut,
+}
+
+impl NoTeamClient {
+    fn sentence(self) -> &'static str {
+        match self {
+            Self::NotAsked => MSG_GOOGLE_NOT_ASKED,
+            Self::HasNone => MSG_NO_GOOGLE,
+            Self::NotHandedOut => MSG_GOOGLE_NOT_HANDED_OUT,
+        }
+    }
+}
+
+/// What the team's service last said of the team's Google client. In
+/// memory only: it is never written to the config, the state file or the
+/// log, and the next run asks again.
+#[derive(Default)]
+pub(super) struct TeamGoogle {
+    /// The client it handed out. `None` when it has none, when it was not
+    /// asked yet, or when it refused this computer.
+    app: Option<OAuthApp>,
+    /// Why there is none, for the sentence Settings shows.
+    why_none: NoTeamClient,
+    /// When it last answered with `app`.
+    confirmed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// When it was last asked and reached, or was out of reach. `None`
+    /// when this computer was not connected to it at all, so that it is
+    /// asked again as soon as it is.
+    asked_at: Option<chrono::DateTime<chrono::Utc>>,
+}
 
 /// The chosen meetings as the Google client reads them. A code the config
 /// holds that is not one any more is left out.
@@ -66,20 +117,147 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
     }
 
     /// Gives the runner the Google client. Once, at start-up. Without one,
-    /// or without a Google client in the config, Google Meet is not set up.
+    /// or while neither the team's service nor the config names an OAuth
+    /// client, Google Meet is not set up.
     pub fn set_google(&self, google: Arc<dyn GoogleMeet>) {
         *self.google_slot() = Some(google);
     }
 
-    /// The Google client, signing in as the OAuth client the config names
-    /// now ([`OAuthApp::from_config`]), so a changed config takes effect.
-    fn google_client(&self) -> Option<Arc<dyn GoogleMeet>> {
-        let google = self.google_slot().clone()?;
+    fn team_google(&self) -> MutexGuard<'_, TeamGoogle> {
+        self.team_google
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The OAuth client the config names, when it names one: a way to try
+    /// a client on one computer. Normally it names none, and the team's
+    /// service hands the client out.
+    fn configured_app(&self) -> Option<OAuthApp> {
         let settings = self.settings();
-        google.use_app(OAuthApp::from_config(
+        OAuthApp::from_config(
             settings.google_client_id.as_deref(),
             settings.google_client_secret.as_deref(),
-        ));
+        )
+    }
+
+    /// Asks the team's service for the team's Google client and keeps the
+    /// answer in memory. At most every [`TEAM_CLIENT_EVERY`] unless `now`
+    /// is set, and not at all while the config names a client itself.
+    ///
+    /// A service that could not answer just now changes nothing: what it
+    /// handed out before is kept, for [`TEAM_CLIENT_KEPT_FOR`] at most.
+    /// One that refuses this computer, that this computer is not signed
+    /// in to, or that says it has no client, leaves none.
+    pub(super) async fn ask_team_google(&self, now: bool) {
+        if self.configured_app().is_some() {
+            return;
+        }
+        let at = self.clock.now();
+        if !now
+            && self
+                .team_google()
+                .asked_at
+                .is_some_and(|asked| at - asked < TEAM_CLIENT_EVERY)
+        {
+            return;
+        }
+        // No hub before GitHub has said who the viewer is.
+        let Ok(hub) = self.area.hub().await else {
+            return;
+        };
+        self.team_google().asked_at = Some(at);
+        match hub.google_client().await {
+            Ok(client) => {
+                let app = client.and_then(|client| {
+                    OAuthApp::from_config(Some(&client.client_id), client.client_secret.as_deref())
+                });
+                let mut held = self.team_google();
+                if held.app.is_some() != app.is_some() {
+                    log::info!(
+                        "decisions runner: the team's service {} a Google client",
+                        if app.is_some() {
+                            "handed out"
+                        } else {
+                            "has no"
+                        }
+                    );
+                }
+                held.why_none = NoTeamClient::HasNone;
+                held.confirmed_at = app.is_some().then_some(at);
+                held.app = app;
+            }
+            Err(decisions_client::HubError::Api(error))
+                if !matches!(error.code, ErrorCode::Unavailable | ErrorCode::RateLimited) =>
+            {
+                // Not the error's text. The service said no to this
+                // computer, or is older than this app and does not know
+                // the call: it signs nobody in as the team's client.
+                log::info!(
+                    "decisions runner: the team's service did not hand out the Google client"
+                );
+                let mut held = self.team_google();
+                held.why_none = NoTeamClient::NotHandedOut;
+                held.app = None;
+            }
+            Err(decisions_client::HubError::Unavailable(unavailable))
+                if unavailable.state != decisions_client::ConnectionState::Unreachable =>
+            {
+                // This computer is not signed in to the service, or has
+                // no address for it: whoever was taken off the list keeps
+                // no client either. Asked again as soon as it is asked
+                // for, so that connecting shows at once.
+                log::info!(
+                    "decisions runner: not connected to the team's service, so there is no Google client"
+                );
+                let mut held = self.team_google();
+                held.why_none = NoTeamClient::NotAsked;
+                held.app = None;
+                held.asked_at = None;
+            }
+            Err(_) => {
+                // No answer from the service itself: out of reach, busy,
+                // or something in between answered in its place. Nothing
+                // was decided, so what it handed out before is kept.
+                log::info!(
+                    "decisions runner: the team's service could not be asked for the Google client just now"
+                );
+            }
+        }
+    }
+
+    /// The client the team's service handed out, while it is still to be
+    /// used: one the service has not confirmed for
+    /// [`TEAM_CLIENT_KEPT_FOR`] is dropped.
+    fn team_app(&self) -> Option<OAuthApp> {
+        let now = self.clock.now();
+        let mut held = self.team_google();
+        if held.app.is_some()
+            && held
+                .confirmed_at
+                .is_none_or(|at| now - at > TEAM_CLIENT_KEPT_FOR)
+        {
+            log::info!(
+                "decisions runner: the team's service has not confirmed the Google client for a day, so it is not used"
+            );
+            held.app = None;
+            held.why_none = NoTeamClient::NotAsked;
+        }
+        held.app.clone()
+    }
+
+    /// One plain sentence on why Google Meet is not offered.
+    fn no_google_message(&self) -> &'static str {
+        self.team_google().why_none.sentence()
+    }
+
+    /// The Google client, signing in as the OAuth client in use now: the
+    /// one the config names when it names one ([`OAuthApp::from_config`]),
+    /// else the one the team's service handed out. It is handed over each
+    /// time, so a change in either takes effect.
+    fn google_client(&self) -> Option<Arc<dyn GoogleMeet>> {
+        let google = self.google_slot().clone()?;
+        let app = self.configured_app().or_else(|| self.team_app());
+        google.use_app(app);
         Some(google)
     }
 
@@ -91,15 +269,19 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             series: settings.google_reading.series.clone(),
         };
         let last_read_at = self.state().google.last_read_at;
-        let state = self
-            .google_client()
+        let google = self.google_client();
+        let state = google
+            .as_ref()
             .map_or(GoogleState::NotAvailable, |google| google.state());
+        // Also without a client to use it with: the person can then still
+        // sign out, which needs none.
+        let sign_in_kept = google.is_some_and(|google| google.keeps_sign_in());
         let (state, email, notes, message) = match state {
             GoogleState::NotAvailable => (
                 GoogleMeetState::NotAvailable,
                 None,
                 false,
-                Some(MSG_NO_GOOGLE.to_owned()),
+                Some(self.no_google_message().to_owned()),
             ),
             GoogleState::SignedOut => (GoogleMeetState::SignedOut, None, false, None),
             GoogleState::SignedIn { email, notes } => {
@@ -116,6 +298,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             reading,
             last_read_at,
             message,
+            sign_in_kept,
         }
     }
 
@@ -124,11 +307,13 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         &self,
         open: OpenBrowser,
     ) -> Result<GoogleMeetStatus, ApiError> {
+        // Asked for now: a client the service was just given is found.
+        self.ask_team_google(true).await;
         let Some(google) = self.google_client() else {
-            return Err(refusal(ErrorCode::NotAllowed, MSG_NO_GOOGLE));
+            return Err(refusal(ErrorCode::NotAllowed, self.no_google_message()));
         };
         if matches!(google.state(), GoogleState::NotAvailable) {
-            return Err(refusal(ErrorCode::NotAllowed, MSG_NO_GOOGLE));
+            return Err(refusal(ErrorCode::NotAllowed, self.no_google_message()));
         }
         google
             .sign_in(open)
@@ -141,8 +326,9 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
 
     /// Signs out of Google: the sign-in is revoked and deleted.
     pub(super) async fn google_sign_out(&self) -> Result<GoogleMeetStatus, ApiError> {
+        self.ask_team_google(false).await;
         let Some(google) = self.google_client() else {
-            return Err(refusal(ErrorCode::NotAllowed, MSG_NO_GOOGLE));
+            return Err(refusal(ErrorCode::NotAllowed, self.no_google_message()));
         };
         google
             .sign_out()
@@ -226,6 +412,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
     /// them). At most every [`READ_EVERY`], and only while signed in and
     /// something is chosen.
     pub(super) async fn read_google(&self, settings: &RunnerConfig) {
+        self.ask_team_google(false).await;
         let Some(google) = self.google_client() else {
             return;
         };
@@ -311,5 +498,32 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         log::info!(
             "decisions runner: read {queued} meeting(s) from Google ({done} record(s) done)"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_give_each_reason_for_no_google_client_its_own_sentence() {
+        assert_eq!(NoTeamClient::default(), NoTeamClient::NotAsked);
+        assert_eq!(NoTeamClient::NotAsked.sentence(), MSG_GOOGLE_NOT_ASKED);
+        assert_eq!(NoTeamClient::HasNone.sentence(), MSG_NO_GOOGLE);
+        assert_eq!(
+            NoTeamClient::NotHandedOut.sentence(),
+            MSG_GOOGLE_NOT_HANDED_OUT
+        );
+        // Whatever the reason, pasting a meeting still works, and each says so.
+        for sentence in [
+            MSG_GOOGLE_NOT_ASKED,
+            MSG_NO_GOOGLE,
+            MSG_GOOGLE_NOT_HANDED_OUT,
+        ] {
+            assert!(
+                sentence.ends_with("paste a meeting's text instead."),
+                "{sentence}"
+            );
+        }
     }
 }

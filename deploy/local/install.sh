@@ -265,6 +265,44 @@ else
   slack_args=(-remove EnvironmentVariables.DECISIONS_SLACK_TOKEN_FILE)
 fi
 
+# The team's Google client is handed to people's apps when its client id
+# is in its file. Its secret, when Google issued one, is in a file of its
+# own, for its owner only: the secret itself is never put in the
+# LaunchAgent, only where its file is.
+if [ -f "$GOOGLE_CLIENT_SECRET_FILE" ]; then
+  # For its owner only, whatever comes of it below.
+  chmod 600 "$GOOGLE_CLIENT_SECRET_FILE"
+fi
+if [ -f "$GOOGLE_CLIENT_ID_FILE" ]; then
+  google_client_id="$(tr -d '[:space:]' <"$GOOGLE_CLIENT_ID_FILE")"
+  # The service refuses to start with anything that could not be Google's,
+  # so check it here.
+  if ! grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$' <<<"$google_client_id"; then
+    die "$GOOGLE_CLIENT_ID_FILE does not hold a Google OAuth client id, such as 123456789-abc.apps.googleusercontent.com. Put the client id in it, or delete it to hand out no Google client."
+  fi
+  if [ -f "$GOOGLE_CLIENT_SECRET_FILE" ]; then
+    google_args=(
+      EnvironmentVariables.DECISIONS_GOOGLE_CLIENT_ID "$google_client_id"
+      EnvironmentVariables.DECISIONS_GOOGLE_CLIENT_SECRET_FILE "$GOOGLE_CLIENT_SECRET_FILE"
+    )
+    say "The Google client is handed to people's apps, with the secret from $GOOGLE_CLIENT_SECRET_FILE."
+  else
+    google_args=(
+      EnvironmentVariables.DECISIONS_GOOGLE_CLIENT_ID "$google_client_id"
+      -remove EnvironmentVariables.DECISIONS_GOOGLE_CLIENT_SECRET_FILE
+    )
+    say "The Google client is handed to people's apps, without a client secret ($GOOGLE_CLIENT_SECRET_FILE is not there)."
+  fi
+else
+  if [ -f "$GOOGLE_CLIENT_SECRET_FILE" ]; then
+    die "$GOOGLE_CLIENT_SECRET_FILE is there without $GOOGLE_CLIENT_ID_FILE: the secret belongs to a client. Add the client id, or delete the secret."
+  fi
+  google_args=(
+    -remove EnvironmentVariables.DECISIONS_GOOGLE_CLIENT_ID
+    -remove EnvironmentVariables.DECISIONS_GOOGLE_CLIENT_SECRET_FILE
+  )
+fi
+
 staged_service_plist="$DATA_DIR/.$LABEL_SERVICE.plist.new"
 render "$here/org.dash.decisions.service.plist" "$staged_service_plist" \
   -item ProgramArguments.0 "$BIN" \
@@ -272,6 +310,7 @@ render "$here/org.dash.decisions.service.plist" "$staged_service_plist" \
   EnvironmentVariables.DECISIONS_DB "$DB" \
   "${site_args[@]}" \
   "${slack_args[@]}" \
+  "${google_args[@]}" \
   WorkingDirectory "$DATA_DIR" \
   StandardOutPath "$SERVICE_LOG" \
   StandardErrorPath "$SERVICE_LOG"

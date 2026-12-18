@@ -932,9 +932,12 @@ computer" is off. A meeting is read once it has ended and
 its transcript or notes are ready. It then waits under "On this computer"
 until you press "Draft it", or is deleted a day after it was read.
 
-The sign-in is offered once the team's Google OAuth client is set in
-`config.json` (below). Without one, Settings says Google Meet is not set
-up, and pasting still works.
+PR Status signs you in to Google as the team's Google OAuth client. The
+team's decisions service hands that client to your app, so the sign-in is
+offered once whoever runs the service has set it there (below), and you
+are connected to the service. You copy nothing into a file. Until then,
+Settings says Google Meet is not set up for the team, and pasting still
+works.
 
 #### Setting up the Google client (a Workspace admin, once)
 
@@ -954,12 +957,33 @@ up, and pasting still works.
 6. If the Workspace limits which apps may use Drive, allow this one in
    the Admin console: Security, Access and data control, API controls
    (trust internal, domain-owned apps, or mark this app trusted).
-7. Give the client id and the client secret to each person who reads
-   meetings from Google, through a password manager. Google does not treat
-   a desktop app's client secret as secret, but keep it out of chats.
+7. Give the client id and the client secret to whoever runs the team's
+   decisions service, once, through a password manager. Nobody else needs
+   them.
 
-Each person then closes PR Status and adds both under `decisions.runner` in
-`config.json`, beside the grader's settings:
+Whoever runs the service sets both there (`DECISIONS_GOOGLE_CLIENT_ID` and
+`DECISIONS_GOOGLE_CLIENT_SECRET_FILE`, under "Decisions service",
+"Settings"; each deploy folder's README says where they go). The service
+then hands the client to each person's own app when it asks: only to a
+device token of a person on its list, never to a browser, to an agent's
+token or to a feed token. The app keeps it in memory, asks again at most
+every ten minutes and when you press "Sign in with Google", and never
+writes it to a file. So the client is changed, or taken away, in one
+place, and nobody has a copy to lose. Google does not treat a desktop
+app's client secret as a secret (every copy of the app must hold it to
+sign in), but it is handled as one all the same.
+
+When there is no client, Settings says why in one sentence: the service
+has none, the app is not connected to the service, or the service did not
+hand it out. The last is what a service older than 0.4.0 answers, since it
+does not know the call: update the service first. If you were signed in to
+Google when the client went away, Settings still offers "Sign out of
+Google". While the service is out of reach the app goes on using the
+client it was last handed, for a day at most.
+
+To try a client on one computer before the service has it, name it under
+`decisions.runner` in that computer's `config.json`, with PR Status
+closed. It is used in place of the team's while it is there:
 
 ```json
 "decisions": {
@@ -970,9 +994,7 @@ Each person then closes PR Status and adds both under `decisions.runner` in
 }
 ```
 
-Nothing is built into the app, so any build, a release or `npm run tauri
-dev`, signs in with the client its config names. Taking the two out turns
-the sign-in off again.
+Nothing is built into the app.
 
 ## Decisions service
 
@@ -1047,6 +1069,9 @@ Each is an environment variable, or the flag of the same name
 | `DECISIONS_SLACK_TOKEN_FILE` | Not set | A file that holds the Slack app's bot token (`xoxb-...`). Slack nudges are off without a token |
 | `DECISIONS_SLACK_TOKEN` | Not set | The bot token itself. Prefer the file |
 | `DECISIONS_SLACK_DETAIL` | `full` | `full`: a nudge quotes what is expected or asked. `brief`: it says who and by when only |
+| `DECISIONS_GOOGLE_CLIENT_ID` | Not set | The client id of the team's Google OAuth client (a Desktop app client), which the service hands to each person's own app for reading meetings from Google Meet. No client is handed out without it |
+| `DECISIONS_GOOGLE_CLIENT_SECRET_FILE` | Not set | A file that holds that client's secret, when Google issued one |
+| `DECISIONS_GOOGLE_CLIENT_SECRET` | Not set | The client secret itself. Prefer the file |
 | `RUST_LOG` | `info` | How much is logged, to standard error |
 
 "Sign in with GitHub" for browsers is off until the origin, the client id
@@ -1092,6 +1117,18 @@ nudges that are due, through two calls of Slack's Web API,
 is never stored in the database or written to the log, and each nudge is
 one log line with its key and how it ended. The link in a nudge goes to
 `DECISIONS_PUBLIC_ORIGIN` when sign-in is set up.
+
+The team's Google client ("Google Meet", above) is handed out once
+`DECISIONS_GOOGLE_CLIENT_ID` is set: `GET /api/v1/google-client` answers
+with it for a device token of a person on the list, and refuses a browser
+session, an agent's token and a feed token. The service keeps it in memory
+only: it is never in the database, an event, the export or the log, which
+says at start only whether there is one. The service refuses to start
+with a client secret and no client id, with both the secret's file and
+the secret set, or with a value that could not be Google's (a space in
+it, say); an empty secret file hands the client out without a secret. To
+change the client, change the settings and start the service again:
+people's apps ask at most every ten minutes.
 
 ### A feed for other tools
 

@@ -13,6 +13,7 @@ mod decisions;
 pub mod error;
 mod expectations;
 mod feed;
+mod google;
 mod grouping;
 mod inbox;
 mod log;
@@ -45,6 +46,7 @@ pub use expectations::{
     TeamResponse, TeamsResponse,
 };
 pub use feed::ReadFeedQuery;
+pub use google::{GoogleClient, GoogleClientView, MAX_GOOGLE_CLIENT_CHARS};
 pub use grouping::{
     ClaimGroupingRequest, ClaimGroupingResponse, CompleteGroupingRequest, FailGroupingRequest,
     GroupingResponse, LastGrouping,

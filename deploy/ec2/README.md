@@ -31,9 +31,10 @@ container ghcr.io/dashpay/decisions-service:stable
   sign-in.
 - Deploys are pulled. CI publishes the image; the instance looks for a new
   one every five minutes. CI holds no credential for this machine.
-- The sign-in App's client secret, and the Slack app's bot token when
-  nudges are on, are read from the parameter store at each start, through
-  the instance's role, into memory.
+- The sign-in App's client secret, the Slack app's bot token when nudges
+  are on, and the team's Google client's secret when there is one, are
+  read from the parameter store at each start, through the instance's
+  role, into memory.
 - Every night an encrypted copy of the database goes to S3. The instance
   holds only the public key it encrypts to.
 - Security updates install themselves and restart the machine at 04:30
@@ -62,7 +63,7 @@ container ghcr.io/dashpay/decisions-service:stable
 | `systemd/decisions.service` | Runs the container |
 | `systemd/decisions-pull.service`, `.timer` | Pulls the image every five minutes; restarts only when it changed |
 | `systemd/decisions-backup.service`, `.timer` | The nightly encrypted copy to S3 |
-| `bin/decisions-fetch-secret` | Reads the client secret and Slack's token into memory before each start |
+| `bin/decisions-fetch-secret` | Reads the client secret, Slack's token and the Google client's secret into memory before each start |
 | `bin/decisions-pull` | What the pull timer runs |
 | `bin/decisions-backup` | What the backup timer runs |
 | `iam-policy.json` | The instance role's only permissions |
@@ -112,7 +113,9 @@ machine runs exactly what was reviewed.
 
    Enter the secret in the console, not on a command line. A third,
    `/decisions/slack-bot-token`, is only for Slack nudges: see "Slack
-   nudges" below.
+   nudges" below. A fourth, `/decisions/google-client-secret`, is only
+   for reading meetings from Google Meet: see the section of that name
+   below.
 
 6. **The instance role.** Create a role for EC2 with
    [iam-trust-policy.json](iam-trust-policy.json), and give it
@@ -153,7 +156,8 @@ machine runs exactly what was reviewed.
    `AWS_REGION`, `SIGNIN_CLIENT_ID`, `BACKUP_BUCKET` and `DEPLOY_REF` (the
    full commit id of this repository to install from). The parameter names
    and `IMAGE` have working defaults; `SLACK_TOKEN_PARAMETER` is empty, so
-   Slack nudges are off. It refuses to run with a placeholder left in.
+   Slack nudges are off, and `GOOGLE_CLIENT_ID` is empty, so no Google
+   client is handed out. It refuses to run with a placeholder left in.
 2. Launch:
    - The image: Ubuntu Server 24.04 LTS for arm64, published by Canonical.
      AWS keeps its current id in the public parameter
@@ -255,6 +259,45 @@ the token, update the parameter, then `sudo systemctl restart decisions`.
 To turn nudges off for everyone, empty `SLACK_TOKEN_PARAMETER` at the top
 of `part-001` and run it again.
 
+## Reading meetings from Google Meet (optional)
+
+PR Status can read the meetings a person organizes from Google Meet (the
+repository's `README.md`, "Google Meet"). It signs them in to Google as
+the team's Google OAuth client. That client is set once, here, and the
+service hands it to each person's own app: nobody copies it into a file on
+their own computer, and it is changed in one place.
+
+1. A Workspace admin creates the client as the repository's `README.md`
+   describes ("Setting up the Google client"): an Internal, Desktop app
+   OAuth client. Copy its client id and its client secret.
+2. Put the client secret in the parameter store as
+   `/decisions/google-client-secret`, a SecureString, in the console.
+3. Let the instance role read it. [iam-policy.json](iam-policy.json)
+   names `/decisions/google-client-secret`; a role made before this
+   existed needs that line added. With another parameter name, change
+   both.
+4. Set `GOOGLE_CLIENT_ID=<the client id>` and
+   `GOOGLE_SECRET_PARAMETER=/decisions/google-client-secret` at the top of
+   `user-data.sh` on the instance, and run it again, as for Slack above.
+   The client id is not a secret. Its log says whether a Google client is
+   handed out. An instance set up from a `user-data.sh` older than these
+   settings has none of them in its `part-001`: put this version of the
+   script there first, with the instance's own settings filled in.
+
+The client is handed only to a person's own device: not to a browser
+session, an agent's token or a feed token. `journalctl -u decisions` says
+at start whether there is one, never what it is. When the secret cannot
+be read the service still starts and hands the client out without it;
+Google then refuses the sign-in, and the journal says why. To change the
+client's secret, update the parameter, then
+`sudo systemctl restart decisions`. To change the client itself, set the
+new id at the top of `part-001` and run it again. People's apps pick
+either up within ten minutes. After a change of client each person signs
+out of Google and in again in Settings: a sign-in belongs to the client it
+was made with. To hand out none, empty both settings and run `part-001`
+again; an app then shows that Google Meet is not set up, and still offers
+"Sign out of Google" to whoever was signed in.
+
 ## How a deploy happens
 
 The service is released with PR Status, under the same version.
@@ -336,7 +379,7 @@ sudo SIGNIN_CLIENT_ID=<new id> /var/lib/cloud/instance/scripts/part-001
 sudo DEPLOY_REF=<newer commit> /var/lib/cloud/instance/scripts/part-001
 ```
 
-To change the client secret or Slack's token, update the parameter, then
+To change the client secret, Slack's token or the Google client's secret, update the parameter, then
 `sudo systemctl restart decisions`: the secrets are read at each start.
 
 ## Limits to know
@@ -348,7 +391,9 @@ To change the client secret or Slack's token, update the parameter, then
   itself.
 - The first boot needs GitHub (the deploy files and the image), Caddy's
   repository and Ubuntu's mirrors.
-- EC2 takes at most 16 KB of user data; `user-data.sh` is about 15 KB.
+- EC2 takes at most 16,384 bytes of user data, and `user-data.sh` is
+  15,940 as it stands: about 440 are left for the settings you fill in.
+  Before adding to the script, take something out of it.
 
 ## What has been checked
 

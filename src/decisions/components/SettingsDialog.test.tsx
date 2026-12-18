@@ -151,7 +151,7 @@ describe("Decisions settings", () => {
     expect(within(google).queryByText("abc-mnop-xyz")).toBeNull();
   });
 
-  it("should say only that Google Meet is not set up where the config has no Google client", async () => {
+  it("should say only that Google Meet is not set up where the team's service hands out no Google client", async () => {
     const api = createMockDecisionsApi({ latencyMs: 0 });
     vi.spyOn(api, "google").mockResolvedValue({
       state: "notAvailable",
@@ -159,14 +159,38 @@ describe("Decisions settings", () => {
       notes: false,
       reading: { organized: false, series: [] },
       lastReadAt: null,
-      message: "Google Meet is not set up on this computer.",
+      message: "Google Meet is not set up for the team yet.",
+      signInKept: false,
     });
     await renderDecisions(<SettingsDialog onClose={() => undefined} />, { api });
     const google = await screen.findByRole("region", { name: "Google Meet" });
-    await within(google).findByText("Google Meet is not set up on this computer.");
+    await within(google).findByText("Google Meet is not set up for the team yet.");
     expect(within(google).queryByRole("button")).toBeNull();
     expect(within(google).queryByRole("switch")).toBeNull();
     expect(google).not.toHaveTextContent(GOOGLE_EXPLAINED);
+  });
+
+  it("should still offer to sign out of Google where a sign-in is kept and there is no Google client", async () => {
+    const user = userEvent.setup();
+    const api = createMockDecisionsApi({ latencyMs: 0 });
+    const noClient = {
+      state: "notAvailable" as const,
+      email: null,
+      notes: false,
+      reading: { organized: false, series: [] },
+      lastReadAt: null,
+      message: "Google Meet is not set up for the team yet.",
+    };
+    vi.spyOn(api, "google").mockResolvedValue({ ...noClient, signInKept: true });
+    const signOut = vi.spyOn(api, "googleSignOut").mockResolvedValue({ ...noClient, signInKept: false });
+    await renderDecisions(<SettingsDialog onClose={() => undefined} />, { api });
+    const google = await screen.findByRole("region", { name: "Google Meet" });
+    await within(google).findByText("A Google sign-in is still kept on this computer. Nothing is read with it now.");
+    expect(within(google).queryByRole("button", { name: "Sign in with Google" })).toBeNull();
+    await user.click(within(google).getByRole("button", { name: "Sign out of Google" }));
+    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(google).queryByRole("button")).toBeNull());
+    expect(google).toHaveTextContent("Google Meet is not set up for the team yet.");
   });
 
   it("should sign in with a device token pasted once, and forget it at once", async () => {

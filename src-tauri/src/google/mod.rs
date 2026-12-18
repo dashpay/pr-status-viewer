@@ -133,7 +133,7 @@ pub struct FetchOutcome {
     rename_all_fields = "camelCase"
 )]
 pub enum GoogleState {
-    /// No OAuth client id was built in: the sign-in is not offered.
+    /// There is no OAuth client to sign in as: the sign-in is not offered.
     NotAvailable,
     SignedOut,
     SignedIn {
@@ -161,10 +161,16 @@ pub trait GoogleMeet: Send + Sync + 'static {
     fn sign_out<'a>(&'a self) -> Boxed<'a, AppResult<GoogleState>>;
     /// Reads the meetings `request` allows.
     fn fetch<'a>(&'a self, request: FetchRequest<'a>) -> Boxed<'a, AppResult<FetchOutcome>>;
-    /// The OAuth client to sign in as, from the config; `None` when none is
-    /// set, and then the sign-in is not offered. Cheap: the runner hands it
-    /// over each time it uses the client, so a changed config takes effect.
+    /// The OAuth client to sign in as: the one the team's service handed
+    /// out, or the one the config names. `None` when there is none, and
+    /// then the sign-in is not offered. Cheap: the runner hands it over
+    /// each time it uses the client, so a change takes effect.
     fn use_app(&self, app: Option<OAuthApp>);
+    /// True when a sign-in is kept in the keychain, whether or not there
+    /// is an OAuth client to use it with. With none, [`GoogleMeet::state`]
+    /// says "not available", and the person can still sign out. Cheap,
+    /// like `state`.
+    fn keeps_sign_in(&self) -> bool;
 }
 
 /// What the loopback page says during the Google sign-in. Google sends the
@@ -194,8 +200,9 @@ pub struct GoogleClient<H, K> {
 }
 
 impl<H: RemoteHttp, K: SecretStore> GoogleClient<H, K> {
-    /// With no OAuth client yet: the runner hands over the one the config
-    /// names ([`GoogleMeet::use_app`]).
+    /// With no OAuth client yet: the runner hands over the one the team's
+    /// service handed out, or the one the config names
+    /// ([`GoogleMeet::use_app`]).
     pub fn new(http: H, keychain: Arc<K>) -> Self {
         Self::with_app(http, keychain, None)
     }
@@ -270,6 +277,10 @@ impl<H: RemoteHttp, K: SecretStore> GoogleMeet for GoogleClient<H, K> {
             .app
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = app;
+    }
+
+    fn keeps_sign_in(&self) -> bool {
+        self.sign_in_kept()
     }
 }
 
