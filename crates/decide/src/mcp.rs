@@ -5,20 +5,28 @@
 //! app's own MCP client: `initialize`, `notifications/initialized`,
 //! `ping`, `tools/list` and `tools/call`. Each tool does what the command
 //! of the same name does, through the same code. No tool answers a
-//! decision. Standard output carries only messages; anything else goes to
+//! decision, and the tools for expectations, questions and the roadmap
+//! only read. Standard output carries only messages; anything else goes to
 //! standard error.
 
 use decisions_core::decision::Visibility;
 use decisions_core::edit::FieldChange;
-use decisions_core::ids::{DecisionId, IdempotencyKey, Login, Repo, ThreadId};
+use decisions_core::ids::{
+    CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, Login, QuestionId, Repo,
+    TeamName, ThreadId,
+};
 use decisions_core::link::{Direction, NewLink};
 use decisions_core::schema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::app::{App, ListArgs, Outcome, comment_kind, guide_output, parse_filing};
-use crate::links::{EpicFlags, parse_on, parse_target};
+use crate::app::{
+    App, EpicListArgs, ExpectationListArgs, ListArgs, Outcome, QuestionListArgs, TextSearch,
+    comment_kind, guide_output, parse_filing,
+};
+use crate::cli::Show;
+use crate::links::{EpicFlags, parse_on, parse_target, parse_wanted};
 use crate::output::Failure;
 
 /// The version of the protocol this server speaks.
@@ -116,6 +124,71 @@ fn visibility_property() -> Value {
         "enum": ["team", "restricted"],
         "description": "Who may see it. `restricted` keeps it on this computer only: use it for anything that touches a finding that is not public. `team` sends it to the team's register. When you cannot tell, leave it out or say `restricted`: without this, the filing's own `visibility` is used, and without that it is restricted.",
     })
+}
+
+fn show_property(closed: &str) -> Value {
+    json!({
+        "type": "string",
+        "enum": ["open", "closed", "all"],
+        "description": format!("Which to list: the open ones (when left out), the {closed} ones, or all."),
+    })
+}
+
+fn limit_property() -> Value {
+    json!({"type": "integer", "minimum": 1, "maximum": 200, "description": "How many to return."})
+}
+
+fn cursor_property() -> Value {
+    text("Where the page starts: the `nextCursor` of the page before.")
+}
+
+/// The arguments every search takes.
+fn search_arguments(what: &str) -> Value {
+    arguments(
+        vec![
+            (
+                "text",
+                text(
+                    "A few words. A record that holds any of them is found, the one that holds the most first.",
+                ),
+            ),
+            (
+                "includeClosed",
+                flag(&format!(
+                    "Also look among the {what} that are over. Off when left out."
+                )),
+            ),
+            (
+                "limit",
+                json!({"type": "integer", "minimum": 1, "maximum": 200, "description": "How many to return at most. 10 when left out."}),
+            ),
+        ],
+        &["text"],
+        vec![],
+    )
+}
+
+/// The arguments of the two lists of records between two people.
+fn involving_arguments(extra: Vec<(&str, Value)>) -> Value {
+    let mut properties = vec![
+        (
+            "involves",
+            text("Only those this person, a GitHub login, is one of the two in."),
+        ),
+        (
+            "mine",
+            flag("Only those the person you work for is one of the two in."),
+        ),
+        (
+            "waitsOn",
+            text("Only those that wait on this person's answer, a GitHub login."),
+        ),
+        ("show", show_property("closed")),
+        ("limit", limit_property()),
+        ("cursor", cursor_property()),
+    ];
+    properties.extend(extra);
+    arguments(properties, &[], vec![])
 }
 
 fn key_property() -> Value {
@@ -307,6 +380,131 @@ pub fn tools() -> Vec<Tool> {
             description: "When to file a decision and when not to, how to file one well, when to keep it restricted, and what to do after filing. Read it once before the first filing.",
             input_schema: arguments(vec![], &[], vec![]),
         },
+        Tool {
+            name: "expectations_list",
+            description: "List expectations: what one person expects of another person or of a team by a date, newest first, with how each stands and whose answer it waits on. Read only: you cannot set, agree to or change an expectation. They live only in the team's register.",
+            input_schema: involving_arguments(vec![
+                (
+                    "team",
+                    text("Only those expected of this team, by its short name."),
+                ),
+                (
+                    "parent",
+                    text("Only the sub-expectations of this expectation, such as E-7."),
+                ),
+            ]),
+        },
+        Tool {
+            name: "expectations_read",
+            description: "Read one expectation in full: what is expected, of whom, by when, how it stands, its sub-expectations and the whole exchange between the two. Read only.",
+            input_schema: arguments(
+                vec![("id", text("The expectation's id, such as E-7."))],
+                &["id"],
+                vec![],
+            ),
+        },
+        Tool {
+            name: "expectations_trace",
+            description: "Follow an expectation down its sub-expectations to why it is late or was not met, and where it slipped first. Read only.",
+            input_schema: arguments(
+                vec![("id", text("The expectation's id, such as E-7."))],
+                &["id"],
+                vec![],
+            ),
+        },
+        Tool {
+            name: "expectations_find",
+            description: "Look for expectations by a few words of what is expected or why. Read only.",
+            input_schema: search_arguments("expectations"),
+        },
+        Tool {
+            name: "questions_list",
+            description: "List the plain questions people asked each other, newest first, with the answer once there is one and whose answer each waits on. Read only: you cannot ask or answer a question. They live only in the team's register.",
+            input_schema: involving_arguments(vec![]),
+        },
+        Tool {
+            name: "questions_read",
+            description: "Read one question in full: who asked whom, the context, the answers to pick from, the answer and the exchange. Read only.",
+            input_schema: arguments(
+                vec![("id", text("The question's id, such as Q-3."))],
+                &["id"],
+                vec![],
+            ),
+        },
+        Tool {
+            name: "questions_find",
+            description: "Look for questions by a few words, for example to see whether something was already asked and answered: then call it with includeClosed true, since an answered question is closed. Read only.",
+            input_schema: search_arguments("questions"),
+        },
+        Tool {
+            name: "epics_list",
+            description: "List the roadmap's epics by category, each with its GitHub issue, how many issues and pull requests belong to it, and what is in its way. Read only: you cannot change the roadmap.",
+            input_schema: arguments(
+                vec![
+                    (
+                        "category",
+                        text("Only the epics in this category, by its short name."),
+                    ),
+                    ("uncategorized", flag("Only the epics in no category.")),
+                    (
+                        "project",
+                        text("Only the epics of this repository, as owner/name."),
+                    ),
+                    ("show", show_property("done or dropped")),
+                ],
+                &[],
+                vec![],
+            ),
+        },
+        Tool {
+            name: "epics_read",
+            description: "Read one epic in full: its GitHub issue, what belongs to it, and the open decisions, questions and expectations in its way. Read only.",
+            input_schema: arguments(
+                vec![("id", text("The epic's id, such as R-3."))],
+                &["id"],
+                vec![],
+            ),
+        },
+        Tool {
+            name: "epics_find",
+            description: "Find which epic your work belongs to: give `item` (an issue or pull request as owner/name#123, or a decision, question or expectation id) for the epic that holds it, is anchored to it or has it in its way; or give `text` for epics by a few words of their title, summary, category or GitHub issue's title. Only what was joined to an epic itself counts for `item`: for a pull request, look for the issue it closes too. Read only.",
+            input_schema: arguments(
+                vec![
+                    (
+                        "text",
+                        text(
+                            "A few words of the epic's title, summary, category or GitHub issue's title.",
+                        ),
+                    ),
+                    (
+                        "item",
+                        text(
+                            "What the epic holds: owner/name#123, a GitHub address, or an id such as D-12, Q-3 or E-7.",
+                        ),
+                    ),
+                    (
+                        "includeClosed",
+                        flag("Also look among epics that are done or dropped. Off when left out."),
+                    ),
+                    (
+                        "limit",
+                        json!({"type": "integer", "minimum": 1, "maximum": 200, "description": "With `text`: how many to return at most. 10 when left out."}),
+                    ),
+                ],
+                &[],
+                vec![],
+            ),
+        },
+        Tool {
+            name: "categories_list",
+            description: "List the roadmap's categories, with how many open and closed epics each has. Read only.",
+            input_schema: arguments(vec![], &[], vec![]),
+        },
+        Tool {
+            name: "teams_list",
+            description: "List the teams something can be expected of or asked of, with each team's lead and members. Read only.",
+            input_schema: arguments(vec![], &[], vec![]),
+        },
     ]
 }
 
@@ -394,6 +592,110 @@ struct DraftArgs {
     filing: Value,
     visibility: Option<Visibility>,
     key: Option<IdempotencyKey>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExpectationListToolArgs {
+    involves: Option<Login>,
+    #[serde(default)]
+    mine: bool,
+    waits_on: Option<Login>,
+    team: Option<TeamName>,
+    parent: Option<ExpectationId>,
+    show: Option<ShowArg>,
+    limit: Option<u32>,
+    cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct QuestionListToolArgs {
+    involves: Option<Login>,
+    #[serde(default)]
+    mine: bool,
+    waits_on: Option<Login>,
+    show: Option<ShowArg>,
+    limit: Option<u32>,
+    cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EpicListToolArgs {
+    category: Option<CategoryName>,
+    #[serde(default)]
+    uncategorized: bool,
+    project: Option<Repo>,
+    show: Option<ShowArg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SearchArgs {
+    text: String,
+    #[serde(default)]
+    include_closed: bool,
+    limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EpicFindArgs {
+    text: Option<String>,
+    item: Option<String>,
+    #[serde(default)]
+    include_closed: bool,
+    limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExpectationIdArgs {
+    id: ExpectationId,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct QuestionIdArgs {
+    id: QuestionId,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EpicIdArgs {
+    id: EpicId,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct NoArgs {}
+
+/// `show` as a tool takes it.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ShowArg {
+    Open,
+    Closed,
+    All,
+}
+
+fn show_of(show: Option<ShowArg>) -> Show {
+    match show {
+        None | Some(ShowArg::Open) => Show::Open,
+        Some(ShowArg::Closed) => Show::Closed,
+        Some(ShowArg::All) => Show::All,
+    }
+}
+
+impl From<SearchArgs> for TextSearch {
+    fn from(args: SearchArgs) -> Self {
+        TextSearch {
+            text: args.text,
+            include_closed: args.include_closed,
+            limit: args.limit,
+        }
+    }
 }
 
 fn read_arguments<T: serde::de::DeserializeOwned>(
@@ -489,6 +791,101 @@ pub async fn call_tool(app: &App, name: &str, arguments: Value) -> Option<Outcom
             Err(failure) => Err(failure),
         },
         "decisions_guide" => Ok(guide_output()),
+        "expectations_list" => match read_arguments::<ExpectationListToolArgs>(name, arguments) {
+            Ok(args) => {
+                app.expectations(ExpectationListArgs {
+                    involves: args.involves,
+                    mine: args.mine,
+                    waits_on: args.waits_on,
+                    team: args.team,
+                    parent: args.parent,
+                    show: show_of(args.show),
+                    limit: args.limit,
+                    cursor: args.cursor,
+                })
+                .await
+            }
+            Err(failure) => Err(failure),
+        },
+        "expectations_read" => match read_arguments::<ExpectationIdArgs>(name, arguments) {
+            Ok(args) => app.expectation(&args.id).await,
+            Err(failure) => Err(failure),
+        },
+        "expectations_trace" => match read_arguments::<ExpectationIdArgs>(name, arguments) {
+            Ok(args) => app.trace(&args.id).await,
+            Err(failure) => Err(failure),
+        },
+        "expectations_find" => match read_arguments::<SearchArgs>(name, arguments) {
+            Ok(args) => app.find_expectations(args.into()).await,
+            Err(failure) => Err(failure),
+        },
+        "questions_list" => match read_arguments::<QuestionListToolArgs>(name, arguments) {
+            Ok(args) => {
+                app.questions(QuestionListArgs {
+                    involves: args.involves,
+                    mine: args.mine,
+                    waits_on: args.waits_on,
+                    show: show_of(args.show),
+                    limit: args.limit,
+                    cursor: args.cursor,
+                })
+                .await
+            }
+            Err(failure) => Err(failure),
+        },
+        "questions_read" => match read_arguments::<QuestionIdArgs>(name, arguments) {
+            Ok(args) => app.question(&args.id).await,
+            Err(failure) => Err(failure),
+        },
+        "questions_find" => match read_arguments::<SearchArgs>(name, arguments) {
+            Ok(args) => app.find_questions(args.into()).await,
+            Err(failure) => Err(failure),
+        },
+        "epics_list" => match read_arguments::<EpicListToolArgs>(name, arguments) {
+            Ok(args) => {
+                app.epics(EpicListArgs {
+                    category: args.category,
+                    uncategorized: args.uncategorized,
+                    project: args.project,
+                    show: show_of(args.show),
+                })
+                .await
+            }
+            Err(failure) => Err(failure),
+        },
+        "epics_read" => match read_arguments::<EpicIdArgs>(name, arguments) {
+            Ok(args) => app.epic(&args.id).await,
+            Err(failure) => Err(failure),
+        },
+        "epics_find" => match read_arguments::<EpicFindArgs>(name, arguments) {
+            Ok(args) => match (args.item, args.text) {
+                (Some(_), Some(_)) => Err(Failure::bad_input("Give `item` or `text`, not both.")),
+                (Some(item), None) => match parse_wanted(&item) {
+                    Ok(wanted) => app.epics_holding(&wanted, args.include_closed).await,
+                    Err(error) => Err(Failure::bad_input(error)),
+                },
+                (None, Some(text)) => {
+                    app.find_epics(TextSearch {
+                        text,
+                        include_closed: args.include_closed,
+                        limit: args.limit,
+                    })
+                    .await
+                }
+                (None, None) => Err(Failure::bad_input(
+                    "Say what to look for: give `item` for the epic that holds it, or `text`.",
+                )),
+            },
+            Err(failure) => Err(failure),
+        },
+        "categories_list" => match read_arguments::<NoArgs>(name, arguments) {
+            Ok(NoArgs {}) => app.categories().await,
+            Err(failure) => Err(failure),
+        },
+        "teams_list" => match read_arguments::<NoArgs>(name, arguments) {
+            Ok(NoArgs {}) => app.teams().await,
+            Err(failure) => Err(failure),
+        },
         _ => return None,
     };
     Some(outcome)
@@ -609,7 +1006,7 @@ pub async fn handle(app: &App, line: &str) -> Option<Value> {
                         "title": "Decisions register",
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. Call decisions_guide once before the first filing.",
+                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. Call decisions_guide once before the first filing. The expectations_, questions_, epics_, categories_ and teams_ tools only read: use epics_find with `item` to see which epic your work belongs to.",
                 }),
             )
         }

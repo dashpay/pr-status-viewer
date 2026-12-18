@@ -7,7 +7,7 @@ leaving it as a question at the end of a reply.
 | Path | What it is |
 | --- | --- |
 | `rules/decisions.md` | The standing rule, about a dozen lines, for `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Every agent reads it in every thread. |
-| `skills/decide/SKILL.md` | The skill an agent loads when it reaches such a choice: what counts, looking first, a complete filing, team or restricted, what to do after filing and when the answer comes. |
+| `skills/decide/SKILL.md` | The skill an agent loads when it reaches such a choice: what counts, looking first, a complete filing, team or restricted, what to do after filing and when the answer comes, and reading expectations, questions and the roadmap. |
 | `sweeper/` | A scheduled T3 Code task that reads the last message of recent threads and drafts the choices agents still left in prose. Its README says how to set it up. |
 | `backfill/prompt.md` | A one-time prompt that files the open decisions already written in notes, triage lists and epics. |
 | `install.sh` | Installs the skill for Claude Code (and Codex) and prints the rule to paste. |
@@ -21,7 +21,10 @@ leaving it as a question at the end of a reply.
 2. **The skill** says how, in full, when an agent needs it. Where the skill is
    not installed, `decide guide` gives the short version.
 3. **`decide`** files, finds and describes decisions. It cannot answer one, so
-   no agent can, whatever the text says.
+   no agent can, whatever the text says. It also reads the team's
+   expectations, questions and roadmap (`decide epic find --item
+   owner/name#123` says which epic a pull request belongs to), and changes
+   none of them.
 4. **The sweep** catches what agents still leave in prose, as drafts in PR
    Status's Inbox for the person to confirm or dismiss.
 5. **The backfill** runs once, to move the open decisions already written in

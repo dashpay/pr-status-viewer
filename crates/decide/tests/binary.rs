@@ -273,6 +273,19 @@ fn should_work_as_an_agent_uses_it_against_the_real_service() {
     assert_eq!(decide(&home, &["file"], "not json", &[]).code, 3);
     assert_eq!(decide(&home, &["outcome", "D-1"], "", &[]).code, 3);
 
+    // Expectations, questions and the roadmap: read from the service.
+    let questions = decide(&home, &["--json", "question", "list"], "", &[]);
+    assert_eq!(questions.code, 0, "{}", questions.stdout);
+    assert_eq!(
+        questions.json(),
+        json!({"questions": [], "nextCursor": null})
+    );
+    let epics = decide(&home, &["epic", "list"], "", &[]);
+    assert_eq!(epics.code, 0, "{}", epics.stderr);
+    assert_eq!(epics.stdout, "No epics match.\n");
+    let unknown = decide(&home, &["expectation", "read", "E-1"], "", &[]);
+    assert_eq!(unknown.code, 1, "{}", unknown.stderr);
+
     let status = decide(&home, &["status", "--json"], "", &[]).json();
     assert_eq!(status["state"], "connected");
     assert_eq!(status["device"]["kind"], "agent");
@@ -284,6 +297,13 @@ fn should_work_as_an_agent_uses_it_against_the_real_service() {
     service.stop();
     let away = decide(&home, &["read", "D-1"], "", &[]);
     assert_eq!(away.code, 2, "{}", away.stderr);
+    let away = decide(&home, &["epic", "find", "--item", "D-1"], "", &[]);
+    assert_eq!(away.code, 2, "{}", away.stderr);
+    assert!(
+        away.stderr.contains("kept only in the team's register"),
+        "{}",
+        away.stderr
+    );
     assert_eq!(decide(&home, &["read", "L-1"], "", &[]).code, 0);
     let other = FILING.replace("Which host should the service run on?", "Which region?");
     let queued = decide(&home, &["--json", "file", "--team"], &other, &thread);
@@ -337,7 +357,7 @@ fn should_serve_mcp_on_standard_input_and_output() {
         .collect();
     assert_eq!(answers.len(), 4);
     assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 22);
     assert_eq!(answers[2]["result"]["structuredContent"]["id"], "L-1");
     assert_eq!(answers[2]["result"]["isError"], false);
     assert_eq!(
@@ -355,7 +375,20 @@ fn should_print_help_a_guide_and_schemas_without_being_set_up() {
     assert_eq!(help.code, 0);
     assert!(help.stdout.contains("Exit codes:"), "{}", help.stdout);
     for command in [
-        "setup", "find", "file", "read", "list", "update", "comment", "draft", "mcp",
+        "setup",
+        "find",
+        "file",
+        "read",
+        "list",
+        "update",
+        "comment",
+        "draft",
+        "expectation",
+        "question",
+        "epic",
+        "category",
+        "team",
+        "mcp",
     ] {
         assert!(
             help.stdout.contains(&format!("\n  {command} ")),

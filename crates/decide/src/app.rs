@@ -15,29 +15,38 @@ use decisions_client::{
 };
 use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddOptionRequest, DecisionView, DeviceKind, DeviceToken,
-    EditOptionRequest, Empty, ErrorCode, FileDecisionRequest, FileDraftRequest, FindDecisionsQuery,
-    ListDecisionsQuery, ListOrder, RegradeRequest, StatusFilter, UpdateDecisionRequest,
-    VersionQuery,
+    EditOptionRequest, Empty, EpicFilter, EpicView, ErrorCode, ExpectationFilter,
+    FileDecisionRequest, FileDraftRequest, FindDecisionsQuery, ListDecisionsQuery,
+    ListExpectationsQuery, ListOrder, ListQuestionsQuery, Page, QuestionFilter, ReadRoadmapQuery,
+    RegradeRequest, RoadmapView, StatusFilter, UpdateDecisionRequest, VersionQuery,
 };
 use decisions_core::decision::{DecisionOption, OptionSource, Visibility};
 use decisions_core::edit::FieldChange;
 use decisions_core::event::CommentKind;
 use decisions_core::filing::NewDecision;
-use decisions_core::ids::{DecisionId, IdempotencyKey, LinkId, Login, OptionId, Repo, ThreadId};
+use decisions_core::ids::{
+    CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, LinkId, Login, OptionId,
+    QuestionId, Repo, TeamName, ThreadId,
+};
+use decisions_core::limits::{DEFAULT_FIND_LIMIT, MAX_PAGE_SIZE};
 use decisions_core::link::{Direction, LinkTarget, NewLink, WorkBrief};
 use decisions_core::port;
+use decisions_core::roadmap::{Epic, Item};
 use decisions_core::schema;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
 use crate::cli::{
-    Cli, Command, ExampleKind, Input, LinkCommand, OptionCommand, OptionFields, SchemaKind, Where,
+    CategoryCommand, Cli, Command, EpicCommand, ExampleKind, ExpectationCommand, Input, Involving,
+    LinkCommand, OptionCommand, OptionFields, QuestionCommand, SchemaKind, Search, Show,
+    TeamCommand, Where,
 };
 use crate::guide::{GUIDE, example_filing};
 use crate::keys::{draft_key, filing_key};
-use crate::links::{EpicFlags, describe, parse_on, parse_target};
+use crate::links::{EpicFlags, Wanted, describe, parse_on, parse_target, parse_wanted};
 use crate::output::{Exit, Failure, Output, sentence};
 use crate::render;
+use crate::search;
 
 /// What a command gives back.
 pub type Outcome = Result<Output, Failure>;
@@ -97,6 +106,72 @@ pub struct ListArgs {
     pub cursor: Option<String>,
 }
 
+/// Which expectations `expectation list` shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExpectationListArgs {
+    /// Only those this person is one of the two in.
+    pub involves: Option<Login>,
+    /// Only those the person the tool works for is one of the two in.
+    pub mine: bool,
+    /// Only those that wait on this person's answer.
+    pub waits_on: Option<Login>,
+    /// Only those expected of this team.
+    pub team: Option<TeamName>,
+    /// Only the sub-expectations of this one.
+    pub parent: Option<ExpectationId>,
+    /// Open ones, closed ones, or all.
+    pub show: Show,
+    /// How many to show.
+    pub limit: Option<u32>,
+    /// Where the page starts.
+    pub cursor: Option<String>,
+}
+
+/// Which questions `question list` shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestionListArgs {
+    /// Only those this person asked or was asked.
+    pub involves: Option<Login>,
+    /// Only those the person the tool works for asked or was asked.
+    pub mine: bool,
+    /// Only those that wait on this person's answer.
+    pub waits_on: Option<Login>,
+    /// Open ones, closed ones, or all.
+    pub show: Show,
+    /// How many to show.
+    pub limit: Option<u32>,
+    /// Where the page starts.
+    pub cursor: Option<String>,
+}
+
+/// Which epics `epic list` shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EpicListArgs {
+    /// Only the epics in this category.
+    pub category: Option<CategoryName>,
+    /// Only the epics in no category.
+    pub uncategorized: bool,
+    /// Only the epics of this repository.
+    pub project: Option<Repo>,
+    /// Open ones, done or dropped ones, or all.
+    pub show: Show,
+}
+
+/// What `expectation find`, `question find` and `epic find` look for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextSearch {
+    /// A few words.
+    pub text: String,
+    /// Also look among the closed ones.
+    pub include_closed: bool,
+    /// How many to show at most.
+    pub limit: Option<u32>,
+}
+
+/// How many pages of [`MAX_PAGE_SIZE`] records `expectation find` and
+/// `question find` read at most, newest first.
+pub const FIND_PAGES: usize = 10;
+
 /// The tool, set up for one run.
 pub struct App {
     dir: DataDir,
@@ -116,6 +191,172 @@ fn read_json<T: serde::de::DeserializeOwned>(
 }
 
 const SEE_FILING: &str = "See `decide example filing` and `decide schema filing`.";
+
+/// A failure to read a record only the team's service holds: the same as
+/// any other, and when the service is not there, saying that these
+/// records are never on this computer.
+fn team_only(error: HubError) -> Failure {
+    let mut failure = Failure::from(error);
+    if matches!(failure.exit, Exit::NotSetUp | Exit::Unreachable) {
+        failure.message = format!(
+            "{} Expectations, questions and the roadmap are kept only in the team's register.",
+            failure.message.trim_end()
+        );
+    }
+    failure
+}
+
+impl Show {
+    fn expectations(self) -> ExpectationFilter {
+        match self {
+            Show::Open => ExpectationFilter::Open,
+            Show::Closed => ExpectationFilter::Closed,
+            Show::All => ExpectationFilter::All,
+        }
+    }
+
+    fn questions(self) -> QuestionFilter {
+        match self {
+            Show::Open => QuestionFilter::Open,
+            Show::Closed => QuestionFilter::Closed,
+            Show::All => QuestionFilter::All,
+        }
+    }
+
+    fn epics(self) -> EpicFilter {
+        match self {
+            Show::Open => EpicFilter::Open,
+            Show::Closed => EpicFilter::Closed,
+            Show::All => EpicFilter::All,
+        }
+    }
+
+    fn of(include_closed: bool) -> Self {
+        if include_closed {
+            Show::All
+        } else {
+            Show::Open
+        }
+    }
+}
+
+/// Reads pages from `page` until there are no more, or [`FIND_PAGES`] of
+/// them. Answers with the rows and whether every page was read.
+pub(crate) async fn every_page<T, F, Fut>(mut page: F) -> Result<(Vec<T>, bool), HubError>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: Future<Output = Result<Page<T>, HubError>>,
+{
+    let mut rows = Vec::new();
+    let mut cursor = None;
+    for _ in 0..FIND_PAGES {
+        let read = page(cursor.take()).await?;
+        rows.extend(read.items);
+        match read.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok((rows, true)),
+        }
+    }
+    Ok((rows, false))
+}
+
+/// The words of a search, or why there are none.
+fn search_words(text: &str) -> Result<Vec<String>, Failure> {
+    let words = search::words(text);
+    if words.is_empty() {
+        return Err(Failure::bad_input("Give at least one word to look for."));
+    }
+    Ok(words)
+}
+
+fn find_limit(limit: Option<u32>) -> usize {
+    limit.unwrap_or(DEFAULT_FIND_LIMIT).clamp(1, MAX_PAGE_SIZE) as usize
+}
+
+/// `mine` and `involves` both name whose records to list. Both at once is
+/// refused on every transport, as the command line refuses it.
+const MINE_OR_INVOLVES: &str = "Give `mine` or `involves`, not both.";
+
+/// What a search says when closed records were left out, for the command
+/// line and for MCP alike.
+const CLOSED_LEFT_OUT: &str = "Add --include-closed (includeClosed over MCP) to look there too.";
+
+/// Every epic of a roadmap: by category, then those in none.
+fn all_epics(view: RoadmapView) -> Vec<EpicView> {
+    let mut epics: Vec<EpicView> = view
+        .categories
+        .into_iter()
+        .flat_map(|category| category.epics)
+        .collect();
+    epics.extend(view.uncategorized);
+    epics
+}
+
+/// Why `epic` is found for `wanted`, as sentences. Empty when it is not.
+fn holds(view: &EpicView, wanted: &Wanted) -> Vec<String> {
+    let epic: &Epic = &view.epic;
+    let joined = |item: &Item| {
+        epic.items
+            .iter()
+            .find(|join| &join.item == item)
+            .map(|join| {
+                format!(
+                    "It holds {}, joined by {}.",
+                    join.item.describe(),
+                    join.by.describe()
+                )
+            })
+    };
+    let mut why = Vec::new();
+    match wanted {
+        Wanted::GitHub { repo, number } => {
+            if epic
+                .anchor
+                .as_ref()
+                .is_some_and(|anchor| &anchor.repo == repo && anchor.number == *number)
+            {
+                why.push(format!("Its GitHub issue is {repo}#{number}."));
+            }
+            for item in [
+                Item::Issue {
+                    repo: repo.clone(),
+                    number: *number,
+                },
+                Item::PullRequest {
+                    repo: repo.clone(),
+                    number: *number,
+                },
+            ] {
+                why.extend(joined(&item));
+            }
+        }
+        Wanted::Decision(id) => {
+            why.extend(joined(&Item::Decision {
+                decision: id.clone(),
+            }));
+            if view.in_the_way.decisions.contains(id) {
+                why.push(format!("Decision {id} is in its way."));
+            }
+        }
+        Wanted::Question(id) => {
+            why.extend(joined(&Item::Question {
+                question: id.clone(),
+            }));
+            if view.in_the_way.questions.contains(id) {
+                why.push(format!("Question {id} is in its way."));
+            }
+        }
+        Wanted::Expectation(id) => {
+            why.extend(joined(&Item::Expectation {
+                expectation: id.clone(),
+            }));
+            if view.in_the_way.expectations.contains(id) {
+                why.push(format!("Expectation {id} is in its way."));
+            }
+        }
+    }
+    why
+}
 
 fn view_json(view: &DecisionView) -> Value {
     serde_json::to_value(view).unwrap_or(Value::Null)
@@ -297,6 +538,15 @@ impl App {
             }
             Command::Regrade { id, reason } => self.regrade(&id, reason).await,
             Command::Flush => self.flush().await,
+            Command::Expectation { action } => self.expectation_command(action).await,
+            Command::Question { action } => self.question_command(action).await,
+            Command::Epic { action } => self.epic_command(action).await,
+            Command::Category {
+                action: CategoryCommand::List,
+            } => self.categories().await,
+            Command::Team {
+                action: TeamCommand::List,
+            } => self.teams().await,
             Command::Schema { what } => Ok(schema_output(what)),
             Command::Example {
                 what: ExampleKind::Filing,
@@ -1152,6 +1402,514 @@ impl App {
             ),
             json!({ "decision": regrade.decision, "job": regrade.job }),
         ))
+    }
+
+    // ------------------------------------------------------------------
+    // Expectations, questions and the roadmap: read only. They are kept
+    // only in the team's register, and an agent's token may read them and
+    // change nothing of them (core's `AGENT_ACCESS`), so there is nothing
+    // here that writes and nothing that waits in the outbox.
+
+    async fn expectation_command(&self, action: ExpectationCommand) -> Outcome {
+        match action {
+            ExpectationCommand::List { who, team, parent } => {
+                let Involving {
+                    involves,
+                    mine,
+                    waits_on,
+                    show,
+                    limit,
+                    cursor,
+                } = who;
+                self.expectations(ExpectationListArgs {
+                    involves,
+                    mine,
+                    waits_on,
+                    team,
+                    parent,
+                    show,
+                    limit,
+                    cursor,
+                })
+                .await
+            }
+            ExpectationCommand::Read { id } => self.expectation(&id).await,
+            ExpectationCommand::Trace { id } => self.trace(&id).await,
+            ExpectationCommand::Find { search } => self.find_expectations(find_args(search)).await,
+        }
+    }
+
+    async fn question_command(&self, action: QuestionCommand) -> Outcome {
+        match action {
+            QuestionCommand::List { who } => {
+                let Involving {
+                    involves,
+                    mine,
+                    waits_on,
+                    show,
+                    limit,
+                    cursor,
+                } = who;
+                self.questions(QuestionListArgs {
+                    involves,
+                    mine,
+                    waits_on,
+                    show,
+                    limit,
+                    cursor,
+                })
+                .await
+            }
+            QuestionCommand::Read { id } => self.question(&id).await,
+            QuestionCommand::Find { search } => self.find_questions(find_args(search)).await,
+        }
+    }
+
+    async fn epic_command(&self, action: EpicCommand) -> Outcome {
+        match action {
+            EpicCommand::List {
+                category,
+                uncategorized,
+                project,
+                show,
+            } => {
+                self.epics(EpicListArgs {
+                    category,
+                    uncategorized,
+                    project,
+                    show,
+                })
+                .await
+            }
+            EpicCommand::Read { id } => self.epic(&id).await,
+            EpicCommand::Find {
+                text,
+                item,
+                include_closed,
+                limit,
+            } => match item {
+                Some(item) => {
+                    let wanted = parse_wanted(&item).map_err(Failure::bad_input)?;
+                    self.epics_holding(&wanted, include_closed).await
+                }
+                None => {
+                    self.find_epics(TextSearch {
+                        text: text.join(" "),
+                        include_closed,
+                        limit,
+                    })
+                    .await
+                }
+            },
+        }
+    }
+
+    /// `decide expectation list`: a page of expectations, newest first.
+    pub async fn expectations(&self, args: ExpectationListArgs) -> Outcome {
+        if args.mine && args.involves.is_some() {
+            return Err(Failure::bad_input(MINE_OR_INVOLVES));
+        }
+        let hub = self.hub().await?;
+        let involves = if args.mine {
+            Some(hub.login().clone())
+        } else {
+            args.involves
+        };
+        let page = hub
+            .expectations(ListExpectationsQuery {
+                involves,
+                waits_on: args.waits_on,
+                team: args.team,
+                parent: args.parent,
+                show: Some(args.show.expectations()),
+                cursor: args.cursor,
+                limit: args.limit,
+            })
+            .await
+            .map_err(team_only)?;
+        let mut lines: Vec<String> = page.items.iter().map(render::expectation_row).collect();
+        if page.items.is_empty() {
+            lines.push("No expectations match.".to_owned());
+        }
+        if let Some(cursor) = &page.next_cursor {
+            lines.push(format!("There are more. Next page: --cursor {cursor}"));
+        }
+        Ok(Output::new(
+            lines.join("\n"),
+            json!({ "expectations": page.items, "nextCursor": page.next_cursor }),
+        ))
+    }
+
+    /// `decide expectation read`: one expectation in full.
+    pub async fn expectation(&self, id: &ExpectationId) -> Outcome {
+        let hub = self.hub().await?;
+        let view = hub.expectation(id).await.map_err(team_only)?.expectation;
+        Ok(Output::new(
+            render::expectation(&view, hub.login()),
+            json!({ "expectation": view }),
+        ))
+    }
+
+    /// `decide expectation trace`: why an expectation is late or was not
+    /// met, down to where it slipped first.
+    pub async fn trace(&self, id: &ExpectationId) -> Outcome {
+        let hub = self.hub().await?;
+        let trace = hub.trace_expectation(id).await.map_err(team_only)?;
+        Ok(Output::new(
+            render::trace(&trace),
+            json!({ "trace": trace }),
+        ))
+    }
+
+    /// `decide expectation find`: expectations that hold any of the words,
+    /// the best match first.
+    pub async fn find_expectations(&self, args: TextSearch) -> Outcome {
+        let words = search_words(&args.text)?;
+        let hub = self.hub().await?;
+        let show = Show::of(args.include_closed).expectations();
+        let (read, complete) = every_page(|cursor| {
+            hub.expectations(ListExpectationsQuery {
+                show: Some(show),
+                cursor,
+                limit: Some(MAX_PAGE_SIZE),
+                ..ListExpectationsQuery::default()
+            })
+        })
+        .await
+        .map_err(team_only)?;
+        let searched = read.len();
+        let found = search::rank(
+            read,
+            &words,
+            |view| search::expectation_text(&view.expectation),
+            find_limit(args.limit),
+        );
+        let mut lines: Vec<String> = found.iter().map(render::expectation_row).collect();
+        if found.is_empty() {
+            lines.push("No expectation like this was found.".to_owned());
+        }
+        lines.extend(search_notes(args.include_closed, complete, searched));
+        Ok(Output::new(
+            lines.join("\n"),
+            json!({
+                "expectations": found,
+                "searched": searched,
+                "complete": complete,
+                "includeClosed": args.include_closed,
+            }),
+        ))
+    }
+
+    /// `decide question list`: a page of questions, newest first.
+    pub async fn questions(&self, args: QuestionListArgs) -> Outcome {
+        if args.mine && args.involves.is_some() {
+            return Err(Failure::bad_input(MINE_OR_INVOLVES));
+        }
+        let hub = self.hub().await?;
+        let involves = if args.mine {
+            Some(hub.login().clone())
+        } else {
+            args.involves
+        };
+        let page = hub
+            .questions(ListQuestionsQuery {
+                involves,
+                waits_on: args.waits_on,
+                needs_telling: None,
+                show: Some(args.show.questions()),
+                cursor: args.cursor,
+                limit: args.limit,
+            })
+            .await
+            .map_err(team_only)?;
+        let mut lines: Vec<String> = page.items.iter().map(render::question_row).collect();
+        if page.items.is_empty() {
+            lines.push("No questions match.".to_owned());
+        }
+        if let Some(cursor) = &page.next_cursor {
+            lines.push(format!("There are more. Next page: --cursor {cursor}"));
+        }
+        Ok(Output::new(
+            lines.join("\n"),
+            json!({ "questions": page.items, "nextCursor": page.next_cursor }),
+        ))
+    }
+
+    /// `decide question read`: one question in full.
+    pub async fn question(&self, id: &QuestionId) -> Outcome {
+        let hub = self.hub().await?;
+        let view = hub.question(id).await.map_err(team_only)?.question;
+        Ok(Output::new(
+            render::question(&view, hub.login()),
+            json!({ "question": view }),
+        ))
+    }
+
+    /// `decide question find`: questions that hold any of the words, the
+    /// best match first.
+    pub async fn find_questions(&self, args: TextSearch) -> Outcome {
+        let words = search_words(&args.text)?;
+        let hub = self.hub().await?;
+        let show = Show::of(args.include_closed).questions();
+        let (read, complete) = every_page(|cursor| {
+            hub.questions(ListQuestionsQuery {
+                show: Some(show),
+                cursor,
+                limit: Some(MAX_PAGE_SIZE),
+                ..ListQuestionsQuery::default()
+            })
+        })
+        .await
+        .map_err(team_only)?;
+        let searched = read.len();
+        let found = search::rank(
+            read,
+            &words,
+            |view| search::question_text(&view.question),
+            find_limit(args.limit),
+        );
+        let mut lines: Vec<String> = found.iter().map(render::question_row).collect();
+        if found.is_empty() {
+            lines.push("No question like this was found.".to_owned());
+        }
+        lines.extend(search_notes(args.include_closed, complete, searched));
+        Ok(Output::new(
+            lines.join("\n"),
+            json!({
+                "questions": found,
+                "searched": searched,
+                "complete": complete,
+                "includeClosed": args.include_closed,
+            }),
+        ))
+    }
+
+    async fn roadmap(&self, show: Show) -> Result<RoadmapView, Failure> {
+        let hub = self.hub().await?;
+        hub.roadmap(ReadRoadmapQuery {
+            show: Some(show.epics()),
+        })
+        .await
+        .map_err(team_only)
+    }
+
+    /// `decide epic list`: the roadmap's epics, by category.
+    pub async fn epics(&self, args: EpicListArgs) -> Outcome {
+        if args.category.is_some() && args.uncategorized {
+            return Err(Failure::bad_input(
+                "Give `category` or `uncategorized`, not both.",
+            ));
+        }
+        let mut view = self.roadmap(args.show).await?;
+        if let Some(name) = &args.category {
+            if !view
+                .categories
+                .iter()
+                .any(|held| &held.category.name == name)
+            {
+                let names: Vec<String> = view
+                    .categories
+                    .iter()
+                    .map(|held| held.category.name.to_string())
+                    .collect();
+                return Err(Failure::bad_input(if names.is_empty() {
+                    format!("There is no category named {name}. The roadmap has no categories.")
+                } else {
+                    format!(
+                        "There is no category named {name}. The categories are: {}.",
+                        names.join(", ")
+                    )
+                }));
+            }
+            view.categories.retain(|held| &held.category.name == name);
+            view.uncategorized.clear();
+        }
+        if args.uncategorized {
+            view.categories.clear();
+        }
+        if let Some(project) = &args.project {
+            let keep = |epic: &EpicView| epic.epic.project.as_ref() == Some(project);
+            for held in &mut view.categories {
+                held.epics.retain(keep);
+            }
+            view.uncategorized.retain(keep);
+        }
+        let mut lines = Vec::new();
+        for held in &view.categories {
+            if held.epics.is_empty() {
+                continue;
+            }
+            lines.push(format!(
+                "{} ({})",
+                render::flat(&held.category.title),
+                held.category.name
+            ));
+            lines.extend(
+                held.epics
+                    .iter()
+                    .map(|epic| format!("  {}", render::epic_row(epic))),
+            );
+        }
+        if !view.uncategorized.is_empty() {
+            lines.push("No category".to_owned());
+            lines.extend(
+                view.uncategorized
+                    .iter()
+                    .map(|epic| format!("  {}", render::epic_row(epic))),
+            );
+        }
+        if lines.is_empty() {
+            lines.push("No epics match.".to_owned());
+        }
+        Ok(Output::new(
+            lines.join("\n"),
+            serde_json::to_value(&view).unwrap_or(Value::Null),
+        ))
+    }
+
+    /// `decide epic read`: one epic in full.
+    pub async fn epic(&self, id: &EpicId) -> Outcome {
+        let hub = self.hub().await?;
+        let view = hub.epic(id).await.map_err(team_only)?.epic;
+        Ok(Output::new(render::epic(&view), json!({ "epic": view })))
+    }
+
+    /// `decide epic find <words>`: epics whose title, summary, category or
+    /// GitHub issue title holds any of the words, the best match first.
+    pub async fn find_epics(&self, args: TextSearch) -> Outcome {
+        let words = search_words(&args.text)?;
+        let epics = all_epics(self.roadmap(Show::of(args.include_closed)).await?);
+        let searched = epics.len();
+        let found = search::rank(
+            epics,
+            &words,
+            |view| search::epic_text(&view.epic),
+            find_limit(args.limit),
+        );
+        let mut lines: Vec<String> = found.iter().map(render::epic_row).collect();
+        if found.is_empty() {
+            lines.push("No epic like this was found.".to_owned());
+        }
+        lines.extend(search_notes(args.include_closed, true, searched));
+        Ok(Output::new(
+            lines.join("\n"),
+            json!({
+                "epics": found,
+                "searched": searched,
+                "complete": true,
+                "includeClosed": args.include_closed,
+            }),
+        ))
+    }
+
+    /// `decide epic find --item`: the epics that hold `wanted`, whose
+    /// GitHub issue it is, or that it is in the way of.
+    pub async fn epics_holding(&self, wanted: &Wanted, include_closed: bool) -> Outcome {
+        let epics = all_epics(self.roadmap(Show::of(include_closed)).await?);
+        let mut found = Vec::new();
+        let mut reasons = Map::new();
+        let mut lines = Vec::new();
+        for view in epics {
+            let why = holds(&view, wanted);
+            if why.is_empty() {
+                continue;
+            }
+            lines.push(render::epic_row(&view));
+            lines.extend(why.iter().map(|line| format!("     {line}")));
+            reasons.insert(view.epic.id.to_string(), json!(why));
+            found.push(view);
+        }
+        if found.is_empty() {
+            lines.push(format!(
+                "No epic holds {}, and it is in no epic's way.",
+                wanted.describe()
+            ));
+            if matches!(wanted, Wanted::GitHub { .. }) {
+                lines.push(
+                    "Only what was joined to an epic itself counts. For a pull request, look for the issue it closes too."
+                        .to_owned(),
+                );
+            }
+        }
+        if !include_closed {
+            lines.push(format!(
+                "Epics that are done or dropped were not searched. {CLOSED_LEFT_OUT}"
+            ));
+        }
+        Ok(Output::new(
+            lines.join("\n"),
+            json!({
+                "item": wanted.describe(),
+                "epics": found,
+                "reasons": reasons,
+                "includeClosed": include_closed,
+            }),
+        ))
+    }
+
+    /// `decide category list`: every category, with how many open and
+    /// closed epics it has.
+    pub async fn categories(&self) -> Outcome {
+        let view = self.roadmap(Show::All).await?;
+        let count = |epics: &[EpicView]| {
+            let open = epics.iter().filter(|epic| epic.epic.is_open()).count();
+            (open, epics.len() - open)
+        };
+        let mut lines = Vec::new();
+        let mut rows = Vec::new();
+        for held in &view.categories {
+            let (open, closed) = count(&held.epics);
+            lines.push(render::category(&held.category, open, closed));
+            rows.push(json!({ "category": held.category, "open": open, "closed": closed }));
+        }
+        if view.categories.is_empty() {
+            lines.push("The roadmap has no categories yet.".to_owned());
+        }
+        let (open, closed) = count(&view.uncategorized);
+        lines.push(format!(
+            "In no category: {open} open, {closed} done or dropped."
+        ));
+        Ok(Output::new(
+            lines.join("\n"),
+            json!({
+                "categories": rows,
+                "uncategorized": {"open": open, "closed": closed},
+            }),
+        ))
+    }
+
+    /// `decide team list`: the teams something can be expected of.
+    pub async fn teams(&self) -> Outcome {
+        let hub = self.hub().await?;
+        let teams = hub.teams().await.map_err(team_only)?.teams;
+        let mut lines: Vec<String> = teams.iter().map(render::team).collect();
+        if teams.is_empty() {
+            lines.push("There are no teams yet. An admin makes them in PR Status.".to_owned());
+        }
+        Ok(Output::new(lines.join("\n"), json!({ "teams": teams })))
+    }
+}
+
+/// What a search says under what it found: that closed records were left
+/// out, and that only the newest were read.
+fn search_notes(include_closed: bool, complete: bool, searched: usize) -> Vec<String> {
+    let mut notes = Vec::new();
+    if !include_closed {
+        notes.push(format!("Closed ones were not searched. {CLOSED_LEFT_OUT}"));
+    }
+    if !complete {
+        notes.push(format!(
+            "Only the newest {searched} were searched. Narrow it with `list` and its filters."
+        ));
+    }
+    notes
+}
+
+fn find_args(search: Search) -> TextSearch {
+    TextSearch {
+        text: search.text.join(" "),
+        include_closed: search.include_closed,
+        limit: search.limit,
     }
 }
 

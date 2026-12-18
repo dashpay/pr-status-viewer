@@ -24,6 +24,8 @@ use crate::output::{Exit, Output};
 use crate::reach::{ANSWERING_WORDS, REACHES};
 use crate::{present, usage_failure};
 
+mod records;
+
 const THREAD: &str = "thr_agent-1";
 
 /// The tool for `sam`, set up or not, with the service in process.
@@ -1657,11 +1659,15 @@ async fn use_everything(world: &World) {
     }
     call("decisions_list", json!({})).await;
     call("decisions_list", json!({"needsMe": true})).await;
+    records::read_everything(world).await;
 }
 
 #[tokio::test]
 async fn should_reach_only_the_calls_it_lists_and_none_an_agent_is_denied() {
     let world = world();
+    // People's expectations, questions and epics for it to read. The
+    // service forgets their own calls, so only the tool's are counted.
+    records::seed(&world).await;
     use_everything(&world).await;
     let hub = world.app.hub().await.unwrap();
     let reached: BTreeSet<&str> = hub.calls_made().into_iter().collect();
@@ -1752,7 +1758,7 @@ async fn should_be_refused_by_the_register_if_it_ever_tried_to_answer() {
 // The MCP server.
 
 #[test]
-fn should_offer_the_ten_tools_and_none_that_answers() {
+fn should_offer_its_tools_and_none_that_answers_or_writes_for_a_person() {
     let tools = mcp::tools();
     let names: Vec<&str> = tools.iter().map(|tool| tool.name).collect();
     assert_eq!(
@@ -1768,8 +1774,35 @@ fn should_offer_the_ten_tools_and_none_that_answers() {
             "decisions_comment",
             "decisions_draft",
             "decisions_guide",
+            "expectations_list",
+            "expectations_read",
+            "expectations_trace",
+            "expectations_find",
+            "questions_list",
+            "questions_read",
+            "questions_find",
+            "epics_list",
+            "epics_read",
+            "epics_find",
+            "categories_list",
+            "teams_list",
         ]
     );
+    // Expectations, questions and the roadmap: reading only. A tool that
+    // set, asked, moved, joined or made one would be a person's word.
+    for tool in &tools {
+        if tool.name.starts_with("decisions_") {
+            continue;
+        }
+        assert!(
+            ["_list", "_read", "_trace", "_find"]
+                .iter()
+                .any(|verb| tool.name.ends_with(verb)),
+            "{} is not a read",
+            tool.name
+        );
+        assert!(tool.description.contains("Read only"), "{}", tool.name);
+    }
     for tool in &tools {
         for word in ANSWERING_WORDS {
             assert!(
@@ -1913,7 +1946,7 @@ async fn should_serve_mcp_through_its_message_loop() {
     assert_eq!(answers[1]["result"], json!({}));
 
     let listed = answers[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(listed.len(), 10);
+    assert_eq!(listed.len(), mcp::tools().len());
     assert_eq!(listed[1]["name"], "decisions_file");
     assert!(listed[1]["inputSchema"]["properties"]["filing"].is_object());
     assert!(listed.iter().all(|tool| tool["description"].is_string()));

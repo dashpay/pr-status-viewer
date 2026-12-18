@@ -10,7 +10,10 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use decisions_core::api::StatusFilter;
 use decisions_core::decision::OptionEffort;
-use decisions_core::ids::{DecisionId, IdempotencyKey, LinkId, Login, OptionId, Repo, ThreadId};
+use decisions_core::ids::{
+    CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, LinkId, Login, OptionId,
+    QuestionId, Repo, TeamName, ThreadId,
+};
 
 const AFTER_HELP: &str = "\
 Exit codes:
@@ -21,7 +24,8 @@ Exit codes:
   4  The tool is not set up, or not signed in. Run `decide setup`.
 
 Start with `decide guide`. This tool files decisions and describes them. It
-cannot answer one: only the decider can, in PR Status or on the web page.";
+cannot answer one: only the decider can, in PR Status or on the web page.
+Expectations, questions and the roadmap it can only read.";
 
 /// The whole command line.
 #[derive(Debug, Parser)]
@@ -197,6 +201,37 @@ pub enum Command {
     },
     /// Send the filings that wait because the service could not be reached
     Flush,
+    /// Read the expectations people have of each other (read only)
+    Expectation {
+        /// What to read.
+        #[command(subcommand)]
+        action: ExpectationCommand,
+    },
+    /// Read the questions people asked each other (read only)
+    Question {
+        /// What to read.
+        #[command(subcommand)]
+        action: QuestionCommand,
+    },
+    /// Read the roadmap's epics, and find the one your work belongs to
+    /// (read only)
+    Epic {
+        /// What to read.
+        #[command(subcommand)]
+        action: EpicCommand,
+    },
+    /// Read the roadmap's categories (read only)
+    Category {
+        /// What to read.
+        #[command(subcommand)]
+        action: CategoryCommand,
+    },
+    /// Read the teams something can be expected of (read only)
+    Team {
+        /// What to read.
+        #[command(subcommand)]
+        action: TeamCommand,
+    },
     /// Print a JSON Schema
     Schema {
         /// Which one
@@ -341,6 +376,170 @@ pub enum LinkCommand {
         /// The link's id, as `decide read` shows it
         link: LinkId,
     },
+}
+
+/// Which records a list holds: the open ones, the closed ones, or all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum Show {
+    /// Those still open.
+    #[default]
+    Open,
+    /// Those that are over.
+    Closed,
+    /// All of them.
+    All,
+}
+
+/// Who a list of expectations or questions is about.
+#[derive(Debug, Clone, Args, Default)]
+pub struct Involving {
+    /// Only those this person is one of the two in
+    #[arg(long, value_name = "LOGIN", conflicts_with = "mine")]
+    pub involves: Option<Login>,
+    /// Only those the person you work for is one of the two in
+    #[arg(long)]
+    pub mine: bool,
+    /// Only those that wait on this person's answer
+    #[arg(long, value_name = "LOGIN")]
+    pub waits_on: Option<Login>,
+    /// Open ones, closed ones, or all
+    #[arg(long, value_enum, default_value_t = Show::Open)]
+    pub show: Show,
+    /// How many to show
+    #[arg(long)]
+    pub limit: Option<u32>,
+    /// Where the page starts: the cursor the page before gave
+    #[arg(long)]
+    pub cursor: Option<String>,
+}
+
+/// Words to look for, and where.
+#[derive(Debug, Clone, Args, Default)]
+pub struct Search {
+    /// A few words
+    #[arg(required = true, value_name = "TEXT")]
+    pub text: Vec<String>,
+    /// Also look among the closed ones
+    #[arg(long)]
+    pub include_closed: bool,
+    /// How many to show at most. 10 when not given
+    #[arg(long)]
+    pub limit: Option<u32>,
+}
+
+/// `decide expectation ...`
+#[derive(Debug, Subcommand)]
+pub enum ExpectationCommand {
+    /// List expectations, newest first
+    List {
+        /// Who and which.
+        #[command(flatten)]
+        who: Involving,
+        /// Only those expected of this team
+        #[arg(long, value_name = "NAME")]
+        team: Option<TeamName>,
+        /// Only the sub-expectations of this one
+        #[arg(long, value_name = "E-N")]
+        parent: Option<ExpectationId>,
+    },
+    /// Show one expectation, with its exchange
+    #[command(visible_alias = "show")]
+    Read {
+        /// The expectation's id, such as E-7
+        id: ExpectationId,
+    },
+    /// Show why an expectation is late or was not met, down to where it
+    /// slipped first
+    Trace {
+        /// The expectation's id, such as E-7
+        id: ExpectationId,
+    },
+    /// Look for expectations by a few words
+    Find {
+        /// What to look for.
+        #[command(flatten)]
+        search: Search,
+    },
+}
+
+/// `decide question ...`
+#[derive(Debug, Subcommand)]
+pub enum QuestionCommand {
+    /// List questions, newest first
+    List {
+        /// Who and which.
+        #[command(flatten)]
+        who: Involving,
+    },
+    /// Show one question, with its answer and its exchange
+    #[command(visible_alias = "show")]
+    Read {
+        /// The question's id, such as Q-3
+        id: QuestionId,
+    },
+    /// Look for questions by a few words, before you raise the same thing
+    Find {
+        /// What to look for.
+        #[command(flatten)]
+        search: Search,
+    },
+}
+
+/// `decide epic ...`
+#[derive(Debug, Subcommand)]
+pub enum EpicCommand {
+    /// List the roadmap's epics, by category
+    List {
+        /// Only the epics in this category
+        #[arg(long, value_name = "NAME", conflicts_with = "uncategorized")]
+        category: Option<CategoryName>,
+        /// Only the epics in no category
+        #[arg(long)]
+        uncategorized: bool,
+        /// Only the epics of this repository
+        #[arg(long, value_name = "OWNER/NAME")]
+        project: Option<Repo>,
+        /// Open ones, done or dropped ones, or all
+        #[arg(long, value_enum, default_value_t = Show::Open)]
+        show: Show,
+    },
+    /// Show one epic: what belongs to it and what is in its way
+    #[command(visible_alias = "show")]
+    Read {
+        /// The epic's id, such as R-3
+        id: EpicId,
+    },
+    /// Find the epic that holds an issue, a pull request, a decision, a
+    /// question or an expectation, or epics by a few words
+    Find {
+        /// A few words of the epic's title, summary, category or GitHub issue's title
+        #[arg(value_name = "TEXT", required_unless_present = "item")]
+        text: Vec<String>,
+        /// What the epic holds: owner/name#123, a GitHub address, or an id
+        /// such as D-12, Q-3 or E-7
+        #[arg(long, value_name = "ITEM", conflicts_with = "text")]
+        item: Option<String>,
+        /// Also look among epics that are done or dropped
+        #[arg(long)]
+        include_closed: bool,
+        /// How many to show at most. 10 when not given
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+}
+
+/// `decide category ...`
+#[derive(Debug, Subcommand)]
+pub enum CategoryCommand {
+    /// List the roadmap's categories, with how many epics each has
+    List,
+}
+
+/// `decide team ...`
+#[derive(Debug, Subcommand)]
+pub enum TeamCommand {
+    /// List the teams, with their leads and members
+    List,
 }
 
 /// The schemas `decide schema` prints.
@@ -828,6 +1027,18 @@ mod tests {
                 "draft",
                 "regrade",
                 "flush",
+                "expectation list",
+                "expectation read",
+                "expectation trace",
+                "expectation find",
+                "question list",
+                "question read",
+                "question find",
+                "epic list",
+                "epic read",
+                "epic find",
+                "category list",
+                "team list",
                 "schema",
                 "example",
                 "guide",
@@ -838,6 +1049,19 @@ mod tests {
         for name in &names {
             for word in crate::reach::ANSWERING_WORDS {
                 assert!(!name.contains(word), "`decide {name}` sounds like {word}");
+            }
+        }
+        // Expectations, questions and the roadmap are only read: a person
+        // sets, asks, answers and changes them.
+        for name in &names {
+            let mut words = name.split(' ');
+            if let (Some("expectation" | "question" | "epic" | "category" | "team"), Some(verb)) =
+                (words.next(), words.next())
+            {
+                assert!(
+                    ["list", "read", "trace", "find"].contains(&verb),
+                    "`decide {name}` is not a read"
+                );
             }
         }
         // And asking for one is refused as an unknown command.

@@ -1,10 +1,17 @@
-//! Decisions as plain text, for a terminal and for an agent that reads
-//! one.
+//! Decisions, and the expectations, questions and epics beside them, as
+//! plain text, for a terminal and for an agent that reads one.
 
+use chrono::{DateTime, Utc};
 use decisions_client::Unavailable;
-use decisions_core::api::DecisionView;
+use decisions_core::api::{DecisionView, EpicView, ExpectationView, QuestionView};
 use decisions_core::decision::{DecisionOption, OptionEffort, Visibility};
+use decisions_core::expectation::{
+    About, Cause, Step as ExpectationStep, StepKind as ExpectationStepKind, Team, Trace,
+};
+use decisions_core::ids::Login;
 use decisions_core::link::{Direction, Effect, Link};
+use decisions_core::question::{Step as QuestionStep, StepKind as QuestionStepKind};
+use decisions_core::roadmap::{Category, Epic, Item};
 use decisions_core::status::{DeferUntil, Status};
 
 use crate::links::describe;
@@ -197,4 +204,743 @@ pub fn team_missing(missing: &Unavailable) -> String {
         "Note: only decisions on this computer are shown. {}",
         missing.message
     )
+}
+
+// ----------------------------------------------------------------------
+// Expectations, questions and the roadmap. The tool only reads these: the
+// moves they offer are the person's, made in PR Status or on the web page.
+
+fn day(at: &DateTime<Utc>) -> String {
+    at.format("%Y-%m-%d").to_string()
+}
+
+fn days(count: i64) -> String {
+    if count == 1 {
+        "1 day".to_owned()
+    } else {
+        format!("{count} days")
+    }
+}
+
+/// What a person typed, on one line: every run of white space, line
+/// breaks included, becomes one space. Only a title is held to one line
+/// by core; a note, a context or a summary can hold line breaks, and
+/// printed as they are, a line of one could pass for a line of the tool's
+/// own. The JSON keeps the text whole.
+pub fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn ids<T: std::fmt::Display>(list: &[T]) -> String {
+    list.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// "Waits on ana." with ", and the answer is overdue" when it is.
+fn waits_line(who: Option<&Login>, overdue: bool) -> Option<String> {
+    let who = who?;
+    Some(if overdue {
+        format!("Waits on {who}, and the answer is overdue.")
+    } else {
+        format!("Waits on {who}.")
+    })
+}
+
+/// The moves the person can make now, said so that an agent knows they
+/// are not its own.
+fn moves_line(labels: &[&str], login: &Login) -> String {
+    if labels.is_empty() {
+        format!("Nothing waits on {login} here.")
+    } else {
+        format!(
+            "{login} can now: {}. Only {login} can, in PR Status or on the web page.",
+            labels.join(", ")
+        )
+    }
+}
+
+fn quoted(by: &Login, what: &str, text: Option<&str>) -> String {
+    match text.map(flat).filter(|text| !text.is_empty()) {
+        Some(text) => format!("{by} {what}: \"{text}\""),
+        None => format!("{by} {what}."),
+    }
+}
+
+/// One step of an expectation's exchange, as the app words it.
+fn expectation_step(step: &ExpectationStep, first: bool) -> String {
+    let date = step.due.map(|due| due.to_string());
+    let with = |prefix: &str| {
+        date.as_ref()
+            .map_or_else(String::new, |date| format!("{prefix}{date}"))
+    };
+    let what = match step.kind {
+        ExpectationStepKind::Proposed if first => format!("expected this{}", with(" by ")),
+        ExpectationStepKind::Proposed => format!("asked again{}", with(", for ")),
+        ExpectationStepKind::Agreed => format!("agreed{}", with(" to ")),
+        ExpectationStepKind::Declined => "declined".to_owned(),
+        ExpectationStepKind::Countered => format!("offered another date{}", with(", ")),
+        ExpectationStepKind::Asked => "asked a follow-up".to_owned(),
+        ExpectationStepKind::Answered => "replied".to_owned(),
+        ExpectationStepKind::Accepted => format!("accepted the date{}", with(", ")),
+        ExpectationStepKind::Held => format!("kept the date{}", with(", ")),
+        ExpectationStepKind::Delivered => "reported it as done".to_owned(),
+        ExpectationStepKind::Confirmed => "confirmed it was met".to_owned(),
+        ExpectationStepKind::NotYet => "said it is not done yet".to_owned(),
+        ExpectationStepKind::Missed => "closed it as not met".to_owned(),
+        ExpectationStepKind::Explained => match &step.because {
+            Some(cause) => format!("said why, naming {}", cause_words(cause)),
+            None => "said why".to_owned(),
+        },
+        ExpectationStepKind::Withdrawn => "withdrew it".to_owned(),
+    };
+    format!(
+        "  {}  {}",
+        day(&step.at),
+        quoted(&step.by, &what, step.note.as_deref())
+    )
+}
+
+fn cause_words(cause: &Cause) -> String {
+    match cause {
+        Cause::Expectation { expectation } => format!("sub-expectation {expectation}"),
+        Cause::Decision { decision } => format!("decision {decision}"),
+    }
+}
+
+/// One expectation as one line of a list.
+pub fn expectation_row(view: &ExpectationView) -> String {
+    let held = &view.expectation;
+    let mut text = format!(
+        "{}  {}  due {}  {} expects of {}: {}",
+        held.id,
+        view.standing.label(),
+        held.due,
+        held.expected_by,
+        held.expected_of.describe(),
+        flat(&held.what)
+    );
+    if let Some(late) = view.days_late.filter(|late| *late > 0) {
+        text.push_str(&format!("  ({} late)", days(late)));
+    }
+    if let Some(who) = &view.waits_on {
+        let overdue = if view.response_overdue {
+            ", answer overdue"
+        } else {
+            ""
+        };
+        text.push_str(&format!("  [waits on {who}{overdue}]"));
+    }
+    text
+}
+
+/// One expectation in full, as `login`, the person the tool works for,
+/// sees it.
+pub fn expectation(view: &ExpectationView, login: &Login) -> String {
+    let held = &view.expectation;
+    let mut lines = vec![format!("Expectation {}: {}", held.id, flat(&held.what))];
+    let first = if held.first_due == held.due {
+        String::new()
+    } else {
+        format!(" (first asked for {})", held.first_due)
+    };
+    lines.push(format!(
+        "{} expects it of {}, by {}{first}.",
+        held.expected_by,
+        held.expected_of.describe(),
+        held.due
+    ));
+    let mut standing = format!(
+        "Standing: {}. State: {}.",
+        view.standing.label(),
+        held.state.label()
+    );
+    if let Some(late) = view.days_late.filter(|late| *late > 0) {
+        standing.push_str(&format!(" {} late.", days(late)));
+    }
+    lines.push(standing);
+    lines.extend(waits_line(view.waits_on.as_ref(), view.response_overdue));
+    if !held.why.trim().is_empty() {
+        lines.push(format!("Why: {}", flat(&held.why)));
+    }
+    if let Some(project) = &held.project {
+        lines.push(format!("Project: {project}."));
+    }
+    if !held.about.is_empty() {
+        let about: Vec<String> = held.about.iter().map(About::describe).collect();
+        lines.push(format!("It is about: {}.", about.join(", ")));
+    }
+    if let Some(parent) = &held.parent {
+        lines.push(format!("It serves {parent}."));
+    }
+    if !view.sub_expectations.is_empty() {
+        lines.push(format!(
+            "Sub-expectations: {}.",
+            ids(&view.sub_expectations)
+        ));
+    }
+    let labels: Vec<&str> = view.moves.iter().map(|kind| kind.label()).collect();
+    lines.push(moves_line(&labels, login));
+    lines.push("Exchange:".to_owned());
+    lines.extend(
+        held.exchange
+            .iter()
+            .enumerate()
+            .map(|(at, step)| expectation_step(step, at == 0)),
+    );
+    lines.push(format!("Version {}.", held.version));
+    lines.join("\n")
+}
+
+/// Why an expectation is late or was not met, down to where it slipped
+/// first.
+pub fn trace(trace: &Trace) -> String {
+    let mut lines = vec![format!("Trace of {}:", trace.of)];
+    for step in &trace.steps {
+        let indent = "  ".repeat(usize::try_from(step.depth).unwrap_or(0) + 1);
+        let mut line = format!(
+            "{indent}{}  {}  due {}  {} expects of {}: {}",
+            step.expectation,
+            step.standing.label(),
+            step.due,
+            step.expected_by,
+            step.expected_of.describe(),
+            flat(&step.what)
+        );
+        if let Some(late) = step.days_late.filter(|late| *late > 0) {
+            line.push_str(&format!("  ({} late)", days(late)));
+        }
+        if step.named {
+            line.push_str("  [named as the cause]");
+        }
+        lines.push(line);
+        for trouble in &step.troubles {
+            lines.push(format!("{indent}   {}", trouble.label()));
+        }
+        for said in &step.explanations {
+            let what = match &said.because {
+                Some(cause) => format!("said why, naming {}", cause_words(cause)),
+                None => "said why".to_owned(),
+            };
+            lines.push(format!(
+                "{indent}   {}  {}",
+                day(&said.at),
+                quoted(&said.by, &what, Some(&said.note))
+            ));
+        }
+    }
+    if trace.causes.is_empty() {
+        lines.push("Nothing beneath it slipped.".to_owned());
+    } else {
+        lines.push(format!("Where it slipped first: {}.", ids(&trace.causes)));
+    }
+    if !trace.decisions.is_empty() {
+        lines.push(format!(
+            "Decisions named as a cause: {}.",
+            ids(&trace.decisions)
+        ));
+    }
+    if trace.truncated {
+        lines.push("The chain goes deeper than the trace follows.".to_owned());
+    }
+    lines.join("\n")
+}
+
+/// One team as one line.
+pub fn team(team: &Team) -> String {
+    let mut text = format!("{}  {}  lead {}", team.name, flat(&team.title), team.lead);
+    if !team.members.is_empty() {
+        text.push_str(&format!("  members: {}", ids(&team.members)));
+    }
+    text
+}
+
+/// One step of a question's exchange, as the app words it. `changed` is
+/// true for an answer that replaced an earlier one.
+fn question_step(step: &QuestionStep, choices: &[String], changed: bool) -> String {
+    let line = match step.kind {
+        QuestionStepKind::Answered => {
+            let choice = step
+                .choice
+                .and_then(|at| usize::try_from(at).ok())
+                .and_then(|at| choices.get(at));
+            let verb = if changed {
+                "changed the answer"
+            } else {
+                "answered"
+            };
+            match (choice, step.text.as_deref()) {
+                (Some(choice), Some(note)) => format!(
+                    "{} {verb}: \"{}\", with a note: \"{}\"",
+                    step.by,
+                    flat(choice),
+                    flat(note)
+                ),
+                (Some(choice), None) => format!("{} {verb}: \"{}\"", step.by, flat(choice)),
+                (None, text) => quoted(&step.by, verb, text),
+            }
+        }
+        QuestionStepKind::Asked => quoted(&step.by, "asked this", step.text.as_deref()),
+        QuestionStepKind::AskedBack => quoted(&step.by, "asked back", step.text.as_deref()),
+        QuestionStepKind::Clarified => quoted(&step.by, "replied", step.text.as_deref()),
+        QuestionStepKind::Context => quoted(&step.by, "added context", step.text.as_deref()),
+        QuestionStepKind::Withdrawn => quoted(&step.by, "withdrew it", step.text.as_deref()),
+    };
+    format!("  {}  {line}", day(&step.at))
+}
+
+/// One question as one line of a list.
+pub fn question_row(view: &QuestionView) -> String {
+    let held = &view.question;
+    let mut text = format!(
+        "{}  {}  {} asked {}: {}",
+        held.id,
+        held.state.label(),
+        held.asked_by,
+        held.asked_of.describe(),
+        flat(&held.question)
+    );
+    if let Some(answer) = held.answer() {
+        text.push_str(&format!(
+            "  Answer: {}",
+            flat(&answer.describe(&held.choices))
+        ));
+    }
+    if let Some(who) = &view.waits_on {
+        let overdue = if view.response_overdue {
+            ", answer overdue"
+        } else {
+            ""
+        };
+        text.push_str(&format!("  [waits on {who}{overdue}]"));
+    }
+    text
+}
+
+/// One question in full, as `login`, the person the tool works for, sees
+/// it.
+pub fn question(view: &QuestionView, login: &Login) -> String {
+    let held = &view.question;
+    let mut lines = vec![format!("Question {}: {}", held.id, flat(&held.question))];
+    lines.push(format!(
+        "{} asked {} on {}.",
+        held.asked_by,
+        held.asked_of.describe(),
+        day(&held.created_at)
+    ));
+    lines.push(format!("State: {}.", held.state.label()));
+    if let Some(answer) = held.answer() {
+        let changed = match held.answers {
+            0 | 1 => String::new(),
+            2 => " (the answer was changed once)".to_owned(),
+            more => format!(" (the answer was changed {} times)", more - 1),
+        };
+        lines.push(format!(
+            "Answer by {} on {}{changed}: {}",
+            answer.by,
+            day(&answer.at),
+            flat(&answer.describe(&held.choices))
+        ));
+    }
+    lines.extend(waits_line(view.waits_on.as_ref(), view.response_overdue));
+    if !held.context.trim().is_empty() {
+        lines.push(format!("Context: {}", flat(&held.context)));
+    }
+    if !held.choices.is_empty() {
+        let choices: Vec<String> = held.choices.iter().map(|choice| flat(choice)).collect();
+        lines.push(format!("Answers to pick from: {}.", choices.join(", ")));
+    }
+    if let Some(project) = &held.project {
+        lines.push(format!("Project: {project}."));
+    }
+    if !held.blocks.is_empty() {
+        let blocks: Vec<String> = held.blocks.iter().map(About::describe).collect();
+        lines.push(format!("What waits on the answer: {}.", blocks.join(", ")));
+    }
+    if !held.threads.is_empty() {
+        lines.push(format!(
+            "Threads to tell when it is answered: {}.",
+            ids(&held.threads)
+        ));
+        if held.needs_telling() {
+            lines.push("They have not been told this answer yet.".to_owned());
+        } else if held.answer().is_some() && held.told.is_some() {
+            lines.push("A computer of the asker has taken this answer to tell them.".to_owned());
+        }
+    }
+    let labels: Vec<&str> = view
+        .moves
+        .iter()
+        .map(|kind| kind.label_in(&held.state))
+        .collect();
+    lines.push(moves_line(&labels, login));
+    lines.push("Exchange:".to_owned());
+    let mut answered = false;
+    for step in &held.exchange {
+        let changed = step.kind == QuestionStepKind::Answered && answered;
+        answered |= step.kind == QuestionStepKind::Answered;
+        lines.push(question_step(step, &held.choices, changed));
+    }
+    lines.push(format!("Version {}.", held.version));
+    lines.join("\n")
+}
+
+fn counted(count: u32, one: &str, many: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{count} {many}")
+    }
+}
+
+/// What is in an epic's way, in words: "1 decision, 2 questions in its
+/// way". `None` when nothing is.
+fn way_words(view: &EpicView) -> Option<String> {
+    let way = &view.in_the_way;
+    let count = |list: usize| u32::try_from(list).unwrap_or(u32::MAX);
+    let mut parts = Vec::new();
+    if !way.decisions.is_empty() {
+        parts.push(counted(count(way.decisions.len()), "decision", "decisions"));
+    }
+    if !way.questions.is_empty() {
+        parts.push(counted(count(way.questions.len()), "question", "questions"));
+    }
+    if !way.expectations.is_empty() {
+        parts.push(counted(
+            count(way.expectations.len()),
+            "expectation",
+            "expectations",
+        ));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut text = format!("{} in its way", parts.join(", "));
+    if view.late_expectations > 0 {
+        text.push_str(&format!(" ({} late or at risk)", view.late_expectations));
+    }
+    Some(text)
+}
+
+/// An epic's GitHub issue, with what an app last saw of it.
+fn anchor_words(epic: &Epic) -> Option<String> {
+    let anchor = epic.anchor.as_ref()?;
+    let mut text = format!("issue {anchor}");
+    if let Some(seen) = &epic.observed {
+        let mut said = Vec::new();
+        if !seen.open {
+            said.push("closed on GitHub".to_owned());
+        }
+        if let Some(milestone) = &seen.milestone {
+            said.push(format!("milestone {}", flat(milestone)));
+        }
+        if let Some(sub) = &seen.sub_issues {
+            said.push(format!("{} of {} sub-issues done", sub.done, sub.total));
+        }
+        if !said.is_empty() {
+            text.push_str(&format!(" ({})", said.join(", ")));
+        }
+    }
+    Some(text)
+}
+
+/// One epic as one line of a list.
+pub fn epic_row(view: &EpicView) -> String {
+    let held = &view.epic;
+    let mut parts = vec![
+        held.id.to_string(),
+        held.state.label().to_owned(),
+        flat(&held.title),
+    ];
+    if let Some(project) = &held.project {
+        parts.push(project.to_string());
+    }
+    parts.extend(anchor_words(held));
+    let counts = &view.counts;
+    if counts.issues > 0 || counts.pull_requests > 0 {
+        parts.push(format!(
+            "{}, {}",
+            counted(counts.issues, "issue", "issues"),
+            counted(counts.pull_requests, "pull request", "pull requests")
+        ));
+    }
+    parts.extend(way_words(view));
+    parts.join("  ")
+}
+
+/// One epic in full.
+pub fn epic(view: &EpicView) -> String {
+    let held = &view.epic;
+    let mut lines = vec![format!("Epic {}: {}", held.id, flat(&held.title))];
+    let category = match &held.category {
+        Some(name) => format!("Category: {name}."),
+        None => "In no category.".to_owned(),
+    };
+    lines.push(format!(
+        "State: {}. {category} Made by {}.",
+        held.state.label(),
+        held.made_by.describe()
+    ));
+    if let Some(project) = &held.project {
+        lines.push(format!("Project: {project}."));
+    }
+    if let Some(anchor) = anchor_words(held) {
+        let address = held
+            .observed
+            .as_ref()
+            .map_or_else(String::new, |seen| format!(" {}", flat(&seen.url)));
+        lines.push(format!("Its GitHub issue: {anchor}{address}"));
+    }
+    if let Some(summary) = held
+        .summary
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        lines.push(format!("Summary: {}", flat(summary)));
+    }
+    let way = &view.in_the_way;
+    let mut in_way: Vec<String> = Vec::new();
+    in_way.extend(way.decisions.iter().map(|id| format!("decision {id}")));
+    in_way.extend(way.questions.iter().map(|id| format!("question {id}")));
+    in_way.extend(
+        way.expectations
+            .iter()
+            .map(|id| format!("expectation {id}")),
+    );
+    if in_way.is_empty() {
+        lines.push("Nothing open is in its way.".to_owned());
+    } else {
+        let late = if view.late_expectations > 0 {
+            format!(" ({} late or at risk)", view.late_expectations)
+        } else {
+            String::new()
+        };
+        lines.push(format!("In its way: {}{late}.", in_way.join(", ")));
+    }
+    if held.items.is_empty() {
+        lines.push("Nothing belongs to it yet.".to_owned());
+    } else {
+        lines.push("What belongs to it:".to_owned());
+        for join in &held.items {
+            lines.push(format!(
+                "  {} (joined by {} on {})",
+                join.item.describe(),
+                join.by.describe(),
+                day(&join.at)
+            ));
+        }
+    }
+    if !held.left_out.is_empty() {
+        let left: Vec<String> = held.left_out.iter().map(Item::describe).collect();
+        lines.push(format!(
+            "Taken out by a person, and not joined again automatically: {}.",
+            left.join(", ")
+        ));
+    }
+    lines.push(format!("Version {}.", held.version));
+    lines.join("\n")
+}
+
+/// One category as one line, with how many open and closed epics it has.
+pub fn category(category: &Category, open: usize, closed: usize) -> String {
+    let mut text = format!(
+        "{}  {}  {} open, {} done or dropped  (made by {})",
+        category.name,
+        flat(&category.title),
+        open,
+        closed,
+        category.made_by.describe()
+    );
+    if let Some(summary) = category
+        .summary
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        text.push_str(&format!("\n     {}", flat(summary)));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+    use chrono::TimeZone;
+    use decisions_core::api::RoadmapWorld;
+    use decisions_core::expectation::{
+        Expectation, Explanation, Party, Standing, TraceStep, Tree, Trouble,
+    };
+    use decisions_core::ids::ExpectationId;
+    use decisions_core::question::Question;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    // Core's own pinned records, as the register sends them.
+    const EXPECTATION: &str = include_str!("../../decisions-core/tests/fixtures/expectation.json");
+    const QUESTION: &str = include_str!("../../decisions-core/tests/fixtures/question.json");
+    const EPIC: &str = include_str!("../../decisions-core/tests/fixtures/epic.json");
+
+    fn login(text: &str) -> Login {
+        text.parse().unwrap()
+    }
+
+    fn noon(day: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn should_show_an_expectation_with_its_whole_exchange() {
+        let held: Expectation = serde_json::from_str(EXPECTATION).unwrap();
+        let all = [held.clone()];
+        let view = ExpectationView::of(&held, &Tree::new(&all), &login("sam"), noon(29));
+        let text = expectation(&view, &login("sam"));
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[..2],
+            [
+                "Expectation E-7: Post-quantum identity registration is complete on iOS.",
+                "sam expects it of the mobile team (bruno), by 2027-01-20 (first asked for 2027-01-15).",
+            ]
+        );
+        for line in [
+            "Why: The 5.2 wallets cannot ship without it.",
+            "It is about: epic dashpay/platform#7012, decision D-5.",
+            "  2026-12-17  sam expected this by 2027-01-15.",
+            "  2026-12-18  bruno asked a follow-up: \"Does that include the iPad layout?\"",
+            "  2026-12-18  sam replied: \"No, phones only.\"",
+            "  2026-12-19  bruno offered another date, 2027-01-20: \"The signer lands on the 16th.\"",
+            "  2026-12-19  sam accepted the date, 2027-01-20.",
+            "  2026-12-28  bruno said why, naming decision D-15: \"The key type for voting is still open.\"",
+            "  2026-12-28  bruno offered another date, 2027-01-27.",
+            "Version 7.",
+        ] {
+            assert!(lines.contains(&line), "{line}\n{text}");
+        }
+        // The other date waits on sam, who expects it: their moves.
+        assert!(text.contains("Waits on sam."), "{text}");
+        assert!(
+            text.contains("sam can now: Accept the date, Keep the date"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Only sam can, in PR Status or on the web page."),
+            "{text}"
+        );
+        // Someone else reading it is told nothing waits on them.
+        let other = ExpectationView::of(&held, &Tree::new(&all), &login("ana"), noon(29));
+        assert!(expectation(&other, &login("ana")).contains("Nothing waits on ana here."));
+    }
+
+    #[test]
+    fn should_show_a_question_with_its_changed_answer() {
+        let held: Question = serde_json::from_str(QUESTION).unwrap();
+        let view = QuestionView::of(&held, &login("sam"), noon(20));
+        let text = question(&view, &login("sam"));
+        for line in [
+            "Question Q-3: Are we using ML-DSA-44 for voting keys?",
+            "sam asked the crypto team (petra) on 2026-12-17.",
+            "State: Answered.",
+            "Answer by petra on 2026-12-19 (the answer was changed once): No: We settled on Falcon-512 for its smaller signatures.",
+            "Context: The wallet has to know the key size before the 5.2 freeze.",
+            "Answers to pick from: Yes, No.",
+            "What waits on the answer: pull request dashpay/platform#6101, decision D-15.",
+            "Threads to tell when it is answered: thr_wallet.",
+            "A computer of the asker has taken this answer to tell them.",
+            "  2026-12-17  sam asked this.",
+            "  2026-12-17  petra asked back: \"For identity keys too, or only voting?\"",
+            "  2026-12-18  sam replied: \"Only voting.\"",
+            "  2026-12-18  sam added context: \"The audit starts on Monday.\"",
+            "Version 6.",
+        ] {
+            assert!(text.lines().any(|held| held == line), "{line}\n{text}");
+        }
+        assert!(text.contains("petra answered: \"Yes\"\n"), "{text}");
+        assert!(
+            text.contains(
+                "petra changed the answer: \"No\", with a note: \"We settled on Falcon-512 for its smaller signatures.\""
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            question_row(&view),
+            "Q-3  Answered  sam asked the crypto team (petra): Are we using ML-DSA-44 for voting keys?  Answer: No: We settled on Falcon-512 for its smaller signatures."
+        );
+    }
+
+    #[test]
+    fn should_show_an_epic_with_its_github_issue_and_what_belongs_to_it() {
+        let held: Epic = serde_json::from_str(EPIC).unwrap();
+        let view = EpicView::of(&held, &RoadmapWorld::new(&[], &[], &[]), noon(20));
+        let text = epic(&view);
+        for line in [
+            "Epic R-3: Post-quantum identity keys",
+            "State: Done. Category: pqai. Made by the import from GitHub.",
+            "Its GitHub issue: issue dashpay/platform#7012 (milestone v5.2, 6 of 8 sub-issues done) https://github.com/dashpay/platform/issues/7012",
+            "Summary: Identity keys that stay safe against a quantum computer.",
+            "Nothing open is in its way.",
+            "  issue dashpay/platform#7100 (joined by the automatic grouping on 2026-12-17)",
+            "  decision D-15 (joined by sam on 2026-12-18)",
+            "Taken out by a person, and not joined again automatically: issue dashpay/platform#7101.",
+            "Version 11.",
+        ] {
+            assert!(text.lines().any(|held| held == line), "{line}\n{text}");
+        }
+        assert_eq!(
+            epic_row(&view),
+            "R-3  Done  Post-quantum identity keys  dashpay/platform  issue dashpay/platform#7012 (milestone v5.2, 6 of 8 sub-issues done)  1 issue, 1 pull request"
+        );
+    }
+
+    #[test]
+    fn should_trace_down_to_where_it_slipped_first() {
+        let step = |id: u64, depth: u32, troubles: Vec<Trouble>| TraceStep {
+            expectation: ExpectationId::numbered(id),
+            depth,
+            what: format!("Part {id} is done."),
+            expected_by: login("sam"),
+            expected_of: Party::Person {
+                login: login("bruno"),
+            },
+            due: NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
+            first_due: NaiveDate::from_ymd_opt(2027, 1, 10).unwrap(),
+            standing: if troubles.is_empty() {
+                Standing::AtRisk
+            } else {
+                Standing::Late
+            },
+            days_late: (!troubles.is_empty()).then_some(3),
+            troubles,
+            named: depth > 0,
+            explanations: Vec::new(),
+        };
+        let mut late = step(9, 1, vec![Trouble::Late, Trouble::DateMoved]);
+        late.explanations.push(Explanation {
+            by: login("bruno"),
+            at: noon(28),
+            note: "The signer waited on a decision.".to_owned(),
+            because: Some(Cause::Decision {
+                decision: "D-15".parse().unwrap(),
+            }),
+        });
+        let traced = Trace {
+            of: ExpectationId::numbered(7),
+            steps: vec![step(7, 0, vec![]), late],
+            causes: vec![ExpectationId::numbered(9)],
+            decisions: vec!["D-15".parse().unwrap()],
+            truncated: true,
+        };
+        assert_eq!(
+            trace(&traced),
+            "Trace of E-7:
+  E-7  At risk  due 2027-01-15  sam expects of bruno: Part 7 is done.
+    E-9  Late  due 2027-01-15  sam expects of bruno: Part 9 is done.  (3 days late)  [named as the cause]
+       It is late.
+       Its date moved later than first asked.
+       2026-12-28  bruno said why, naming decision D-15: \"The signer waited on a decision.\"
+Where it slipped first: E-9.
+Decisions named as a cause: D-15.
+The chain goes deeper than the trace follows."
+        );
+    }
 }

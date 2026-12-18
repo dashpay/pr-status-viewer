@@ -11,7 +11,9 @@
 //! Work that has not started is not written this way: it is a brief in a
 //! JSON file.
 
-use decisions_core::ids::{CardId, DecisionId, OptionId, Repo, ThreadId};
+use decisions_core::ids::{
+    CardId, DecisionId, ExpectationId, OptionId, QuestionId, Repo, ThreadId,
+};
 use decisions_core::link::{Effect, LinkTarget, OnChoice};
 
 /// What an epic link says beyond its number.
@@ -156,6 +158,90 @@ pub fn describe(target: &LinkTarget) -> String {
             None => format!("work not started, \"{}\"", brief.title),
         },
         LinkTarget::Decision { decision } => format!("decision {decision}"),
+    }
+}
+
+/// What `decide epic find --item` looks for: something that can belong to
+/// an epic, or be in its way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wanted {
+    /// An issue or a pull request. GitHub numbers both from one count in a
+    /// repository, so the number alone says which one it is, and either
+    /// way of writing it finds it.
+    GitHub {
+        /// The repository.
+        repo: Repo,
+        /// The issue's or pull request's number.
+        number: u64,
+    },
+    /// A decision.
+    Decision(DecisionId),
+    /// A question.
+    Question(QuestionId),
+    /// An expectation.
+    Expectation(ExpectationId),
+}
+
+impl Wanted {
+    /// The thing in words: "dashpay/platform#7044", "decision D-12".
+    pub fn describe(&self) -> String {
+        match self {
+            Wanted::GitHub { repo, number } => format!("{repo}#{number}"),
+            Wanted::Decision(id) => format!("decision {id}"),
+            Wanted::Question(id) => format!("question {id}"),
+            Wanted::Expectation(id) => format!("expectation {id}"),
+        }
+    }
+}
+
+const ITEM_FORMS: &str = "Write it as owner/name#123 (an issue or a pull request), a GitHub address, or an id such as D-12, Q-3 or E-7.";
+
+/// Reads what `decide epic find --item` looks for: `owner/name#123` (with
+/// `pr:`, `issue:` or `epic:` in front, or none), a pull request or issue
+/// address on github.com, or the id of a decision, a question or an
+/// expectation (alone, or after `decision:`, `question:`, `expectation:`).
+pub fn parse_wanted(text: &str) -> Result<Wanted, String> {
+    let text = text.trim();
+    let (kind, rest) = text.split_once(':').unwrap_or(("", text));
+    // An address has a colon too: it is read below, as a link is.
+    if !text.starts_with("http") {
+        match kind {
+            "" | "question" if QuestionId::parse(rest).is_ok() => {
+                return QuestionId::parse(rest)
+                    .map(Wanted::Question)
+                    .map_err(|error| format!("{error}."));
+            }
+            "" | "expectation" if ExpectationId::parse(rest).is_ok() => {
+                return ExpectationId::parse(rest)
+                    .map(Wanted::Expectation)
+                    .map_err(|error| format!("{error}."));
+            }
+            "question" => {
+                return Err(format!("\"{rest}\" is not a question's id. {ITEM_FORMS}"));
+            }
+            "expectation" => {
+                return Err(format!(
+                    "\"{rest}\" is not an expectation's id. {ITEM_FORMS}"
+                ));
+            }
+            _ => {}
+        }
+    }
+    match parse_target(text, EpicFlags::default()) {
+        Ok(
+            LinkTarget::PullRequest { repo, number, .. }
+            | LinkTarget::Issue { repo, number }
+            | LinkTarget::Epic { repo, number, .. },
+        ) => Ok(Wanted::GitHub { repo, number }),
+        Ok(LinkTarget::Decision { decision }) => Ok(Wanted::Decision(decision)),
+        Ok(
+            LinkTarget::Thread { .. } | LinkTarget::QuestionCard { .. } | LinkTarget::Work { .. },
+        ) => Err(format!(
+            "A thread never belongs to an epic: look for its pull request. {ITEM_FORMS}"
+        )),
+        Err(_) => Err(format!(
+            "\"{text}\" is not something an epic holds. {ITEM_FORMS}"
+        )),
     }
 }
 
@@ -363,5 +449,50 @@ mod tests {
             describe(&target("card:thr_1/req_2")),
             "question card req_2 of thread thr_1"
         );
+    }
+
+    #[test]
+    fn should_read_what_an_epic_can_hold_however_it_is_written() {
+        let github = Wanted::GitHub {
+            repo: repo("dashpay/platform"),
+            number: 7044,
+        };
+        for text in [
+            "dashpay/platform#7044",
+            " pr:dashpay/platform#7044 ",
+            "issue:dashpay/platform#7044",
+            "epic:dashpay/platform#7044",
+            "https://github.com/dashpay/platform/pull/7044",
+            "https://github.com/dashpay/platform/issues/7044#issuecomment-1",
+        ] {
+            assert_eq!(parse_wanted(text), Ok(github.clone()), "{text}");
+        }
+        assert_eq!(github.describe(), "dashpay/platform#7044");
+        let decision = parse_wanted("D-12").unwrap();
+        assert_eq!(decision, parse_wanted("decision:D-12").unwrap());
+        assert_eq!(decision.describe(), "decision D-12");
+        let question = parse_wanted("Q-3").unwrap();
+        assert_eq!(question, parse_wanted("question:Q-3").unwrap());
+        assert_eq!(question.describe(), "question Q-3");
+        let expectation = parse_wanted("E-7").unwrap();
+        assert_eq!(expectation, parse_wanted("expectation:E-7").unwrap());
+        assert_eq!(expectation.describe(), "expectation E-7");
+    }
+
+    #[test]
+    fn should_say_what_an_epic_cannot_hold() {
+        for (text, says) in [
+            ("thread:thr_1", "A thread never belongs to an epic"),
+            ("card:thr_1/req_2", "A thread never belongs to an epic"),
+            ("question:D-3", "is not a question's id"),
+            ("expectation:Q-3", "is not an expectation's id"),
+            ("R-3", "is not something an epic holds"),
+            ("dashpay/platform", "is not something an epic holds"),
+            ("", "is not something an epic holds"),
+        ] {
+            let error = parse_wanted(text).unwrap_err();
+            assert!(error.contains(says), "{text}: {error}");
+            assert!(error.contains("Q-3 or E-7"), "{text}: {error}");
+        }
     }
 }
