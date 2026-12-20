@@ -16,7 +16,7 @@ use super::{Deps, Engine, HEAD_MOVED, SELF_REVIEW_HEAD_MOVED, TRACK_SELF, rate_l
 use crate::error::{AppError, AppResult};
 use crate::feed::FeedSnapshot;
 use crate::github::decisions::{GhIssueTitle, GhPrLife, GhPrObserved, GhRef};
-use crate::github::roadmap::{GhCandidate, GhCandidates, GhEpicIssue, GhEpicIssues};
+use crate::github::roadmap::{GhCandidate, GhCandidates, GhEpicIssue, GhEpicIssues, GhItemState};
 use crate::github::types::{
     GhAccount, GhAccountKind, GhComment, GhHygiene, GhMergeCheck, GhMergeFacts, GhMergeable,
     GhPrAuthor, GhProject, GhPullRequest, GhSelfReviewCheck,
@@ -104,6 +104,8 @@ struct GitHubWorld {
     title_queries: Mutex<Vec<Vec<GhRef>>>,
     /// Every `epic_issues` call: the repository it asked about.
     epic_queries: Mutex<Vec<String>>,
+    /// Every `epic_item_states` call: what it asked about.
+    item_queries: Mutex<Vec<Vec<GhRef>>>,
     /// Every `roadmap_candidates` call: the repository it asked about.
     candidate_queries: Mutex<Vec<String>>,
     /// Every `post_comment` call: (subject id, body).
@@ -452,6 +454,28 @@ impl GitHubApi for FakeClient {
                     number: *number,
                     title: title.clone(),
                     url: format!("https://github.com/{repo}/issues/{number}"),
+                })
+            })
+            .collect())
+    }
+
+    async fn epic_item_states(&self, items: &[GhRef]) -> AppResult<Vec<GhItemState>> {
+        self.0.calls.fetch_add(1, Ordering::SeqCst);
+        self.0.item_queries.lock().unwrap().push(items.to_vec());
+        self.fail_if_asked()?;
+        // Every issue the fake knows is open, with its title.
+        let known = self.0.issues.lock().unwrap();
+        Ok(items
+            .iter()
+            .filter_map(|(repo, number)| {
+                let title = known.get(&(repo.to_ascii_lowercase(), *number))?;
+                Some(GhItemState {
+                    repo: repo.clone(),
+                    number: *number,
+                    pull_request: false,
+                    title: title.clone(),
+                    state: decisions_core::roadmap::GithubState::Open,
+                    closed_at: None,
                 })
             })
             .collect())

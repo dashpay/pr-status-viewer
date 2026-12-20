@@ -60,7 +60,7 @@ pub struct GhIssueTitle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Group {
     /// `owner/name`, as first spelled.
-    repo: String,
+    pub(crate) repo: String,
     owner: String,
     name: String,
     numbers: Vec<u64>,
@@ -108,7 +108,12 @@ pub(crate) fn group(refs: &[GhRef]) -> Vec<Group> {
 
 /// One query over `groups`: `field` is asked for each number under the
 /// alias `prefix<number>`, inside its repository's alias `r<index>`.
-fn batched_query(operation: &str, groups: &[Group], prefix: &str, field: &str) -> (String, Value) {
+pub(crate) fn batched_query(
+    operation: &str,
+    groups: &[Group],
+    prefix: &str,
+    field: &str,
+) -> (String, Value) {
     let mut variables = Map::new();
     let mut declared = Vec::new();
     let mut body = String::new();
@@ -148,7 +153,7 @@ pub(crate) fn titles_query(groups: &[Group]) -> (String, Value) {
 
 /// What came back under each alias, as `(group, number, value)`. A
 /// repository or a number GitHub answered null for is left out.
-fn answers<'a>(
+pub(crate) fn answers<'a>(
     groups: &'a [Group],
     data: &'a Map<String, Value>,
     prefix: &'a str,

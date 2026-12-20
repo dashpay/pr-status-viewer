@@ -15,6 +15,7 @@ import {
   GROUPING_LEASE_SECONDS,
   HOLD_RAN_OUT,
   MAX_GROUPING_CANDIDATES,
+  MAX_GROUPING_AREA_SETTINGS,
   MAX_GROUPING_CATEGORY_SETTINGS,
   MAX_GROUPING_JOINS,
   MAX_GROUPING_KEY_CHARS,
@@ -85,7 +86,7 @@ function roadmap(): { categories: Category[]; epics: Epic[] } {
   };
 }
 
-const empty = (): GroupingReport => ({ newCategories: [], newEpics: [], joins: [], categoriesSet: [], leftAlone: 0, notes: "" });
+const empty = (): GroupingReport => ({ newCategories: [], newEpics: [], joins: [], categoriesSet: [], areasSet: [], leftAlone: 0, notes: "" });
 const joining = (epic: string, number: number) => ({ epic, item: `${REPO}#${number}` });
 const newEpic = (key: string, title: string, category = "") => ({ key, title, summary: "", category, project: REPO });
 
@@ -111,6 +112,7 @@ describe("core's numbers and words", () => {
     expect(limit("MAX_GROUPING_NEW_EPICS")).toBe(MAX_GROUPING_NEW_EPICS);
     expect(limit("MAX_GROUPING_JOINS")).toBe(MAX_GROUPING_JOINS);
     expect(limit("MAX_GROUPING_CATEGORY_SETTINGS")).toBe(MAX_GROUPING_CATEGORY_SETTINGS);
+    expect(limit("MAX_GROUPING_AREA_SETTINGS")).toBe(MAX_GROUPING_AREA_SETTINGS);
     expect(limit("MAX_GROUPING_NOTES_CHARS")).toBe(MAX_GROUPING_NOTES_CHARS);
     expect(limit("MAX_GROUPING_KEY_CHARS")).toBe(MAX_GROUPING_KEY_CHARS);
     expect(limit("MAX_GROUPING_PROBLEMS")).toBe(MAX_GROUPING_PROBLEMS);
@@ -220,7 +222,7 @@ describe("when a run may start", () => {
 
   it("should let a person ask once the last run is an hour old", () => {
     const start = dec(17);
-    const run = finishRun(runAt(start, true), "mac", { categoriesMade: [], epicsMade: [], joined: 0, categoriesSet: 0, leftAlone: 0, skipped: applySteps([], [], [], 1, 0, start).outcome.skipped }, "", "thr_1", "claude-fable-5-2", start + 10 * 60_000);
+    const run = finishRun(runAt(start, true), "mac", { categoriesMade: [], epicsMade: [], joined: 0, categoriesSet: 0, areasSet: 0, leftAlone: 0, skipped: applySteps([], [], [], 1, 0, start).outcome.skipped }, "", "thr_1", "claude-fable-5-2", start + 10 * 60_000);
     expect(refusal(() => checkStart(run, true, start + 59 * 60_000)).message).toBe(
       "The roadmap was last grouped at 2026-12-17 12:00:00 UTC. A person may ask for a grouping once the last one is an hour old. The next run may start at 2026-12-17 13:00:00 UTC.",
     );
@@ -287,6 +289,7 @@ describe("a report's shape", () => {
       newEpics: [newEpic("backups", " Wallet backups ", "wallet")],
       joins: [joining("backups", 7100), { epic: " R-1 ", item: ` ${REPO}#7101 ` }],
       categoriesSet: [{ epic: "R-1", category: "pqai" }],
+      areasSet: [],
       leftAlone: 3,
       notes: " Two joined. ",
     };
@@ -329,6 +332,7 @@ describe("a report's shape", () => {
         { epic: "R-1", category: "pqai" },
         { epic: "R-1", category: "core" },
       ],
+      areasSet: [],
       leftAlone: 0,
       notes: "n".repeat(MAX_GROUPING_NOTES_CHARS + 1),
     };
@@ -380,6 +384,7 @@ describe("a report's shape", () => {
       newEpics: [{ key: "backups", title: "Wallet\r\nbackups", summary: "\u001b[31m", category: "wallet", project: "" }],
       joins: [],
       categoriesSet: [],
+      areasSet: [],
       leftAlone: 3,
       notes: "",
     };
@@ -399,6 +404,7 @@ describe("a report's shape", () => {
       newEpics: Array.from({ length: MAX_GROUPING_NEW_EPICS }, (_, n) => newEpic(`e${n}`, "Epic", "c0")),
       joins: [...Array.from({ length: 300 }, (_, n) => joining("R-1", n + 1)), ...Array.from({ length: 100 }, (_, n) => joining("R-2", n + 1))],
       categoriesSet: [],
+      areasSet: [],
       leftAlone: 0,
       notes: "n".repeat(MAX_GROUPING_NOTES_CHARS),
     };
@@ -434,6 +440,7 @@ describe("applying a report", () => {
       newEpics: [newEpic("backups", "Wallet backups", "wallet"), newEpic("keys", "Key rotation", "pqai")],
       joins: [joining("backups", 7100), joining("backups", 7101), joining("backups", 7102), joining("R-1", 7103)],
       categoriesSet: [{ epic: "R-1", category: "pqai" }],
+      areasSet: [],
       leftAlone: 1,
       notes: "",
     };
@@ -443,8 +450,9 @@ describe("applying a report", () => {
       epicsMade: ["R-3", "R-4"],
       joined: 4,
       categoriesSet: 1,
+      areasSet: 0,
       leftAlone: 1,
-      skipped: { held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 0, joinedTwice: 0, unknownCategory: 0, unknownProject: 0, refused: 0 },
+      skipped: { held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 0, joinedTwice: 0, unknownCategory: 0, unknownProject: 0, refused: 0, areasSet: 0 },
     });
     expect(skippedTotal(done.outcome.skipped)).toBe(0);
     expect(done.changed).toEqual(["R-1"]);
@@ -452,7 +460,7 @@ describe("applying a report", () => {
     expect(wallet).toMatchObject({ title: "Wallet", madeBy: machine, held: { title: false, summary: false } });
     const backups = done.epics.find((e) => e.id === "R-3")!;
     expect(backups).toMatchObject({ title: "Wallet backups", madeBy: machine, category: "wallet", project: REPO, anchor: null });
-    expect(Object.values(backups.held)).toEqual([false, false, false, false, false, false]);
+    expect(Object.values(backups.held)).toEqual([false, false, false, false, false, false, false]);
     expect(backups.items.map((j) => j.by)).toEqual([machine, machine, machine]);
     expect(done.epics[0]).toMatchObject({ category: "pqai", held: { category: false } });
     expect(done.epics[0].items[0]).toEqual({ item: issue(7103), by: machine, at: at(18) });
@@ -478,6 +486,7 @@ describe("applying a report", () => {
         { epic: "R-2", category: "pqai" },
         { epic: "R-1", category: "pqai" },
       ],
+      areasSet: [],
       leftAlone: 2,
       notes: "",
     };
@@ -493,6 +502,7 @@ describe("applying a report", () => {
       unknownCategory: 1,
       unknownProject: 0,
       refused: 0,
+      areasSet: 0,
     });
     expect(skippedTotal(done.outcome.skipped)).toBe(8);
     expect(done.outcome).toMatchObject({ joined: 2, categoriesSet: 0, categoriesMade: [], epicsMade: ["R-3"] });
@@ -506,7 +516,7 @@ describe("applying a report", () => {
     // The new epic was made, in no category.
     expect(done.epics[2]).toMatchObject({ category: null });
     expect(hasItem(done.epics[2], issue(7103))).toBe(true);
-    expect(SKIP_KINDS).toHaveLength(9);
+    expect(SKIP_KINDS).toHaveLength(10);
     // Core's `SkipKind::ALL`, in its order.
     const all = coreGrouping.slice(coreGrouping.indexOf("pub const ALL: [SkipKind;"));
     const kinds = [...all.slice(0, all.indexOf("];")).matchAll(/SkipKind::(\w+),/g)].map((m) => m[1].charAt(0).toLowerCase() + m[1].slice(1));
@@ -607,6 +617,7 @@ describe("applying a report", () => {
         { epic: "R-1", category: "core" },
         { epic: "R-2", category: "core" },
       ],
+      areasSet: [],
       leftAlone: 0,
       notes: "",
     };
@@ -623,6 +634,52 @@ describe("applying a report", () => {
       expect(is.version).toBeGreaterThanOrEqual(was.version);
     });
     expect(done.epics).toHaveLength(epics.length + 1);
+  });
+});
+
+describe("giving epics their areas", () => {
+  it("should give areas only to an epic that has none and nobody holds, and say what is wrong with a setting", () => {
+    const { categories, epics: start } = roadmap();
+    const held = applyEpicChanges(start[1], [{ field: "areas", value: [] }], sam, 1, dec(17)).epic;
+    const epics = [start[0], held];
+    const input = inputOf(categories, epics, []);
+    expect(input.epics.map((e) => e.areas)).toEqual([[], []]);
+    const report: GroupingReport = {
+      newCategories: [],
+      newEpics: [],
+      joins: [],
+      categoriesSet: [],
+      areasSet: [
+        { epic: "R-1", areas: [" Core ", "mobile", "core"] },
+        { epic: "R-2", areas: ["mobile"] },
+      ],
+      leftAlone: 0,
+      notes: "",
+    };
+    const done = applySteps(reportSteps(report, input), categories, epics, 3, 0, dec(18));
+    expect(done.epics[0].areas).toEqual(["mobile", "core"]);
+    expect(done.epics[0].held.areas).toBe(false);
+    expect(done.outcome.areasSet).toBe(1);
+    expect(done.outcome.skipped.areasSet).toBe(1);
+    expect(done.changed).toEqual(["R-1"]);
+    const bad: GroupingReport = {
+      ...report,
+      areasSet: [
+        { epic: "R-9", areas: ["mobile"] },
+        { epic: "R-1", areas: ["wallet"] },
+        { epic: "R-2", areas: [] },
+        { epic: "R-2", areas: ["core"] },
+        { epic: "R-2", areas: ["core"] },
+        { epic: "three", areas: ["core"] },
+      ],
+    };
+    expect(reportProblems(bad, input).map((p) => p.field)).toEqual([
+      "areasSet[0].epic",
+      "areasSet[1].areas",
+      "areasSet[2].areas",
+      "areasSet[4].epic",
+      "areasSet[5].epic",
+    ]);
   });
 });
 
@@ -657,6 +714,7 @@ describe("core's fixture", () => {
       ],
       joins: [joining("wallet-backups", 7100), joining("wallet-backups", 7101), joining("wallet-backups", 6101), joining("R-1", 7103), joining("R-1", 7104)],
       categoriesSet: [{ epic: "R-1", category: "pqai" }],
+      areasSet: [{ epic: "R-1", areas: ["platform"] }],
       leftAlone: 1,
       notes: "Three wallet backup items made one new epic. The flaky test fits no epic.",
     };

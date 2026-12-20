@@ -6,6 +6,7 @@
     "summary": null,
     "category": null,
     "project": "dashpay/platform",
+    "areas": [],
     "anchor": {
       "repo": "dashpay/platform",
       "number": 7005
@@ -36,7 +37,8 @@
       "category": false,
       "state": false,
       "project": false,
-      "anchor": false
+      "anchor": false,
+      "areas": false
     },
     "observed": {
       "title": "Epic: post-quantum identity keys",

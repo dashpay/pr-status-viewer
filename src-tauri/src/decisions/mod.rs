@@ -44,6 +44,7 @@
 pub mod api;
 pub mod commands;
 pub mod goals;
+pub mod items;
 pub mod observe;
 pub mod roadmap;
 #[cfg(not(mobile))]

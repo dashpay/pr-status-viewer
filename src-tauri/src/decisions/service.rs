@@ -25,6 +25,7 @@ use decisions_core::validate::Problem;
 use tokio::sync::watch;
 
 use super::goals::EpicTitles;
+use super::items::ItemWatcher;
 use super::observe::Observer;
 use super::roadmap::EpicImporter;
 use super::source::{AppSide, DecisionsEvents, HubBuilder, RunnerSide};
@@ -137,6 +138,7 @@ pub struct Decisions<A: AppSide, B: HubBuilder> {
     announced: Mutex<Option<DecisionsConnection>>,
     pub(crate) observer: Observer,
     pub(crate) importer: EpicImporter,
+    pub(crate) items: ItemWatcher,
     pub(crate) epics: EpicTitles,
     runner: OnceLock<Arc<dyn RunnerSide>>,
     /// False on a phone: no register is kept there, and nothing acts.
@@ -181,6 +183,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             announced: Mutex::new(None),
             observer: Observer::default(),
             importer: EpicImporter::default(),
+            items: ItemWatcher::default(),
             epics: EpicTitles::default(),
             runner: OnceLock::new(),
             desktop,
@@ -336,6 +339,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         self.follow(&hub, stopped);
         self.observer.forget_links();
         self.importer.forget();
+        self.items.forget();
         *live = Some(Live {
             key,
             hub: hub.clone(),

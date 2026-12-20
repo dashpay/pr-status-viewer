@@ -392,6 +392,7 @@ mod tests {
             },
             by: person("sam"),
             at: noon(2026, 12, 18),
+            seen: None,
         });
         assert!(in_the_way(&epic, &[restricted], &[], &[]).is_empty());
     }

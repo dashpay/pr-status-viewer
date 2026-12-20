@@ -13,7 +13,10 @@
 //! The roadmap lives only in the team's register: it is the team's shared
 //! plan, so a restricted store on one computer refuses these calls.
 //! Nothing here reads GitHub or writes to it. What is known of an epic's
-//! issue is what an app reported ([`Register::report_epic_issues`]).
+//! issue is what an app reported ([`Register::report_epic_issues`]), and so
+//! is what is known of the issues and pull requests in it
+//! ([`Register::report_epic_items`]). Neither ever changes an epic's state:
+//! only a person does.
 //!
 //! The steps take who is making the change as a [`Source`]. Every call
 //! here makes it as the person calling. The automatic grouping makes its
@@ -24,8 +27,8 @@ use chrono::{DateTime, Utc};
 use decisions_core::api::{
     ApiError, CategoryResponse, CreateEpicRequest, CreateEpicResponse, Empty, EpicResponse,
     EpicView, ErrorCode, JoinEpicRequest, JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest,
-    ReadRoadmapQuery, ReportEpicIssuesRequest, ReportEpicIssuesResponse, RoadmapView, RoadmapWorld,
-    UpdateEpicRequest, UpdateEpicResponse,
+    ReadRoadmapQuery, ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportEpicItemsRequest,
+    ReportEpicItemsResponse, RoadmapView, RoadmapWorld, UpdateEpicRequest, UpdateEpicResponse,
 };
 use decisions_core::expectation::Expectation;
 use decisions_core::ids::{CategoryName, EpicId, StoreKind};
@@ -178,7 +181,8 @@ impl Book {
                 EpicChange::Title(_)
                 | EpicChange::Summary(_)
                 | EpicChange::Project(_)
-                | EpicChange::State(_) => {}
+                | EpicChange::State(_)
+                | EpicChange::Areas(_) => {}
             }
         }
         let mut changed = self.epics[at].clone();
@@ -263,8 +267,9 @@ impl Register {
     }
 
     /// Reads the roadmap: every category with its epics, then the epics
-    /// in none, each with what is in its way. Everyone signed in can read
-    /// it.
+    /// in none, each with what is in its way, and what each part adds up
+    /// to. Only the epics in the query's area, when it names one. Everyone
+    /// signed in can read it.
     pub fn read_roadmap(
         &self,
         caller: &Caller,
@@ -280,6 +285,7 @@ impl Register {
                 &book.categories,
                 &book.epics,
                 query.show.unwrap_or_default(),
+                query.area,
                 &book.world(ctx),
                 now,
             )
@@ -496,7 +502,7 @@ impl Register {
             for report in &request.issues {
                 let anchor = report.anchor();
                 if let Some(epic) = epics.iter_mut().find(|epic| epic.is_anchored_to(&anchor)) {
-                    if epic.see(report.observed(), now) {
+                    if epic.see(report.observed()) {
                         rows::update_epic(ctx.conn, epic)?;
                         response.changed.push(epic.id.clone());
                     }
@@ -520,6 +526,50 @@ impl Register {
             }
             let touched: Vec<&EpicId> = response.created.iter().chain(&response.changed).collect();
             match touched.as_slice() {
+                [] => {}
+                [only] => ctx.notify_roadmap(Some(only))?,
+                _ => ctx.notify_roadmap(None)?,
+            }
+            Ok(response)
+        })
+    }
+
+    /// Notes what an app saw on GitHub of the issues and pull requests in
+    /// epics: each on the epic it belongs to, through core's
+    /// [`Epic::see_item`]. One that is in no epic (taken out since the app
+    /// read the roadmap) is passed over. Nothing changes an epic's state or
+    /// raises a version. The change is announced only when something a
+    /// screen shows is different.
+    pub fn report_epic_items(
+        &self,
+        caller: &Caller,
+        request: ReportEpicItemsRequest,
+        now: DateTime<Utc>,
+    ) -> Result<ReportEpicItemsResponse, ApiError> {
+        caller.gate(port::ReportEpicItems::NAME)?;
+        self.roadmap_is_the_teams()?;
+        self.write(now, |ctx| {
+            let problems = request.problems();
+            if !problems.is_empty() {
+                return Err(ApiError::invalid(problems).into());
+            }
+            let mut epics = rows::load_epics(ctx.conn)?;
+            let mut changed: Vec<usize> = Vec::new();
+            for report in &request.items {
+                let Some(at) = epics.iter().position(|epic| epic.has(&report.item)) else {
+                    continue;
+                };
+                if epics[at].see_item(&report.item, report.sighting()) && !changed.contains(&at) {
+                    changed.push(at);
+                }
+            }
+            for at in &changed {
+                rows::update_epic(ctx.conn, &epics[*at])?;
+            }
+            let response = ReportEpicItemsResponse {
+                changed: changed.iter().map(|at| epics[*at].id.clone()).collect(),
+            };
+            match response.changed.as_slice() {
                 [] => {}
                 [only] => ctx.notify_roadmap(Some(only))?,
                 _ => ctx.notify_roadmap(None)?,

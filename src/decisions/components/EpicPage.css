@@ -20,6 +20,11 @@
   overflow-wrap: anywhere;
 }
 .rm-item:last-child { border-bottom: 0; }
+.rm-item__title { min-width: 0; }
+/* Where it stands, always in words; the weight only helps the eye. */
+.rm-item__state { flex: none; font-size: 11.5px; font-weight: 600; }
+.rm-item__state.unseen,
+.rm-item__state.dropped { font-weight: 400; color: var(--dim); }
 .rm-item__by { flex: 1; min-width: 0; font-size: 11.5px; }
 .rm-item__out { flex: none; font-size: 11.5px; }
 
@@ -32,6 +37,7 @@
 :root[data-layout="phone"] .rm-group__title { font-size: 15px; }
 :root[data-layout="phone"] .rm-item { min-height: var(--touch); padding: 6px 8px 6px 12px; font-size: 14px; }
 :root[data-layout="phone"] .rm-item__by { font-size: 13px; }
+:root[data-layout="phone"] .rm-item__state { font-size: 13px; }
 :root[data-layout="phone"] .rm-item__out { min-height: var(--touch); font-size: 14px; }
 :root[data-layout="phone"] .rm-add { grid-template-columns: minmax(0, 1fr); max-width: none; }
 :root[data-layout="phone"] .rm-add .btn { min-height: var(--touch); font-size: 15px; }

@@ -13,7 +13,7 @@ use crate::config::{self, ConfigStore};
 use crate::error::AppResult;
 use crate::feed::{FeedClient, FeedSnapshot};
 use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
-use crate::github::roadmap::{GhCandidates, GhEpicIssues};
+use crate::github::roadmap::{GhCandidates, GhEpicIssues, GhItemState};
 use crate::github::types::{GhAccount, GhMergeCheck, GhPrAuthor, GhProject, GhSelfReviewCheck};
 use crate::github::{self, GitHubClient};
 use crate::github_auth::AppToken;
@@ -96,6 +96,13 @@ pub trait GitHubApi: Send + Sync + 'static {
     /// label, in one small query (at most
     /// `github::roadmap::MAX_EPIC_ISSUES`). Read-only.
     fn epic_issues(&self, repo: &str) -> impl Future<Output = AppResult<GhEpicIssues>> + Send;
+    /// Where each issue or pull request in `items` stands, in ONE small
+    /// query (at most `github::decisions::BATCH` of them). One GitHub does
+    /// not find is left out. Read-only.
+    fn epic_item_states(
+        &self,
+        items: &[GhRef],
+    ) -> impl Future<Output = AppResult<Vec<GhItemState>>> + Send;
     /// The open issues and open pull requests of `repo`, the ones that
     /// changed last first, in two small queries (at most
     /// `github::roadmap::MAX_CANDIDATES` of each). Read-only. Only for a
@@ -269,6 +276,10 @@ impl GitHubApi for GitHubClient {
 
     async fn epic_issues(&self, repo: &str) -> AppResult<GhEpicIssues> {
         GitHubClient::epic_issues(self, repo).await
+    }
+
+    async fn epic_item_states(&self, items: &[GhRef]) -> AppResult<Vec<GhItemState>> {
+        GitHubClient::epic_item_states(self, items).await
     }
 
     async fn roadmap_candidates(&self, repo: &str) -> AppResult<GhCandidates> {

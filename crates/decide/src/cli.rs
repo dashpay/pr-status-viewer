@@ -14,6 +14,7 @@ use decisions_core::ids::{
     CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, LinkId, Login, OptionId,
     QuestionId, Repo, TeamName, ThreadId,
 };
+use decisions_core::roadmap::Area;
 
 const AFTER_HELP: &str = "\
 Exit codes:
@@ -499,6 +500,10 @@ pub enum EpicCommand {
         /// Only the epics of this repository
         #[arg(long, value_name = "OWNER/NAME")]
         project: Option<Repo>,
+        /// Only the epics in this area, set or guessed from their project:
+        /// mobile, platform or core
+        #[arg(long, value_name = "AREA", value_parser = parse_area)]
+        area: Option<Area>,
         /// Open ones, done or dropped ones, or all
         #[arg(long, value_enum, default_value_t = Show::Open)]
         show: Show,
@@ -558,6 +563,10 @@ pub enum SchemaKind {
 pub enum ExampleKind {
     /// A complete filing.
     Filing,
+}
+
+fn parse_area(text: &str) -> Result<Area, String> {
+    Area::parse(text).ok_or_else(|| format!("{text} is not an area: mobile, platform or core"))
 }
 
 fn parse_statuses(text: &str) -> Result<StatusFilter, String> {

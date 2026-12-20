@@ -25,7 +25,7 @@ use super::source::{AppSide, DecisionsEvents, HubBuilder};
 use super::types::DecisionsChange;
 use crate::error::{AppError, AppResult};
 use crate::github::decisions::{GhIssueTitle, GhPrLife, GhPrObserved, GhRef};
-use crate::github::roadmap::{GhCandidate, GhCandidates, GhEpicIssue, GhEpicIssues};
+use crate::github::roadmap::{GhCandidate, GhCandidates, GhEpicIssue, GhEpicIssues, GhItemState};
 use crate::model::{
     DecisionsSettings, FeedHealth, ProjectSnapshot, PullRequest, Snapshot, SourceHealth, T3Thread,
     T3ThreadState, Viewer,
@@ -68,6 +68,12 @@ pub struct FakeApp {
     pub epic_issues: Mutex<HashMap<String, Vec<GhEpicIssue>>>,
     /// Every read of a project's epic issues: the repository asked for.
     pub epic_queries: Mutex<Vec<String>>,
+    /// Where GitHub says issues and pull requests stand, by (lower-cased
+    /// repository, number).
+    pub item_states: Mutex<HashMap<(String, u64), GhItemState>>,
+    /// Every read of where items stand: what it asked about, one query
+    /// each.
+    pub item_queries: Mutex<Vec<Vec<GhRef>>>,
     /// The open issues and pull requests GitHub has, by lower-cased
     /// repository.
     pub candidates: Mutex<HashMap<String, GhCandidates>>,
@@ -179,6 +185,22 @@ impl AppSide for FakeApp {
                     title: title.clone(),
                     url: format!("https://github.com/{repo}/issues/{number}"),
                 })
+            })
+            .collect())
+    }
+
+    async fn epic_item_states(&self, items: &[GhRef]) -> AppResult<Vec<GhItemState>> {
+        self.item_queries.lock().unwrap().push(items.to_vec());
+        if self.github_fails.load(Ordering::SeqCst) {
+            return Err(AppError::Network("GitHub is away".into()));
+        }
+        let known = self.item_states.lock().unwrap();
+        Ok(items
+            .iter()
+            .filter_map(|(repo, number)| {
+                let mut found = known.get(&(repo.to_ascii_lowercase(), *number))?.clone();
+                found.repo = repo.clone();
+                Some(found)
             })
             .collect())
     }

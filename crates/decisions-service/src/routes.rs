@@ -331,6 +331,7 @@ serve! {
     PutCategory => |r, c, name, q, now| r.put_category(c, &name, q, now);
     RemoveCategory => |r, c, name, _, now| r.remove_category(c, &name, now);
     ReportEpicIssues => |r, c, (), q, now| r.report_epic_issues(c, q, now);
+    ReportEpicItems => |r, c, (), q, now| r.report_epic_items(c, q, now);
     ClaimGrouping => |r, c, (), q, now| r.claim_grouping(c, q, now);
     CompleteGrouping => |r, c, id, q, now| r.complete_grouping(c, &id, q, now);
     FailGrouping => |r, c, id, q, now| r.fail_grouping(c, &id, q, now);

@@ -22,7 +22,7 @@ use super::types::{
 };
 use crate::error::AppResult;
 use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
-use crate::github::roadmap::{GhCandidates, GhEpicIssues};
+use crate::github::roadmap::{GhCandidates, GhEpicIssues, GhItemState};
 use crate::model::{DecisionsSettings, Snapshot};
 use crate::sync::Engine;
 use crate::sync::source::{
@@ -56,6 +56,12 @@ pub trait AppSide: Send + Sync + 'static {
     /// The issues of `repo` labelled as roadmap epics, open and closed, in
     /// one small query. Read-only.
     fn epic_issues(&self, repo: &str) -> impl Future<Output = AppResult<GhEpicIssues>> + Send;
+    /// Where issues and pull requests that belong to epics stand, in ONE
+    /// small query of at most `github::decisions::BATCH`. Read-only.
+    fn epic_item_states(
+        &self,
+        items: &[GhRef],
+    ) -> impl Future<Output = AppResult<Vec<GhItemState>>> + Send;
     /// The open issues and open pull requests of `repo`, in two small
     /// queries. Read-only. Only the runner calls it, right before it asks
     /// for a grouping run of the roadmap.
@@ -107,6 +113,10 @@ where
 
     async fn epic_issues(&self, repo: &str) -> AppResult<GhEpicIssues> {
         Engine::epic_issues(self, repo).await
+    }
+
+    async fn epic_item_states(&self, items: &[GhRef]) -> AppResult<Vec<GhItemState>> {
+        Engine::epic_item_states(self, items).await
     }
 
     async fn roadmap_candidates(&self, repo: &str) -> AppResult<GhCandidates> {

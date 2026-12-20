@@ -526,13 +526,13 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_roadmap: {
     method: "roadmap",
-    when: "The Roadmap screen (open or closed epics), and again after a `roadmap` change event, or a decision, question or expectation change while it shows. Core's `readRoadmap`: every category in title order with its epics, then the epics in none, each as an `EpicView`.",
+    when: "The Roadmap screen (open or closed epics, every area or one), and again after a `roadmap` change event, or a decision, question or expectation change while it shows. Core's `readRoadmap`: every category in title order with its epics and its `rollup`, then the epics in none with `uncategorizedRollup`, each epic as an `EpicView` with its areas and progress. With `area`, only the epics in that area, set or guessed, and only the categories that have one; the rollups count every epic of a part in that area, whatever `show` lists.",
     errors: TEAM_READ,
     definedBy: "core",
   },
   decisions_epic: {
     method: "epic",
-    when: "Opening an epic, and again after the same change events. Core's `readEpic`.",
+    when: "Opening an epic, and again after the same change events. Core's `readEpic`: the `EpicView` with its areas, its progress, where each item stands (`itemStates`) and why it slipped.",
     errors: TEAM_READ,
     definedBy: "core",
   },
@@ -1123,6 +1123,7 @@ export const ROUTES = {
   EPIC_ITEMS: "/api/v1/epics/{epic}/items",
   EPIC_ITEMS_REMOVE: "/api/v1/epics/{epic}/items/remove",
   EPICS_OBSERVED: "/api/v1/epics/observed",
+  EPIC_ITEMS_OBSERVED: "/api/v1/epics/observed/items",
   CATEGORY: "/api/v1/categories/{category}",
   ROADMAP_GROUPING_CLAIM: "/api/v1/roadmap/grouping/claim",
   ROADMAP_GROUPING_COMPLETE: "/api/v1/roadmap/grouping/{run}/complete",

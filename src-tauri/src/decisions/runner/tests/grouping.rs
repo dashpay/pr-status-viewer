@@ -79,6 +79,7 @@ async fn epic(bench: &Bench, title: &str) -> EpicId {
                 category: None,
                 project: None,
                 anchor: None,
+                areas: Vec::new(),
             },
         })
         .await
@@ -125,6 +126,7 @@ fn report(joins: &[(&str, &str)]) -> GroupingReport {
         categories_set: Vec::new(),
         left_alone: 0,
         notes: "Grouped by the test.".to_owned(),
+        areas_set: Vec::new(),
     }
 }
 
