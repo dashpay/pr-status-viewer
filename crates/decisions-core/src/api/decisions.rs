@@ -80,6 +80,17 @@ impl DecisionView {
                 })
                 .collect()
         });
+        // Nothing grades a decision again by itself, so an answer it must
+        // agree with is shown here, with the decision's own reasons.
+        let mut stale = decision.grading_stale_reasons();
+        if let Some(grading) = &decision.grading {
+            stale.extend(
+                grading
+                    .linked_answers_since(decision, register)
+                    .into_iter()
+                    .map(|decision| StaleReason::LinkedDecisionAnswered { decision }),
+            );
+        }
         Self {
             level,
             computed_level,
@@ -87,7 +98,7 @@ impl DecisionView {
             frees,
             letters,
             picks: decision.pick_agreement(),
-            stale: decision.grading_stale_reasons(),
+            stale,
             next_statuses: next_statuses(&decision.status),
             decision: decision.clone(),
         }
@@ -535,6 +546,50 @@ mod tests {
         assert_eq!(json["letters"][0]["option"], "A");
         assert!(json["freesText"].is_string());
         assert!(json["nextStatuses"].is_array());
+    }
+
+    #[test]
+    fn should_say_when_a_decision_it_must_agree_with_was_answered_after_the_grading() {
+        // Graded at minute 10; the decision it must agree with is answered
+        // before that, then after.
+        let mut record = graded(decision(1));
+        record.status = Status::NeedsYou;
+        let mut other = decision(2);
+        other.linked_decisions = vec![record.id.clone()];
+        other.status = Status::Decided;
+        let answered = |minute| crate::outcome::Outcome {
+            answer: Answer::option(crate::testing::option_id("A")),
+            note: None,
+            decided_by: login("sam"),
+            decided_at: at(minute),
+        };
+        other.outcome = Some(answered(5));
+        let all = [record.clone(), other.clone()];
+        assert!(
+            DecisionView::of(&record, &Register::new(&all), at(20))
+                .stale
+                .is_empty()
+        );
+
+        other.outcome = Some(answered(15));
+        let all = [record.clone(), other.clone()];
+        let view = DecisionView::of(&record, &Register::new(&all), at(20));
+        assert_eq!(
+            view.stale,
+            vec![StaleReason::LinkedDecisionAnswered {
+                decision: other.id.clone()
+            }]
+        );
+        assert_eq!(
+            view.stale[0].describe(),
+            format!(
+                "{}, which this one must agree with, was answered after the grading.",
+                other.id
+            )
+        );
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["stale"][0]["reason"], "linkedDecisionAnswered");
+        assert_eq!(json["stale"][0]["decision"], other.id.as_str());
     }
 
     #[test]

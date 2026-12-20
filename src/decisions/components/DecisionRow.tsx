@@ -1,7 +1,8 @@
 // One decision in a list: importance, the "cannot be undone" mark, the
 // question and the "Only on this Mac" tag on the first line; its id, what it
-// frees, the project, its age and due date on the second; the grader's pick
-// and whether the author agrees on the right. A press opens it.
+// frees, the project, its age and due date on the second; on the right, the
+// grader's pick and whether the author agrees, or the author's own pick when
+// nobody asked for a grading. A press opens it.
 
 import { memo } from "react";
 import type { DecisionView } from "../types";

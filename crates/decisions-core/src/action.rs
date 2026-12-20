@@ -81,8 +81,8 @@ pub enum ActionKind {
         /// The comment, worded by [`comment_body`].
         body: String,
     },
-    /// Release another decision that was waiting on this one: it becomes
-    /// ready, or is graded again.
+    /// Release another decision that was waiting on this one: it no longer
+    /// waits on it, and its history says so.
     ReleaseDecision {
         /// The decision to release.
         target: DecisionId,

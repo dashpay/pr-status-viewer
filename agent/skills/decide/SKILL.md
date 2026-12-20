@@ -104,7 +104,11 @@ prints the exact shape; `decide example filing` a complete one to copy.
   `whatHappensNext`, `effort` (`none`, `small`, `medium`, `large`) and
   `canBeUndone`. Give each at least one pro and one con.
 - `authorPick`: the option you would choose and why. Always give it, even when
-  unsure. The grader does not see it, so it cannot anchor on it.
+  unsure. The decision goes to its decider as you file it, and nothing grades it
+  unless someone asks, so your options, pros, cons and pick are what the decider
+  reads: make them complete and fair. A grader, when one is asked for, does not
+  see your pick, so it cannot anchor on it. Do not ask for a grading
+  (`decide regrade`) unless the person asks you to.
 - `links`: what waits on the answer (`"direction": "blocks"`): pull requests,
   issues, epics (`release`, `nextStep`), your own thread so the answer wakes you,
   and work not started yet as a brief (`title`, `t3Project`, `baseBranch`,

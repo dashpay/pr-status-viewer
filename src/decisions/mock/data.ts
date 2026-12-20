@@ -426,13 +426,13 @@ export function mockData(now: number): MockData {
     },
   );
 
-  // --- Not ready yet, and deferred -------------------------------------------
+  // --- Not graded (one with a grading asked for), and deferred ---------------
 
   const d17 = base(
     "D-17",
     "Should DashPay contact requests encrypt with ML-KEM-768 by default?",
     "Every wallet that sends a contact request follows this default.",
-    { state: "grading" },
+    { state: "needsYou" },
     4,
     {
       area: "dashpay",
@@ -449,7 +449,7 @@ export function mockData(now: number): MockData {
     "D-18",
     "Should the review bot's queue position show on the phone's cards?",
     "The card has little room, and the position changes every minute.",
-    { state: "draft" },
+    { state: "needsYou" },
     1,
     {
       project: "dashpay/pr-status-viewer",
@@ -722,6 +722,7 @@ export function mockData(now: number): MockData {
       );
     }
   }
+  events.push(event("D-17", MOCK_VIEWER, 2, "gradingRequested", "Asked for a grading."));
   events.push(event("D-19", MOCK_VIEWER, 30, "deferred", "Deferred until the 5.2 release."));
   events.push(event("D-8", MOCK_VIEWER, 24 * 11, "withdrawn", "Withdrew the decision."));
   events.push(event("D-7", MOCK_VIEWER, 24 * 10, "notADecision", "Marked as not a decision."));

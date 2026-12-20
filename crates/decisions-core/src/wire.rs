@@ -278,7 +278,6 @@ fn should_read_the_report_fixture_back_unchanged() {
 fn should_use_fixtures_that_pass_the_crates_own_checks() {
     let decision = example_decision();
     assert_eq!(crate::validate::validate_decision(&decision), Vec::new());
-    assert_eq!(crate::validate::ready_for_decider(&decision), Vec::new());
     assert!(!decision.grading_is_stale());
     // The report was checked against the decision as it was before the
     // grader's option was added to it.

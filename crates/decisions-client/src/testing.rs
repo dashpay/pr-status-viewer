@@ -14,7 +14,7 @@ use chrono::{DateTime, Utc};
 use decisions_core::Decision;
 use decisions_core::api::{
     ApiError, ClaimRequest, CompleteJobRequest, DecisionView, DeviceKind, DeviceToken, ErrorCode,
-    ListJobsQuery,
+    ListJobsQuery, RegradeRequest,
 };
 use decisions_core::ids::{DecisionId, DeviceId, Login, StoreKind};
 use decisions_core::port::{ENDPOINTS, Method};
@@ -325,16 +325,16 @@ impl TestService {
             .clear();
     }
 
-    /// Runs the grading job that waits for `decision` on a computer of
-    /// `who` (the person it was filed for), handing in a valid report, so
-    /// that the decision goes on to its decider.
+    /// Runs a grading of `decision` on a computer of `who` (the person it
+    /// was filed for): asks for one when no job waits (nothing else ever
+    /// does), and hands in a valid report.
     pub fn grade(&self, decision: &DecisionId, who: &str, now: DateTime<Utc>) -> DecisionView {
         grade(self.register(), decision, who, now)
     }
 }
 
-/// Runs the waiting grading job of `decision` on `register`, as a
-/// computer of `who`.
+/// Runs a grading of `decision` on `register`, as a computer of `who`:
+/// asks for one when no job waits, then takes it and hands in a report.
 pub fn grade(
     register: &Register,
     decision: &DecisionId,
@@ -343,6 +343,9 @@ pub fn grade(
 ) -> DecisionView {
     let device = DeviceId::parse("grader").unwrap_or_else(|error| panic!("{error}"));
     let grader = Caller::on_device(login(who), device, "The grading computer");
+    register
+        .request_regrade(&grader, decision, RegradeRequest::default(), now)
+        .unwrap_or_else(|error| panic!("{error:?}"));
     let jobs = register
         .list_jobs(
             &grader,

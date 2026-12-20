@@ -22,7 +22,7 @@ use decisions_core::limits::{
 };
 use decisions_core::port::{self, Endpoint};
 use decisions_core::status::{DeferUntil, ResumeStatus, Status, check_transition};
-use decisions_core::validate::{Problem, ready_for_decider};
+use decisions_core::validate::Problem;
 
 use super::{Caller, Ctx, Register, TickReport};
 use crate::fail::{Fail, Run};
@@ -681,7 +681,10 @@ impl Register {
     }
 
     /// The periodic step a host runs, about once a minute: deferred
-    /// decisions whose date has come are brought back, and the level the
+    /// decisions whose date has come are brought back, a decision still in
+    /// draft or grading from before decisions went straight to their
+    /// deciders is handed to its decider (a grading job it has still runs),
+    /// and the level the
     /// rules give each decision is worked out again (a due date draws
     /// nearer as time passes). The drafts of a meeting left for too long
     /// expire, and what they held is erased. Nothing else expires here: a
@@ -710,6 +713,16 @@ impl Register {
                 )?;
                 report.resumed.push(id);
             }
+            let waiting: Vec<(DecisionId, Actor)> = ctx
+                .world
+                .iter()
+                .filter(|d| matches!(d.status, Status::Draft | Status::Grading))
+                .map(|d| (d.id.clone(), d.filed_by.clone()))
+                .collect();
+            for (id, filer) in waiting {
+                ctx.hand_to_decider(&id, &filer)?;
+                report.handed_over.push(id);
+            }
             report.levels_changed = ctx.refresh_levels(true)?;
             if ctx.kind == StoreKind::Service {
                 report.meetings_expired = ctx.expire_meetings()?;
@@ -720,22 +733,16 @@ impl Register {
 }
 
 impl Ctx<'_> {
-    /// Brings a deferred decision back: to the status it had, or to
-    /// grading when it was with its decider and is no longer ready.
+    /// Brings a deferred decision back to its decider. It is not graded
+    /// again: a grading that went out of date while it was away shows as
+    /// out of date until someone asks for another.
     fn bring_back(&mut self, id: &DecisionId, actor: &Actor, why: Option<&str>) -> Run<()> {
-        let decision = self.find(id)?;
-        let Some(back) = decision.status.resumed() else {
+        if self.find(id)?.status.resumed().is_none() {
             return Err(Fail::refused(
                 ErrorCode::InvalidTransition,
                 "The decision is not put aside, so there is nothing to bring back.",
             ));
-        };
-        let to = if back == Status::NeedsYou && !ready_for_decider(decision).is_empty() {
-            Status::Grading
-        } else {
-            back
-        };
-        self.move_status(id, to, actor, why)?;
-        self.settle_open(id, actor)
+        }
+        self.move_status(id, Status::NeedsYou, actor, why)
     }
 }

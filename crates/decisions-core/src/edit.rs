@@ -766,12 +766,8 @@ mod tests {
         assert!(!record.grading_is_stale());
         record.add_option(option("C"), &bob(), at(1)).unwrap();
         assert!(record.grading_is_stale());
-        // It can go back for grading, but not on to its decider as it is.
-        assert_eq!(record.move_to(Status::Grading, &bob(), at(2)), Ok(()));
-        assert!(matches!(
-            record.move_to(Status::NeedsYou, &bob(), at(3)),
-            Err(RuleError::Transition(TransitionError::NotReady { .. }))
-        ));
+        // It stays with its decider; a new grading is only asked for.
+        assert_eq!(record.status, Status::NeedsYou);
     }
 
     #[test]

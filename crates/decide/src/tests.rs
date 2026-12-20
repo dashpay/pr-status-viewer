@@ -211,7 +211,7 @@ async fn should_say_what_to_put_in_the_last_message() {
     assert_eq!(
         lines,
         vec![
-            "Filed D-1 in the team's register. Status: Grading.",
+            "Filed D-1 in the team's register. Status: Needs you.",
             "Decider: sam.",
             "Put this line in your last message, then end your turn:",
             "Decision D-1: Which host?",
@@ -220,7 +220,7 @@ async fn should_say_what_to_put_in_the_last_message() {
     assert_eq!(filed.json["link"], "Decision D-1: Which host?");
     assert_eq!(filed.json["filed"], true);
     assert_eq!(filed.json["queued"], false);
-    assert_eq!(filed.json["status"], "grading");
+    assert_eq!(filed.json["status"], "needsYou");
     assert_eq!(filed.json["alreadyExisted"], false);
     assert_eq!(filed.json["decision"]["decision"]["id"], "D-1");
 
@@ -422,11 +422,11 @@ async fn should_find_in_both_stores_before_filing() {
     let lines: Vec<&str> = found.text.lines().collect();
     assert_eq!(
         lines[0],
-        "D-1  Grading  Low  Which cache should the SDK use?  (decider sam)"
+        "D-1  Needs you  Low  Which cache should the SDK use?  (decider sam)"
     );
     assert_eq!(
         lines[1],
-        "L-1  Grading  Low  Should the cache finding be disclosed?  (decider sam)  [only on this computer]"
+        "L-1  Needs you  Low  Should the cache finding be disclosed?  (decider sam)  [only on this computer]"
     );
     assert!(lines[2].contains("--include-closed"), "{}", found.text);
 
@@ -475,7 +475,7 @@ async fn should_read_and_list_decisions() {
     let text = &read.text;
     for expected in [
         "Decision D-1: Which host?",
-        "Status: Grading. Importance: Medium. Decider: sam. Filed by sam (thread thr_agent-1).",
+        "Status: Needs you. Importance: Medium. Decider: sam. Filed by sam (thread thr_agent-1).",
         "Kept in the team's register.",
         "About: dashpay/platform.",
         "Frees: 1 pull request",
@@ -535,21 +535,19 @@ async fn should_read_and_list_decisions() {
         vec!["D-2"]
     );
 
-    // Nothing waits for sam yet; once graded, it does.
-    assert_eq!(
-        world.ok(&["list", "--needs-me"]).await.text,
-        "No decisions match."
-    );
-    world
-        .service
-        .grade(&DecisionId::service(1), "sam", chrono::Utc::now());
+    // Both of sam's wait for sam as filed, graded or not.
     let mine = world.ok(&["list", "--needs-me"]).await;
-    assert_eq!(ids(&mine), vec!["D-1"]);
+    assert_eq!(ids(&mine), vec!["D-1", "L-1"]);
     assert!(
         mine.text.starts_with("D-1  Needs you  Medium  Which host?"),
         "{}",
         mine.text
     );
+    world
+        .service
+        .grade(&DecisionId::service(1), "sam", chrono::Utc::now());
+    let graded = world.ok(&["list", "--needs-me"]).await;
+    assert_eq!(ids(&graded), vec!["D-1", "L-1"]);
 }
 
 // ----------------------------------------------------------------------
@@ -959,6 +957,12 @@ async fn should_comment_draft_and_ask_for_a_regrade() {
         assert_eq!(reply.json["event"]["detail"]["text"], written);
         assert_eq!(reply.json["event"]["detail"]["kind"], "reply");
     }
+    // The first grading of a decision is asked for like any other.
+    let first = world.ok(&["regrade", "L-1"]).await;
+    assert_eq!(
+        first.text,
+        "Asked for a grading of L-1. It stays with its decider meanwhile. Status: Needs you."
+    );
     world
         .service
         .grade(&DecisionId::service(1), "sam", chrono::Utc::now());
@@ -970,10 +974,13 @@ async fn should_comment_draft_and_ask_for_a_regrade() {
             "The pull request has new commits.",
         ])
         .await;
-    assert_eq!(regrade.text, "D-1 goes to grading again. Status: Grading.");
+    assert_eq!(
+        regrade.text,
+        "Asked for D-1 to be graded again. It stays with its decider meanwhile. Status: Needs you."
+    );
     assert_eq!(
         regrade.json["decision"]["decision"]["status"]["state"],
-        "grading"
+        "needsYou"
     );
     assert!(regrade.json["job"]["id"].is_string());
 

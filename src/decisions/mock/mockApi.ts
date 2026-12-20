@@ -22,9 +22,11 @@ import type {
   Event,
   EventKind,
   FieldChange,
+  Grading,
   InboxDraft,
   Login,
   NewDecision,
+  OptionEffort,
   Person,
   Problem,
   QuestionMove,
@@ -241,6 +243,15 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       throw fail("invalid_transition", `A decision in status "${d.status.state}" cannot move to "${to}".`);
     }
   };
+  /**
+   * The decisions with a grading asked for that has not arrived: the mock's
+   * waiting jobs. The made-up history's requests count too.
+   */
+  const gradingsAskedFor = new Set<DecisionId>();
+  for (const e of events) {
+    if (e.kind === "gradingRequested") gradingsAskedFor.add(e.decision);
+    if (e.kind === "graded") gradingsAskedFor.delete(e.decision);
+  }
   const bump = (d: Decision, patch: Partial<Decision>): Decision => store({ ...d, ...patch, version: d.version + 1, updatedAt: iso() });
   const record = (decision: DecisionId, kind: EventKind, summary: string, detail: unknown = null): Event => {
     const e: Event = { id: `e${++eventNo}`, decision, who: { login: MOCK_VIEWER, thread: null }, at: iso(), kind, summary, detail };
@@ -360,7 +371,8 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       readAt: filing.readAt,
       dueAt: filing.dueAt,
       visibility: filing.visibility,
-      status: { state: "draft" },
+      // It goes to its decider as filed; nothing grades it until someone asks.
+      status: { state: "needsYou" },
       outcome: null,
       grading: null,
       version: 1,
@@ -751,31 +763,46 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     async requestRegrade(id, request) {
       await wait();
       guardWeb();
-      const d = find(id);
-      requireNext(d, "grading");
-      const next = bump(d, { status: { state: "grading" } });
-      record(id, "gradingRequested", request.reason ? `Sent to be graded again: ${request.reason}` : "Sent to be graded again.");
-      changed(next, "statusChanged");
+      // Core's rule (the register's `ask_for_grading`): asked for, never
+      // automatic; the decision stays with its decider meanwhile.
+      let d = find(id);
+      if (d.status.state === "deferred") throw fail("invalid_transition", `${id} is put aside. Bring it back before asking for a grading.`);
+      if (!["draft", "grading", "needsYou"].includes(d.status.state)) {
+        throw fail("invalid_transition", `${id} is no longer waiting for its answer, so it is not graded.`);
+      }
+      if (d.status.state !== "needsYou") {
+        d = bump(d, { status: { state: "needsYou" } });
+        changed(d, "statusChanged");
+      }
       // The job is planned as core plans it, from the level the view shows.
-      const regraded = view(next);
-      const plan = neededGrading(next.cannotBeUndone, regraded.level, next.gradingDepth);
-      if (simulateRunner && next.grading) {
+      const asked = view(d);
+      const plan = neededGrading(d.cannotBeUndone, asked.level, d.gradingDepth);
+      const job = { id: `job_${id}`, decision: id, ...plan, runBy: d.filedBy.login, state: { state: "queued" as const }, attempts: 0, createdAt: iso(), updatedAt: iso() };
+      if (gradingsAskedFor.has(id)) return { decision: asked, job };
+      gradingsAskedFor.add(id);
+      const summary = d.grading ? "Asked for it to be graded again." : "Asked for a grading.";
+      const reason = request.reason?.trim();
+      record(id, "gradingRequested", reason ? `${summary} ${reason}` : summary, reason ? { reason } : null);
+      changed(d, "jobsChanged");
+      if (simulateRunner) {
         setTimeout(() => {
           const current = decisions.find((x) => x.id === id);
-          if (!current || current.status.state !== "grading" || !current.grading) return;
+          if (!current || !gradingsAskedFor.has(id) || current.status.state !== "needsYou") return;
+          gradingsAskedFor.delete(id);
+          const model = plan.grader === "top" ? MOCK_TOP_MODEL : MOCK_STANDARD_MODEL;
+          const earlier = current.grading;
           const fresh = store({
             ...current,
-            status: { state: "needsYou" },
-            readAt: current.grading.readAt,
+            readAt: earlier ? earlier.readAt : current.readAt,
             links: current.links.map((l) =>
               l.target.kind === "pullRequest" && l.target.observed
                 ? { ...l, target: { ...l.target, observed: null } }
                 : l,
             ),
             grading: {
-              ...current.grading,
+              ...(earlier ?? mockGrading(current)),
               // The model and the effort are the ones the job was planned with.
-              model: plan.grader === "top" ? MOCK_TOP_MODEL : MOCK_STANDARD_MODEL,
+              model,
               effort: plan.effort,
               gradedAt: iso(),
               readAt: current.readAt,
@@ -783,14 +810,11 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
             version: current.version + 1,
             updatedAt: iso(),
           });
-          record(id, "graded", `Graded again by ${fresh.grading!.model}.`);
+          record(id, "graded", `${earlier ? "Graded again" : "Graded"} by ${model}.`);
           changed(fresh, "graded");
         }, 3000);
       }
-      return {
-        decision: regraded,
-        job: { id: `job_${id}`, decision: id, ...plan, runBy: next.filedBy.login, state: { state: "queued" }, attempts: 0, createdAt: iso(), updatedAt: iso() },
-      };
+      return { decision: asked, job };
     },
     async askFollowUp(id, request) {
       await wait();
@@ -1090,6 +1114,40 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     },
   };
   return api;
+}
+
+const EFFORT_SCORE: Record<OptionEffort, number> = { none: 10, small: 8, medium: 6, large: 4 };
+
+/**
+ * The first grading the mock's pretend grader hands in: every option graded,
+ * with the filer's pros and cons (or one plain line), and the first option
+ * picked. Its model and effort are set from the job.
+ */
+function mockGrading(d: Decision): Grading {
+  return {
+    report: {
+      grades: d.options.map((o, i) => ({
+        option: o.id,
+        scores: { fit: Math.max(8 - i, 0), safety: 8, undo: o.canBeUndone ? 8 : 3, effort: EFFORT_SCORE[o.effort], speed: 7, rules: 8 },
+        pros: o.pros.length ? o.pros : [`It does what "${o.title}" says.`],
+        cons: o.cons.length ? o.cons : ["No downside found beyond the work."],
+      })),
+      addedOptions: [],
+      pick: { option: d.options[0].id, reason: "It fits the goal best of the options given." },
+      confidence: "medium",
+      verified: [],
+      unverified: [],
+      wouldChangeMind: [],
+      conflicts: [],
+      proposedLevel: d.importance.level,
+      proposedCannotBeUndone: d.cannotBeUndone,
+    },
+    model: MOCK_TOP_MODEL,
+    effort: "high",
+    readAt: d.readAt,
+    thread: `thr_grade_${d.id}`,
+    gradedAt: new Date().toISOString(),
+  };
 }
 
 function emptyFiling(): NewDecision {

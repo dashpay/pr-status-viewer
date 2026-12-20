@@ -49,7 +49,11 @@ How to file
    - links: what waits on the answer (pull requests, issues, epics, your own
      thread), and what the decision itself waits on.
    - authorPick: the option you would choose, and why. Say it even when you
-     are unsure; the grader does not see it.
+     are unsure. The decision goes to its decider as you file it, and
+     nothing grades it unless someone asks, so your options, pros, cons and
+     pick are what the decider reads. A grader, when one is asked for, does
+     not see your pick. Do not ask for a grading (decide regrade) unless the
+     person asks you to.
    - readAt: the commits and pull request heads you read the facts at.
    - cannotBeUndone: true for consensus rules, anything a shipped protocol
      version selects, public interfaces, cryptography and fees.

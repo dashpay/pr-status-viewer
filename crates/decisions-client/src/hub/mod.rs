@@ -1020,7 +1020,7 @@ impl Hub {
             .await
     }
 
-    /// Asks for a decision to be graded again.
+    /// Asks for a decision to be graded: the first time, or again.
     pub async fn request_regrade(
         &self,
         id: &DecisionId,

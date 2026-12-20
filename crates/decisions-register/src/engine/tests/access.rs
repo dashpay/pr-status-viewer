@@ -438,7 +438,8 @@ fn should_export_everything_but_the_secrets() {
     assert_eq!(export.drafts.len(), 1);
     assert_eq!(export.people.len(), 3);
     assert_eq!(export.devices.len(), 1);
-    assert!(export.events.len() >= 5);
+    // Filed, a grading asked for, graded, decided.
+    assert!(export.events.len() >= 4);
     let json = serde_json::to_string(&export).unwrap();
     for secret in [
         token.as_str(),

@@ -700,7 +700,7 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_set_runner_settings: {
     method: "setRunnerSettings",
-    when: "Desktop only, Settings: the switch (off by default), the daily cap on new threads (1 to 50), \"Grade new decisions on this computer\", \"Group the roadmap on this computer\" and \"Draft from meetings on this computer\" (both off by default). Only with `enabled` may the app run `t3 thread send` and `t3 thread start`.",
+    when: "Desktop only, Settings: the switch (off by default), the daily cap on new threads (1 to 50), \"Run the gradings asked for on this computer\", \"Group the roadmap on this computer\" and \"Draft from meetings on this computer\" (both off by default). Only with `enabled` may the app run `t3 thread send` and `t3 thread start`.",
     errors: LOCAL,
     definedBy: "ui",
   },

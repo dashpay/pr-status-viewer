@@ -116,7 +116,8 @@ impl Decision {
             read_at: filing.read_at,
             due_at: filing.due_at,
             visibility: filing.visibility,
-            status: Status::Draft,
+            // It goes to its decider as filed; a grading is asked for later.
+            status: Status::NeedsYou,
             outcome: None,
             grading: None,
             version: 1,
@@ -155,11 +156,11 @@ mod tests {
     }
 
     #[test]
-    fn should_make_a_draft_at_version_one() {
+    fn should_make_a_decision_for_its_decider_at_version_one() {
         let record =
             Decision::from_filing(filing(), DecisionId::service(12), filer(), at(5)).unwrap();
         assert_eq!(record.id, DecisionId::service(12));
-        assert_eq!(record.status, Status::Draft);
+        assert_eq!(record.status, Status::NeedsYou);
         assert_eq!(record.version, 1);
         assert_eq!(record.created_at, at(5));
         assert_eq!(record.updated_at, at(5));

@@ -38,7 +38,7 @@ describe("Decisions settings", () => {
     await user.clear(cap);
     await user.type(cap, "3{Enter}");
     await waitFor(() => expect(decisions.getState().runner?.maxStartsPerDay).toBe(3));
-    await user.click(within(runner).getByRole("checkbox", { name: "Grade new decisions on this computer" }));
+    await user.click(within(runner).getByRole("checkbox", { name: "Run the gradings asked for on this computer" }));
     await waitFor(() => expect(decisions.getState().runner?.gradeNewDecisions).toBe(false));
   });
 

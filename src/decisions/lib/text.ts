@@ -15,6 +15,7 @@ import type {
   Direction,
   Level,
   LinkTarget,
+  LogEntry,
   OptionEffort,
   Scores,
   StaleReason,
@@ -56,6 +57,30 @@ export const OPEN_STATUS_FILTER = OPEN_STATUSES.join(",");
 
 export function isOpen(status: Status): boolean {
   return OPEN_STATUSES.includes(status.state);
+}
+
+/**
+ * Whether a grading can be asked for: the decision waits for its answer and
+ * is not put aside. The register's `Ctx::ask_for_grading` rule; the register
+ * checks again.
+ */
+export function canAskForGrading(status: Status): boolean {
+  return status.state === "needsYou" || status.state === "grading" || status.state === "draft";
+}
+
+/**
+ * True when a grading was asked for and has not arrived: the latest of the
+ * history's "gradingRequested" and "graded" events is a request. The history
+ * is oldest first, as the store keeps it. Nothing else ever queues a grading,
+ * so this is the waiting job as the page can see it.
+ */
+export function gradingAskedFor(history: readonly LogEntry[] | undefined): boolean {
+  for (let i = (history?.length ?? 0) - 1; i >= 0; i--) {
+    const kind = history![i].event.kind;
+    if (kind === "graded") return false;
+    if (kind === "gradingRequested") return true;
+  }
+  return false;
 }
 
 export const EFFORT_LABEL: Record<OptionEffort, string> = {
@@ -143,7 +168,10 @@ export function letterOf(view: DecisionView, option: string): string | null {
  * or "No pick from the author".
  */
 export function agreementText(view: DecisionView): string {
-  if (view.picks === "notGraded") return "Not graded yet";
+  if (view.picks === "notGraded") {
+    const author = view.decision.authorPick;
+    return author ? `Author picks ${author.option}, not graded` : "No pick, not graded";
+  }
   if (view.stale.length > 0) return "Grading out of date";
   switch (view.picks) {
     case "agree":
@@ -166,6 +194,8 @@ export function staleText(reason: StaleReason): string {
       return `Option ${reason.option} has no grade: it was added after the grading.`;
     case "optionGone":
       return `The grading covers option ${reason.option}, which the decision no longer has.`;
+    case "linkedDecisionAnswered":
+      return `${reason.decision}, which this one must agree with, was answered after the grading.`;
   }
 }
 

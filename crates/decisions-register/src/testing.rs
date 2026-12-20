@@ -4,7 +4,7 @@
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use decisions_core::api::{
     ClaimRequest, CompleteJobRequest, DecisionView, FileDecisionRequest, ListJobsQuery,
-    RecordOutcomeRequest,
+    RecordOutcomeRequest, RegradeRequest,
 };
 use decisions_core::decision::{
     Decision, DecisionOption, OptionEffort, OptionSource, Pick, Visibility,
@@ -206,14 +206,18 @@ pub(crate) fn report_for(decision: &Decision) -> GradingReport {
     }
 }
 
-/// Runs the decision's waiting grading job on `grader`'s computer: takes
-/// it, and hands in a valid report that read what the job said to read.
+/// Runs a grading of the decision on `grader`'s computer: asks for one
+/// when no job is waiting (nothing else ever does), takes the job, and
+/// hands in a valid report that read what the job said to read.
 pub(crate) fn grade(
     register: &Register,
     grader: &Caller,
     decision: &DecisionId,
     minute: i64,
 ) -> DecisionView {
+    register
+        .request_regrade(grader, decision, RegradeRequest::default(), at(minute))
+        .unwrap();
     let jobs = register
         .list_jobs(
             grader,
@@ -252,8 +256,8 @@ pub(crate) fn grade(
         .decision
 }
 
-/// Files a decision as `ana` on her computer and grades it there, so it
-/// waits for `sam`.
+/// Files a decision as `ana` on her computer and has it graded there. It
+/// waits for `sam`, as every decision does from its filing.
 pub(crate) fn filed_and_graded(
     register: &Register,
     name: &str,

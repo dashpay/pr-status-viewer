@@ -39,32 +39,42 @@ fn should_send_every_change_in_order_and_replay_the_same_from_the_file() {
     let filed = file(&register, &mac("ana"), "host", filing(), 0);
     let id = filed.decision.id.clone();
     let live = drain(&receiver);
+    // Filed, and with its decider at once: nothing is queued.
+    assert_eq!(kinds(&live), vec![Some(ChangeKind::Filed)]);
     assert_eq!(
-        kinds(&live),
-        vec![
-            Some(ChangeKind::Filed),
-            Some(ChangeKind::StatusChanged),
-            Some(ChangeKind::JobsChanged),
-        ]
-    );
-    let numbers: Vec<u64> = live.iter().map(Change::seq).collect();
-    assert_eq!(numbers, vec![1, 2, 3]);
-    assert_eq!(
-        live[1].event,
+        live[0].event,
         ChangeEvent::Decision {
-            seq: 2,
+            seq: 1,
             at: at(0),
             decision: id.clone(),
-            version: 2,
-            change: ChangeKind::StatusChanged,
+            version: 1,
+            change: ChangeKind::Filed,
         }
+    );
+    register
+        .update_decision(
+            &mac("ana"),
+            &id,
+            UpdateDecisionRequest {
+                expected_version: 1,
+                changes: vec![FieldChange::Area(Some("sdk".to_owned()))],
+            },
+            at(0),
+        )
+        .unwrap();
+    let live = [live, drain(&receiver)].concat();
+    let numbers: Vec<u64> = live.iter().map(Change::seq).collect();
+    assert_eq!(numbers, vec![1, 2]);
+    assert_eq!(
+        kinds(&live),
+        vec![Some(ChangeKind::Filed), Some(ChangeKind::Edited)]
     );
     // The same changes, read back from the file.
     assert_eq!(register.changes_after(0, 100).unwrap(), live);
     assert_eq!(register.changes_after(1, 100).unwrap(), live[1..]);
-    assert_eq!(register.changes_after(0, 2).unwrap(), live[..2]);
-    assert!(register.changes_after(3, 100).unwrap().is_empty());
-    assert_eq!(register.latest_seq().unwrap(), 3);
+    assert_eq!(register.changes_after(0, 1).unwrap(), live[..1]);
+    assert!(register.changes_after(2, 100).unwrap().is_empty());
+    assert_eq!(register.latest_seq().unwrap(), 2);
 
     // A comment and a grading are announced as what they are.
     register
@@ -84,9 +94,13 @@ fn should_send_every_change_in_order_and_replay_the_same_from_the_file() {
         kinds(&more),
         vec![
             Some(ChangeKind::Commented),
+            // Asked for: the history line, then the job queued.
+            Some(ChangeKind::JobsChanged),
+            Some(ChangeKind::JobsChanged),
+            // Taken.
             Some(ChangeKind::JobsChanged),
             Some(ChangeKind::Graded),
-            Some(ChangeKind::StatusChanged),
+            // Done.
             Some(ChangeKind::JobsChanged),
         ]
     );
@@ -104,7 +118,7 @@ fn should_announce_nothing_for_a_call_that_was_refused() {
             &mac("ana"),
             &filed.decision.id,
             UpdateDecisionRequest {
-                expected_version: 1,
+                expected_version: 2,
                 changes: vec![FieldChange::Area(Some("sdk".to_owned()))],
             },
             at(1),
@@ -200,7 +214,7 @@ fn should_keep_everything_across_a_reopen_of_the_file() {
         )
         .unwrap();
     assert_eq!(found.decisions.len(), 1);
-    assert_eq!(register.latest_seq().unwrap(), 7);
+    assert_eq!(register.latest_seq().unwrap(), 6);
     assert!(
         register
             .authenticate_token(token.expose(), at(20))
@@ -209,7 +223,7 @@ fn should_keep_everything_across_a_reopen_of_the_file() {
     // Numbering carries on where it stopped.
     let next = file(&register, &mac("ana"), "next", filing(), 21);
     assert_eq!(next.decision.id.as_str(), "D-2");
-    assert_eq!(register.changes_after(7, 1).unwrap()[0].seq(), 8);
+    assert_eq!(register.changes_after(6, 1).unwrap()[0].seq(), 7);
     // A retry of the first filing, after the restart, is still a retry.
     let again = register
         .file_decision(

@@ -13,7 +13,8 @@ use decisions_core::api::{
     CompleteActionRequest, CompleteJobRequest, CompleteJobResponse, ConfirmPlanRequest,
     DecisionResponse, DecisionView, DeviceKind, DevicesResponse, ErrorCode, FileDecisionResponse,
     HealthResponse, JobsResponse, LogEntry, MeResponse, Page, PlanResponse, PreviewPlanRequest,
-    RecordOutcomeRequest, RecordOutcomeResponse, UpdateDecisionRequest,
+    RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
+    UpdateDecisionRequest,
 };
 use decisions_core::edit::FieldChange;
 use decisions_core::grading::{
@@ -238,7 +239,7 @@ async fn should_let_an_agents_token_file_and_never_answer_over_http() {
     assert_eq!(me.login, login("sam"));
     assert_eq!(me.device.unwrap().kind, DeviceKind::Agent);
 
-    // It files, and takes the grading job its filing queued.
+    // It files, asks for a grading, and takes the job that queued.
     let filed: FileDecisionResponse = post("/api/v1/decisions")
         .bearer(&agent)
         .json(&file_request("host", filing()))
@@ -246,6 +247,13 @@ async fn should_let_an_agents_token_file_and_never_answer_over_http() {
         .await
         .json();
     assert_eq!(filed.decision.decision.id.as_str(), "D-1");
+    let asked: RegradeResponse = post("/api/v1/decisions/D-1/regrade")
+        .bearer(&agent)
+        .json(&RegradeRequest::default())
+        .send(app)
+        .await
+        .json();
+    assert_eq!(asked.decision.decision.status, Status::NeedsYou);
     let jobs: JobsResponse = get("/api/v1/jobs").bearer(&agent).send(app).await.json();
     let job = &jobs.jobs[0].id;
     let claimed: ClaimJobResponse = post(&format!("/api/v1/jobs/{job}/claim"))
@@ -374,7 +382,8 @@ async fn should_carry_a_decision_through_its_life_over_http() {
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     let filed: FileDecisionResponse = reply.json();
     assert_eq!(filed.decision.decision.id.as_str(), "D-1");
-    assert_eq!(filed.decision.decision.status, Status::Grading);
+    // It goes to sam as filed.
+    assert_eq!(filed.decision.decision.status, Status::NeedsYou);
     assert!(!filed.already_existed);
     // Sent again, as an outbox would: the same decision.
     let again: FileDecisionResponse = post("/api/v1/decisions")
@@ -394,8 +403,19 @@ async fn should_carry_a_decision_through_its_life_over_http() {
     assert_eq!(unreadable.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(unreadable.error().code, ErrorCode::InvalidInput);
 
-    // Ana's computer takes the grading job (with no body at all) and
-    // hands the grading in.
+    // Nothing is queued until someone asks. Sam asks; ana's computer takes
+    // the grading job (with no body at all) and hands the grading in.
+    let jobs: JobsResponse = get("/api/v1/jobs").bearer(&ana).send(app).await.json();
+    assert!(jobs.jobs.is_empty());
+    let asked: RegradeResponse = post("/api/v1/decisions/D-1/regrade")
+        .bearer(&sam)
+        .json(&RegradeRequest {
+            reason: Some("Check the costs.".to_owned()),
+        })
+        .send(app)
+        .await
+        .json();
+    assert_eq!(asked.decision.decision.status, Status::NeedsYou);
     let jobs: JobsResponse = get("/api/v1/jobs").bearer(&ana).send(app).await.json();
     assert_eq!(jobs.jobs.len(), 1);
     let job = &jobs.jobs[0].id;

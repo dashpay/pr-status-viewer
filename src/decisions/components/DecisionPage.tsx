@@ -1,5 +1,6 @@
 // One decision: the question and the plain explanation; notices (it changed
-// while open, the grading may be out of date); the picks side by side; the
+// while open, a grading was asked for, the grading may be out of date); the
+// picks side by side; the
 // answer and what it runs; the options; the grader's reasoning; what it
 // blocks and waits on; history with a comment box. The actions the viewer may
 // take sit in a bar: on a desktop under the heading, on a phone pinned to
@@ -16,7 +17,9 @@ import {
   RESTRICTED_LABEL,
   answerText,
   ageText,
+  canAskForGrading,
   dueText,
+  gradingAskedFor,
   isOpen,
   isRestricted,
   letterOf,
@@ -134,8 +137,12 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   const open = isOpen(d.status);
   const restricted = isRestricted(d);
   const canDecide = isDecider && next.includes("decided");
-  const canRegrade = next.includes("grading") && d.grading != null;
   const grading = d.grading;
+  // A decision is graded only when someone asks. While a grading asked for
+  // has not arrived, the page says so instead of offering another.
+  const askedFor = canAskForGrading(d.status) && gradingAskedFor(history);
+  const canGrade = canAskForGrading(d.status) && !askedFor;
+  const gradeLabel = grading ? "Grade again" : "Grade";
   const due = dueText(d.dueAt, now);
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -151,7 +158,6 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   };
 
   const more: { key: string; label: string; run(): void; danger?: boolean }[] = [];
-  if (canRegrade) more.push({ key: "regrade", label: "Grade again", run: () => void act(() => regrade(d.id, null)) });
   if (open) more.push({ key: "addOption", label: "Add an option…", run: () => setDialog("addOption") });
   if (isOwner && next.length > 0) more.push({ key: "addLink", label: "Add a link…", run: () => setDialog("addLink") });
   if (isDecider && open) more.push({ key: "hand", label: "Hand to a teammate…", run: () => setDialog("hand") });
@@ -162,7 +168,8 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   }
   if (isOwner && next.includes("withdrawn")) more.push({ key: "withdraw", label: "Withdraw…", run: () => setDialog("withdraw"), danger: true });
 
-  const firstChoice: DecideStart = grading ? { kind: "option", option: grading.report.pick.option } : d.options[0] ? { kind: "option", option: d.options[0].id } : { kind: "other" };
+  const firstPick = grading?.report.pick.option ?? d.authorPick?.option ?? d.options[0]?.id;
+  const firstChoice: DecideStart = firstPick ? { kind: "option", option: firstPick } : { kind: "other" };
 
   const bar = (
     <div className="dl-bar" role="group" aria-label="Actions">
@@ -174,6 +181,11 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
       {canDecide && (
         <button type="button" className="btn" onClick={() => setDecide({ kind: "other" })}>
           Give another answer
+        </button>
+      )}
+      {canGrade && (
+        <button type="button" className="btn" disabled={busy} onClick={() => void act(() => regrade(d.id, null))}>
+          {gradeLabel}
         </button>
       )}
       {isDecider && next.includes("deferred") && d.status.state !== "deferred" && (
@@ -230,7 +242,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
       )}
     </div>
   );
-  const showBar = canDecide || more.length > 0 || (isDecider && (next.includes("deferred") || d.status.state === "deferred"));
+  const showBar = canDecide || canGrade || more.length > 0 || (isDecider && (next.includes("deferred") || d.status.state === "deferred"));
 
   return (
     <div className="dl-body">
@@ -298,6 +310,18 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
         </div>
       )}
 
+      {askedFor && (
+        <div className="dl-asked">
+          <p className="dl-asked__text" role="status">
+            Grading asked for. It runs on a computer of {d.filedBy.login} that carries out decisions, and shows here when it arrives. The
+            decision can be answered without waiting. If it failed, asking again starts it over.
+          </p>
+          <button type="button" className="btn ghost" disabled={busy} onClick={() => void act(() => regrade(d.id, "Asked again."))}>
+            Ask again
+          </button>
+        </div>
+      )}
+
       {view.stale.length > 0 && (
         <section className="dl-stale" aria-labelledby="dl-stale-title">
           <h3 id="dl-stale-title" className="dl-stale__title">
@@ -308,7 +332,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
               <li key={i}>{staleText(reason)}</li>
             ))}
           </ul>
-          {canRegrade && (
+          {canGrade && (
             <button type="button" className="btn" disabled={busy} onClick={() => void act(() => regrade(d.id, "The grading may be out of date."))}>
               Grade again
             </button>

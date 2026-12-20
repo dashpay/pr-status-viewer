@@ -44,12 +44,12 @@ use decisions_core::ids::{
     Repo, StoreKind,
 };
 use decisions_core::importance::Register as Index;
-use decisions_core::job::GradingJob;
+use decisions_core::job::{GradingJob, JobState};
 use decisions_core::limits::MAX_EVENT_SUMMARY_CHARS;
 use decisions_core::link::{Direction, Link, LinkTarget};
 use decisions_core::question::Question;
 use decisions_core::status::Status;
-use decisions_core::validate::{Problem, ready_for_decider};
+use decisions_core::validate::Problem;
 use rusqlite::{Connection, TransactionBehavior};
 
 pub use access::{PRELOGIN_LIFETIME, PreLogin, SESSION_LIFETIME};
@@ -190,6 +190,9 @@ impl Change {
 pub struct TickReport {
     /// The deferred decisions whose date had come, now brought back.
     pub resumed: Vec<DecisionId>,
+    /// The decisions still in draft or grading from before decisions went
+    /// straight to their deciders, now handed to their deciders.
+    pub handed_over: Vec<DecisionId>,
     /// The decisions whose level by the rules changed.
     pub levels_changed: Vec<DecisionId>,
     /// The meetings whose waiting drafts expired, and were erased.
@@ -709,7 +712,8 @@ impl<'c> Ctx<'c> {
     }
 
     /// Files a decision: checks it with core, gives it the next id of this
-    /// store, and sends it for grading. A filing for the other kind of
+    /// store, and hands it to its decider as filed. Nothing grades it until
+    /// someone asks (see [`Ctx::ask_for_grading`]). A filing for the other kind of
     /// store is refused by core's own check of the id against the
     /// visibility.
     pub(crate) fn file(&mut self, filed_by: Actor, filing: NewDecision) -> Run<DecisionId> {
@@ -722,7 +726,7 @@ impl<'c> Ctx<'c> {
             Some(decider) => self.decider_problem(decider, "decider")?,
             None => None,
         };
-        let decision = match Decision::from_filing(filing, id.clone(), filed_by.clone(), self.now) {
+        let decision = match Decision::from_filing(filing, id.clone(), filed_by, self.now) {
             Ok(decision) => match unknown_decider {
                 None => decision,
                 Some(problem) => return Err(ApiError::invalid(vec![problem]).into()),
@@ -735,10 +739,9 @@ impl<'c> Ctx<'c> {
         self.put(decision)?;
         let filed = self.find(&id)?.clone();
         self.history(&id, ChangeKind::Filed, |event| Event::filed(event, &filed))?;
-        // The level counts through every other decision, and the grading
-        // job's effort follows from it, so it is worked out first.
+        // The level counts through every other decision, and the effort of
+        // a grading asked for later follows from it.
         self.refresh_levels(true)?;
-        self.send_to_grading(&id, &filed_by, None)?;
         Ok(id)
     }
 
@@ -766,20 +769,77 @@ impl<'c> Ctx<'c> {
         Ok(())
     }
 
-    /// Sends a decision for grading: it moves to "grading" unless it is
-    /// there already, and a job is queued unless one is waiting or running.
-    /// Core decides whether the move is allowed and who may make it.
-    pub(crate) fn send_to_grading(
+    /// Asks for a grading, the first or another: a job is queued unless one
+    /// is waiting or running, in which case that job is the answer. A job
+    /// that failed is replaced by a new one: computers stop taking a job
+    /// after a few failed tries, so asking again is how it is tried again.
+    /// The
+    /// decision stays with its decider, who can answer it while it is
+    /// graded. Only a decision that waits for its answer and is not put
+    /// aside is graded. The history says who asked, and why when given.
+    pub(crate) fn ask_for_grading(
         &mut self,
         id: &DecisionId,
         actor: &Actor,
         why: Option<&str>,
     ) -> Run<GradingJob> {
-        if self.find(id)?.status != Status::Grading {
-            self.move_status(id, Status::Grading, actor, why)?;
+        let decision = self.find(id)?;
+        match decision.status {
+            Status::Draft | Status::Grading | Status::NeedsYou => {}
+            Status::Deferred { .. } => {
+                return Err(Fail::refused(
+                    ErrorCode::InvalidTransition,
+                    format!("{id} is put aside. Bring it back before asking for a grading."),
+                ));
+            }
+            _ => {
+                return Err(Fail::refused(
+                    ErrorCode::InvalidTransition,
+                    format!("{id} is no longer waiting for its answer, so it is not graded."),
+                ));
+            }
         }
+        let again = decision.grading.is_some();
+        self.hand_to_decider(id, actor)?;
+        let now = self.now;
+        let jobs: Vec<GradingJob> = rows::work_of(self.conn, id)?;
+        if let Some(mut job) = jobs.into_iter().find(|job| !job.is_finished()) {
+            if !matches!(job.state, JobState::Failed { .. }) {
+                return Ok(job);
+            }
+            job.cancel("A grading was asked for again after this one failed.", now)?;
+            rows::update_work(self.conn, &job)?;
+            self.notify(id, ChangeKind::JobsChanged)?;
+        }
+        self.history(id, ChangeKind::JobsChanged, |event| {
+            let summary = if again {
+                "Asked for it to be graded again."
+            } else {
+                "Asked for a grading."
+            };
+            let event = Event::new(
+                event,
+                id.clone(),
+                actor.clone(),
+                now,
+                EventKind::GradingRequested,
+                summary.to_owned(),
+            );
+            with_reason(event, why)
+        })?;
         self.sync_read_at(id, actor)?;
         self.ensure_job(id)
+    }
+
+    /// Moves a decision that is not with its decider yet on to it: a draft,
+    /// or one in "grading". Only decisions from before every decision went
+    /// straight to its decider are ever in either. A grading job it has
+    /// stays and runs.
+    pub(crate) fn hand_to_decider(&mut self, id: &DecisionId, actor: &Actor) -> Run<()> {
+        if matches!(self.find(id)?.status, Status::Draft | Status::Grading) {
+            self.move_status(id, Status::NeedsYou, actor, None)?;
+        }
+        Ok(())
     }
 
     /// The decision's unfinished grading job, queued now if it has none.
@@ -861,35 +921,19 @@ impl<'c> Ctx<'c> {
     }
 
     /// Puts an open decision where its record says it belongs after a
-    /// change: a draft goes for grading, a decision in grading has a job,
-    /// and one waiting for its decider goes back for grading when core
-    /// says it is no longer ready.
+    /// change: one not with its decider yet goes on to it. Nothing is sent
+    /// for grading. A grading that the change put out of date stays, shown
+    /// as out of date, until someone asks for another.
     pub(crate) fn settle_open(&mut self, id: &DecisionId, actor: &Actor) -> Run<()> {
-        let decision = self.find(id)?;
-        match decision.status {
-            Status::Draft => {
-                self.send_to_grading(id, actor, None)?;
-            }
-            Status::Grading => {
-                self.ensure_job(id)?;
-            }
-            Status::NeedsYou => {
-                let missing = ready_for_decider(decision);
-                if let Some(first) = missing.first() {
-                    let why = first.message.clone();
-                    self.send_to_grading(id, actor, Some(&why))?;
-                }
-            }
-            _ => {}
-        }
-        Ok(())
+        self.hand_to_decider(id, actor)
     }
 
     /// Keeps a grading: core checks it against the decision and merges the
     /// options the grader added; it becomes the latest, and earlier ones
-    /// stay. The decision then goes to its decider when core says it is
-    /// ready. Otherwise it stays in grading, the history says why, and
-    /// another grading is queued.
+    /// stay. A decision not with its decider yet goes on to it, and its
+    /// other unfinished jobs are cancelled: one grading answers the
+    /// request. Nothing is queued again, even when the decision changed
+    /// while it was graded; the grading then shows as out of date.
     pub(crate) fn accept_grading(
         &mut self,
         id: &DecisionId,
@@ -897,46 +941,15 @@ impl<'c> Ctx<'c> {
         actor: &Actor,
     ) -> Run<()> {
         let now = self.now;
-        if self.find(id)?.status == Status::Draft {
-            self.send_to_grading(id, actor, None)?;
-        }
         let mut decision = self.find(id)?.clone();
         decision.accept_grading(grading.clone(), now)?;
         self.put(decision)?;
         rows::insert_grading(self.conn, id, &grading)?;
-
-        let decision = self.find(id)?;
-        let status = decision.status.clone();
-        let missing = ready_for_decider(decision);
-        let waits = matches!(status, Status::Grading | Status::NeedsYou) && !missing.is_empty();
         self.history(id, ChangeKind::Graded, |event| {
-            let mut event = Event::graded(event, id, actor.clone(), &grading);
-            if waits && let Some(first) = missing.first() {
-                event.summary = cut(format!(
-                    "{} It is not ready for its decider: {}",
-                    event.summary, first.message
-                ));
-                event = event.with_detail(serde_json::json!({ "stillNeeded": missing }));
-            }
-            event
+            Event::graded(event, id, actor.clone(), &grading)
         })?;
-        match status {
-            Status::Grading | Status::NeedsYou if missing.is_empty() => {
-                if status == Status::Grading {
-                    self.move_status(id, Status::NeedsYou, actor, None)?;
-                }
-                self.cancel_jobs(id, "A grading arrived.")?;
-            }
-            Status::Grading => {
-                self.sync_read_at(id, actor)?;
-                self.ensure_job(id)?;
-            }
-            Status::NeedsYou => {
-                let why = missing.first().map(|first| first.message.clone());
-                self.send_to_grading(id, actor, why.as_deref())?;
-            }
-            _ => {}
-        }
+        self.hand_to_decider(id, actor)?;
+        self.cancel_jobs(id, "A grading arrived.")?;
         Ok(())
     }
 

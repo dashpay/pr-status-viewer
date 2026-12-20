@@ -677,7 +677,9 @@ pub struct RunnerConfig {
     pub enabled: bool,
     /// At most this many threads started for answers in one day. 1 to 50.
     pub max_starts_per_day: u32,
-    /// Grade new decisions on this computer.
+    /// Run on this computer the gradings someone asked for of decisions
+    /// filed from it. Nothing is graded unless someone asks; the name is
+    /// kept from when every new decision was graded.
     pub grade_new_decisions: bool,
     /// "Group the roadmap on this computer". Off unless the person turns
     /// it on, and it does nothing unless `enabled` is on too: then this

@@ -266,7 +266,7 @@ function RunnerSection() {
         </div>
         <label className="dl-check">
           <input type="checkbox" checked={current.gradeNewDecisions} onChange={(e) => void save({ ...current, gradeNewDecisions: e.target.checked })} />
-          <span>Grade new decisions on this computer</span>
+          <span>Run the gradings asked for on this computer</span>
         </label>
         <label className="dl-check">
           <input

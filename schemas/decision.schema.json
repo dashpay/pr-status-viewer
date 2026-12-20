@@ -1065,10 +1065,10 @@
       "type": "object"
     },
     "Status": {
-      "description": "Where a decision stands.\n\nThe usual path is draft, grading, needs you, decided, carried out, done. In JSON it is an object tagged by `state`, for example `{\"state\":\"needsYou\"}` or `{\"state\":\"replaced\",\"by\":\"D-7\"}`.",
+      "description": "Where a decision stands.\n\nThe usual path is needs you, decided, carried out, done: a decision goes to its decider as it was filed, and is graded only when someone asks, while it waits there. In JSON it is an object tagged by `state`, for example `{\"state\":\"needsYou\"}` or `{\"state\":\"replaced\",\"by\":\"D-7\"}`.",
       "oneOf": [
         {
-          "description": "Filed, not yet sent for grading.",
+          "description": "Filed, not yet with its decider. Only a decision filed before decisions went straight to their deciders is ever here, and it goes on to its decider at its next change.",
           "properties": {
             "state": {
               "const": "draft",
@@ -1081,7 +1081,7 @@
           "type": "object"
         },
         {
-          "description": "A grader is checking the facts and grading the options.",
+          "description": "Being graded before it goes to its decider. Only a decision sent for grading before gradings were asked for is ever here, and it goes on to its decider at its next change.",
           "properties": {
             "state": {
               "const": "grading",
@@ -1094,7 +1094,7 @@
           "type": "object"
         },
         {
-          "description": "Graded and waiting for its decider.",
+          "description": "Waiting for its decider: as filed, or graded when someone asked.",
           "properties": {
             "state": {
               "const": "needsYou",

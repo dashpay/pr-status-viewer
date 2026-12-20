@@ -5,7 +5,7 @@ use chrono::TimeDelta;
 use decisions_core::action::{Action, ActionKind, ActionResult, ActionState};
 use decisions_core::api::{
     ClaimRequest, CompleteActionRequest, ConfirmPlanRequest, Empty, ErrorCode, FailRequest,
-    ListActionsQuery, ListEventsQuery, ReplaceRequest,
+    ListActionsQuery, ListEventsQuery, ListJobsQuery, ReplaceRequest,
 };
 use decisions_core::event::EventKind;
 use decisions_core::ids::DecisionId;
@@ -309,11 +309,12 @@ fn should_release_a_waiting_decision_when_the_plan_is_confirmed() {
         .read_decision(&person("sam"), &first.decision.id, at(22))
         .unwrap();
     assert_eq!(first_done.decision.decision.status, Status::Done);
-    // The decision that waited has a line of history and is graded again.
+    // The decision that waited has a line of history and stays with its
+    // decider; nothing is queued to grade it again.
     let released = register
         .read_decision(&person("sam"), &second.decision.id, at(22))
         .unwrap();
-    assert_eq!(released.decision.decision.status, Status::Grading);
+    assert_eq!(released.decision.decision.status, Status::NeedsYou);
     let history = register
         .list_events(
             &person("sam"),
@@ -328,15 +329,21 @@ fn should_release_a_waiting_decision_when_the_plan_is_confirmed() {
         .iter()
         .map(|entry| entry.event.summary.as_str())
         .collect();
-    assert_eq!(
-        &summaries[..2],
-        [
-            "Sent to be graded again. D-1, which it waited on, was answered.",
-            "No longer waits on D-1, which was answered.",
-        ]
-    );
-    let regraded = grade(&register, &mac("ana"), &second.decision.id, 30);
-    assert_eq!(regraded.decision.status, Status::NeedsYou);
+    assert_eq!(summaries[0], "No longer waits on D-1, which was answered.");
+    let unfinished = register
+        .list_jobs(
+            &mac("ana"),
+            ListJobsQuery {
+                claimable: Some(false),
+            },
+            at(22),
+        )
+        .unwrap()
+        .jobs
+        .into_iter()
+        .filter(|job| !job.is_finished())
+        .count();
+    assert_eq!(unfinished, 0);
 }
 
 #[test]

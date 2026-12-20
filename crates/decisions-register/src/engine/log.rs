@@ -6,7 +6,7 @@ use decisions_core::api::{
     ApiError, ChangeKind, ListEventsQuery, LogEntry, Page, PullRequestReport,
     ReportPullRequestsRequest, ReportPullRequestsResponse,
 };
-use decisions_core::decision::{Actor, Decision, ReadAt};
+use decisions_core::decision::{Actor, Decision};
 use decisions_core::event::{Event, EventKind};
 use decisions_core::ids::DecisionId;
 use decisions_core::limits::{MAX_PULL_REQUEST_REPORTS, MAX_SEARCH_CHARS, chars, page_size};
@@ -85,10 +85,10 @@ impl Register {
     /// Notes what an app saw of pull requests on every link to them. This
     /// is not an edit: no version moves for it. What follows from it does
     /// go through core's rules: a carried-out decision whose blocked pull
-    /// requests have all landed is done, and a decision whose grading core
-    /// now calls out of date (a pull request it read has a new head), or
-    /// whose read pull request was merged, is graded again. A report older
-    /// than what is already known of a pull request is left aside.
+    /// requests have all landed is done. A grading core now calls out of
+    /// date (a pull request it read has a new head) shows as out of date;
+    /// nothing is queued to grade it again. A report older than what is
+    /// already known of a pull request is left aside.
     pub fn report_pull_requests(
         &self,
         caller: &Caller,
@@ -162,31 +162,10 @@ impl Ctx<'_> {
             )
         })?;
 
-        let decision = self.find(id)?;
-        let merged = state_is_new && report.state == PullRequestState::Merged;
-        let read_by_grading = decision.read_at.iter().any(|entry| {
-            matches!(entry, ReadAt::PullRequest { repo, number, .. }
-                if repo == &report.repo && *number == report.number)
-        });
-        match decision.status {
-            Status::NeedsYou => {
-                let why = match decision.grading_stale_reasons().first() {
-                    Some(reason) => Some(reason.describe()),
-                    None if merged && read_by_grading => Some(format!(
-                        "Pull request {name}, which the grading read, was merged."
-                    )),
-                    None => None,
-                };
-                if let Some(why) = why {
-                    self.send_to_grading(id, actor, Some(&why))?;
-                }
-            }
-            Status::Grading => {
-                self.sync_read_at(id, actor)?;
-                self.ensure_job(id)?;
-            }
-            Status::CarriedOut => self.finish_if_landed(id, actor)?,
-            _ => {}
+        // A grading this puts out of date is shown as out of date; nothing
+        // is sent for grading until someone asks.
+        if self.find(id)?.status == Status::CarriedOut {
+            self.finish_if_landed(id, actor)?;
         }
         Ok(true)
     }
