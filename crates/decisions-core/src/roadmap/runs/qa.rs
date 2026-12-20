@@ -547,8 +547,10 @@ pub struct QaNetworkReport {
     /// the network never came up.
     pub core: String,
     /// The commits of dashpay/platform you tested, at least one and at
-    /// most 10: the head of your worktree (`git rev-parse HEAD`), and any
-    /// other you built and tested.
+    /// most 10: first, the commit whose CI images and tree you tested
+    /// (it may be older than the head of your worktree, which is not
+    /// named unless you tested it), then any other you built and tested.
+    /// The first is the commit the screens name for this run.
     pub commits: Vec<CommitEntry>,
 }
 
@@ -1626,6 +1628,19 @@ mod tests {
             QaCoverageKind::ALL.map(QaCoverageKind::label),
             ["Never run", "No check covers this", "Tested"]
         );
+    }
+
+    /// The coverage line names the first commit of a report, so the schema
+    /// asks first for the commit whose CI images and tree were tested: the
+    /// brief often tests an older commit than its worktree's head.
+    #[test]
+    fn should_ask_first_for_the_commit_whose_images_and_tree_were_tested() {
+        let schema = crate::schema::qa_schema().to_string();
+        assert!(
+            schema.contains("first, the commit whose CI images and tree you tested"),
+            "{schema}"
+        );
+        assert!(!schema.contains("the head of your worktree (`git rev-parse HEAD`)"));
     }
 
     /// A QA run about `scope`, given `input`, finished at `at` with `report`.

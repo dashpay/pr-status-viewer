@@ -83,7 +83,7 @@
       "description": "The network the checks ran on.",
       "properties": {
         "commits": {
-          "description": "The commits of dashpay/platform you tested, at least one and at most 10: the head of your worktree (`git rev-parse HEAD`), and any other you built and tested.",
+          "description": "The commits of dashpay/platform you tested, at least one and at most 10: first, the commit whose CI images and tree you tested (it may be older than the head of your worktree, which is not named unless you tested it), then any other you built and tested. The first is the commit the screens name for this run.",
           "items": {
             "$ref": "#/$defs/CommitEntry"
           },
