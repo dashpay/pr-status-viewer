@@ -285,6 +285,19 @@ impl GithubState {
             Item::Decision { .. } | Item::Question { .. } | Item::Expectation { .. } => false,
         }
     }
+
+    /// The words for it, as a "What's left?" thread is told where an
+    /// issue or a pull request stood when an app last saw it.
+    pub fn label(self) -> &'static str {
+        match self {
+            GithubState::Open => "open",
+            GithubState::Completed => "closed as completed",
+            GithubState::NotPlanned => "closed as not planned",
+            GithubState::Duplicate => "closed as a duplicate",
+            GithubState::Merged => "merged",
+            GithubState::Closed => "closed without merging",
+        }
+    }
 }
 
 /// What an app last saw of an issue or a pull request that belongs to an

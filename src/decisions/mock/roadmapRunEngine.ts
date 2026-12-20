@@ -13,8 +13,9 @@ import type {
   CategoryName,
   Decision,
   Epic,
-  EpicItem,
+  EpicJoin,
   Expectation,
+  GithubState,
   LeftLine,
   ListRoadmapRunsQuery,
   Login,
@@ -280,6 +281,16 @@ const EXPECTATION_STATE_WORDS: Record<Expectation["state"]["state"], string> = {
   withdrawn: "withdrawn",
 };
 
+/** Core's `GithubState::label`: where an issue or a pull request stood when an app last saw it. */
+export const GITHUB_STATE_WORDS: Record<GithubState, string> = {
+  open: "open",
+  completed: "closed as completed",
+  notPlanned: "closed as not planned",
+  duplicate: "closed as a duplicate",
+  merged: "merged",
+  closed: "closed without merging",
+};
+
 const cleaned = (text: string | null | undefined, max: number) => {
   const clean = text ? cleanText(text, max) : "";
   return clean ? clean : null;
@@ -349,8 +360,17 @@ function expectationItem(world: RunWorld, id: string): WhatsLeftItem {
   };
 }
 
-function itemOf(world: RunWorld, item: EpicItem): WhatsLeftItem {
-  if (item.kind === "issue" || item.kind === "pullRequest") return { ref: itemRef(item), kind: item.kind, title: null, state: null };
+/** Core's `item_of`: an issue or a pull request carries what an app last saw of it on GitHub, once one has. */
+function itemOf(world: RunWorld, join: EpicJoin): WhatsLeftItem {
+  const item = join.item;
+  if (item.kind === "issue" || item.kind === "pullRequest") {
+    return {
+      ref: itemRef(item),
+      kind: item.kind,
+      title: cleaned(join.seen?.title, MAX_RUN_TITLE_CHARS),
+      state: join.seen ? GITHUB_STATE_WORDS[join.seen.state] : null,
+    };
+  }
   if (item.kind === "decision") return decisionItem(world, item.decision);
   if (item.kind === "question") return questionItem(world, item.question);
   return expectationItem(world, item.expectation);
@@ -388,7 +408,7 @@ export function buildInput(world: RunWorld, scope: RunScope, repository: Repo, p
     leftOut += Math.max(0, epic.items.length - MAX_RUN_ITEMS);
     const items = epic.items.slice(0, MAX_RUN_ITEMS).map((join) => {
       if (join.item.kind === "issue" || join.item.kind === "pullRequest") remember(join.item.repo);
-      return itemOf(world, join.item);
+      return itemOf(world, join);
     });
     const way = inTheWay(epic, world.decisions, world.questions, world.expectations);
     const seen = epic.observed;

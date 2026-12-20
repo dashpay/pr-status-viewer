@@ -113,8 +113,8 @@
           {
             "ref": "dashpay/platform#7140",
             "kind": "pullRequest",
-            "title": null,
-            "state": null
+            "title": "Add the post-quantum key types",
+            "state": "merged"
           },
           {
             "ref": "D-12",
@@ -147,8 +147,8 @@
           {
             "ref": "dashpay/platform#7100",
             "kind": "issue",
-            "title": null,
-            "state": null
+            "title": "Back up the new keys in the wallet",
+            "state": "open"
           }
         ],
         "inTheWay": []

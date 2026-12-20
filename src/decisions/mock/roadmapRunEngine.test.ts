@@ -7,10 +7,12 @@ import { describe, expect, it } from "vitest";
 import fixture from "../../../crates/decisions-core/tests/fixtures/roadmap-run.json";
 // Core's own files, so the limits and the words below cannot drift from them.
 import coreLimits from "../../../crates/decisions-core/src/limits.rs?raw";
+import coreRoadmap from "../../../crates/decisions-core/src/roadmap/mod.rs?raw";
 import coreRuns from "../../../crates/decisions-core/src/roadmap/runs/mod.rs?raw";
 import { DecisionsError } from "../api";
-import type { Decision, Epic, EpicItem, RoadmapRun, RoadmapSource, WhatsLeftReport } from "../types";
+import type { Decision, Epic, EpicItem, GithubState, RoadmapRun, RoadmapSource, WhatsLeftReport } from "../types";
 import {
+  GITHUB_STATE_WORDS,
   MAX_RUN_EPICS,
   MAX_RUN_ITEMS,
   MAX_RUN_PROBLEMS,
@@ -36,7 +38,7 @@ import {
   stopRun,
   type RunWorld,
 } from "./roadmapRunEngine";
-import { applyEpicChanges, epicFromNew, joinItem, putCategory } from "./roadmapEngine";
+import { applyEpicChanges, epicFromNew, joinItem, putCategory, seeItem } from "./roadmapEngine";
 
 const dec = (day: number, minutes = 0) => Date.UTC(2026, 11, day, 12) + minutes * 60_000;
 const HOUR = 3_600_000;
@@ -66,11 +68,36 @@ function placed(number: number, items: EpicItem[], at: number): Epic {
   return epic;
 }
 
-/** The world of core's fixture: the category PQAI with two open epics of dashpay/platform. */
+/** Core's `roadmap::testing::sighting`: closed at noon on the 19th when it is closed, seen at noon on `day`. */
+const sighting = (title: string, state: GithubState, day: number) => ({
+  title,
+  state,
+  closedAt: state === "open" ? null : new Date(dec(19)).toISOString(),
+  observedAt: new Date(dec(day)).toISOString(),
+});
+
+/** Core's `Epic::see_item`, which must take the sight. */
+function seen(epic: Epic, item: EpicItem, sight: ReturnType<typeof sighting>): Epic {
+  const { epic: next, changed } = seeItem(epic, item, sight);
+  expect(changed).toBe(true);
+  return next;
+}
+
+/**
+ * The world of core's fixture: the category PQAI with two open epics of
+ * dashpay/platform. An app last saw pull request 7140 merged and issue 7100 open.
+ */
 function world(): RunWorld {
   return {
     categories: [putCategory(null, "pqai", "PQAI", null, sam, dec(18))],
-    epics: [placed(1, [pullRequest(7140), { kind: "decision", decision: "D-12" }], dec(18)), placed(2, [issue(7100)], dec(18))],
+    epics: [
+      seen(
+        placed(1, [pullRequest(7140), { kind: "decision", decision: "D-12" }], dec(18)),
+        pullRequest(7140),
+        sighting("Add the post-quantum key types", "merged", 19),
+      ),
+      seen(placed(2, [issue(7100)], dec(18)), issue(7100), sighting("Back up the new keys in the wallet", "open", 19)),
+    ],
     decisions: [waiting(12)],
     questions: [],
     expectations: [],
@@ -124,6 +151,13 @@ describe("core's numbers and words", () => {
     expect(limit("MAX_WHATS_LEFT_LINES")).toBe(MAX_WHATS_LEFT_LINES);
     expect(limit("MAX_WHATS_LEFT_LINE_CHARS")).toBe(MAX_WHATS_LEFT_LINE_CHARS);
     expect(limit("MAX_WHATS_LEFT_SUMMARY_CHARS")).toBe(MAX_WHATS_LEFT_SUMMARY_CHARS);
+  });
+
+  it("should word where an issue or a pull request stood as core does", () => {
+    for (const [state, words] of Object.entries(GITHUB_STATE_WORDS)) {
+      const variant = state.charAt(0).toUpperCase() + state.slice(1);
+      expect(coreRoadmap).toContain(`GithubState::${variant} => "${words}",`);
+    }
   });
 
   it("should word a run given up as core does", () => {

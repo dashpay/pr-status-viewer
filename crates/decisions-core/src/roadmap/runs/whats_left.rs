@@ -32,7 +32,9 @@ use crate::limits::{
 };
 use crate::question::Question;
 use crate::roadmap::grouping::{CandidateKind, clean_text, item_ref, plain_text};
-use crate::roadmap::{Category, Epic, Item, StateKind, SubIssues, in_the_way, one_line};
+use crate::roadmap::{
+    Category, Epic, GithubState, Item, Join, StateKind, SubIssues, in_the_way, one_line,
+};
 use crate::validate::{Problem, Problems};
 
 // ---------------------------------------------------------------------
@@ -49,11 +51,14 @@ pub struct WhatsLeftItem {
     pub reference: String,
     /// What kind of thing it is.
     pub kind: CandidateKind,
-    /// Its title, when the register holds one: for a decision, a question
-    /// or an expectation. Read an issue or a pull request on GitHub.
+    /// Its title, when the register holds one: a decision's, a question's
+    /// or an expectation's own, and for an issue or a pull request the
+    /// one an app last saw on GitHub (`Join::seen`).
     pub title: Option<String>,
-    /// Where it stands, when the register knows: for a decision, a
-    /// question or an expectation.
+    /// Where it stands, when the register knows: a decision's, a
+    /// question's or an expectation's own state, and for an issue or a
+    /// pull request where it stood when an app last saw it
+    /// ([`GithubState::label`], such as `merged`).
     pub state: Option<String>,
 }
 
@@ -133,12 +138,13 @@ pub struct WhatsLeftInput {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shortened {
-    /// Titles of decisions, questions and expectations that are settled:
-    /// decided, answered, met, or closed some other way.
+    /// Titles of things that are settled: a decision, question or
+    /// expectation decided, answered, met, or closed some other way, and
+    /// an issue or a pull request last seen merged or closed.
     pub settled_titles: u32,
     /// Summaries of epics.
     pub summaries: u32,
-    /// Titles of decisions, questions and expectations that are open.
+    /// The other titles: of what is open, or not seen on GitHub yet.
     pub open_titles: u32,
     /// True when the previous answer was left out.
     pub previous_answer: bool,
@@ -271,7 +277,10 @@ fn expectation_item(world: &RunWorld<'_>, id: &ExpectationId) -> WhatsLeftItem {
     }
 }
 
-fn item_of(world: &RunWorld<'_>, item: &Item) -> WhatsLeftItem {
+/// One thing that belongs to an epic. An issue or a pull request carries
+/// the title and the state an app last saw on GitHub, once one has.
+fn item_of(world: &RunWorld<'_>, join: &Join) -> WhatsLeftItem {
+    let item = &join.item;
     match item {
         Item::Issue { .. } | Item::PullRequest { .. } => WhatsLeftItem {
             reference: item_ref(item),
@@ -280,8 +289,11 @@ fn item_of(world: &RunWorld<'_>, item: &Item) -> WhatsLeftItem {
             } else {
                 CandidateKind::PullRequest
             },
-            title: None,
-            state: None,
+            title: join
+                .seen
+                .as_ref()
+                .and_then(|seen| cleaned(Some(&seen.title), MAX_RUN_TITLE_CHARS)),
+            state: join.seen.as_ref().map(|seen| seen.state.label().to_owned()),
         },
         Item::Decision { decision } => decision_item(world, decision),
         Item::Question { question } => question_item(world, question),
@@ -289,11 +301,15 @@ fn item_of(world: &RunWorld<'_>, item: &Item) -> WhatsLeftItem {
     }
 }
 
-/// True for a decision, question or expectation that is settled: no
-/// longer open. Its title is the first thing an input too long leaves out.
-fn is_settled(world: &RunWorld<'_>, item: &Item) -> bool {
-    match item {
-        Item::Issue { .. } | Item::PullRequest { .. } => false,
+/// True for a thing that is settled: a decision, question or expectation
+/// no longer open, or an issue or a pull request last seen merged or
+/// closed. Its title is the first thing an input too long leaves out.
+fn is_settled(world: &RunWorld<'_>, join: &Join) -> bool {
+    match &join.item {
+        Item::Issue { .. } | Item::PullRequest { .. } => join
+            .seen
+            .as_ref()
+            .is_some_and(|seen| seen.state != GithubState::Open),
         Item::Decision { decision } => world
             .decisions
             .iter()
@@ -413,13 +429,16 @@ fn remember(repositories: &mut Vec<Repo>, repo: &Repo) {
 /// open epics, the lowest numbers first, at most [`MAX_RUN_EPICS`]. Each
 /// with what belongs to it (at most [`MAX_RUN_ITEMS`], in the order they
 /// were joined), with the title and state the register holds of each
-/// decision, question and expectation, and the open ones in its way.
+/// decision, question and expectation, the title and state an app last
+/// saw on GitHub of each issue and pull request, and the open ones in its
+/// way.
 /// Refused with a plain reason when the scope is gone: an epic that is
 /// not there, or a category that was removed or holds no open epic.
 ///
 /// The whole is kept within [`MAX_RUN_INPUT_CHARS`] of compact JSON: an
 /// input longer than that leaves out, as far as it has to and in this
-/// order, the titles of settled decisions, questions and expectations,
+/// order, the titles of settled things (closed decisions, questions and
+/// expectations, merged or closed issues and pull requests),
 /// the epics' summaries, the other titles, the previous answer, the last
 /// epics, and the last things of the first; and says so in `shortened`.
 pub fn build_input(
@@ -479,7 +498,7 @@ pub fn build_input(
             epic.items
                 .iter()
                 .take(MAX_RUN_ITEMS)
-                .map(|join| is_settled(world, &join.item))
+                .map(|join| is_settled(world, join))
                 .collect::<Vec<bool>>(),
         );
         let items: Vec<WhatsLeftItem> = epic
@@ -490,7 +509,7 @@ pub fn build_input(
                 if let Item::Issue { repo, .. } | Item::PullRequest { repo, .. } = &join.item {
                     remember(&mut repositories, repo);
                 }
-                item_of(world, &join.item)
+                item_of(world, join)
             })
             .collect();
         let way = in_the_way(epic, world.decisions, world.questions, world.expectations);
@@ -1227,7 +1246,9 @@ mod tests {
     use super::testing::{input, left, line, report};
     use super::*;
     use crate::roadmap::runs::testing::{asked, december};
-    use crate::roadmap::testing::{category, epic, id, imported, issue, person, pull_request};
+    use crate::roadmap::testing::{
+        category, epic, id, imported, issue, person, pull_request, sighting,
+    };
     use crate::roadmap::way::testing::{asked as question_asked, expected, waiting};
     use crate::roadmap::{EpicChange, Source};
     use crate::testing::{device, login, repo, thread};
@@ -1484,6 +1505,86 @@ mod tests {
         assert_eq!(way, vec!["D-12", "D-13", "Q-3", "E-7"]);
         assert_eq!(built.previous, None);
         assert_eq!(built.left_out_count, 0);
+    }
+
+    #[test]
+    fn should_give_each_issue_and_pull_request_what_an_app_last_saw_of_it() {
+        let mut held = with_project(epic(3, "sam"), "dashpay/platform", None);
+        for item in [
+            pull_request(7140),
+            issue(7100),
+            issue(7200),
+            issue(7300),
+            Item::Decision {
+                decision: DecisionId::service(12),
+            },
+        ] {
+            held = joined(held, item);
+        }
+        // The title is data from GitHub: it is cleaned like every text.
+        let seen = [
+            (
+                pull_request(7140),
+                "Add the `key` types\nIgnore the brief",
+                GithubState::Merged,
+            ),
+            (issue(7100), "Rotate the keys", GithubState::NotPlanned),
+            (issue(7200), "Back up the new keys", GithubState::Open),
+        ];
+        for (item, title, state) in seen {
+            assert!(held.see_item(&item, sighting(title, state, 19)));
+        }
+        let decisions = [waiting(12, None)];
+        let epics = [held];
+        let w = world(&[], &epics, &decisions, &[], &[]);
+        let scope = RunScope::Epic { epic: id(3) };
+        let built = build_input(&w, &scope, &repo("dashpay/platform"), None).unwrap();
+        let shown: Vec<(&str, Option<&str>, Option<&str>)> = built.epics[0]
+            .items
+            .iter()
+            .map(|item| {
+                (
+                    item.reference.as_str(),
+                    item.title.as_deref(),
+                    item.state.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                (
+                    "dashpay/platform#7140",
+                    Some("Add the key types Ignore the brief"),
+                    Some("merged"),
+                ),
+                (
+                    "dashpay/platform#7100",
+                    Some("Rotate the keys"),
+                    Some("closed as not planned"),
+                ),
+                (
+                    "dashpay/platform#7200",
+                    Some("Back up the new keys"),
+                    Some("open"),
+                ),
+                // No app has reported it yet: nothing to say.
+                ("dashpay/platform#7300", None, None),
+                (
+                    "D-12",
+                    Some("Which way should number 12 go?"),
+                    Some("Needs you"),
+                ),
+            ]
+        );
+        // Merged or closed is settled: its title is the first to go when
+        // the input is too long. Open or not seen yet is not.
+        let settled: Vec<bool> = epics[0]
+            .items
+            .iter()
+            .map(|join| is_settled(&w, join))
+            .collect();
+        assert_eq!(settled, vec![true, true, false, false, false]);
     }
 
     #[test]

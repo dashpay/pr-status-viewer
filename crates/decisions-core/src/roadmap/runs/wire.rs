@@ -16,9 +16,9 @@ use super::{
     NextAction, RoadmapRun, RunInput, RunKind, RunReport, RunScope, RunState, WhatsLeftReport,
 };
 use crate::ids::{DecisionId, RoadmapRunId};
-use crate::roadmap::testing::{category, epic, issue, noon, person, pull_request};
+use crate::roadmap::testing::{category, epic, issue, noon, person, pull_request, sighting};
 use crate::roadmap::way::testing::waiting;
-use crate::roadmap::{Category, EpicChange, Item};
+use crate::roadmap::{Category, EpicChange, GithubState, Item};
 use crate::testing::{device, login, repo, thread};
 
 const RUN_JSON: &str = include_str!("../../../tests/fixtures/roadmap-run.json");
@@ -67,7 +67,8 @@ pub(super) fn example_report() -> WhatsLeftReport {
 }
 
 /// The category `pqai` holds two open epics of dashpay/platform: R-1 with
-/// pull request 7140 and decision D-12, and R-2 with issue 7100. Sam asks
+/// pull request 7140 and decision D-12, and R-2 with issue 7100. An app
+/// last saw the pull request merged and the issue open. Sam asks
 /// "What's left?" of the category at noon on 2026-12-20. His Mac Studio
 /// takes it a minute later, its thread answers, and the answer is kept
 /// twelve minutes after that.
@@ -95,7 +96,7 @@ pub(super) fn example() -> RoadmapRun {
         }
         held
     };
-    let epics = [
+    let mut epics = [
         placed(
             1,
             vec![
@@ -107,6 +108,14 @@ pub(super) fn example() -> RoadmapRun {
         ),
         placed(2, vec![issue(7100)]),
     ];
+    assert!(epics[0].see_item(
+        &pull_request(7140),
+        sighting("Add the post-quantum key types", GithubState::Merged, 19),
+    ));
+    assert!(epics[1].see_item(
+        &issue(7100),
+        sighting("Back up the new keys in the wallet", GithubState::Open, 19),
+    ));
     let decisions = [waiting(12, None)];
     let world = RunWorld {
         categories: std::slice::from_ref(&pqai),
@@ -196,5 +205,15 @@ fn should_read_the_run_fixture_back_unchanged() {
     assert_eq!(json["thread"], "thr_whats_left");
     assert_eq!(json["input"]["kind"], "whatsLeft");
     assert_eq!(json["input"]["epics"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        json["input"]["epics"][0]["items"][0],
+        serde_json::json!({
+            "ref": "dashpay/platform#7140",
+            "kind": "pullRequest",
+            "title": "Add the post-quantum key types",
+            "state": "merged"
+        })
+    );
+    assert_eq!(json["input"]["epics"][1]["items"][0]["state"], "open");
     assert!(matches!(read.state, RunState::Done { .. }));
 }

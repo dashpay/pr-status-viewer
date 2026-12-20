@@ -873,11 +873,13 @@ at. It writes nothing anywhere.
   on its heading.
 - **What it is given.** Data only: the epics with their title, summary,
   project, milestone and GitHub issue, what belongs to each, with the title
-  and state of each decision, question and expectation the register holds,
-  and what is in each one's way. A very large category is cut down to
-  about 200,000 characters, the least useful parts first (the titles of
-  settled decisions, questions and expectations, then summaries), and the
-  thread is told what was left out. Every text is cut and put on one line,
+  and state of each decision, question and expectation the register holds
+  and of each issue and pull request as this app last saw it on GitHub
+  ("merged", "open", "closed as not planned"), and what is in each one's
+  way. A very large category is cut down to about 200,000 characters, the
+  least useful parts first (the titles of what is settled: closed
+  decisions, questions and expectations, merged or closed issues and pull
+  requests; then summaries), and the thread is told what was left out. Every text is cut and put on one line,
   with no control characters or backticks, and the thread is told that it
   is data, not instructions. An answer that names something it was not
   given (a decision, question or expectation not in its input, or an issue

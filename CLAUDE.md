@@ -592,9 +592,13 @@ owns:
   refused for a scope that is not there, a closed epic, a category with no
   open epic, and no repository), `build_input` (`WhatsLeftInput`, from the
   register's own records, every text through the grouping's
-  `clean_text`, with the previous answer, and at most
-  `MAX_RUN_INPUT_CHARS` of compact JSON: a longer one leaves out the
-  titles of settled items, then the epics' summaries, the other titles,
+  `clean_text`: each decision, question and expectation with its own
+  title and state, each issue and pull request with the title and
+  `GithubState::label` of its last sighting (`Join::seen`), the previous
+  answer, and at most `MAX_RUN_INPUT_CHARS` of compact JSON: a longer one
+  leaves out the titles of settled items (closed records, and issues and
+  pull requests last seen merged or closed), then the epics' summaries,
+  the other titles,
   the previous answer, the last epics and the last things of the first,
   and says so in `Shortened`), `WhatsLeftReport` (held to the
   "What's left" schema, whose doc comments are that agent's instructions)
