@@ -15,6 +15,11 @@ export const NO_CATEGORY_GOAL = "No category";
 /** Under "Decide these first". */
 export const DECIDE_FIRST_HINT = "The open decisions that free the most.";
 
+/** Under "Decide these first" when they could not be read: "They could not be read: <why>". */
+export function decideFirstErrorText(error: string): string {
+  return `They could not be read: ${error}`;
+}
+
 /** Said for an epic, or a whole goal, that has nothing in it yet. */
 export const NO_WORK_LISTED = "No work listed yet";
 
@@ -43,19 +48,19 @@ export function noGoalsText(area: RoadmapArea | null): string {
 /** How complete a goal is, from what the backend counted: its epics and its items done, out of those that count. */
 export interface GoalProgress {
   epicsDone: number;
-  /** Every epic but the open ones with nothing in them yet. */
+  /** Every epic of the goal, done, open or dropped: the Roadmap heading's total. */
   epics: number;
   itemsDone: number;
   items: number;
-  /** Open epics with nothing in them yet: in neither figure. */
+  /** Open epics with nothing in them yet, named in a clause of their own. */
   emptyEpics: number;
   /** The share done, 0 to 1: of the items when there are any, else of the epics. null when nothing counts. */
   share: number | null;
 }
 
 export function goalProgress(rollup: Rollup): GoalProgress {
-  const allEpics = rollup.epics.done + rollup.epics.open + rollup.epics.dropped;
-  const epics = Math.max(0, allEpics - rollup.emptyOpenEpics);
+  // The same totals as the Roadmap heading (`rollupText`), so the two screens never disagree.
+  const epics = rollup.epics.done + rollup.epics.open + rollup.epics.dropped;
   const items = rollup.items.done + rollup.items.open + rollup.items.dropped + rollup.items.unseen;
   const share = items > 0 ? rollup.items.done / items : epics > 0 ? rollup.epics.done / epics : null;
   return { epicsDone: rollup.epics.done, epics, itemsDone: rollup.items.done, items, emptyEpics: rollup.emptyOpenEpics, share };

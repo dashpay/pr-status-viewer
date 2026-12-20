@@ -42,6 +42,7 @@ import {
   roadmapViewOf,
   seeIssue,
   seeItem,
+  subMillisecondNanos,
 } from "./roadmapEngine";
 
 /** Noon UTC on a day of December 2026. */
@@ -796,5 +797,14 @@ describe("core's fixture of a read with each part's detail", () => {
     const epics = records.epics.filter((epic) => epic.category === "pqai");
     expect(partDetailOf(epics, pqai.rollup.inTheWay, world, "SAM").yours).toBe(true);
     expect(partDetailOf(epics, pqai.rollup.inTheWay, world, "petra").yours).toBe(false);
+  });
+});
+
+describe("subMillisecondNanos", () => {
+  it("should read the digits below the millisecond, as core's nanosecond order needs", () => {
+    expect(subMillisecondNanos("2026-12-18T10:00:00.123456789Z")).toBe(456789);
+    expect(subMillisecondNanos("2026-12-18T10:00:00.123457Z")).toBe(457000);
+    expect(subMillisecondNanos("2026-12-18T10:00:00.5Z")).toBe(0);
+    expect(subMillisecondNanos("2026-12-18T10:00:00Z")).toBe(0);
   });
 });

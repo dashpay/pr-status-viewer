@@ -1,6 +1,7 @@
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { DecisionsError } from "../api";
 import { OPEN_STATUS_FILTER } from "../lib/text";
 import { ROADMAP_AREA_KEY, ROADMAP_NEEDS_SERVICE } from "../state/store";
 import { PHONE, renderDecisions } from "../testUtils";
@@ -55,7 +56,7 @@ describe("Goals", () => {
     // Nobody's decision is in the way of Wallets: a question and an expectation are.
     expect(within(card("Wallets")).queryByText("Yours")).toBeNull();
     // Two of its three epics have nothing in them: they count in neither figure.
-    expect(card("Core platform")).toHaveTextContent("0 of 1 epic done · 1 of 1 item done · 2 epics with no work listed yet");
+    expect(card("Core platform")).toHaveTextContent("0 of 3 epics done · 1 of 1 item done · 2 epics with no work listed yet");
   });
 
   it("should put what is done on one line, oldest first, and what is left epic by epic, as the backend sent them", async () => {
@@ -91,6 +92,8 @@ describe("Goals", () => {
     expect(decisionsButton).toHaveAttribute("aria-expanded", "false");
     await user.click(decisionsButton);
     expect(decisionsButton).toHaveAttribute("aria-expanded", "true");
+    // The list is named by the button that opened it.
+    expect(within(pqai).getByRole("region", { name: `Open decisions: ${way.decisions.length}` })).toHaveClass("gl-way__rows");
     await waitFor(() =>
       expect(Array.from(pqai.querySelectorAll<HTMLElement>(".gl-way__rows [data-dl-row]")).map((r) => r.dataset.dlRow)).toEqual(way.decisions),
     );
@@ -137,6 +140,34 @@ describe("Goals", () => {
     } finally {
       localStorage.removeItem(ROADMAP_AREA_KEY);
     }
+  });
+
+  it("should leave a screen that is not on view unread when the area changes", async () => {
+    localStorage.removeItem(ROADMAP_AREA_KEY);
+    try {
+      const { decisions } = await open();
+      cleanup();
+      await decisions.getState().setRoadmapArea("core");
+      // Goals is no longer showing: its view is emptied, not read again.
+      expect(decisions.getState().goals.loading).toBe(false);
+      expect(decisions.getState().goals.view).toBeNull();
+      expect(decisions.getState().roadmap.loaded).toBe(false);
+    } finally {
+      localStorage.removeItem(ROADMAP_AREA_KEY);
+    }
+  });
+
+  it("should say so when the decisions to take first could not be read, and still show the goals", async () => {
+    const { api } = await open();
+    cleanup();
+    const list = api.list.bind(api);
+    // An older service does not know the order yet.
+    const refused = new DecisionsError({ code: "invalid_input", message: "unknown variant `frees`" });
+    api.list = async (query) => (query.order === "frees" ? Promise.reject(refused) : list(query));
+    await open({ api });
+    const first = screen.getByRole("region", { name: "Decide these first" });
+    expect(first).toHaveTextContent("They could not be read:");
+    expect(cards()).toContain("PQAI");
   });
 
   it("should say in one line that it needs the team's service", async () => {

@@ -3,6 +3,7 @@ import type { PartItem, Rollup } from "../types";
 import {
   byEpic,
   completionText,
+  decideFirstErrorText,
   decisionsInTheWayText,
   doneItemText,
   goalCountText,
@@ -45,10 +46,10 @@ describe("goalText", () => {
     expect(noGoalsText("mobile")).toBe("No goal has an epic in Mobile.");
   });
 
-  it("should leave the open epics with nothing in them out of both figures, and say how many there are", () => {
+  it("should count the epics as the Roadmap heading does, and name the open ones with nothing in them", () => {
     const progress = goalProgress(rollup());
-    expect(progress).toMatchObject({ epicsDone: 2, epics: 4, itemsDone: 9, items: 14, emptyEpics: 1 });
-    expect(completionText(progress)).toBe("2 of 4 epics done · 9 of 14 items done · 1 epic with no work listed yet");
+    expect(progress).toMatchObject({ epicsDone: 2, epics: 5, itemsDone: 9, items: 14, emptyEpics: 1 });
+    expect(completionText(progress)).toBe("2 of 5 epics done · 9 of 14 items done · 1 epic with no work listed yet");
     expect(shareText(progress)).toBe("64% of items done");
     expect(meterValueText(progress)).toBe("9 of 14 items done");
   });
@@ -59,9 +60,9 @@ describe("goalText", () => {
     expect(shareText(epicsOnly)).toBe("25% of epics done");
     expect(meterValueText(epicsOnly)).toBe("1 of 4 epics done");
     const empty = goalProgress(rollup({ items: { done: 0, open: 0, dropped: 0, unseen: 0 }, emptyOpenEpics: 2, epics: { done: 0, open: 2, dropped: 0 } }));
-    expect(completionText(empty)).toBe("2 epics with no work listed yet");
-    expect(shareText(empty)).toBeNull();
-    expect(meterValueText(empty)).toBeNull();
+    expect(completionText(empty)).toBe("0 of 2 epics done · 2 epics with no work listed yet");
+    expect(shareText(empty)).toBe("0% of epics done");
+    expect(meterValueText(empty)).toBe("0 of 2 epics done");
     const nothing = goalProgress(rollup({ items: { done: 0, open: 0, dropped: 0, unseen: 0 }, emptyOpenEpics: 0, epics: { done: 0, open: 0, dropped: 0 } }));
     expect(completionText(nothing)).toBe("No work listed yet");
   });
@@ -98,5 +99,11 @@ describe("goalText", () => {
       ["R-4", 1],
       ["R-1", 1],
     ]);
+  });
+});
+
+describe("decideFirstErrorText", () => {
+  it("should say that the decisions to take first could not be read, and why", () => {
+    expect(decideFirstErrorText("The service is busy.")).toBe("They could not be read: The service is busy.");
   });
 });

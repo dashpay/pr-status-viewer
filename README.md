@@ -907,9 +907,9 @@ the bar, at `#/roadmap` and `#/goals`, and one epic is at `#/r/R-3`.
   Needs me). Each goal's card says:
   - its title, its areas, and **Yours** when you decide one of the open
     decisions in its way;
-  - how complete it is, with a meter: "2 of 4 epics done · 9 of 14 items
-    done". An open epic with nothing in it yet says "No work listed yet" and
-    counts in neither figure;
+  - how complete it is, with a meter: "2 of 5 epics done · 9 of 14 items
+    done · 1 epic with no work listed yet", the same totals as the Roadmap
+    heading;
   - **Done**: every finished item on one line, oldest first, each with its
     day, from every epic of the goal (done ones too). Each opens the issue
     or pull request on GitHub, or the decision, question or expectation here;

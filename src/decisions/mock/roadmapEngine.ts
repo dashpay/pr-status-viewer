@@ -926,9 +926,11 @@ export function partDetailOf(epics: readonly Epic[], inTheWay: InTheWay, world: 
       if (shared) listed.add(describeItem(join.item));
     });
   }
-  // Oldest first, those with no day last; the sort is stable.
+  // Oldest first, those with no day last; the sort is stable. Core orders to the nanosecond, so the
+  // digits below the millisecond break a tie that `Date.parse` cannot see.
   const key = (entry: PartItem) => (entry.at == null ? Number.POSITIVE_INFINITY : Date.parse(entry.at));
-  done.sort((a, b) => key(a) - key(b) || 0);
+  const below = (entry: PartItem) => (entry.at == null ? 0 : subMillisecondNanos(entry.at));
+  done.sort((a, b) => key(a) - key(b) || below(a) - below(b));
   const yours = inTheWay.decisions.some((id) => {
     const decision = world.decisions.find((d) => d.id === id);
     return decision != null && isOpenStatus(decision.status) && same(decision.decider, viewer);
@@ -1057,4 +1059,10 @@ export function lastGroupingOf(run: GroupingRun, now: number): LastGrouping {
     nextAllowedAt: later(false),
     nextByPersonAt: later(true),
   };
+}
+
+/** The nanoseconds below the millisecond of an RFC 3339 time: "…:00.123456789Z" gives 456789. */
+export function subMillisecondNanos(iso: string): number {
+  const fraction = /\.(\d+)/.exec(iso)?.[1] ?? "";
+  return Number(`${fraction}000000000`.slice(3, 9));
 }

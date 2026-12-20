@@ -1167,12 +1167,9 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         saveRoadmapArea(area);
         const { roadmap, goals } = get();
         const same = area === roadmap.area;
-        // Another area's view is another list: it starts empty. Only the screens that were read are read again.
+        // Another area's view is another list: it starts empty. Nothing is read here: the screen on view reads
+        // again because its area changed, and a screen that is not on view reads when it next opens.
         set({ roadmap: { ...roadmap, area, view: same ? roadmap.view : null }, goals: { ...goals, view: same ? goals.view : null } });
-        await Promise.all([
-          roadmap.loaded || roadmap.loading ? get().loadRoadmap() : null,
-          goals.loaded || goals.loading ? get().loadGoals() : null,
-        ]);
       },
 
       async loadGoals() {

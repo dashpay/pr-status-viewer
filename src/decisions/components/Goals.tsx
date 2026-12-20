@@ -33,6 +33,7 @@ import { useOpenDecision, useOpenEpic, useOpenExpectation, useOpenQuestion } fro
 import { ALL_AREAS_LABEL, ROADMAP_AREA_LABEL, areasText, doneText, itemText, itemUrl } from "../lib/roadmapText";
 import {
   DECIDE_FIRST_HINT,
+  decideFirstErrorText,
   NOTHING_DONE,
   NOTHING_IN_THE_WAY,
   NOTHING_LEFT,
@@ -106,11 +107,13 @@ export function Goals() {
   const changes = useDecisions((s) => s.roadmapChanges);
   const areaId = useId();
 
-  // Read when the screen opens, and again whenever something it shows may have changed.
+  // Read when the screen opens, and again whenever something it shows may have changed, or the area does.
   useEffect(() => {
     void load();
+  }, [load, changes, area]);
+  useEffect(() => {
     void loadFirst();
-  }, [load, loadFirst, changes]);
+  }, [loadFirst, changes]);
 
   const view = goals.view;
   const parts = view ? goalsOf(view) : [];
@@ -166,13 +169,14 @@ function DecideFirst() {
   const openDecision = useOpenDecision();
   const now = useNow();
   const titleId = useId();
-  if (first.items.length === 0) return null;
+  if (first.items.length === 0 && !first.error) return null;
   return (
     <section className="gl-first" aria-labelledby={titleId}>
       <h3 className="gl-first__title" id={titleId}>
         Decide these first
       </h3>
       <p className="gl-first__hint dim">{DECIDE_FIRST_HINT}</p>
+      {first.error && <EmptyLine>{decideFirstErrorText(first.error)}</EmptyLine>}
       <div className="gl-first__rows">
         {first.items.map((view) => (
           <DecisionRow key={view.decision.id} view={view} now={now} onOpen={(id) => openDecision(id, GOALS)} />
@@ -368,7 +372,13 @@ const WAY_KINDS: readonly WayKind[] = ["decisions", "questions", "expectations"]
 function WayButtons({ way }: { way: InTheWay }) {
   const [open, setOpen] = useState<WayKind | null>(null);
   const listId = useId();
+  const buttonId = useId();
   const total = way.decisions.length + way.questions.length + way.expectations.length;
+  const openCount = open ? way[open].length : 0;
+  // A list whose count went down to none closes, so it never comes back open by itself.
+  useEffect(() => {
+    if (open && openCount === 0) setOpen(null);
+  }, [open, openCount]);
   if (total === 0) return <p className="gl-none dim">{NOTHING_IN_THE_WAY}</p>;
   return (
     <div className="gl-part">
@@ -385,6 +395,7 @@ function WayButtons({ way }: { way: InTheWay }) {
           return (
             <button
               key={kind}
+              id={`${buttonId}-${kind}`}
               type="button"
               className="btn gl-way__button"
               aria-expanded={open === kind}
@@ -396,7 +407,7 @@ function WayButtons({ way }: { way: InTheWay }) {
           );
         })}
       </div>
-      {open && <WayRows id={listId} kind={open} ids={way[open]} />}
+      {open && openCount > 0 && <WayRows id={listId} labelledBy={`${buttonId}-${open}`} kind={open} ids={way[open]} />}
     </div>
   );
 }
@@ -415,7 +426,7 @@ function PlainRow({ id, onOpen }: { id: string; onOpen(id: string): void }) {
 }
 
 /** The records of one kind in a goal's way, as their own lists draw them. Those not held yet are read. */
-function WayRows({ id, kind, ids }: { id: string; kind: WayKind; ids: string[] }) {
+function WayRows({ id, labelledBy, kind, ids }: { id: string; labelledBy: string; kind: WayKind; ids: string[] }) {
   const views = useDecisions((s) => s.views);
   const open = useDecisions((s) => s.open);
   const questions = useDecisions((s) => s.questions);
@@ -445,7 +456,7 @@ function WayRows({ id, kind, ids }: { id: string; kind: WayKind; ids: string[] }
   const goQuestion = (wanted: string) => openQuestion(wanted, GOALS);
   const goExpectation = (wanted: string) => openExpectation(wanted, GOALS);
   return (
-    <div id={id} className="gl-way__rows">
+    <div id={id} className="gl-way__rows" role="region" aria-labelledby={labelledBy}>
       {ids.map((wanted) => {
         if (kind === "decisions") {
           const view = decisionOf(wanted);
