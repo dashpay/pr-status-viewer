@@ -10,8 +10,7 @@ use decisions_client::ConnectionState;
 use decisions_core::Action;
 use decisions_core::api::{ChangeEvent, ListEventsQuery};
 use decisions_core::expectation::About;
-use decisions_core::ids::{DecisionId, Login, Repo, ThreadId};
-use decisions_core::link::PullRequestState;
+use decisions_core::ids::{Login, Repo, ThreadId};
 use decisions_core::meeting::MeetingSource;
 use serde::{Deserialize, Serialize};
 
@@ -178,54 +177,6 @@ pub struct EventsQuery {
     pub area: Option<String>,
 }
 
-/// The answer of `decisions_goals`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GoalsView {
-    pub goals: Vec<Goal>,
-    /// The three open decisions that free the most, most first.
-    pub top_decisions: Vec<DecisionId>,
-}
-
-/// A roadmap epic or a milestone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum GoalKind {
-    Epic,
-    Milestone,
-}
-
-/// A roadmap epic or a milestone, and what stands in its way.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Goal {
-    /// `epic:owner/name#N` or `milestone:owner/name:title`.
-    pub id: String,
-    pub kind: GoalKind,
-    pub title: String,
-    pub url: String,
-    pub repo: Repo,
-    pub pull_requests: Vec<GoalPullRequest>,
-    /// Open decisions in its way, in the order of Needs me.
-    pub decisions: Vec<DecisionId>,
-    /// The viewer's next step towards it, as one sentence, or `None`.
-    pub next_step: Option<String>,
-    /// True when the viewer is the decider of one of its decisions or the
-    /// author of one of its pull requests.
-    pub yours: bool,
-}
-
-/// A pull request of a goal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GoalPullRequest {
-    pub repo: Repo,
-    pub number: u64,
-    pub title: String,
-    pub url: String,
-    pub state: PullRequestState,
-}
-
 /// The body of `decisions_bring_in_meeting`: a meeting's text the person
 /// pasted, kept on this computer until a thread has drafted it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -329,6 +280,7 @@ pub struct GoogleMeetStatus {
 
 #[cfg(test)]
 mod tests {
+    use decisions_core::ids::DecisionId;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -533,30 +485,5 @@ mod tests {
         assert!(!input.group_roadmap);
         assert!(!input.draft_meetings);
         assert!(!input.answer_whats_left);
-        let goals = GoalsView {
-            goals: vec![Goal {
-                id: "milestone:dashpay/platform:v5.1.0".into(),
-                kind: GoalKind::Milestone,
-                title: "v5.1.0".into(),
-                url: "https://github.com/dashpay/platform/milestones".into(),
-                repo: Repo::parse("dashpay/platform").unwrap(),
-                pull_requests: vec![GoalPullRequest {
-                    repo: Repo::parse("dashpay/platform").unwrap(),
-                    number: 7,
-                    title: "fix".into(),
-                    url: "https://github.com/dashpay/platform/pull/7".into(),
-                    state: PullRequestState::Open,
-                }],
-                decisions: vec![DecisionId::service(12)],
-                next_step: None,
-                yours: true,
-            }],
-            top_decisions: vec![DecisionId::service(12)],
-        };
-        let written = serde_json::to_value(&goals).unwrap();
-        assert_eq!(written["topDecisions"], json!(["D-12"]));
-        assert_eq!(written["goals"][0]["kind"], "milestone");
-        assert_eq!(written["goals"][0]["nextStep"], json!(null));
-        assert_eq!(written["goals"][0]["pullRequests"][0]["state"], "open");
     }
 }

@@ -15,7 +15,6 @@ export interface DecisionCommand {
 
 export function useDecisionCommands(): DecisionCommand[] {
   const enabled = useDecisions((s) => s.enabled && s.mode === "app");
-  const goals = useDecisions((s) => s.features.goals);
   const expectations = useDecisions((s) => s.features.expectations);
   const questions = useDecisions((s) => s.features.questions);
   const roadmap = useDecisions((s) => s.features.roadmap);
@@ -35,7 +34,7 @@ export function useDecisionCommands(): DecisionCommand[] {
     ...(questions ? [{ key: "decisions:questions", label: "Go to Decisions: Questions", hint: "Decisions", run: () => go(QUESTIONS) }] : []),
     ...(roadmap ? [{ key: "decisions:roadmap", label: "Go to Decisions: Roadmap", hint: "Decisions", run: () => go(ROADMAP) }] : []),
     ...(meetings ? [{ key: "decisions:meetings", label: "Go to Decisions: Meetings", hint: "Decisions", run: () => go(MEETINGS) }] : []),
-    ...(goals ? [{ key: "decisions:goals", label: "Go to Decisions: Goals", hint: "Decisions", run: () => go({ kind: "goals" }) }] : []),
+    ...(roadmap ? [{ key: "decisions:goals", label: "Go to Decisions: Goals", hint: "Decisions", run: () => go({ kind: "goals" }) }] : []),
     { key: "decisions:log", label: "Go to Decisions: Team log", hint: "Decisions", run: () => go({ kind: "log" }) },
     {
       key: "decisions:inbox",

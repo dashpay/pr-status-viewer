@@ -58,9 +58,9 @@ use super::source::OpenUrl;
 use super::source::RealHubs;
 use super::types::{
     BringInMeetingRequest, DecisionActionsResponse, DecisionsConnection, EventsQuery,
-    FollowUpRequest, GoalsView, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue,
-    MeetingQueueEntry, MoveToTeamRequest, PrepareQuestionRequest, PrepareQuestionResponse,
-    RunnerSettings, RunnerSettingsInput,
+    FollowUpRequest, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry,
+    MoveToTeamRequest, PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings,
+    RunnerSettingsInput,
 };
 use crate::commands::AppEngine;
 use crate::error::AppError;
@@ -103,7 +103,6 @@ pub const COMMANDS: &[&str] = &[
     "decisions_inbox",
     "decisions_confirm_draft",
     "decisions_dismiss_draft",
-    "decisions_goals",
     "decisions_people",
     "decisions_add_person",
     "decisions_remove_person",
@@ -403,11 +402,6 @@ pub async fn decisions_dismiss_draft(
     request: DismissDraftRequest,
 ) -> Result<DraftResponse, ApiError> {
     area.dismiss_draft(draft, request).await
-}
-
-#[tauri::command]
-pub async fn decisions_goals(area: Area<'_>) -> Result<GoalsView, ApiError> {
-    area.goals().await
 }
 
 #[tauri::command]

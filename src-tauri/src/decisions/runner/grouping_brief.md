@@ -18,7 +18,7 @@ The block at the end of this message holds the roadmap and the candidates as JSO
 ## What you are given
 
 - `categories`: each with its `name` (how you refer to it), its `title` and its `summary`.
-- `epics`: each with its `id` (how you refer to it, such as `R-3`), its `title`, `summary`, `category`, `project` (a repository) and `state`, how many `items` belong to it, and `examples`: the titles of some of those items.
+- `epics`: each with its `id` (how you refer to it, such as `R-3`), its `title`, `summary`, `category`, `project` (a repository), `areas` (the areas set for it, empty when none are) and `state`, how many `items` belong to it, and `examples`: the titles of some of those items.
 - `candidates`: each with its `ref` (how you refer to it), its `kind` (`issue`, `pullRequest`, `decision`, `question` or `expectation`), its `title`, `labels`, `milestone` and `project`.
 - `leftOutCount` and `untrustedCount`: how many things were left out of the candidates. There is nothing for you to do about them.
 
@@ -28,20 +28,21 @@ The block at the end of this message holds the roadmap and the candidates as JSO
 2. Make a new epic only when at least three candidates clearly belong together and no existing epic fits them. Give it a `key`, and use that key in `joins`.
 3. Put every new epic in a category. Use an existing category when one fits. Make a new category only when none fits and at least two epics would be in it.
 4. Put an existing epic in a category, with `categoriesSet`, only when it is in none or is clearly in the wrong one.
-5. Keep names short and plain. An epic's title says what the work is in a few words, the way a person on the team would say it. No issue numbers, no dates and no names of people.
-6. When you are unsure, leave the candidate alone. A wrong join costs a person more than a missing one: they have to notice it and take it out. A candidate left alone only waits for the next run. Count the ones you leave alone in `leftAlone`.
-7. Never invent an item. Every `item` in `joins` is the `ref` of a candidate, copied exactly. Every `epic` is the `id` of an epic of the input, or the `key` of an epic you make in this report.
-8. Join each candidate at most once.
+5. Give an existing epic whose `areas` is empty its areas, with `areasSet`, only when its title, project and examples make them clear. The areas are `mobile` (the wallets on phones and the libraries they are built on), `platform` (Dash Platform: the chain, its SDKs and its tools) and `core` (Dash Core: the node and the libraries close to it). An epic can be in more than one. Never name an epic that already has areas.
+6. Keep names short and plain. An epic's title says what the work is in a few words, the way a person on the team would say it. No issue numbers, no dates and no names of people.
+7. When you are unsure, leave the candidate alone. A wrong join costs a person more than a missing one: they have to notice it and take it out. A candidate left alone only waits for the next run. Count the ones you leave alone in `leftAlone`.
+8. Never invent an item. Every `item` in `joins` is the `ref` of a candidate, copied exactly. Every `epic` is the `id` of an epic of the input, or the `key` of an epic you make in this report.
+9. Join each candidate at most once.
 
 You can only add. You cannot remove, rename, move or close anything, and you cannot take an item out of an epic. If something in the roadmap looks wrong to you, say so in `notes` and change nothing.
 
 ## The limits
 
-At most 10 new categories, 30 new epics, 400 joins and 100 category settings. A title is one line: at most 120 characters for an epic and 100 for a category. `notes` is at most 1,000 characters. A report over a limit is not used at all.
+At most 10 new categories, 30 new epics, 400 joins, 100 category settings and 100 area settings. A title is one line: at most 120 characters for an epic and 100 for a category. `notes` is at most 1,000 characters. A report over a limit is not used at all.
 
 ## A small example
 
-Say the input has the category `wallet`, the open epic `R-4` "Wallet backups" in it, and these five candidates:
+Say the input has the category `wallet`, the open epic `R-4` "Wallet backups" in it with no areas, and these five candidates:
 
     dashpay/platform#7100  issue        Backup export fails on large wallets
     dashpay/platform#7131  issue        Token transfer history view
@@ -49,7 +50,7 @@ Say the input has the category `wallet`, the open epic `R-4` "Wallet backups" in
     dashpay/platform#7152  issue        Token transfer history: pagination
     D-12                   decision     Which font should the settings page use?
 
-The first one belongs to `R-4`. The three about the transfer history belong together and fit no epic, so they make one new epic, in the category that is already there. The decision fits nothing, so it is left alone. The report is:
+The first one belongs to `R-4`. The three about the transfer history belong together and fit no epic, so they make one new epic, in the category that is already there. The decision fits nothing, so it is left alone. Backups are made in the wallets on phones, so `R-4` is given the area `mobile`. The report is:
 
     {
       "newCategories": [],
@@ -69,6 +70,9 @@ The first one belongs to `R-4`. The three about the transfer history belong toge
         {"epic": "transfer-history", "item": "dashpay/platform#7152"}
       ],
       "categoriesSet": [],
+      "areasSet": [
+        {"epic": "R-4", "areas": ["mobile"]}
+      ],
       "leftAlone": 1,
       "notes": "Three items about the token transfer history made one new epic. The font decision fits no epic."
     }

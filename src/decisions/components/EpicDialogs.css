@@ -1,0 +1,6 @@
+/* The epic's form (the rest is ActionDialogs.css, OptionFields.css and
+   NewDecisionDialog.css): its areas, as three checkboxes on one line. */
+.rm-areas { margin: 0; padding: 0; border: 0; min-width: 0; }
+.rm-areas__list { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+
+:root[data-layout="phone"] .rm-areas__list { flex-direction: column; gap: 0; }

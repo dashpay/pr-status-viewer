@@ -16,7 +16,6 @@
 //!   `src/decisions/api.ts`, as a method and as its thin Tauri wrapper.
 //!   Errors are core's `ApiError` body.
 //! - `types.rs`: the few types the UI defines itself.
-//! - `goals.rs`: the Goals view, built by a pure function.
 //! - `observe.rs`: tells the registers the state of the pull requests
 //!   decisions link to, after each sync.
 //! - `roadmap.rs`: the import of the roadmap. Tells the team's register
@@ -43,7 +42,7 @@
 
 pub mod api;
 pub mod commands;
-pub mod goals;
+pub mod items;
 pub mod observe;
 pub mod roadmap;
 #[cfg(not(mobile))]

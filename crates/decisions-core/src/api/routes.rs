@@ -108,6 +108,9 @@ pub const EPIC_ITEMS: &str = "/api/v1/epics/{epic}/items";
 pub const EPIC_ITEMS_REMOVE: &str = "/api/v1/epics/{epic}/items/remove";
 /// Report what an app saw of the epic issues on GitHub (POST).
 pub const EPICS_OBSERVED: &str = "/api/v1/epics/observed";
+/// Report what an app saw on GitHub of the issues and pull requests that
+/// belong to epics (POST).
+pub const EPIC_ITEMS_OBSERVED: &str = "/api/v1/epics/observed/items";
 /// One category of the roadmap: create or replace it (PUT), remove it
 /// (DELETE).
 pub const CATEGORY: &str = "/api/v1/categories/{category}";

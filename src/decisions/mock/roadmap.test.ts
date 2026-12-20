@@ -30,6 +30,7 @@ async function everything(api = mock()): Promise<Record<string, EpicView>> {
   return Object.fromEntries(everyEpic(await api.roadmap({ show: "all" })).map((v) => [v.epic.id, v]));
 }
 const issue = (number: number): EpicItem => ({ kind: "issue", repo: REPO, number });
+const pullRequest = (number: number): EpicItem => ({ kind: "pullRequest", repo: REPO, number });
 const fresh = (extra: Partial<NewEpic> = {}): NewEpic => ({ title: "Voting keys", ...extra });
 const seen = (number: number, extra: Partial<MockEpicIssueReport> = {}): MockEpicIssueReport => ({
   repo: REPO,
@@ -124,7 +125,8 @@ describe("the made-up roadmap", () => {
 
   it("should start with nothing in the empty state", async () => {
     const roadmap = await mock({ state: "empty" }).roadmap({ show: "all" });
-    expect(roadmap).toEqual({ categories: [], uncategorized: [], lastGrouping: null });
+    expect(roadmap).toMatchObject({ categories: [], uncategorized: [], lastGrouping: null });
+    expect(roadmap.uncategorizedRollup.epics).toEqual({ done: 0, open: 0, dropped: 0 });
   });
 });
 
@@ -161,7 +163,7 @@ describe("the roadmap's calls", () => {
     });
     expect(changed.skipped).toEqual([]);
     expect(changed.epic.epic).toMatchObject({ title: "Contract migrations", category: "core-platform", version: before.version + 1, state: { state: "dropped" } });
-    expect(changed.epic.epic.held).toEqual({ title: true, summary: false, category: true, state: true, project: false, anchor: false });
+    expect(changed.epic.epic.held).toEqual({ title: true, summary: false, category: true, state: true, project: false, anchor: false, areas: false });
     // Against the version before: refused, with the version it has now.
     expect(await refusal(api.updateEpic(before.id, { version: before.version, changes: [{ field: "title", value: "Later" }] }))).toMatchObject({
       code: "version_conflict",
@@ -285,6 +287,30 @@ describe("the roadmap's calls", () => {
     expect((odd as { problems: { field: string }[] }).problems.map((p) => p.field)).toEqual(["issues[0].url", "issues[1]"]);
   });
 
+  it("should note where the items of epics stand on GitHub, never closing an epic for it", async () => {
+    const api = mock();
+    const roadmap = await api.roadmapMock();
+    const at = new Date(NOW).toISOString();
+    const keys = await api.epic(MOCK_EPICS.keys);
+    // 6034 is in the keys epic and not read yet; 9999 is in no epic.
+    expect(keys.itemStates?.find((s) => s.item.kind === "pullRequest" && s.item.number === 6034)?.state).toBe("unseen");
+    const report = await roadmap.reportEpicItems([
+      { item: pullRequest(6034), title: " feat(identity): keys in the SDK ", state: "merged", closedAt: at, observedAt: at },
+      { item: issue(9999), title: "Elsewhere", state: "open", closedAt: null, observedAt: at },
+    ]);
+    expect(report).toEqual({ changed: [MOCK_EPICS.keys] });
+    const after = await api.epic(MOCK_EPICS.keys);
+    expect(after.epic.version).toBe(keys.epic.version);
+    expect(after.epic.state).toEqual({ state: "open" });
+    const join = after.epic.items.find((j) => j.item.kind === "pullRequest" && j.item.number === 6034)!;
+    expect(join.seen).toMatchObject({ title: "feat(identity): keys in the SDK", state: "merged" });
+    expect(after.progress.all.done).toBe(keys.progress.all.done + 1);
+    // The same again changes nothing; a state that kind cannot be in is refused whole.
+    expect(await roadmap.reportEpicItems([{ item: pullRequest(6034), title: "feat(identity): keys in the SDK", state: "merged", closedAt: at, observedAt: at }])).toEqual({ changed: [] });
+    const odd = await refusal(roadmap.reportEpicItems([{ item: issue(7102), title: "x", state: "merged", closedAt: at, observedAt: at }]));
+    expect((odd as { problems: { field: string }[] }).problems.map((p) => p.field)).toEqual(["items[0].state"]);
+  });
+
   it("should announce each change as one change of the roadmap, and a report only when a screen would show something new", async () => {
     const api = mock();
     const seenChanges: DecisionsChange[] = [];
@@ -357,8 +383,9 @@ describe("the automatic grouping in the mock", () => {
     const applied = applySteps(reportSteps(MOCK_SEEDED_REPORT, input), data.categories, before, epicNumber(segwit.id), MOCK_SEEDED_REPORT.leftAlone, finished);
     const replayed = finishRun(started, "dev_lklimek", applied.outcome, MOCK_SEEDED_REPORT.notes, seeded.thread!, seeded.model!, finished);
     expect(seeded).toEqual(replayed);
-    // And the epic it made is the epic the data holds.
-    expect(applied.epics[applied.epics.length - 1]).toEqual(segwit);
+    // And the epic it made is the epic the data holds, before an app saw its items on GitHub.
+    const unseen = { ...segwit, items: segwit.items.map(({ item, by, at }) => ({ item, by, at })) };
+    expect(applied.epics[applied.epics.length - 1]).toEqual(unseen);
     expect(applied.outcome).toMatchObject({ epicsMade: [MOCK_EPICS.segwit], joined: 3, leftAlone: 2 });
   });
 
@@ -417,20 +444,26 @@ describe("the automatic grouping in the mock", () => {
     const done = await (await api.roadmapMock()).finishGrouping();
     expect(done.state).toMatchObject({
       state: "done",
-      outcome: { categoriesMade: [], epicsMade: ["R-9"], joined: 7, categoriesSet: 0, leftAlone: 2, skipped: { held: 0, takenOut: 0, inAnotherEpic: 0 } },
+      outcome: { categoriesMade: [], epicsMade: ["R-9"], joined: 7, categoriesSet: 0, areasSet: 1, leftAlone: 2, skipped: { held: 0, takenOut: 0, inAnotherEpic: 0 } },
       notes: "Three items about rotating identity keys made one new epic. The flaky test and the contributing guide fit no epic.",
     });
     expect(changes.filter((change) => change.subject === "roadmap")).toHaveLength(2);
     const after = await everything(api);
     expect(after["R-9"].epic).toMatchObject({ title: "Identity key rotation", category: "pqai", madeBy: { kind: "machine" }, project: REPO, anchor: null });
     expect(after["R-9"].epic.items.map((j) => j.by.kind)).toEqual(["machine", "machine", "machine"]);
-    expect(Object.values(after["R-9"].epic.held)).toEqual([false, false, false, false, false, false]);
+    expect(Object.values(after["R-9"].epic.held)).toEqual([false, false, false, false, false, false, false]);
+    // The token rules had no areas: the machine gave them Platform, and holds nothing.
+    expect(before[MOCK_EPICS.tokens].epic.areas).toEqual([]);
+    expect(after[MOCK_EPICS.tokens].epic.areas).toEqual(["platform"]);
+    expect(after[MOCK_EPICS.tokens].epic.held.areas).toBe(false);
     // What was there says what it said, and holds what it held, with what it had still in its place.
     for (const [id, was] of Object.entries(before)) {
       const is = after[id].epic;
       for (const field of ["title", "summary", "category", "state", "anchor", "project", "madeBy", "held", "leftOut"] as const) {
         expect(is[field], `${id} ${field}`).toEqual(was.epic[field]);
       }
+      // Only an epic with no areas gets some.
+      if (was.epic.areas.length) expect(is.areas, `${id} areas`).toEqual(was.epic.areas);
       expect(is.items.slice(0, was.epic.items.length)).toEqual(was.epic.items);
     }
     expect(after[MOCK_EPICS.backups].epic.items.slice(-3).map((j) => j.by.kind)).toEqual(["machine", "machine", "machine"]);
@@ -491,6 +524,7 @@ describe("the automatic grouping in the mock", () => {
       ],
       categoriesSet: [{ epic: MOCK_EPICS.backups, category: "pqai" }],
       newCategories: [{ name: "pqai", title: "Renamed", summary: "" }],
+      areasSet: [],
       leftAlone: 6,
     });
     expect(done.state).toMatchObject({
@@ -524,6 +558,7 @@ describe("the automatic grouping in the mock", () => {
           { epic: "R-99", item: `${REPO}#7171` },
         ],
         categoriesSet: [],
+        areasSet: [],
         leftAlone: 0,
         notes: "",
       }),

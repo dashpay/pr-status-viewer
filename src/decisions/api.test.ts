@@ -149,7 +149,6 @@ function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknow
     inbox: () => api.inbox({ state: "new" }),
     confirmDraft: () => api.confirmDraft("i1", { filing: null }),
     dismissDraft: () => api.dismissDraft("i1", { reason: "Duplicate" }),
-    goals: () => api.goals(),
     people: () => api.people(),
     addPerson: () => api.addPerson({ login: "ana" }),
     removePerson: () => api.removePerson("ana"),
@@ -615,7 +614,6 @@ describe("the HTTP implementation", () => {
     expect(api.features).toEqual({
       restricted: false,
       followUp: false,
-      goals: false,
       runner: false,
       connectionSettings: false,
       expectations: true,
@@ -628,7 +626,6 @@ describe("the HTTP implementation", () => {
     });
     for (const refused of [
       api.askFollowUp("D-1", { text: "x" }),
-      api.goals(),
       api.moveToTeam("L-1", { expectedVersion: 1 }),
       api.signIn("t"),
       api.setRunnerSettings(RUNNER),

@@ -210,6 +210,10 @@ pub fn new_epic_schema() -> Value {
 pub fn grouping_schema() -> Value {
     let mut schema = schema_for!(GroupingReport).to_value();
     narrow(&mut schema);
+    // A field added later is read as empty when an older thread leaves it
+    // out, but the thread is still held to giving every one.
+    require_every_property(&mut schema);
+    drop_defaults(&mut schema);
     set_title(&mut schema, "Grouping report");
     sorted(schema)
 }
@@ -458,6 +462,31 @@ fn require_every_property(schema: &mut Value) {
                 }
             }
             "items" | "additionalProperties" | "not" => require_every_property(value),
+            _ => {}
+        }
+    }
+}
+
+/// Removes every `default` from a schema and every schema inside it: in
+/// the narrow form every value is always given, so none is needed.
+fn drop_defaults(schema: &mut Value) {
+    let Some(object) = schema.as_object_mut() else {
+        return;
+    };
+    object.remove("default");
+    for (key, value) in object.iter_mut() {
+        match key.as_str() {
+            "properties" | "$defs" | "definitions" => {
+                if let Some(schemas) = value.as_object_mut() {
+                    schemas.values_mut().for_each(drop_defaults);
+                }
+            }
+            "anyOf" | "oneOf" | "allOf" | "prefixItems" => {
+                if let Some(schemas) = value.as_array_mut() {
+                    schemas.iter_mut().for_each(drop_defaults);
+                }
+            }
+            "items" | "additionalProperties" | "not" => drop_defaults(value),
             _ => {}
         }
     }
@@ -1269,9 +1298,11 @@ mod tests {
                 );
             }
         });
-        // The report itself, and the four kinds of entry inside it.
-        assert_eq!(objects, 5);
-        assert_eq!(fields, 18);
+        // The report itself, and the five kinds of entry inside it.
+        assert_eq!(objects, 6);
+        assert_eq!(fields, 21);
+        // No value is left to a default: the thread gives every one.
+        assert!(!print(&schema).contains("\"default\""));
         // The report's own description is the agent's brief: data only,
         // and it can only add.
         let brief = schema["description"].as_str().unwrap_or_default();
@@ -1288,6 +1319,7 @@ mod tests {
             ("newEpics", "at most 30"),
             ("joins", "at most 400"),
             ("categoriesSet", "at most 100"),
+            ("areasSet", "at most 100"),
             ("notes", "at most 1,000 characters"),
         ] {
             let description = schema["properties"][field]["description"]
@@ -1314,6 +1346,7 @@ mod tests {
                           "category": "wallet", "project": ""}],
             "joins": [{"epic": "backups", "item": "D-1"}],
             "categoriesSet": [{"epic": "R-1", "category": "wallet"}],
+            "areasSet": [{"epic": "R-1", "areas": ["mobile"]}],
             "leftAlone": 0,
             "notes": ""
         }))
@@ -1328,6 +1361,7 @@ mod tests {
             ("newEpics", "NewEpicEntry"),
             ("joins", "JoinEntry"),
             ("categoriesSet", "CategorySetting"),
+            ("areasSet", "AreaSetting"),
         ] {
             assert_eq!(
                 keys_of(&written[list][0]),

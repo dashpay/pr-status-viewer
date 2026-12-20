@@ -52,6 +52,24 @@ describe("the new-epic form", () => {
     await user.click(within(form).getByRole("button", { name: "Make the epic" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect((await api.epic("R-9")).epic).toMatchObject({ title: "Light clients", summary: null, category: null, project: null, anchor: null });
+    // No area checked: none is set, and the backend guesses one from the project.
+    expect((await api.epic("R-9")).epic.areas).toEqual([]);
+  });
+
+  it("should make an epic in the areas checked, and hold them", async () => {
+    const { user, form, api } = await open("newEpic");
+    await user.type(within(form).getByLabelText("Title"), "Wallet keys");
+    const areas = within(form).getByRole("group", { name: "Areas" });
+    expect(within(areas).getAllByRole("checkbox").map((box) => box.parentElement?.textContent)).toEqual(["Mobile", "Platform", "Core"]);
+    expect(areas).toHaveTextContent("Leave all unchecked to guess the area from the epic's project.");
+    await user.click(within(areas).getByRole("checkbox", { name: "Core" }));
+    await user.click(within(areas).getByRole("checkbox", { name: "Mobile" }));
+    await user.click(within(form).getByRole("button", { name: "Make the epic" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const made = await api.epic("R-9");
+    expect(made.epic.areas).toEqual(["mobile", "core"]);
+    expect(made.epic.held.areas).toBe(true);
+    expect(made.areasGuessed).toBe(false);
   });
 
   it("should show each problem the register returns next to the field it names, and send the same key again", async () => {

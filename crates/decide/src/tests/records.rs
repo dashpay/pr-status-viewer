@@ -100,6 +100,7 @@ pub(super) async fn seed(world: &World) -> (NaiveDate, NaiveDate) {
                     repo: repo(),
                     number: 7012,
                 }),
+                areas: Vec::new(),
             },
         ),
         (
@@ -110,6 +111,7 @@ pub(super) async fn seed(world: &World) -> (NaiveDate, NaiveDate) {
                 category: None,
                 project: Some(repo()),
                 anchor: None,
+                areas: Vec::new(),
             },
         ),
     ] {
@@ -489,11 +491,30 @@ async fn should_list_epics_by_category_and_read_one() {
     assert_eq!(
         lines(&listed),
         vec![
-            "PQAI (pqai)",
-            "  R-1  Open  Post-quantum identity keys  dashpay/platform  issue dashpay/platform#7012  0 issues, 1 pull request  1 question, 1 expectation in its way",
-            "No category",
-            "  R-2  Open  Segwit addresses  dashpay/platform",
+            "PQAI (pqai)  Platform, 0 of 1 epics done, 0 of 2 items done",
+            "  R-1  Open  Post-quantum identity keys  dashpay/platform  Platform  issue dashpay/platform#7012  0 issues, 1 pull request  0 of 2 done, 1 not read yet  1 question, 1 expectation in its way",
+            "No category  Platform, 0 of 1 epics done, 1 open epic with nothing in it",
+            "  R-2  Open  Segwit addresses  dashpay/platform  Platform",
         ]
+    );
+    // Only the epics in an area, set or guessed: none is Core here.
+    let core = world.ok(&["epic", "list", "--area", "core"]).await;
+    assert_eq!(lines(&core), vec!["No epics match."]);
+    let platform = world.ok(&["epic", "list", "--area", "Platform"]).await;
+    assert_eq!(lines(&platform).len(), 4);
+    // A category with no epic in the area is there all the same: empty.
+    let pqai_core = world
+        .ok(&["epic", "list", "--category", "pqai", "--area", "core"])
+        .await;
+    assert_eq!(lines(&pqai_core), vec!["No epics match."]);
+    assert_eq!(pqai_core.json["categories"], json!([]));
+    let missing = world
+        .run(&["epic", "list", "--category", "nope", "--area", "core"])
+        .await
+        .unwrap_err();
+    assert_eq!(
+        missing.message,
+        "There is no category named nope. The categories are: pqai."
     );
     assert_eq!(listed.json["categories"][0]["category"]["name"], "pqai");
     assert_eq!(
@@ -506,7 +527,10 @@ async fn should_list_epics_by_category_and_read_one() {
     assert_eq!(lines(&pqai).len(), 2);
     assert_eq!(pqai.json["uncategorized"], json!([]));
     let none = world.ok(&["epic", "list", "--uncategorized"]).await;
-    assert_eq!(lines(&none)[0], "No category");
+    assert_eq!(
+        lines(&none)[0],
+        "No category  Platform, 0 of 1 epics done, 1 open epic with nothing in it"
+    );
     assert_eq!(none.json["categories"], json!([]));
     let elsewhere = world
         .ok(&["epic", "list", "--project", "dashpay/other"])
@@ -542,10 +566,19 @@ async fn should_list_epics_by_category_and_read_one() {
         "{text}"
     );
     assert!(
-        text.contains("  pull request dashpay/platform#7044 (joined by sam on "),
+        text.contains("  pull request dashpay/platform#7044  Not read yet  (joined by sam on "),
         "{text}"
     );
-    assert!(text.contains("  question Q-2 (joined by sam on "), "{text}");
+    assert!(
+        text.contains("  question Q-2  Open  (joined by sam on "),
+        "{text}"
+    );
+    for line in [
+        "Areas: Platform (guessed from its project).",
+        "Progress: 0 of 2 done, 1 not read yet.",
+    ] {
+        assert!(text.lines().any(|held| held == line), "{line}\n{text}");
+    }
     assert_eq!(read.json["epic"]["epic"]["id"], "R-1");
     let other = world.ok(&["epic", "show", "R-2"]).await;
     assert!(other.text.contains("In no category."), "{}", other.text);
@@ -1071,8 +1104,8 @@ async fn should_show_closed_records_and_keep_what_people_typed_to_one_line() {
     assert_eq!(
         lines(&dropped),
         vec![
-            "No category",
-            "  R-2  Dropped  Segwit addresses  dashpay/platform  0 issues, 1 pull request",
+            "No category  Platform, 0 of 1 epics done, 0 of 1 items done",
+            "  R-2  Dropped  Segwit addresses  dashpay/platform  Platform  0 issues, 1 pull request  0 of 1 done, 1 not read yet",
         ]
     );
     let categories = world.ok(&["category", "list"]).await;

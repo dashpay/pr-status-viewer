@@ -1,7 +1,9 @@
-// Words for the roadmap: core's own label for an epic's state
-// (`EpicState::label`) and plain sentences for what the backend sends. Pure.
-// Nothing here decides a rule: what is in an epic's way, and how much belongs
-// to it, are the backend's `EpicView`.
+// Words for the roadmap: core's own labels for an epic's state
+// (`EpicState::label`), an area (`Area::label`) and where an item stands
+// (`ItemState::label`), and plain sentences for what the backend sends. Pure.
+// Nothing here decides a rule: what is in an epic's way, how much belongs to
+// it, its areas, where each item stands and what a category adds up to are
+// the backend's `EpicView` and `Rollup`.
 
 import { relativeAgo } from "../../lib/format";
 import type {
@@ -14,10 +16,14 @@ import type {
   GroupingSkipKind,
   IssueRef,
   ItemCounts,
+  ItemState,
   LastGrouping,
+  RoadmapArea,
   RoadmapSource,
+  Rollup,
   RunnerSettings,
   SubIssues,
+  Tally,
 } from "../types";
 import { parseLinkInput } from "./linkInput";
 import { countText, githubUrl, sameLogin } from "./text";
@@ -31,6 +37,69 @@ export const EPIC_STATE_LABEL: Record<EpicStateKind, string> = {
 
 /** The states an epic can be put in, in the order a form offers them. */
 export const EPIC_STATES: readonly EpicStateKind[] = ["open", "done", "dropped"];
+
+/** Core's `Area::label`: the word for each area. */
+export const ROADMAP_AREA_LABEL: Record<RoadmapArea, string> = {
+  mobile: "Mobile",
+  platform: "Platform",
+  core: "Core",
+};
+
+/** The area drop-down's choice for every area. */
+export const ALL_AREAS_LABEL = "All areas";
+
+/** Core's `ItemState::label`: where one thing that belongs to an epic stands. */
+export const ITEM_STATE_LABEL: Record<ItemState, string> = {
+  done: "Done",
+  open: "Open",
+  dropped: "Dropped",
+  unseen: "Not read yet",
+};
+
+/** Said beside areas that were guessed, because none were set. */
+export const AREAS_GUESSED = "guessed from its project";
+
+/** Under the areas in the edit form: what none checked means. */
+export const AREAS_HINT = "Leave all unchecked to guess the area from the epic's project.";
+
+/** "Mobile, Platform". */
+export function areasText(areas: readonly RoadmapArea[]): string {
+  return areas.map((area) => ROADMAP_AREA_LABEL[area]).join(", ");
+}
+
+/** An epic's areas as its page says them: "Mobile, Platform", or "Platform (guessed from its project)". */
+export function epicAreasText(view: Pick<EpicView, "areas" | "areasGuessed">): string {
+  const text = areasText(view.areas);
+  return view.areasGuessed ? `${text} (${AREAS_GUESSED})` : text;
+}
+
+/** How many of everything are in each state, as "3 of 8 done", or null for nothing at all. */
+export function doneText(tally: Tally): string | null {
+  const total = tally.done + tally.open + tally.dropped + tally.unseen;
+  return total ? `${tally.done} of ${total} done` : null;
+}
+
+/** What a category adds up to, as one line: "3 of 15 epics done · 41 of 59 items done". */
+export function rollupText(rollup: Rollup): string {
+  const epics = rollup.epics.done + rollup.epics.open + rollup.epics.dropped;
+  const items = rollup.items.done + rollup.items.open + rollup.items.dropped + rollup.items.unseen;
+  const parts = [`${rollup.epics.done} of ${countText(epics, "epic", "epics")} done`];
+  if (items) parts.push(`${rollup.items.done} of ${countText(items, "item", "items")} done`);
+  return parts.join(" · ");
+}
+
+/** A day as an item's state says it: "18 Dec 2026". */
+function dayOf(iso: string): string | null {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return null;
+  return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Where an item stands, in words: "Done 18 Dec 2026", "Dropped", "Open", "Not read yet". A done one says when. */
+export function itemStateText(state: ItemState, at: string | null): string {
+  const day = state === "done" && at ? dayOf(at) : null;
+  return day ? `${ITEM_STATE_LABEL[state]} ${day}` : ITEM_STATE_LABEL[state];
+}
 
 /** The tag on an epic nobody made by hand: "Grouped automatically", "From GitHub". None for a person's. */
 export function sourceTag(source: RoadmapSource): string | null {
@@ -196,6 +265,7 @@ export const GROUPING_SKIP_LABEL: Record<GroupingSkipKind, string> = {
   joinedTwice: "The report joined it more than once",
   unknownCategory: "The category does not exist",
   unknownProject: "The repository was not in what the thread was given",
+  areasSet: "The epic's areas were set already",
   refused: "Another rule refused it",
 };
 

@@ -535,6 +535,13 @@ fn attempt(
                 now,
             )
             .map(drop),
+        "reportEpicItems" => register
+            .report_epic_items(
+                caller,
+                decisions_core::api::ReportEpicItemsRequest { items: Vec::new() },
+                now,
+            )
+            .map(drop),
         "claimGrouping" => register
             .claim_grouping(
                 caller,

@@ -14,7 +14,7 @@ use decisions_core::question::{Step as QuestionStep, StepKind as QuestionStepKin
 use decisions_core::roadmap::runs::{
     AnswerLine, AnswerRef, LeftLine, RunAnswer, RunScope, RunState, RunStateKind,
 };
-use decisions_core::roadmap::{Category, Epic, Item};
+use decisions_core::roadmap::{Area, Category, Epic, Item, ItemState, Rollup, Tally};
 use decisions_core::status::{DeferUntil, Status};
 
 use crate::links::describe;
@@ -651,6 +651,62 @@ fn anchor_words(epic: &Epic) -> Option<String> {
     Some(text)
 }
 
+/// Areas in words: "Mobile, Platform", with "(guessed from its project)"
+/// when they were.
+fn areas_words(areas: &[Area], guessed: bool) -> String {
+    let names: Vec<&str> = areas.iter().map(|area| area.label()).collect();
+    let mut text = names.join(", ");
+    if guessed {
+        text.push_str(" (guessed from its project)");
+    }
+    text
+}
+
+/// How much of a tally is done: "3 of 8 done", with the dropped ones and
+/// those not read yet after it when there are any. `None` for nothing.
+fn tally_words(tally: &Tally) -> Option<String> {
+    if tally.total() == 0 {
+        return None;
+    }
+    let mut text = format!("{} of {} done", tally.done, tally.total());
+    if tally.dropped > 0 {
+        text.push_str(&format!(", {} dropped", tally.dropped));
+    }
+    if tally.unseen > 0 {
+        text.push_str(&format!(", {} not read yet", tally.unseen));
+    }
+    Some(text)
+}
+
+/// What a part of the roadmap adds up to, as one line: its areas, then
+/// "3 of 15 epics done, 41 of 59 items done".
+pub fn rollup_words(rollup: &Rollup) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if !rollup.areas.is_empty() {
+        parts.push(areas_words(&rollup.areas, false));
+    }
+    parts.push(format!(
+        "{} of {} epics done",
+        rollup.epics.done,
+        rollup.epics.total()
+    ));
+    if rollup.items.total() > 0 {
+        parts.push(format!(
+            "{} of {} items done",
+            rollup.items.done,
+            rollup.items.total()
+        ));
+    }
+    if rollup.empty_open_epics > 0 {
+        parts.push(counted(
+            rollup.empty_open_epics,
+            "open epic with nothing in it",
+            "open epics with nothing in them",
+        ));
+    }
+    parts.join(", ")
+}
+
 /// One epic as one line of a list.
 pub fn epic_row(view: &EpicView) -> String {
     let held = &view.epic;
@@ -662,6 +718,9 @@ pub fn epic_row(view: &EpicView) -> String {
     if let Some(project) = &held.project {
         parts.push(project.to_string());
     }
+    if !view.areas.is_empty() {
+        parts.push(areas_words(&view.areas, false));
+    }
     parts.extend(anchor_words(held));
     let counts = &view.counts;
     if counts.issues > 0 || counts.pull_requests > 0 {
@@ -671,6 +730,7 @@ pub fn epic_row(view: &EpicView) -> String {
             counted(counts.pull_requests, "pull request", "pull requests")
         ));
     }
+    parts.extend(tally_words(&view.progress.all));
     parts.extend(way_words(view));
     parts.join("  ")
 }
@@ -690,6 +750,15 @@ pub fn epic(view: &EpicView) -> String {
     ));
     if let Some(project) = &held.project {
         lines.push(format!("Project: {project}."));
+    }
+    if !view.areas.is_empty() {
+        lines.push(format!(
+            "Areas: {}.",
+            areas_words(&view.areas, view.areas_guessed)
+        ));
+    }
+    if let Some(progress) = tally_words(&view.progress.all) {
+        lines.push(format!("Progress: {progress}."));
     }
     if let Some(anchor) = anchor_words(held) {
         let address = held
@@ -728,13 +797,26 @@ pub fn epic(view: &EpicView) -> String {
         lines.push("Nothing belongs to it yet.".to_owned());
     } else {
         lines.push("What belongs to it:".to_owned());
+        let states = view.item_states.as_deref().unwrap_or_default();
         for join in &held.items {
-            lines.push(format!(
-                "  {} (joined by {} on {})",
-                join.item.describe(),
+            let mut text = format!("  {}", join.item.describe());
+            if let Some(seen) = &join.seen {
+                text.push_str(&format!(": {}", flat(&seen.title)));
+            }
+            if let Some(entry) = states.iter().find(|entry| entry.item == join.item) {
+                text.push_str(&format!("  {}", entry.state.label()));
+                if entry.state != ItemState::Open
+                    && let Some(at) = &entry.at
+                {
+                    text.push_str(&format!(" on {}", day(at)));
+                }
+            }
+            text.push_str(&format!(
+                "  (joined by {} on {})",
                 join.by.describe(),
                 day(&join.at)
             ));
+            lines.push(text);
         }
     }
     if !held.left_out.is_empty() {
@@ -1037,11 +1119,13 @@ mod tests {
         for line in [
             "Epic R-3: Post-quantum identity keys",
             "State: Done. Category: pqai. Made by the import from GitHub.",
-            "Its GitHub issue: issue dashpay/platform#7012 (milestone v5.2, 6 of 8 sub-issues done) https://github.com/dashpay/platform/issues/7012",
+            "Areas: Mobile, Platform.",
+            "Progress: 2 of 5 done, 3 not read yet.",
+            "Its GitHub issue: issue dashpay/platform#7012 (closed on GitHub, milestone v5.2, 6 of 8 sub-issues done) https://github.com/dashpay/platform/issues/7012",
             "Summary: Identity keys that stay safe against a quantum computer.",
             "Nothing open is in its way.",
-            "  issue dashpay/platform#7100 (joined by the automatic grouping on 2026-12-17)",
-            "  decision D-15 (joined by sam on 2026-12-18)",
+            "  issue dashpay/platform#7100: Key rotation for identity keys  (joined by the automatic grouping on 2026-12-17)",
+            "  decision D-15  (joined by sam on 2026-12-18)",
             "Taken out by a person, and not joined again automatically: issue dashpay/platform#7101.",
             "Version 11.",
         ] {
@@ -1049,7 +1133,24 @@ mod tests {
         }
         assert_eq!(
             epic_row(&view),
-            "R-3  Done  Post-quantum identity keys  dashpay/platform  issue dashpay/platform#7012 (milestone v5.2, 6 of 8 sub-issues done)  1 issue, 1 pull request"
+            "R-3  Done  Post-quantum identity keys  dashpay/platform  Mobile, Platform  issue dashpay/platform#7012 (closed on GitHub, milestone v5.2, 6 of 8 sub-issues done)  1 issue, 1 pull request  2 of 5 done, 3 not read yet"
+        );
+        // The answer about one epic says where each item stands, and when
+        // a done one was done.
+        let one = EpicView::one(&held, &RoadmapWorld::new(&[], &[], &[]), noon(20));
+        let text = epic(&one);
+        for line in [
+            "  pull request dashpay/platform#6101: Hybrid signer for identity keys  Done on 2026-12-19  (joined by the automatic grouping on 2026-12-17)",
+            "  question Q-3  Not read yet  (joined by sam on 2026-12-18)",
+        ] {
+            assert!(text.lines().any(|held| held == line), "{line}\n{text}");
+        }
+        let mut guessed = one.clone();
+        guessed.areas_guessed = true;
+        assert!(
+            epic(&guessed).contains("Areas: Mobile, Platform (guessed from its project)."),
+            "{}",
+            epic(&guessed)
         );
     }
 

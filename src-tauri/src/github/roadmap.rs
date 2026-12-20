@@ -17,6 +17,13 @@
 //! with the repository and when it last changed. Never a body, a comment
 //! or a description. They are read only when a grouping run is about to
 //! be claimed, never on a sync.
+//!
+//! And where the issues and pull requests that belong to epics stand
+//! ([`GitHubClient::epic_item_states`]): ONE query for up to
+//! [`decisions::BATCH`] of them, an alias per repository and per number,
+//! each asking for the title, the state, why an issue was closed and when
+//! it was merged or closed. No connection is asked for, so GitHub counts
+//! the query as one point of the 5,000 an hour, whatever its size.
 
 use chrono::{DateTime, Utc};
 use decisions_core::ids::Repo;
@@ -25,9 +32,12 @@ use decisions_core::roadmap::grouping::{
 };
 use serde_json::{Map, Value, json};
 
+use super::decisions::{self, GhRef, Group, answers, batched_query};
 use super::{GitHubClient, split_repo};
 use crate::error::AppResult;
 use crate::model::ROADMAP_EPIC_LABEL;
+use decisions_core::limits::MAX_OBSERVED_TEXT_CHARS;
+use decisions_core::roadmap::GithubState;
 
 /// Most epic issues read from one project. A project with more gets the
 /// 100 that changed last; the rest are left out of that read, so they are
@@ -346,7 +356,108 @@ pub fn trusted_candidates(repo: &Repo, read: &GhCandidates) -> Offered {
     offered
 }
 
+/// Where one issue or pull request stands on GitHub, read by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GhItemState {
+    /// `owner/name`, as it was asked for.
+    pub repo: String,
+    pub number: u64,
+    /// True when it is a pull request, false for an issue.
+    pub pull_request: bool,
+    /// Its title, cut to what the register keeps of one.
+    pub title: String,
+    /// Where it stands, in core's words.
+    pub state: GithubState,
+    /// When it was merged or closed, when it is and GitHub said.
+    pub closed_at: Option<DateTime<Utc>>,
+}
+
+const ITEM_FIELD: &str = "issueOrPullRequest(number: {number}) { __typename ... on Issue { title state stateReason closedAt } ... on PullRequest { title state mergedAt closedAt } }";
+
+/// The one query for where the issues and pull requests in `groups` stand.
+pub(crate) fn item_states_query(groups: &[Group]) -> (String, Value) {
+    batched_query("RoadmapItems", groups, "i", ITEM_FIELD)
+}
+
+fn time(found: &Map<String, Value>, field: &str) -> Option<DateTime<Utc>> {
+    let text = found.get(field)?.as_str()?;
+    DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
+}
+
+/// The issues and pull requests in an answer to [`item_states_query`].
+/// An issue closed as not planned or as a duplicate keeps that; one
+/// closed for any other reason, or none, is completed, as GitHub closes
+/// one by default. One GitHub did not find, with no title, or in a state
+/// this build does not know, is left out.
+pub(crate) fn parse_item_states(groups: &[Group], data: &Map<String, Value>) -> Vec<GhItemState> {
+    answers(groups, data, "i")
+        .filter_map(|(group, number, found)| {
+            let title: String = found
+                .get("title")?
+                .as_str()?
+                .trim()
+                .chars()
+                .take(MAX_OBSERVED_TEXT_CHARS)
+                .collect();
+            let title = title.trim().to_owned();
+            if title.is_empty() {
+                return None;
+            }
+            let state = found.get("state")?.as_str()?;
+            let (pull_request, state, closed_at) = match found.get("__typename")?.as_str()? {
+                "Issue" => match state {
+                    "OPEN" => (false, GithubState::Open, None),
+                    "CLOSED" => {
+                        let reason = match found.get("stateReason").and_then(Value::as_str) {
+                            Some("NOT_PLANNED") => GithubState::NotPlanned,
+                            Some("DUPLICATE") => GithubState::Duplicate,
+                            _ => GithubState::Completed,
+                        };
+                        (false, reason, time(found, "closedAt"))
+                    }
+                    _ => return None,
+                },
+                "PullRequest" => match state {
+                    "OPEN" => (true, GithubState::Open, None),
+                    "MERGED" => (
+                        true,
+                        GithubState::Merged,
+                        time(found, "mergedAt").or_else(|| time(found, "closedAt")),
+                    ),
+                    "CLOSED" => (true, GithubState::Closed, time(found, "closedAt")),
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            Some(GhItemState {
+                repo: group.repo.clone(),
+                number,
+                pull_request,
+                title,
+                state,
+                closed_at,
+            })
+        })
+        .collect()
+}
+
 impl GitHubClient {
+    /// Where each issue or pull request in `items` stands, in ONE query of
+    /// at most [`decisions::BATCH`]; the rest are left out, for the caller
+    /// to ask about later. One the viewer cannot see is left out of the
+    /// answer. Read-only.
+    pub async fn epic_item_states(&self, items: &[GhRef]) -> AppResult<Vec<GhItemState>> {
+        let groups = decisions::group(items);
+        if groups.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (query, variables) = item_states_query(&groups);
+        let answer = self.query::<Map<String, Value>>(&query, variables).await?;
+        Ok(parse_item_states(&groups, &answer.data))
+    }
+
     /// The open issues and the open pull requests of `repo`, the ones that
     /// changed last first, at most [`MAX_CANDIDATES`] of each: two small
     /// queries. Read-only. Only for a grouping run that is about to be
@@ -798,5 +909,73 @@ mod tests {
         let read = parse_epic_issues(data.as_object().unwrap());
         assert_eq!(read.issues.len(), MAX_EPIC_ISSUES);
         assert_eq!(read.total, 150);
+    }
+
+    #[test]
+    fn should_ask_where_items_stand_in_one_small_query() {
+        let refs: Vec<GhRef> = vec![
+            ("dashpay/platform".into(), 7100),
+            ("dashpay/platform".into(), 6101),
+            ("dashpay/dashj".into(), 12),
+        ];
+        let groups = decisions::group(&refs);
+        let (query, variables) = item_states_query(&groups);
+        assert!(query.starts_with("query RoadmapItems("));
+        assert!(query.contains("rateLimit { cost }"));
+        assert!(query.contains("i7100: issueOrPullRequest(number: 7100)"));
+        assert!(query.contains("... on Issue { title state stateReason closedAt }"));
+        assert!(query.contains("... on PullRequest { title state mergedAt closedAt }"));
+        // Small: no connection, no body, no comment, no review.
+        for heavy in ["nodes", "body", "comments", "reviews", "first:"] {
+            assert!(!query.contains(heavy), "{heavy}");
+        }
+        assert!(!query.contains("dashpay"));
+        assert_eq!(variables["o1"], "dashpay");
+        assert_eq!(variables["n1"], "dashj");
+    }
+
+    #[test]
+    fn should_read_where_each_item_stands_in_core_words() {
+        let refs: Vec<GhRef> = (1..=8)
+            .map(|n| ("dashpay/platform".to_owned(), n))
+            .collect();
+        let groups = decisions::group(&refs);
+        let answer = json!({
+            "r0": {
+                "i1": {"__typename": "Issue", "title": " Done ", "state": "CLOSED", "stateReason": "COMPLETED", "closedAt": "2026-12-18T12:00:00Z"},
+                "i2": {"__typename": "Issue", "title": "Not planned", "state": "CLOSED", "stateReason": "NOT_PLANNED", "closedAt": "2026-12-18T12:00:00Z"},
+                "i3": {"__typename": "Issue", "title": "Old", "state": "CLOSED", "stateReason": null, "closedAt": null},
+                "i4": {"__typename": "PullRequest", "title": "Merged", "state": "MERGED", "mergedAt": "2026-12-19T12:00:00Z", "closedAt": "2026-12-19T12:00:00Z"},
+                "i5": {"__typename": "PullRequest", "title": "Open", "state": "OPEN", "mergedAt": null, "closedAt": null},
+                "i6": {"__typename": "PullRequest", "title": "Odd", "state": "SOMETHING_NEW"},
+                "i7": null,
+                "i8": {"__typename": "Issue", "title": " ", "state": "OPEN"}
+            }
+        });
+        let read = parse_item_states(&groups, answer.as_object().unwrap());
+        let summary: Vec<(u64, bool, GithubState)> = read
+            .iter()
+            .map(|item| (item.number, item.pull_request, item.state))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (1, false, GithubState::Completed),
+                (2, false, GithubState::NotPlanned),
+                (3, false, GithubState::Completed),
+                (4, true, GithubState::Merged),
+                (5, true, GithubState::Open),
+            ]
+        );
+        assert_eq!(read[0].title, "Done");
+        assert_eq!(read[0].repo, "dashpay/platform");
+        assert_eq!(read[2].closed_at, None);
+        assert_eq!(
+            read[3].closed_at.map(|at| at.to_rfc3339()),
+            Some("2026-12-19T12:00:00+00:00".to_owned())
+        );
+        let long = json!({"r0": {"i1": {"__typename": "Issue", "title": "é".repeat(400), "state": "OPEN"}}});
+        let read = parse_item_states(&groups, long.as_object().unwrap());
+        assert_eq!(read[0].title.chars().count(), MAX_OBSERVED_TEXT_CHARS);
     }
 }

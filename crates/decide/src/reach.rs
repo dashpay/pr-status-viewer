@@ -116,6 +116,7 @@ mod tests {
             port::PutCategory::NAME,
             port::RemoveCategory::NAME,
             port::ReportEpicIssues::NAME,
+            port::ReportEpicItems::NAME,
             port::ClaimGrouping::NAME,
             port::CompleteGrouping::NAME,
             port::FailGrouping::NAME,

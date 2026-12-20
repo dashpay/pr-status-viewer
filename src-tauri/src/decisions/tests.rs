@@ -1,7 +1,7 @@
 //! Tests of the Decisions area: every command's routing and error shape
 //! through a hub over the service run in process, the keychain rules on the
-//! keychain in memory, the change feed, Goals, and the reports of pull
-//! request states. Nothing here reaches a real service, GitHub or T3 Code.
+//! keychain in memory, the change feed, and the reports of pull request
+//! states. Nothing here reaches a real service, GitHub or T3 Code.
 
 use chrono::{Days, Utc};
 use decisions_client::Hub;
@@ -17,7 +17,7 @@ use decisions_core::api::{
 use decisions_core::expectation::{Move, MoveKind, NewExpectation, NewParty, Standing};
 use decisions_core::filing::NewDecision;
 use decisions_core::ids::{ActionId, DecisionId, Repo, TeamName, ThreadId};
-use decisions_core::link::{LinkTarget, NewLink, PullRequestState};
+use decisions_core::link::{LinkTarget, NewLink};
 use decisions_core::outcome::Answer;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -30,12 +30,11 @@ use super::service::MSG_NO_LOGIN;
 use super::source::{Boxed, RunnerSide};
 use super::testing::{ADDRESS, Start, VIEWER, World, pr, settle, snapshot};
 use super::types::{
-    BringInMeetingRequest, EVENT_DECISIONS_CHANGED, EventsQuery, FollowUpRequest, GoalKind,
-    GoogleMeetState, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry,
-    MeetingQueueState, MoveToTeamRequest, PrepareQuestionRequest, RunnerSettingsInput,
+    BringInMeetingRequest, EVENT_DECISIONS_CHANGED, EventsQuery, FollowUpRequest, GoogleMeetState,
+    GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry, MeetingQueueState,
+    MoveToTeamRequest, PrepareQuestionRequest, RunnerSettingsInput,
 };
 use crate::github::decisions::GhPrLife;
-use crate::model::{NextActor, NextStep};
 
 const PLATFORM: &str = "dashpay/platform";
 
@@ -1082,6 +1081,7 @@ async fn should_reach_the_roadmap_only_through_the_service() {
             repo: repo(),
             number,
         }),
+        areas: Vec::new(),
     };
 
     // A category has to exist before an epic names it.
@@ -1260,10 +1260,24 @@ async fn should_reach_the_roadmap_only_through_the_service() {
         .area
         .roadmap(ReadRoadmapQuery {
             show: Some(EpicFilter::Closed),
+            area: None,
+            detail: None,
         })
         .await
         .unwrap();
     assert_eq!(closed.categories[0].epics[0].epic.id, other);
+    // Goals reads every epic with each part's detail; the list does not.
+    let goals = world
+        .area
+        .roadmap(ReadRoadmapQuery {
+            show: Some(EpicFilter::All),
+            area: None,
+            detail: Some(true),
+        })
+        .await
+        .unwrap();
+    assert!(goals.categories[0].detail.is_some());
+    assert!(open.categories[0].detail.is_none());
 
     // Removing the category frees its epics.
     world.area.remove_category(pqai.clone()).await.unwrap();
@@ -1271,6 +1285,8 @@ async fn should_reach_the_roadmap_only_through_the_service() {
         .area
         .roadmap(ReadRoadmapQuery {
             show: Some(EpicFilter::All),
+            area: None,
+            detail: None,
         })
         .await
         .unwrap();
@@ -1354,6 +1370,8 @@ async fn should_import_the_epic_issues_after_a_snapshot_at_most_every_thirty_min
         async move {
             area.roadmap(ReadRoadmapQuery {
                 show: Some(EpicFilter::All),
+                area: None,
+                detail: None,
             })
             .await
             .unwrap()
@@ -1460,6 +1478,346 @@ async fn should_import_the_epic_issues_after_a_snapshot_at_most_every_thirty_min
         epics[0].epic.observed.as_ref().unwrap().sub_issues,
         Some(SubIssues { total: 8, done: 5 })
     );
+}
+
+#[tokio::test]
+async fn should_report_where_the_items_of_open_epics_stand_cheaply() {
+    use decisions_core::api::{CreateEpicRequest, JoinEpicRequest};
+    use decisions_core::roadmap::{GithubState, Item, ItemState, NewEpic};
+
+    use super::items::ItemsReported;
+    use crate::github::roadmap::GhItemState;
+
+    let world = World::signed_in();
+    world.area.hub().await.unwrap();
+    settle().await;
+    let made = world
+        .area
+        .create_epic(CreateEpicRequest {
+            key: key("items"),
+            epic: NewEpic {
+                title: "Segwit".into(),
+                summary: None,
+                category: None,
+                project: Some(repo()),
+                anchor: None,
+                areas: Vec::new(),
+            },
+        })
+        .await
+        .unwrap();
+    let id = made.epic.epic.id.clone();
+    let issue = |number| Item::Issue {
+        repo: repo(),
+        number,
+    };
+    let pull = |number| Item::PullRequest {
+        repo: repo(),
+        number,
+    };
+    // Pull request 7 is on the app's list; the rest are not.
+    for (version, item) in [(1, issue(7100)), (2, pull(7)), (3, pull(6101))] {
+        world
+            .area
+            .join_epic(
+                id.clone(),
+                JoinEpicRequest {
+                    version,
+                    item,
+                    move_here: false,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    {
+        let mut states = world.app.item_states.lock().unwrap();
+        states.insert(
+            (PLATFORM.to_owned(), 7100),
+            GhItemState {
+                repo: PLATFORM.into(),
+                number: 7100,
+                pull_request: false,
+                title: "Key rotation".into(),
+                state: GithubState::Completed,
+                closed_at: Some(Utc::now()),
+            },
+        );
+        states.insert(
+            (PLATFORM.to_owned(), 6101),
+            GhItemState {
+                repo: PLATFORM.into(),
+                number: 6101,
+                pull_request: true,
+                title: "Hybrid signer".into(),
+                state: GithubState::Merged,
+                closed_at: Some(Utc::now()),
+            },
+        );
+    }
+
+    // A snapshot that could not read GitHub says nothing of its items.
+    let mut bad = snapshot(Some(VIEWER), vec![pr(PLATFORM, 7, VIEWER)]);
+    bad.github.ok = false;
+    world.app.set_snapshot(bad);
+    assert_eq!(
+        world.area.report_epic_items_once().await.unwrap(),
+        ItemsReported::default()
+    );
+
+    // A good snapshot: ONE query for the two not on the list, and three
+    // sightings reported.
+    world
+        .app
+        .set_snapshot(snapshot(Some(VIEWER), vec![pr(PLATFORM, 7, VIEWER)]));
+    let first = world.area.report_epic_items_once().await.unwrap();
+    assert_eq!(
+        first,
+        ItemsReported {
+            ran: true,
+            queries: 1,
+            asked: 2,
+            reported: 3
+        }
+    );
+    let queries = world.app.item_queries.lock().unwrap().clone();
+    assert_eq!(queries.len(), 1);
+    assert_eq!(queries[0].len(), 2);
+    let view = world.area.epic(id.clone()).await.unwrap().epic;
+    // Nothing of the epic changed but what was seen.
+    assert_eq!(view.epic.version, 4);
+    let states: Vec<ItemState> = view
+        .item_states
+        .unwrap()
+        .iter()
+        .map(|entry| entry.state)
+        .collect();
+    assert_eq!(states, [ItemState::Done, ItemState::Open, ItemState::Done]);
+    assert_eq!(
+        view.epic.items[1].seen.as_ref().unwrap().title,
+        "fix: number 7"
+    );
+
+    // Within five minutes, nothing runs. After, the done ones are never
+    // asked again, and the listed one, unchanged, is not reported again.
+    assert!(!world.area.report_epic_items_once().await.unwrap().ran);
+    world.area.items.forget();
+    let again = world.area.report_epic_items_once().await.unwrap();
+    assert_eq!(
+        again,
+        ItemsReported {
+            ran: true,
+            ..ItemsReported::default()
+        }
+    );
+    assert_eq!(world.app.item_queries.lock().unwrap().len(), 1);
+
+    // GitHub away: nothing is reported, and the pass does not fail.
+    world
+        .area
+        .join_epic(
+            id.clone(),
+            JoinEpicRequest {
+                version: 4,
+                item: issue(7200),
+                move_here: false,
+            },
+        )
+        .await
+        .unwrap();
+    world.area.items.forget();
+    world.app.github_fails.store(true, Ordering::SeqCst);
+    let away = world.area.report_epic_items_once().await.unwrap();
+    assert_eq!((away.queries, away.reported), (1, 0));
+}
+
+/// An epic made through the app's own service, with `items` joined in
+/// that order: its id and version after.
+async fn epic_with(
+    world: &World,
+    name: &str,
+    items: Vec<decisions_core::roadmap::Item>,
+) -> (decisions_core::ids::EpicId, u64) {
+    use decisions_core::api::{CreateEpicRequest, JoinEpicRequest};
+    use decisions_core::roadmap::NewEpic;
+
+    let made = world
+        .area
+        .create_epic(CreateEpicRequest {
+            key: key(name),
+            epic: NewEpic {
+                title: name.into(),
+                summary: None,
+                category: None,
+                project: Some(repo()),
+                anchor: None,
+                areas: Vec::new(),
+            },
+        })
+        .await
+        .unwrap();
+    let id = made.epic.epic.id.clone();
+    let mut version = made.epic.epic.version;
+    for item in items {
+        version = world
+            .area
+            .join_epic(
+                id.clone(),
+                JoinEpicRequest {
+                    version,
+                    item,
+                    move_here: false,
+                },
+            )
+            .await
+            .unwrap()
+            .epic
+            .epic
+            .version;
+    }
+    (id, version)
+}
+
+#[tokio::test]
+async fn should_read_the_items_of_closed_epics_and_see_a_reopened_pull_request() {
+    use chrono::Duration as Span;
+    use decisions_core::api::{EpicItemReport, ReportEpicItemsRequest, UpdateEpicRequest};
+    use decisions_core::roadmap::{EpicChange, GithubState, Item, ItemState, StateKind};
+
+    use crate::github::roadmap::GhItemState;
+
+    let world = World::signed_in();
+    world.area.hub().await.unwrap();
+    settle().await;
+    let issue = |number| Item::Issue {
+        repo: repo(),
+        number,
+    };
+    let pull = |number| Item::PullRequest {
+        repo: repo(),
+        number,
+    };
+    // Closed before any pass read it.
+    let (closed, version) = epic_with(&world, "items-closed", vec![issue(7100)]).await;
+    world
+        .area
+        .update_epic(
+            closed.clone(),
+            UpdateEpicRequest {
+                version,
+                changes: vec![EpicChange::State(StateKind::Done)],
+            },
+        )
+        .await
+        .unwrap();
+    // Pull request 7 was seen merged; it is open again on the app's list.
+    let (open, _) = epic_with(&world, "items-reopen", vec![pull(7)]).await;
+    let long_ago = Utc::now() - Span::days(1);
+    world
+        .area
+        .hub()
+        .await
+        .unwrap()
+        .report_epic_items(ReportEpicItemsRequest {
+            items: vec![EpicItemReport {
+                item: pull(7),
+                title: "fix: number 7".into(),
+                state: GithubState::Merged,
+                closed_at: Some(long_ago),
+                observed_at: long_ago,
+            }],
+        })
+        .await
+        .unwrap();
+    world.app.item_states.lock().unwrap().insert(
+        (PLATFORM.to_owned(), 7100),
+        GhItemState {
+            repo: PLATFORM.into(),
+            number: 7100,
+            pull_request: false,
+            title: "Key rotation".into(),
+            state: GithubState::Completed,
+            closed_at: Some(Utc::now()),
+        },
+    );
+    let mut listed = snapshot(Some(VIEWER), vec![pr(PLATFORM, 7, VIEWER)]);
+    // A snapshot a few minutes old.
+    let taken = Utc::now() - Span::minutes(4);
+    listed.generated_at = taken;
+    world.app.set_snapshot(listed);
+
+    let pass = world.area.report_epic_items_once().await.unwrap();
+    assert_eq!((pass.queries, pass.asked, pass.reported), (1, 1, 2));
+    let done = world.area.epic(closed).await.unwrap().epic;
+    assert_eq!(done.item_states.unwrap()[0].state, ItemState::Done);
+    let reopened = world.area.epic(open).await.unwrap().epic;
+    let seen = reopened.epic.items[0].seen.clone().unwrap();
+    assert_eq!(seen.state, GithubState::Open);
+    // Seen as of the snapshot, not of the pass.
+    assert_eq!(seen.observed_at, taken);
+}
+
+#[tokio::test]
+async fn should_ask_again_what_github_or_the_register_did_not_take() {
+    use decisions_core::port::{Endpoint, ReportEpicItems};
+    use decisions_core::roadmap::{GithubState, Item, ItemState};
+
+    use crate::github::roadmap::GhItemState;
+
+    let world = World::signed_in();
+    world.area.hub().await.unwrap();
+    settle().await;
+    let issue = |number| Item::Issue {
+        repo: repo(),
+        number,
+    };
+    let (id, _) = epic_with(&world, "items-retry", vec![issue(7100), issue(7101)]).await;
+    for number in [7100, 7101] {
+        world.app.item_states.lock().unwrap().insert(
+            (PLATFORM.to_owned(), number),
+            GhItemState {
+                repo: PLATFORM.into(),
+                number,
+                pull_request: false,
+                title: format!("Item {number}"),
+                state: GithubState::Completed,
+                closed_at: Some(Utc::now()),
+            },
+        );
+    }
+    world
+        .app
+        .set_snapshot(snapshot(Some(VIEWER), vec![pr(PLATFORM, 7, VIEWER)]));
+
+    // GitHub away: nothing is noted as asked.
+    world.app.github_fails.store(true, Ordering::SeqCst);
+    let away = world.area.report_epic_items_once().await.unwrap();
+    assert_eq!((away.queries, away.reported), (1, 0));
+    world.app.github_fails.store(false, Ordering::SeqCst);
+    // The register refuses the report: what was read is not noted either.
+    world.service.set_busy(&[ReportEpicItems::NAME]);
+    world.area.items.allow_pass();
+    assert!(world.area.report_epic_items_once().await.is_err());
+    assert_eq!(world.app.item_queries.lock().unwrap().len(), 2);
+    world.service.set_busy(&[]);
+    world.area.connection().await;
+
+    // The next pass asks about both again, and they are reported.
+    world.area.items.allow_pass();
+    let again = world.area.report_epic_items_once().await.unwrap();
+    assert_eq!((again.queries, again.asked, again.reported), (1, 2, 2));
+    let states: Vec<ItemState> = world
+        .area
+        .epic(id)
+        .await
+        .unwrap()
+        .epic
+        .item_states
+        .unwrap()
+        .iter()
+        .map(|entry| entry.state)
+        .collect();
+    assert_eq!(states, [ItemState::Done, ItemState::Done]);
 }
 
 #[tokio::test]
@@ -2889,239 +3247,6 @@ async fn should_bring_back_a_deferred_restricted_decision_when_its_date_has_come
         ids(&world.area.needs_me().await.unwrap()),
         vec![id.as_str().to_owned()]
     );
-}
-
-// ----------------------------------------------------------------------
-// Goals.
-
-#[tokio::test]
-async fn should_build_goals_from_epics_and_milestones() {
-    let world = World::signed_in();
-    world
-        .app
-        .titles
-        .lock()
-        .unwrap()
-        .insert((PLATFORM.into(), 7005), "5.2 roadmap: SDK".into());
-    let milestone = |number: u64, author: &str, title: &str| {
-        let mut listed = pr(PLATFORM, number, author);
-        listed.milestone = Some(title.to_owned());
-        listed
-    };
-    let mut second = milestone(8, "ana", "v5.1.0");
-    second.next_step = Some(NextStep {
-        stage: "waiting-self-review".into(),
-        label: "Your move".into(),
-        detail: Some("Bots are done: post /self-reviewed.".into()),
-        actor: NextActor::Author,
-    });
-    let mut later = milestone(30, "ana", "v5.2.0");
-    later.next_step = second.next_step.clone();
-    world.app.set_snapshot(snapshot(
-        Some(VIEWER),
-        vec![
-            milestone(7, VIEWER, "v5.1.0"),
-            second,
-            pr(PLATFORM, 9, VIEWER),
-            later,
-        ],
-    ));
-
-    // D-1 holds up the epic and two pull requests, one of them listed.
-    let first = world
-        .waiting(
-            "first",
-            blocking(
-                World::filing(),
-                vec![epic(7005), pull_request(7), pull_request(40)],
-            ),
-        )
-        .await;
-    // D-2 is ana's to decide and holds up the same epic.
-    let theirs = world
-        .waiting(
-            "theirs",
-            blocking(
-                asking(filing_for("ana"), "Which index should Drive keep?"),
-                vec![epic(7005), epic(7010)],
-            ),
-        )
-        .await;
-    assert_eq!(first.decision.id.as_str(), "D-1");
-    assert_eq!(theirs.decision.id.as_str(), "D-2");
-
-    let goals = world.area.goals().await.unwrap();
-    let by_id = |id: &str| {
-        goals
-            .goals
-            .iter()
-            .find(|goal| goal.id == id)
-            .unwrap_or_else(|| panic!("no goal {id} in {:?}", goals.goals))
-    };
-
-    let sdk = by_id("epic:dashpay/platform#7005");
-    assert_eq!(sdk.kind, GoalKind::Epic);
-    assert_eq!(sdk.title, "5.2 roadmap: SDK");
-    assert_eq!(sdk.url, "https://github.com/dashpay/platform/issues/7005");
-    assert_eq!(sdk.repo.as_str(), PLATFORM);
-    assert_eq!(
-        sdk.decisions
-            .iter()
-            .map(DecisionId::as_str)
-            .collect::<Vec<_>>(),
-        vec!["D-1", "D-2"]
-    );
-    assert_eq!(sdk.next_step.as_deref(), Some("Decide D-1"));
-    assert!(sdk.yours);
-    // Its pull requests are the ones its decisions block: the listed one
-    // with its title, the other by its name.
-    assert_eq!(
-        sdk.pull_requests
-            .iter()
-            .map(|p| (p.number, p.title.as_str(), p.url.as_str(), p.state))
-            .collect::<Vec<_>>(),
-        vec![
-            (
-                7,
-                "fix: number 7",
-                "https://github.com/dashpay/platform/pull/7",
-                PullRequestState::Open
-            ),
-            (
-                40,
-                "dashpay/platform#40",
-                "https://github.com/dashpay/platform/pull/40",
-                PullRequestState::Open
-            ),
-        ]
-    );
-
-    // An epic GitHub gave no title for goes by its name. It is ana's.
-    let other = by_id("epic:dashpay/platform#7010");
-    assert_eq!(other.title, "dashpay/platform#7010");
-    assert_eq!(other.url, "https://github.com/dashpay/platform/issues/7010");
-    assert_eq!(
-        other.next_step.as_deref(),
-        Some("Waiting for ana to decide D-2")
-    );
-    assert!(!other.yours);
-    assert!(other.pull_requests.is_empty());
-
-    // A milestone: its open pull requests, and the decision in the way of
-    // one of them.
-    let v51 = by_id("milestone:dashpay/platform:v5.1.0");
-    assert_eq!(v51.kind, GoalKind::Milestone);
-    assert_eq!(v51.title, "v5.1.0");
-    assert!(
-        v51.url
-            .starts_with("https://github.com/dashpay/platform/pulls?q=")
-    );
-    assert!(v51.url.contains("milestone%3A%22v5.1.0%22"));
-    assert_eq!(
-        v51.pull_requests
-            .iter()
-            .map(|p| p.number)
-            .collect::<Vec<_>>(),
-        vec![7, 8]
-    );
-    assert_eq!(
-        v51.decisions
-            .iter()
-            .map(DecisionId::as_str)
-            .collect::<Vec<_>>(),
-        vec!["D-1"]
-    );
-    assert_eq!(v51.next_step.as_deref(), Some("Decide D-1"));
-    assert!(v51.yours);
-
-    // No decision in the way: what is next for its first pull request.
-    let v52 = by_id("milestone:dashpay/platform:v5.2.0");
-    assert!(v52.decisions.is_empty());
-    assert_eq!(
-        v52.next_step.as_deref(),
-        Some("dashpay/platform#30: Bots are done: post /self-reviewed.")
-    );
-    assert!(!v52.yours);
-    // Epics first, then milestones; a pull request without a milestone
-    // makes no goal.
-    assert_eq!(
-        goals
-            .goals
-            .iter()
-            .map(|g| g.id.as_str())
-            .collect::<Vec<_>>(),
-        vec![
-            "epic:dashpay/platform#7005",
-            "epic:dashpay/platform#7010",
-            "milestone:dashpay/platform:v5.1.0",
-            "milestone:dashpay/platform:v5.2.0",
-        ]
-    );
-    assert_eq!(
-        goals
-            .top_decisions
-            .iter()
-            .map(DecisionId::as_str)
-            .collect::<Vec<_>>(),
-        vec!["D-1", "D-2"]
-    );
-
-    // The titles were one query, and are not asked for again.
-    assert_eq!(world.app.title_queries.lock().unwrap().len(), 1);
-    assert_eq!(
-        world.app.title_queries.lock().unwrap()[0],
-        vec![(PLATFORM.to_owned(), 7005), (PLATFORM.to_owned(), 7010)]
-    );
-    world.area.goals().await.unwrap();
-    assert_eq!(world.app.title_queries.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn should_put_the_three_decisions_that_free_the_most_on_top_and_survive_github_being_away() {
-    let world = World::signed_in();
-    world.app.github_fails.store(true, Ordering::SeqCst);
-    let frees = |name: &str, count: u64, start: u64| {
-        let targets = (start..start + count).map(pull_request).collect();
-        blocking(
-            asking(World::filing(), &format!("Question {name}?")),
-            targets,
-        )
-    };
-    world.waiting("none", frees("none", 0, 0)).await; // D-1
-    world.waiting("three", frees("three", 3, 100)).await; // D-2
-    world.waiting("one", frees("one", 1, 200)).await; // D-3
-    // Not graded yet: still open, and it frees the most.
-    world
-        .file("five", {
-            let mut filing = frees("five", 5, 300);
-            filing.links.push(NewLink::blocks(epic(7005)));
-            filing
-        })
-        .await; // D-4
-    world
-        .file("local", restricted(frees("local", 2, 400)))
-        .await; // L-1
-
-    let goals = world.area.goals().await.unwrap();
-    assert_eq!(
-        goals
-            .top_decisions
-            .iter()
-            .map(DecisionId::as_str)
-            .collect::<Vec<_>>(),
-        vec!["D-4", "D-2", "L-1"]
-    );
-    // GitHub could not be read: the epic goes by its name.
-    assert_eq!(goals.goals.len(), 1);
-    assert_eq!(goals.goals[0].title, "dashpay/platform#7005");
-    assert_eq!(goals.goals[0].pull_requests.len(), 5);
-
-    // No viewer, no goals: there is nobody to build them for.
-    let nobody = World::start(Start {
-        viewer: false,
-        ..Start::default()
-    });
-    assert_eq!(code(nobody.area.goals().await), ErrorCode::Unavailable);
 }
 
 // ----------------------------------------------------------------------

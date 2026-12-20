@@ -1,10 +1,21 @@
 import { describe, expect, it } from "vitest";
 // Core's own file, so the words below cannot drift from it.
 import coreGrouping from "../../../crates/decisions-core/src/roadmap/grouping.rs?raw";
+import coreArea from "../../../crates/decisions-core/src/roadmap/area.rs?raw";
 import coreMod from "../../../crates/decisions-core/src/roadmap/mod.rs?raw";
-import type { EpicObserved, GroupingOutcome, LastGrouping, RunnerSettings } from "../types";
+import coreProgress from "../../../crates/decisions-core/src/roadmap/progress.rs?raw";
+import type { EpicObserved, GroupingOutcome, LastGrouping, Rollup, RunnerSettings } from "../types";
+import { ROADMAP_AREAS } from "../types";
 import {
+  AREAS_GUESSED,
   EPIC_STATE_LABEL,
+  ITEM_STATE_LABEL,
+  ROADMAP_AREA_LABEL,
+  areasText,
+  doneText,
+  epicAreasText,
+  itemStateText,
+  rollupText,
   GROUPING_SKIP_KINDS,
   GROUPING_SKIP_LABEL,
   belongsText,
@@ -55,6 +66,59 @@ describe("core's words", () => {
     }
     expect(labels).toEqual(EPIC_STATE_LABEL);
     expect(Object.values(EPIC_STATE_LABEL)).toEqual(["Open", "Done", "Dropped"]);
+  });
+
+  /** The `Kind::Variant => "words"` arms of core's `fn label`, in order. */
+  const labelsIn = (source: string, kind: string): [string, string][] => {
+    const body = source.split("pub fn label(self)")[1]?.split("\n    }\n")[0] ?? "";
+    return [...body.matchAll(new RegExp(`${kind}::(\\w+) => "([^"]*)"`, "g"))].map((m) => [m[1].charAt(0).toLowerCase() + m[1].slice(1), m[2]]);
+  };
+
+  it("should name each area exactly as Area::label does, in core's order", () => {
+    const labels = labelsIn(coreArea, "Area");
+    expect(Object.fromEntries(labels)).toEqual(ROADMAP_AREA_LABEL);
+    expect(labels.map(([area]) => area)).toEqual(ROADMAP_AREAS);
+    expect(coreArea).toContain("pub const ALL: [Area; 3] = [Area::Mobile, Area::Platform, Area::Core];");
+  });
+
+  it("should name where an item stands exactly as ItemState::label does", () => {
+    const labels = labelsIn(coreProgress, "ItemState");
+    expect(Object.fromEntries(labels)).toEqual(ITEM_STATE_LABEL);
+    expect(Object.values(ITEM_STATE_LABEL)).toEqual(["Done", "Open", "Dropped", "Not read yet"]);
+  });
+});
+
+describe("words for areas and progress", () => {
+  const rollup = (extra: Partial<Rollup> = {}): Rollup => ({
+    areas: ["mobile", "platform"],
+    epics: { done: 3, open: 11, dropped: 1 },
+    items: { done: 41, open: 12, dropped: 2, unseen: 4 },
+    emptyOpenEpics: 2,
+    inTheWay: { decisions: [], questions: [], expectations: [] },
+    ...extra,
+  });
+
+  it("should say an epic's areas, and that they were guessed when they were", () => {
+    expect(areasText(["mobile", "core"])).toBe("Mobile, Core");
+    expect(epicAreasText({ areas: ["platform"], areasGuessed: true })).toBe(`Platform (${AREAS_GUESSED})`);
+    expect(epicAreasText({ areas: ["mobile", "platform"], areasGuessed: false })).toBe("Mobile, Platform");
+  });
+
+  it("should say how much is done, counting every item", () => {
+    expect(doneText({ done: 2, open: 3, dropped: 1, unseen: 2 })).toBe("2 of 8 done");
+    expect(doneText({ done: 0, open: 0, dropped: 0, unseen: 0 })).toBeNull();
+    expect(rollupText(rollup())).toBe("3 of 15 epics done · 41 of 59 items done");
+    expect(rollupText(rollup({ epics: { done: 0, open: 1, dropped: 0 }, items: { done: 0, open: 0, dropped: 0, unseen: 0 } }))).toBe(
+      "0 of 1 epic done",
+    );
+  });
+
+  it("should say where an item stands, with the day a done one was done", () => {
+    expect(itemStateText("open", null)).toBe("Open");
+    expect(itemStateText("unseen", null)).toBe("Not read yet");
+    expect(itemStateText("dropped", "2026-12-18T12:00:00Z")).toBe("Dropped");
+    const day = new Date(Date.UTC(2026, 11, 18, 12)).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    expect(itemStateText("done", "2026-12-18T12:00:00Z")).toBe(`Done ${day}`);
   });
 });
 
@@ -161,7 +225,8 @@ describe("words for the automatic grouping", () => {
     joined: 14,
     categoriesSet: 1,
     leftAlone: 5,
-    skipped: { held: 1, takenOut: 2, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 0, joinedTwice: 0, unknownCategory: 0, unknownProject: 0, refused: 0 },
+    areasSet: 0,
+    skipped: { held: 1, takenOut: 2, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 0, joinedTwice: 0, unknownCategory: 0, unknownProject: 0, refused: 0, areasSet: 0 },
     ...extra,
   });
   const last = (extra: Partial<LastGrouping> = {}): LastGrouping => ({
@@ -193,7 +258,7 @@ describe("words for the automatic grouping", () => {
     for (const m of coreGrouping.matchAll(/SkipKind::(\w+) => "([^"]*)"/g)) labels.push([m[1].charAt(0).toLowerCase() + m[1].slice(1), m[2]]);
     expect(Object.fromEntries(labels)).toEqual(GROUPING_SKIP_LABEL);
     expect(labels.map(([kind]) => kind)).toEqual(GROUPING_SKIP_KINDS);
-    expect(GROUPING_SKIP_KINDS).toHaveLength(9);
+    expect(GROUPING_SKIP_KINDS).toHaveLength(10);
   });
 
   it("should say in one line what the last run did, who ran it and when", () => {
@@ -220,12 +285,17 @@ describe("words for the automatic grouping", () => {
   it("should list the skip reasons that happened with their counts, and what was left out and why", () => {
     expect(groupingSkipLines(outcome().skipped)).toEqual(["A person set the category by hand: 1", "A person took it out of that epic: 2"]);
     expect(
-      groupingSkipLines({ held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 0, joinedTwice: 0, unknownCategory: 0, unknownProject: 0, refused: 0 }),
+      groupingSkipLines({ held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 0, joinedTwice: 0, unknownCategory: 0, unknownProject: 0, refused: 0, areasSet: 0 }),
     ).toEqual([]);
     // The reasons a report itself gives cause for are said in words too.
     expect(
-      groupingSkipLines({ held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 2, joinedTwice: 3, unknownCategory: 0, unknownProject: 1, refused: 0 }),
-    ).toEqual(["The epic is done or dropped: 2", "The report joined it more than once: 3", "The repository was not in what the thread was given: 1"]);
+      groupingSkipLines({ held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 2, joinedTwice: 3, unknownCategory: 0, unknownProject: 1, refused: 0, areasSet: 1 }),
+    ).toEqual([
+      "The epic is done or dropped: 2",
+      "The report joined it more than once: 3",
+      "The repository was not in what the thread was given: 1",
+      "The epic's areas were set already: 1",
+    ]);
     expect(groupingLeftOutLines(last())).toEqual([
       "22 candidates were given to the thread.",
       "3 issues or pull requests were left out because someone outside the project wrote them.",

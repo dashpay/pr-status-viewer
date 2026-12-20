@@ -33,7 +33,7 @@ use decisions_core::limits::{DEFAULT_FIND_LIMIT, MAX_PAGE_SIZE};
 use decisions_core::link::{Direction, LinkTarget, NewLink, WorkBrief};
 use decisions_core::port;
 use decisions_core::roadmap::runs::{RunKind, RunScope};
-use decisions_core::roadmap::{Epic, Item};
+use decisions_core::roadmap::{Area, Epic, Item};
 use decisions_core::schema;
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
@@ -155,6 +155,8 @@ pub struct EpicListArgs {
     pub uncategorized: bool,
     /// Only the epics of this repository.
     pub project: Option<Repo>,
+    /// Only the epics in this area, set or guessed from their project.
+    pub area: Option<Area>,
     /// Open ones, done or dropped ones, or all.
     pub show: Show,
 }
@@ -1482,12 +1484,14 @@ impl App {
                 category,
                 uncategorized,
                 project,
+                area,
                 show,
             } => {
                 self.epics(EpicListArgs {
                     category,
                     uncategorized,
                     project,
+                    area,
                     show,
                 })
                 .await
@@ -1696,10 +1700,12 @@ impl App {
         ))
     }
 
-    async fn roadmap(&self, show: Show) -> Result<RoadmapView, Failure> {
+    async fn roadmap(&self, show: Show, area: Option<Area>) -> Result<RoadmapView, Failure> {
         let hub = self.hub().await?;
         hub.roadmap(ReadRoadmapQuery {
             show: Some(show.epics()),
+            area,
+            detail: None,
         })
         .await
         .map_err(team_only)
@@ -1712,14 +1718,22 @@ impl App {
                 "Give `category` or `uncategorized`, not both.",
             ));
         }
-        let mut view = self.roadmap(args.show).await?;
+        let mut view = self.roadmap(args.show, args.area).await?;
         if let Some(name) = &args.category {
-            if !view
-                .categories
-                .iter()
-                .any(|held| &held.category.name == name)
-            {
-                let names: Vec<String> = view
+            let has = |view: &RoadmapView| {
+                view.categories
+                    .iter()
+                    .any(|held| &held.category.name == name)
+            };
+            // With an area the roadmap leaves out a category with no epic
+            // in it: whether the name exists is asked of the whole one.
+            let every = match args.area {
+                Some(_) if !has(&view) => Some(self.roadmap(args.show, None).await?),
+                _ => None,
+            };
+            let known = every.as_ref().unwrap_or(&view);
+            if !has(known) {
+                let names: Vec<String> = known
                     .categories
                     .iter()
                     .map(|held| held.category.name.to_string())
@@ -1752,9 +1766,10 @@ impl App {
                 continue;
             }
             lines.push(format!(
-                "{} ({})",
+                "{} ({})  {}",
                 render::flat(&held.category.title),
-                held.category.name
+                held.category.name,
+                render::rollup_words(&held.rollup)
             ));
             lines.extend(
                 held.epics
@@ -1763,7 +1778,10 @@ impl App {
             );
         }
         if !view.uncategorized.is_empty() {
-            lines.push("No category".to_owned());
+            lines.push(format!(
+                "No category  {}",
+                render::rollup_words(&view.uncategorized_rollup)
+            ));
             lines.extend(
                 view.uncategorized
                     .iter()
@@ -1790,7 +1808,7 @@ impl App {
     /// GitHub issue title holds any of the words, the best match first.
     pub async fn find_epics(&self, args: TextSearch) -> Outcome {
         let words = search_words(&args.text)?;
-        let epics = all_epics(self.roadmap(Show::of(args.include_closed)).await?);
+        let epics = all_epics(self.roadmap(Show::of(args.include_closed), None).await?);
         let searched = epics.len();
         let found = search::rank(
             epics,
@@ -1817,7 +1835,7 @@ impl App {
     /// `decide epic find --item`: the epics that hold `wanted`, whose
     /// GitHub issue it is, or that it is in the way of.
     pub async fn epics_holding(&self, wanted: &Wanted, include_closed: bool) -> Outcome {
-        let epics = all_epics(self.roadmap(Show::of(include_closed)).await?);
+        let epics = all_epics(self.roadmap(Show::of(include_closed), None).await?);
         let mut found = Vec::new();
         let mut reasons = Map::new();
         let mut lines = Vec::new();
@@ -1904,7 +1922,7 @@ impl App {
     /// `decide category list`: every category, with how many open and
     /// closed epics it has.
     pub async fn categories(&self) -> Outcome {
-        let view = self.roadmap(Show::All).await?;
+        let view = self.roadmap(Show::All, None).await?;
         let count = |epics: &[EpicView]| {
             let open = epics.iter().filter(|epic| epic.epic.is_open()).count();
             (open, epics.len() - open)

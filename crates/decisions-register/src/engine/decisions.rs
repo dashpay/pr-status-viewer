@@ -187,7 +187,8 @@ impl Register {
     }
 
     /// Lists decisions, a page at a time, in importance order (the order
-    /// of "Needs me") or most recently changed first.
+    /// of "Needs me"), most recently changed first, or what frees the most
+    /// first (core's [`ListOrder::compare`]).
     pub fn list_decisions(
         &self,
         caller: &Caller,
@@ -231,10 +232,19 @@ impl Register {
                     });
                     recent
                 }
+                ListOrder::Frees => {
+                    let mut viewed: Vec<(DecisionView, &Decision)> = picked
+                        .into_iter()
+                        .map(|d| (DecisionView::of(d, &index, now), d))
+                        .collect();
+                    viewed.sort_by(|a, b| ListOrder::Frees.compare(&a.0, &b.0));
+                    viewed.into_iter().map(|(_, d)| d).collect()
+                }
             };
             let start = match (cursor, order) {
                 (None, _) => 0,
-                (Some(Cursor::Importance { after, offset }), ListOrder::Importance) => ordered
+                (Some(Cursor::Importance { after, offset }), ListOrder::Importance)
+                | (Some(Cursor::Frees { after, offset }), ListOrder::Frees) => ordered
                     .iter()
                     .position(|d| d.id.as_str() == after)
                     .map_or_else(
@@ -256,6 +266,10 @@ impl Register {
                 Some(last) if start + page.len() < ordered.len() => Some(
                     match order {
                         ListOrder::Importance => Cursor::Importance {
+                            after: last.id.to_string(),
+                            offset: (start + page.len()) as u64,
+                        },
+                        ListOrder::Frees => Cursor::Frees {
                             after: last.id.to_string(),
                             offset: (start + page.len()) as u64,
                         },

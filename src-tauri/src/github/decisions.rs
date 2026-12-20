@@ -1,10 +1,9 @@
 //! What the Decisions area reads from GitHub, and the one thing it writes.
 //!
-//! Three small reads, each one query however many things it asks about:
+//! Two small reads, each one query however many things it asks about:
 //!
 //! - the state and head commit of pull requests a decision links to that the
 //!   app's own list no longer holds (they merged or closed),
-//! - the title and address of the issues decisions link to as epics,
 //! - the node id of the issue or pull request a comment goes on.
 //!
 //! The write is the comment itself, `GitHubClient::post_comment`. Like the
@@ -46,21 +45,11 @@ pub struct GhPrObserved {
     pub head_sha: Option<String>,
 }
 
-/// The title and address of one issue or pull request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GhIssueTitle {
-    /// `owner/name`, as it was asked for.
-    pub repo: String,
-    pub number: u64,
-    pub title: String,
-    pub url: String,
-}
-
 /// The numbers asked about in one repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Group {
     /// `owner/name`, as first spelled.
-    repo: String,
+    pub(crate) repo: String,
     owner: String,
     name: String,
     numbers: Vec<u64>,
@@ -108,7 +97,12 @@ pub(crate) fn group(refs: &[GhRef]) -> Vec<Group> {
 
 /// One query over `groups`: `field` is asked for each number under the
 /// alias `prefix<number>`, inside its repository's alias `r<index>`.
-fn batched_query(operation: &str, groups: &[Group], prefix: &str, field: &str) -> (String, Value) {
+pub(crate) fn batched_query(
+    operation: &str,
+    groups: &[Group],
+    prefix: &str,
+    field: &str,
+) -> (String, Value) {
     let mut variables = Map::new();
     let mut declared = Vec::new();
     let mut body = String::new();
@@ -135,20 +129,15 @@ fn batched_query(operation: &str, groups: &[Group], prefix: &str, field: &str) -
 }
 
 const STATE_FIELD: &str = "pullRequest(number: {number}) { number state headRefOid }";
-const TITLE_FIELD: &str = "issueOrPullRequest(number: {number}) { __typename ... on Issue { number title url } ... on PullRequest { number title url } }";
 const SUBJECT_QUERY: &str = "query CommentSubject($owner: String!, $name: String!, $number: Int!) {\n  repository(owner: $owner, name: $name) {\n    issueOrPullRequest(number: $number) { __typename ... on Issue { id } ... on PullRequest { id } }\n  }\n}\n";
 
 pub(crate) fn states_query(groups: &[Group]) -> (String, Value) {
     batched_query("DecisionPullRequests", groups, "p", STATE_FIELD)
 }
 
-pub(crate) fn titles_query(groups: &[Group]) -> (String, Value) {
-    batched_query("DecisionEpics", groups, "i", TITLE_FIELD)
-}
-
 /// What came back under each alias, as `(group, number, value)`. A
 /// repository or a number GitHub answered null for is left out.
-fn answers<'a>(
+pub(crate) fn answers<'a>(
     groups: &'a [Group],
     data: &'a Map<String, Value>,
     prefix: &'a str,
@@ -189,24 +178,6 @@ pub(crate) fn parse_states(groups: &[Group], data: &Map<String, Value>) -> Vec<G
         .collect()
 }
 
-/// The issues and pull requests in an answer to [`titles_query`]. A link is
-/// kept only when it is an `https://github.com/` address, because the app
-/// opens it.
-pub(crate) fn parse_titles(groups: &[Group], data: &Map<String, Value>) -> Vec<GhIssueTitle> {
-    answers(groups, data, "i")
-        .filter_map(|(group, number, found)| {
-            let title = found.get("title")?.as_str()?.trim();
-            let url = found.get("url")?.as_str()?.trim();
-            (!title.is_empty() && url.starts_with("https://github.com/")).then(|| GhIssueTitle {
-                repo: group.repo.clone(),
-                number,
-                title: title.to_owned(),
-                url: url.to_owned(),
-            })
-        })
-        .collect()
-}
-
 /// The node id in an answer to the comment subject query, when the number
 /// is an issue or a pull request the viewer can see.
 pub(crate) fn parse_subject(data: &Map<String, Value>) -> Option<String> {
@@ -231,19 +202,6 @@ impl GitHubClient {
         let (query, variables) = states_query(&groups);
         let answer = self.query::<Map<String, Value>>(&query, variables).await?;
         Ok(parse_states(&groups, &answer.data))
-    }
-
-    /// The title and address of each issue (or pull request) in `issues`,
-    /// in one query. At most [`BATCH`] are asked about; one the viewer
-    /// cannot see is left out of the answer. Read-only.
-    pub async fn issue_titles(&self, issues: &[GhRef]) -> AppResult<Vec<GhIssueTitle>> {
-        let groups = group(issues);
-        if groups.is_empty() {
-            return Ok(Vec::new());
-        }
-        let (query, variables) = titles_query(&groups);
-        let answer = self.query::<Map<String, Value>>(&query, variables).await?;
-        Ok(parse_titles(&groups, &answer.data))
     }
 
     /// The node id of the issue or pull request `number` in `repo`, to
@@ -333,10 +291,6 @@ mod tests {
             variables,
             json!({"o0": "dashpay", "n0": "platform", "o1": "dashpay", "n1": "grovedb"})
         );
-
-        let (titles, _) = titles_query(&groups);
-        assert!(titles.contains("i12: issueOrPullRequest(number: 12)"));
-        assert!(titles.contains("... on Issue { number title url }"));
     }
 
     #[test]
@@ -380,31 +334,6 @@ mod tests {
         assert_eq!(
             parse_states(&groups, &data(json!({"r0": "odd", "r1": []}))),
             Vec::new()
-        );
-    }
-
-    #[test]
-    fn should_read_titles_and_keep_only_links_to_github() {
-        let groups = group(&refs(&[
-            ("dashpay/platform", 7005),
-            ("dashpay/platform", 7006),
-            ("dashpay/platform", 7007),
-        ]));
-        let answer = data(json!({
-            "r0": {
-                "i7005": {"__typename": "Issue", "number": 7005, "title": " 5.2 roadmap: SDK ", "url": "https://github.com/dashpay/platform/issues/7005"},
-                "i7006": {"__typename": "Issue", "number": 7006, "title": "Elsewhere", "url": "https://example.org/x"},
-                "i7007": {"__typename": "Discussion"}
-            }
-        }));
-        assert_eq!(
-            parse_titles(&groups, &answer),
-            vec![GhIssueTitle {
-                repo: "dashpay/platform".into(),
-                number: 7005,
-                title: "5.2 roadmap: SDK".into(),
-                url: "https://github.com/dashpay/platform/issues/7005".into(),
-            }]
         );
     }
 

@@ -7,11 +7,20 @@
 //! epic points at them and copies nothing from them.
 //!
 //! - This module: the records ([`Epic`], [`Category`]), who made each
-//!   thing ([`Source`]), what belongs to an epic ([`Item`], [`Join`]) and
-//!   how one is made ([`NewEpic`], [`Epic::from_issue`]).
+//!   thing ([`Source`]), what belongs to an epic ([`Item`], [`Join`]),
+//!   what an app last saw of its issues and pull requests ([`Sighting`])
+//!   and how one is made ([`NewEpic`], [`Epic::from_issue`]).
+//! - [`area`]: the three areas an epic can be in, and the one table that
+//!   guesses an epic's area from its project.
 //! - [`change`]: every way an epic changes after it is made. Nothing
 //!   changes one except the functions there.
 //! - [`way`]: what is in an epic's way. Worked out, never stored.
+//! - [`progress`]: how far an epic, and a category, has got: the state of
+//!   each thing that belongs to it, and the counts. Worked out, never
+//!   stored.
+//! - [`detail`]: what a part of the roadmap has done and has left, item
+//!   by item, for a screen that shows each category as a goal. Worked
+//!   out, never stored.
 //! - [`slip`]: why an epic slipped: what tied to it was missed, is at
 //!   risk or held it up, and what happened, in time order. Worked out,
 //!   never stored.
@@ -38,18 +47,24 @@ use crate::limits::{
 };
 use crate::validate::{Problem, Problems};
 
+pub mod area;
 pub mod change;
+pub mod detail;
 pub mod grouping;
+pub mod progress;
 pub mod runs;
 pub mod slip;
 pub mod way;
 #[cfg(test)]
 mod wire;
 
+pub use area::{Area, area_set};
 pub use change::{EpicChange, EpicError, EpicField, Joined, Skipped, StateKind, join_among};
+pub use detail::{PartDetail, PartItem};
 pub use grouping::{
     GroupingError, GroupingInput, GroupingOutcome, GroupingReport, GroupingRun, GroupingState,
 };
+pub use progress::{EpicItemState, EpicProgress, EpicTally, ItemState, Rollup, Tally};
 pub use slip::{
     EpicSlip, SlipCause, SlipDecision, SlipEvent, SlipExpectation, SlipLevel, SlipWait,
 };
@@ -207,6 +222,129 @@ pub struct Join {
     pub by: Source,
     /// When it was joined.
     pub at: DateTime<Utc>,
+    /// For an issue or a pull request: what an app last saw of it on
+    /// GitHub. Left out until one has reported it, and always for a
+    /// decision, a question or an expectation. Noting it does not raise
+    /// the epic's version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<Sighting>,
+}
+
+/// Where an issue or a pull request stands on GitHub, as an app saw it.
+/// In JSON it is one word, such as `merged`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum GithubState {
+    /// Open: an open issue, or an open pull request (a draft too).
+    Open,
+    /// An issue closed as completed. An issue closed with no reason given
+    /// is completed, as GitHub closes one by default.
+    Completed,
+    /// An issue closed as not planned.
+    NotPlanned,
+    /// An issue closed as a duplicate of another.
+    Duplicate,
+    /// A merged pull request.
+    Merged,
+    /// A pull request closed without merging.
+    Closed,
+}
+
+impl GithubState {
+    /// Where the work stands for the roadmap: an issue closed as
+    /// completed, or a merged pull request, is done; an issue closed as
+    /// not planned or as a duplicate, or a pull request closed without
+    /// merging, is dropped; anything open is open.
+    pub fn progress(self) -> StateKind {
+        match self {
+            GithubState::Open => StateKind::Open,
+            GithubState::Completed | GithubState::Merged => StateKind::Done,
+            GithubState::NotPlanned | GithubState::Duplicate | GithubState::Closed => {
+                StateKind::Dropped
+            }
+        }
+    }
+
+    /// True when an issue or a pull request can be in this state: merged
+    /// and closed without merging are a pull request's, the three ways to
+    /// close an issue are an issue's, and open is both. False for a
+    /// decision, a question or an expectation, which are not on GitHub.
+    pub fn fits(self, item: &Item) -> bool {
+        match item {
+            Item::Issue { .. } => matches!(
+                self,
+                GithubState::Open
+                    | GithubState::Completed
+                    | GithubState::NotPlanned
+                    | GithubState::Duplicate
+            ),
+            Item::PullRequest { .. } => matches!(
+                self,
+                GithubState::Open | GithubState::Merged | GithubState::Closed
+            ),
+            Item::Decision { .. } | Item::Question { .. } | Item::Expectation { .. } => false,
+        }
+    }
+}
+
+/// What an app last saw of an issue or a pull request that belongs to an
+/// epic. The register does not treat it as the truth, only as the last
+/// thing seen, so that a screen can show it where GitHub is not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Sighting {
+    /// Its title on GitHub.
+    pub title: String,
+    /// Where it stands on GitHub.
+    pub state: GithubState,
+    /// When it was merged or closed, while it is. `None` while it is open,
+    /// and when GitHub gave no time.
+    pub closed_at: Option<DateTime<Utc>>,
+    /// When this was first seen. A later report of the same thing does not
+    /// move it.
+    pub observed_at: DateTime<Utc>,
+}
+
+impl Sighting {
+    /// True when `other` shows the same thing, whenever it was seen.
+    pub fn same_sight(&self, other: &Sighting) -> bool {
+        self.title == other.title && self.state == other.state && self.closed_at == other.closed_at
+    }
+
+    /// The same sight, seen no later than `now`. The time is the app's own
+    /// clock: one that runs ahead would make every later sight look older
+    /// and so be ignored, so the register keeps the earlier of the two.
+    pub fn no_later_than(mut self, now: DateTime<Utc>) -> Self {
+        self.observed_at = self.observed_at.min(now);
+        self
+    }
+
+    /// Everything wrong with what an app says it saw of `item`, with each
+    /// field under `field`: a title of at most
+    /// [`MAX_OBSERVED_TEXT_CHARS`], a state an issue or a pull request of
+    /// that kind can be in, and no time of closing while it is open.
+    pub fn problems(&self, field: &str, item: &Item) -> Vec<Problem> {
+        let mut problems = Problems::default();
+        problems.text(
+            &format!("{field}.title"),
+            "The title",
+            &self.title,
+            MAX_OBSERVED_TEXT_CHARS,
+        );
+        if !self.state.fits(item) {
+            problems.add(
+                format!("{field}.state"),
+                format!("The {} cannot be in that state on GitHub.", item.describe()),
+            );
+        }
+        if self.state == GithubState::Open && self.closed_at.is_some() {
+            problems.add(
+                format!("{field}.closedAt"),
+                "Something open on GitHub has no time it was closed.",
+            );
+        }
+        problems.into_vec()
+    }
 }
 
 /// Where an epic stands. In JSON it is an object tagged by `state`, for
@@ -274,6 +412,10 @@ pub struct Held {
     /// said that it has none.
     #[serde(default)]
     pub anchor: bool,
+    /// True once a person has set the areas it is in, or said that it is
+    /// in none (its area is then guessed from its project).
+    #[serde(default)]
+    pub areas: bool,
 }
 
 /// How many sub-issues an issue has on GitHub, and how many are done.
@@ -315,6 +457,13 @@ impl Observed {
             && self.milestone == other.milestone
             && self.sub_issues == other.sub_issues
             && self.url == other.url
+    }
+
+    /// The same sight, seen no later than `now`, for the reason
+    /// [`Sighting::no_later_than`] gives.
+    pub fn no_later_than(mut self, now: DateTime<Utc>) -> Self {
+        self.observed_at = self.observed_at.min(now);
+        self
     }
 
     /// Everything wrong with what an app says it saw, with each field
@@ -472,6 +621,11 @@ pub struct Epic {
     pub category: Option<CategoryName>,
     /// The repository it is mostly about, when there is one.
     pub project: Option<Repo>,
+    /// The areas it is in, each once, in the order of [`Area::ALL`].
+    /// Empty when none were set: its area is then guessed from its
+    /// project ([`Epic::effective_areas`]).
+    #[serde(default)]
+    pub areas: Vec<Area>,
     /// The GitHub issue that IS this epic, when it has one. No two epics
     /// have the same anchor.
     pub anchor: Option<IssueRef>,
@@ -520,6 +674,10 @@ pub struct NewEpic {
     /// out. No other epic may have the same one.
     #[serde(default)]
     pub anchor: Option<IssueRef>,
+    /// The areas it is in: `mobile`, `platform` or `core`, each at most
+    /// once. May be left out: its area is then guessed from its project.
+    #[serde(default)]
+    pub areas: Vec<Area>,
 }
 
 /// Requires `text` to be one line that is not empty and fits in `max`
@@ -565,6 +723,7 @@ impl Epic {
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(str::to_owned);
+        let areas = area_set(&new.areas);
         let held = if by.is_person() {
             Held {
                 title: true,
@@ -573,6 +732,7 @@ impl Epic {
                 state: false,
                 project: new.project.is_some(),
                 anchor: new.anchor.is_some(),
+                areas: !areas.is_empty(),
             }
         } else {
             Held::default()
@@ -583,6 +743,7 @@ impl Epic {
             summary,
             category: new.category,
             project: new.project,
+            areas,
             anchor: new.anchor,
             items: Vec::new(),
             left_out: Vec::new(),
@@ -606,8 +767,11 @@ impl Epic {
     ///
     /// Its title is the issue's (the first line, cut to what a title
     /// holds), its project the issue's repository, its anchor the issue.
-    /// It is open, or done when the issue is closed. Nothing is held, so a
-    /// person can still set every field. Every problem is returned.
+    /// It starts open, or done when the issue was already closed: that is
+    /// where it starts, and from then on only a person changes its state
+    /// (see [`Epic::see`]). It is in no area: its area is guessed from its
+    /// project. Nothing is held, so a person can still set every field.
+    /// Every problem is returned.
     pub fn from_issue(
         anchor: IssueRef,
         seen: Observed,
@@ -627,6 +791,7 @@ impl Epic {
             summary: None,
             category: None,
             project: Some(anchor.repo.clone()),
+            areas: Vec::new(),
             anchor: Some(anchor),
             items: Vec::new(),
             left_out: Vec::new(),
@@ -660,6 +825,23 @@ impl Epic {
     /// True when `item` belongs to this epic.
     pub fn has(&self, item: &Item) -> bool {
         self.items.iter().any(|join| &join.item == item)
+    }
+
+    /// The areas a screen shows for this epic, and whether they were
+    /// guessed: the areas stored, or, when none are, the one its project
+    /// says ([`Area::of_project`]), guessed.
+    pub fn effective_areas(&self) -> (Vec<Area>, bool) {
+        if self.areas.is_empty() {
+            (vec![Area::of_project(self.project.as_ref())], true)
+        } else {
+            (area_set(&self.areas), false)
+        }
+    }
+
+    /// True when the epic is in `area`, as a screen shows it
+    /// ([`Epic::effective_areas`]).
+    pub fn is_in(&self, area: Area) -> bool {
+        self.effective_areas().0.contains(&area)
     }
 
     /// True when `issue` is this epic's anchor.
@@ -698,6 +880,11 @@ impl Epic {
             let field = format!("items[{index}]");
             if join.item.number() == Some(0) {
                 problems.add(format!("{field}.number"), "The number must be above zero.");
+            }
+            if let Some(seen) = &join.seen {
+                for problem in seen.problems(&format!("{field}.seen"), &join.item) {
+                    problems.add(problem.field, problem.message);
+                }
             }
             if self.items[..index]
                 .iter()
@@ -835,6 +1022,19 @@ pub(crate) mod testing {
             category: None,
             project: None,
             anchor: None,
+            areas: Vec::new(),
+        }
+    }
+
+    /// What an app saw of an issue or a pull request: in `state`, closed
+    /// at noon on 2026-12-19 when it is closed, seen at noon on that
+    /// `december` day.
+    pub(crate) fn sighting(title: &str, state: GithubState, december: u32) -> Sighting {
+        Sighting {
+            title: title.to_owned(),
+            state,
+            closed_at: (state != GithubState::Open).then(|| noon(2026, 12, 19)),
+            observed_at: noon(2026, 12, december),
         }
     }
 
@@ -902,6 +1102,7 @@ mod tests {
             category: Some(category("pqai")),
             project: Some(repo("dashpay/platform")),
             anchor: Some(issue_ref(7005)),
+            areas: vec![Area::Core, Area::Mobile, Area::Core],
         };
         let made = Epic::from_new(new.clone(), id(1), person("sam"), noon(2026, 12, 17)).unwrap();
         assert_eq!(made.title, "Segwit");
@@ -918,7 +1119,14 @@ mod tests {
                 state: false,
                 project: true,
                 anchor: true,
+                areas: true,
             }
+        );
+        // The areas are a set, in the listed order.
+        assert_eq!(made.areas, vec![Area::Mobile, Area::Core]);
+        assert_eq!(
+            made.effective_areas(),
+            (vec![Area::Mobile, Area::Core], false)
         );
         // The machine holds nothing, whatever it gave.
         let by_machine = Epic::from_new(new, id(2), Source::Machine, noon(2026, 12, 17)).unwrap();
@@ -940,6 +1148,7 @@ mod tests {
             category: None,
             project: None,
             anchor: Some(issue_ref(0)),
+            areas: Vec::new(),
         };
         let problems = Epic::from_new(bad, id(1), person("sam"), noon(2026, 12, 17)).unwrap_err();
         assert_eq!(
@@ -1288,6 +1497,7 @@ mod tests {
             item: issue(7100),
             by: person("sam"),
             at: noon(2026, 12, 17),
+            seen: None,
         });
         first.items.push(Join {
             item: Item::Decision {
@@ -1295,6 +1505,7 @@ mod tests {
             },
             by: person("sam"),
             at: noon(2026, 12, 17),
+            seen: None,
         });
         let epics = [first, second];
         assert_eq!(

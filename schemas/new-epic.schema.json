@@ -1,5 +1,25 @@
 {
   "$defs": {
+    "Area": {
+      "description": "One of the three areas of the team's work. In JSON it is one word: `mobile`, `platform` or `core`.",
+      "oneOf": [
+        {
+          "const": "mobile",
+          "description": "The wallets on phones and the libraries they are built on.",
+          "type": "string"
+        },
+        {
+          "const": "platform",
+          "description": "Dash Platform: the chain, its SDKs and its tools.",
+          "type": "string"
+        },
+        {
+          "const": "core",
+          "description": "Dash Core: the node and the libraries close to it.",
+          "type": "string"
+        }
+      ]
+    },
     "CategoryName": {
       "description": "The short name of a roadmap category, such as `pqai`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen. The same form as a team's name.",
       "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
@@ -45,6 +65,14 @@
       ],
       "default": null,
       "description": "The GitHub issue that IS this epic, when it has one. May be left out. No other epic may have the same one."
+    },
+    "areas": {
+      "default": [],
+      "description": "The areas it is in: `mobile`, `platform` or `core`, each at most once. May be left out: its area is then guessed from its project.",
+      "items": {
+        "$ref": "#/$defs/Area"
+      },
+      "type": "array"
     },
     "category": {
       "anyOf": [

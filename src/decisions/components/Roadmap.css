@@ -2,6 +2,8 @@
    automatic grouping under it, and one folding section per category
    (ListParts.css), whose heading also holds Edit and Remove. */
 .rm-list__seg { flex: none; }
+/* The area: every area, or one. */
+.rm-list__area { flex: none; width: auto; min-width: 110px; }
 
 /* What the automatic grouping last did, with "Group now" at its end. */
 .rm-grouping {
@@ -28,6 +30,15 @@
 .rm-cat__head { flex: 1; min-width: 0; }
 .rm-cat__toggle { border-bottom: 0; }
 .rm-cat__action { flex: none; align-self: center; margin-right: 6px; font-size: 11.5px; }
+.rm-cat__progress {
+  margin: 0;
+  padding: 4px 12px 5px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.rm-cat__areas { color: var(--foreground); }
 .rm-cat__summary,
 .rm-cat__none {
   margin: 0;
@@ -38,6 +49,11 @@
 }
 
 :root[data-layout="phone"] .rm-list__seg > button { min-height: 32px; padding: 4px 14px; font-size: 14px; }
+:root[data-layout="phone"] .rm-list__area { min-height: 32px; font-size: 14px; }
+:root[data-layout="phone"] .rm-cat__progress {
+  padding: 6px calc(var(--phone-gutter) + var(--safe-right)) 6px calc(var(--phone-gutter) + var(--safe-left));
+  font-size: 13px;
+}
 :root[data-layout="phone"] .rm-grouping {
   padding: 10px calc(var(--phone-gutter) + var(--safe-right)) 10px calc(var(--phone-gutter) + var(--safe-left));
   font-size: 14px;

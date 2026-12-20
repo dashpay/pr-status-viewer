@@ -347,7 +347,11 @@ owns:
   older records: the register's tick hands them to their deciders.
 - **Importance and order** (`importance.rs`): what a decision holds up,
   counted through the decisions that wait on it; the level that follows; and
-  the order of "Needs me".
+  the order of "Needs me". `ListOrder::compare` (`api/decisions.rs`) is
+  every order a list of decisions can have: `importance` (Needs me's),
+  `recent`, and `frees` (the most work freed first, then Needs me's), which
+  is Goals' "Decide these first". The register pages and the hub merges by
+  it; the UI never orders decisions itself.
 - **Grading** (`grading.rs`): the report a grading agent returns, the letter
   (always worked out from the six scores, never stored), when a grading is
   out of date, and the grader's view of a decision, which leaves out the
@@ -433,21 +437,56 @@ owns:
   `Epic`, `Category`, who made each thing (`Source`: a person, the import
   of a GitHub epic issue, or the automatic grouping), what belongs to an
   epic (`Item`: issues and pull requests on GitHub, decisions, questions
-  and expectations here; `Join` says who joined each), the epic's own
-  GitHub issue (`anchor`) and what an app last saw of it (`observed`,
-  which never raises the version). `change.rs` is every way an epic
-  changes (`Epic::apply`, `join`, `leave`, `see`, `category_removed`, and
-  `join_among` for the one rule across epics: an issue or a pull request
-  is in one epic only, and only a person moves it). What a person sets is
-  held (`Held`: the title, summary, category, state, project and anchor of
-  an epic; `CategoryHeld`: the title and summary of a category), and what
-  a person takes out is remembered (`left_out`): a change by the import or
-  the machine to either is skipped and answered as `Skipped`, never an
-  error. Only a person takes an item out: `Epic::leave` by the import or
-  the machine is skipped too. `way.rs` is what is in an epic's
-  way: the open decisions, questions and expectations joined to it, or
-  naming its anchor. Worked out, never stored. The roadmap is never
-  restricted, and an agent's device can read it and change nothing of it.
+  and expectations here; `Join` says who joined each, and for an issue or
+  a pull request what an app last saw of it, `Join::seen`, a `Sighting`:
+  its title, its `GithubState` (`open`, `completed`, `notPlanned`,
+  `duplicate`, `merged`, `closed`), when it was merged or closed, and when
+  it was seen), the epic's own GitHub issue (`anchor`) and what an app last
+  saw of it (`observed`). Noting either sight never raises the version, an
+  older sight is ignored and the same one keeps its first time. The
+  register keeps each sight as seen no later than its own clock
+  (`Sighting::no_later_than`, `Observed::no_later_than`), so one app whose
+  clock runs ahead cannot make every later sight look older. An item's
+  title is anyone's on GitHub: `EpicItemReport::sighting` cleans it as the
+  grouping's input is (`clean_text`: one line, no control, backtick or
+  hidden character, cut to `MAX_OBSERVED_TEXT_CHARS`). `area.rs`
+  is the closed set of areas (`Area`: `mobile`, `platform`, `core`) and the
+  ONE table that guesses an epic's area from its project
+  (`Area::of_project`: `dashpay/dash` and `dashpay/rust-dashcore` are Core,
+  `dashpay/dashwallet-ios`, `dashpay/dash-wallet` and `dashpay/dashj` are
+  Mobile, anything else and no project is Platform). An epic stores a set
+  of areas (`Epic::areas`, possibly empty); `Epic::effective_areas` is what
+  a view shows: the stored ones, or the guessed one, with whether it was
+  guessed. `change.rs` is every way an epic changes (`Epic::apply`, `join`,
+  `leave`, `see`, `see_item`, `category_removed`, and `join_among` for the
+  one rule across epics: an issue or a pull request is in one epic only,
+  and only a person moves it; a move carries its sighting). Only a person
+  changes an epic's state: its GitHub issue closing, or every item in it
+  being done, is shown and never acted on (`Epic::see` notes the anchor and
+  nothing else; the import still makes a done epic for an issue that was
+  already closed). What a person sets is held (`Held`: the title, summary,
+  category, state, project, anchor and areas of an epic; `CategoryHeld`:
+  the title and summary of a category), and what a person takes out is
+  remembered (`left_out`): a change by the import or the machine to either
+  is skipped and answered as `Skipped`, never an error. Only a person takes
+  an item out: `Epic::leave` by the import or the machine is skipped too.
+  `way.rs` is what is in an epic's way: the open decisions, questions and
+  expectations joined to it, or naming its anchor. Worked out, never
+  stored. `progress.rs` is how far an epic and a category got, worked out,
+  never stored: each item's `ItemState` (`done`, `open`, `dropped`,
+  `unseen`): an issue or a pull request by its sighting
+  (`GithubState::progress`: completed or merged is done; not planned,
+  duplicate or closed without merging is dropped; none yet is unseen); a
+  decision, question or expectation by the register's own `is_open` (open
+  while it is; once closed, done when answered or met, dropped otherwise).
+  `EpicProgress` counts an epic's items (`all` and by kind, each a
+  `Tally`), and `Rollup` is what a part of the roadmap adds up to (its
+  areas, its epics by state, its items each once (an issue or a pull
+  request is in one epic only; a decision, question or expectation in
+  several of its epics counts once, by id), `empty_open_epics`, and the open
+  decisions, questions and expectations in the way of any of its epics,
+  each once, in filing order). The roadmap is never restricted, and an
+  agent's device can read it and change nothing of it.
   Nothing is ever written to GitHub. Its JSON is pinned by
   `tests/fixtures/epic.json`, which `roadmap/wire.rs` builds through the
   rules, change by change.
@@ -469,9 +508,35 @@ owns:
   travels as
   `EpicView::slip`, which only `EpicView::one` fills (an answer about one
   epic: reading, making or changing it) and a list leaves out, so it has
-  no endpoint, route or table of its own. Its JSON is pinned by
+  no endpoint, route or table of its own. `EpicView::item_states` (where
+  each item stands, with when it was done or dropped) travels the same
+  way; `areas`, `areas_guessed` and `progress` are in every `EpicView`, and
+  every `CategoryView` has its `rollup` and `RoadmapView` its
+  `uncategorized_rollup`. A rollup counts every epic of its part whatever
+  `show` lists. `ReadRoadmapQuery::area` lists only the epics whose
+  effective areas hold it, counts only those, and leaves out a category
+  with none. Its JSON is pinned by
   `tests/fixtures/epic-slip.json` (records in, slip out), which the UI's
   mock replays.
+- **What a part of the roadmap has done and has left** (`roadmap/detail.rs`),
+  for Goals: `PartDetail` is a category's (or "no category"'s) finished
+  items, oldest first with those whose day is not known last, from every
+  epic of it whatever its state; the open items and those not read yet of
+  its open epics, epic by epic; its open epics with nothing in them; and
+  `yours`, whether the viewer decides an open decision in its way. Each
+  `PartItem` carries its title: the last sighting's for an issue or a pull
+  request, the record's own for anything else. A dropped item is in
+  neither list, and a decision, a question or an expectation in several
+  of the part's epics is listed once, under the first that lists it, as
+  the rollup counts it once. Worked out, never stored, and only in a read that asks for
+  it (`ReadRoadmapQuery::detail`; `RoadmapView::read`, which takes the
+  viewer): it travels as `CategoryView::detail` and
+  `RoadmapView::uncategorized_detail`, and the Roadmap screen's list leaves
+  it out to stay small. A read of every epic with it is held under a bound
+  for a phone (`should_keep_a_read_with_its_detail_small_enough_for_a_phone`:
+  about 81 kB without and 105 kB with it, for 32 epics and 130 issues and
+  pull requests). Its JSON is pinned by `tests/fixtures/roadmap-detail.json`
+  (records in, view out), which the UI's mock replays.
 - **The automatic grouping** (`roadmap/grouping.rs`): an agent thread
   groups the roadmap, and nobody confirms it, so every rule about it is
   here. The thread is given data only (`GroupingInput`, built by
@@ -484,7 +549,10 @@ owns:
   item that was not among the input's candidates is one. `steps` and
   `apply` are everything a report can do, as `Source::Machine`: make a
   category, make an epic, set the category of an epic nobody holds it
-  for, join an item. There is no step for anything else, so the machine
+  for, give an epic that has no areas stored and whose areas nobody holds
+  its areas (`areasSet`, read as empty from an older thread's report but
+  required by the schema; anything else is skipped as `SkipKind::AreasSet`),
+  join an item. There is no step for anything else, so the machine
   can only add. Do not add a step that removes, renames, closes or moves.
   What is not allowed is skipped and counted (`SkipCounts`), never an
   error that stops the rest: a join to an epic that is not open, a second
@@ -699,17 +767,26 @@ Rules that must not be broken:
   (whether the category exists, whether another epic has the GitHub issue
   or the item, whether a joined decision, question or expectation exists)
   and changes an epic only through `Epic::from_new`, `Epic::from_issue`,
-  `Epic::apply`, `join_among`, `Epic::leave`, `Epic::see` and
+  `Epic::apply`, `join_among`, `Epic::leave`, `Epic::see`,
+  `Epic::see_item` and
   `Epic::category_removed`. Its steps take who is changing as a `Source`;
   every call makes them as the person calling. It reads nothing from
   GitHub: `report_epic_issues` takes what an app saw, makes one epic for
   each issue it has none for, and never a second (`epic_imports`
-  remembers every issue reported). Each call adds ONE change
+  remembers every issue reported); `report_epic_items` (`reportEpicItems`,
+  at most `MAX_EPIC_ITEM_REPORTS` a call, refused whole on any problem,
+  `Denied` to an agent's device) notes what an app saw of the issues and
+  pull requests in epics on the epic each is in, passes over one in no
+  epic, and never changes a state or a version. Both reports keep what was
+  seen as seen no later than the register's own clock. Sightings live in the
+  epic's own JSON record (`Join::seen`), so there is no table or migration
+  for them. Each call adds ONE change
   (`ChangeEvent::Roadmap`), which names the epic when the call changed
   that one epic and nothing else; a report adds it only when something a
   screen shows is different. An answer about one epic is
   `EpicView::one`, with why it slipped; the roadmap's list uses
-  `EpicView::of`, without it.
+  `EpicView::of`, without it, through `RoadmapView::read` with the
+  caller's login (for `PartDetail::yours` when the read asks for detail).
 - **The automatic grouping is core's too.** `engine/grouping.rs` is three
   calls: `claim_grouping` (core's `check_start`, `build_input` from what
   the app sent and the register's own open records, `GroupingRun::start`),
@@ -887,7 +964,9 @@ Rules that must not be broken:
   for the other settings; `deploy/ec2/user-data.sh` has to stay under
   EC2's 16,384 bytes of user data.
 - **It reads nothing from GitHub for the roadmap either.** What it knows
-  of an epic's issue is what an app reported (`reportEpicIssues`). Making
+  of an epic's issue is what an app reported (`reportEpicIssues`), and so
+  is where an epic's issues and pull requests stand (`reportEpicItems`,
+  `POST /api/v1/epics/observed/items`). Making
   an epic counts against the filing rate limit. The candidates of a
   grouping run come in with `claimGrouping`, from the app that read them;
   the service starts no thread and talks to no model. It only hands a run
@@ -961,7 +1040,8 @@ Rules that must not be broken:
   settings go to the team's service only** (`Hub::team`): the calls are in
   `local::NOT_LOCAL`, nothing of them is kept on this computer, and none
   waits in the outbox. `Hub::feed` reads the feed; nothing of this
-  computer's register is ever in it. The three grouping calls
+  computer's register is ever in it. `Hub::report_epic_items` is among
+  them too. The three grouping calls
   (`claim_grouping`, `complete_grouping`, `fail_grouping`) are among them.
   The `decide` tool makes none of them: an agent's device is refused all
   three, and both nudge settings calls. The seven calls of runs of
@@ -1031,8 +1111,11 @@ Rules that must not be broken:
   `expectation`, `question`, `epic`, `category` and `team` commands and
   their MCP tools (`expectations_*`, `questions_*`, `epics_*`,
   `categories_list`, `categories_whats_left`, `teams_list`) only list,
-  read, trace and find, and `whats-left` (`epics_whats_left`,
-  `categories_whats_left`) reads the latest answer a person asked for.
+  read, trace and find (`epic list --area` and the `area` of `epics_list`
+  only filter a read; `epic list` and `epic read` show each epic's areas,
+  its progress and where each item stands), and `whats-left`
+  (`epics_whats_left`, `categories_whats_left`) reads the latest answer a
+  person asked for.
   Nothing in the tool sets an expectation, asks or answers a question,
   moves either, or changes the roadmap, and `reach::REACHES` holds only
   their read calls; tests fail on a command or tool of those groups that
@@ -1076,7 +1159,7 @@ call and merges the two registers.
   table and with the handler list in `lib.rs`: add a command in all three.
   The commands whose contract entry says "Desktop only" answer
   `not_allowed` on a phone.
-- `types.rs`: the types the UI defines itself (`ActionView`, `GoalsView`,
+- `types.rs`: the types the UI defines itself (`ActionView`,
   `DecisionsConnection`, `RunnerSettings`, the `decisions-changed`
   payload). They mirror "Defined by the UI" in `src/decisions/types.ts`.
 - `service.rs`: the connection. The address is in the config
@@ -1139,9 +1222,6 @@ call and merges the two registers.
   the runner, which keeps the meeting text and the Google sign-in. There
   is no command that hands a meeting in: only the runner does, after its
   thread drafted it.
-- `goals.rs`: `build_goals`, a pure function from the open decisions, the
-  snapshot and the epics' titles. Goals is its own screen and does not
-  read the roadmap's records.
 - `observe.rs`: after each snapshot, reports the state and head commit of
   the pull requests decisions link to. A linked pull request the snapshot
   does not hold is read from GitHub in ONE small query
@@ -1158,6 +1238,34 @@ call and merges the two registers.
   on GitHub: no command, and nothing in this feature, ever writes there.
   Its one log line holds counts and nothing from an issue. Watch the rate
   limit when touching it.
+- `items.rs`: where the issues and pull requests of epics stand, run
+  after `roadmap.rs` on each snapshot, under the same conditions. A pass
+  runs at most every `ITEMS_EVERY` (five minutes) and reads the whole
+  roadmap from the register once (`show: All`: done and dropped epics
+  count in a category's progress, so their items are read too). A pull
+  request the snapshot holds is open with its title, as of the snapshot's
+  own time (`Snapshot::generated_at`), whatever the register holds of it,
+  so a reopened one is corrected: no query. Every other issue or pull
+  request of any epic that is not known done or dropped is read in batched
+  GraphQL queries (`github/roadmap.rs`, `GitHubClient::epic_item_states`:
+  an alias per repository and per number, `decisions::BATCH` (50) a query,
+  no connection, so each query costs one point of the 5,000 an hour), at
+  most `MAX_ITEM_QUERIES` (four) a pass, those of open epics first, each
+  item at most every `ITEM_READ_EVERY` (thirty minutes), and never again
+  once seen done or dropped. The items of a closed epic cost the same as
+  an open one's until each is settled. An item GitHub gave nothing for
+  `MISSES_BEFORE_BACKING_OFF` (three) times in a row (deleted, transferred,
+  joined as the other kind, or in a repository the viewer cannot read) is
+  read at most every `MISSING_ITEM_READ_EVERY` (a day) after, and stays
+  "Not read yet". An item counts as asked only once GitHub answered and
+  the register took its report; one in a failed query or a refused report
+  is asked again on the next pass. A reopened issue, and a reopened pull
+  request the snapshot does not hold, keep their done or dropped state.
+  Only what differs from what the register holds is sent, with
+  `Hub::report_epic_items`, and each entry passes core's check first, so
+  one odd answer never refuses a whole report. One GitHub reads as the
+  other kind (an issue joined as a pull request) is left out. Its one log
+  line holds counts. Read-only on GitHub.
 - `github/roadmap.rs` also reads the candidates for a grouping run
   (`GitHubClient::roadmap_candidates`): the open issues and the open pull
   requests of one project, one small query each, at most 100 of each (one
@@ -1353,15 +1461,16 @@ Rules that must not be broken:
 - `api.ts` is the only file in the area that talks to a backend. It holds `DecisionsApi`, the Tauri command contract table (`TAURI_CONTRACT`, one `decisions_*` command per method, plus the `decisions-changed` event), the Tauri implementation, and the HTTP implementation for the web page (core's routes under `/api/v1` on the same origin, the cookie session, `EventSource` on the stream). `ROUTES` copies core's `api/routes.rs`; a test reads that file and fails when they differ. `backend.ts` chooses Tauri or the mock; `web/main.tsx` builds the HTTP backend.
 - The mock (`mock/`) is the backend in a browser and in tests. Its `engine.ts` copies core's rules; only the mock may use it. The UI shows what the backend's `DecisionView` says and never works out importance, order, letters, next statuses or a plan's summary itself.
 - State lives in `state/store.ts` (`useDecisions`); without a `DecisionsProvider` the hooks read an inert store, so screens and tests that do not wire the area in see nothing of it. Every edit passes the version the person was looking at; on `version_conflict` the store reads the decision again and keeps one sentence in `notices`.
-- Navigation is `decisionScreen` in the app store (`nav.ts`); the web page mirrors it into the hash (`#/needs-me`, `#/expectations`, `#/questions`, `#/roadmap`, `#/meetings`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`, `#/m/M-4`, `#/log`, `#/inbox`).
+- Navigation is `decisionScreen` in the app store (`nav.ts`); the web page mirrors it into the hash (`#/needs-me`, `#/expectations`, `#/questions`, `#/roadmap`, `#/meetings`, `#/goals`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`, `#/m/M-4`, `#/log`, `#/inbox`).
 - Expectations: `types.ts` mirrors core's `expectation/` and `api/expectations.rs` name for name. The mock's rules are `mock/expectationEngine.ts`, a port of core's filing, `moves.rs`, `trace.rs` and `ExpectationView::of`; its test replays core's fixture move by move, so change it together with core. `mock/expectations.ts` holds the made-up data (built through those rules) and the calls; `mockApi.ts` loads it on first use, which keeps it out of the main chunk. The screens show the backend's `ExpectationView` as it is sent: `standing`, `waitsOn`, `criticalForMe`, `moves` and the trace are never worked out in the UI.
 - Expectation screens: `components/Expectations.tsx` (the list; its sections and the ↳ nesting are `lib/expectationList.ts`), `ExpectationRow.tsx`, `ExpectationPage.tsx`, `ExpectationMoves.tsx` ("Your move" and the form of each move that carries text or a date), `NewExpectationDialog.tsx`, "Expectations that need you" at the top of `NeedsMe.tsx`, and Teams in `SettingsDialog.tsx`. Their words are `lib/expectationText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `expectationList`, `needsMeExpectations`, `expectations`, `subExpectations`, `traces`; an `expectation` change event reads them again. When the team's service does not answer, the screens show the one line `EXPECTATIONS_NEED_SERVICE`, never a dialog.
 - Questions: `types.ts` mirrors core's `question/` and `api/questions.rs`, with `Question` in front of the names an expectation also has (`QuestionState`, `QuestionStep`, `QuestionMove`) and `QuestionAnswer` for core's `question::Answer`. The mock's rules are `mock/questionEngine.ts`, a port of core's asking, `moves.rs`, `notice.rs` and `QuestionView::of`; its test replays core's fixture move by move, so change it together with core. `mock/questions.ts` holds the made-up data and the calls, and `mockApi.ts` loads it on first use. The screens show the backend's `QuestionView` as it is sent: `waitsOn`, `needsMe` and `moves` are never worked out in the UI.
 - Question screens: `components/AskedQuestions.tsx` (the list; its sections are `lib/questionList.ts`), `QuestionRow.tsx`, `QuestionPage.tsx`, `QuestionMoves.tsx` ("Your move": one button per choice, and the forms), `AskQuestionDialog.tsx`, and "Questions for you" on `NeedsMe.tsx`, below the expectations and above the decisions. Their words are `lib/questionText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `questionList`, `needsMeQuestions`, `questions`; a `question` change event reads them again. Without the team's service the screens show the one line `QUESTIONS_NEED_SERVICE`. These are not "Ask the grader" (`components/Questions.tsx`, below), which is a question put to a grading thread: do not merge or rename the two.
 - "Have an agent prepare it as a decision" is a switch in `AskQuestionDialog.tsx`, offered only where `features.prepareQuestion` is true and the layout is not a phone, and usable only while the runner's switch is on (else disabled, with `PREPARE_NEEDS_RUNNER`). With it on the form calls `prepareQuestion` and files no question. The threads to tell are offered in the desktop app only, too.
-- The roadmap: `types.ts` mirrors core's `roadmap/` and `api/roadmap.rs`, with `Epic` or `Roadmap` in front of the names another record also has (`RoadmapSource`, `EpicItem`, `EpicJoin`, `EpicHeld`, `EpicObserved`, `EpicSkipped`, `EpicStateKind`). The mock's rules are `mock/roadmapEngine.ts`, a port of core's `mod.rs`, `change.rs`, `way.rs` and the views; its test replays core's fixture change by change, so change it together with core. `mock/roadmap.ts` holds the made-up data and the calls; `mockApi.ts` fetches it as a chunk of its own when the mock is made, so the Roadmap screen does not wait on a module the first time it shows. What is in an epic's way there is worked out from the mock's own decisions, questions and expectations. The screens show the backend's `RoadmapView` and `EpicView` as they are sent: which section an epic is in, the order, `inTheWay`, `lateExpectations` and `counts` are never worked out in the UI.
+- The roadmap: `types.ts` mirrors core's `roadmap/` and `api/roadmap.rs`, with `Epic` or `Roadmap` in front of the names another record also has (`RoadmapSource`, `EpicItem`, `EpicJoin`, `EpicHeld`, `EpicObserved`, `EpicSkipped`, `EpicStateKind`, `RoadmapArea` for core's `Area`, with `ROADMAP_AREAS` its order). The mock's rules are `mock/roadmapEngine.ts`, a port of core's `mod.rs`, `area.rs`, `change.rs`, `way.rs`, `progress.rs`, `detail.rs` and the views; its test replays core's fixture change by change, and lays out `roadmap-detail.json`'s records as that file's view, so change it together with core. The mock's `reportEpicItems` is core's call of that name, for tests. `mock/roadmap.ts` holds the made-up data and the calls; `mockApi.ts` fetches it as a chunk of its own when the mock is made, so the Roadmap screen does not wait on a module the first time it shows. What is in an epic's way there is worked out from the mock's own decisions, questions and expectations. The screens show the backend's `RoadmapView` and `EpicView` as they are sent: which section an epic is in, the order, `inTheWay`, `lateExpectations`, `counts`, `areas`, `areasGuessed`, `progress`, `itemStates`, each `rollup` and each `detail` are never worked out in the UI (the UI never maps a `GithubState` to done or dropped itself, and never decides or orders what is done or left).
 - The automatic grouping in the UI: `RoadmapView.lastGrouping` (core's `LastGrouping`) is all a screen knows of a run. `components/Roadmap.tsx` shows it as one line under the bar (`GroupingLine`), with the thread's notes, the skip reasons and the counts left out behind "Details", and "Group now" in the desktop app only (`features.groupRoadmap`, not on a phone), disabled with the reason from `groupNowBlocked` while a run cannot start. The notes are rendered as plain text, never as markup. The words are in `lib/roadmapText.ts`; a test reads core's `SkipKind::label` and fails when they differ. The UI never builds or sends a report: `groupRoadmapNow` only asks the runner to try. The mock's rules are `mock/groupingEngine.ts`, a port of core's `roadmap/grouping.rs`, loaded when a run is first started; its test replays core's `grouping-run.json`, so change it together with core. What the roadmap read needs of a run (`lastGroupingOf`, `allowedAt`) is in `mock/roadmapEngine.ts`.
-- Roadmap screens: `components/Roadmap.tsx` (one folding section per category, with Edit and Remove on its heading, then "No category"), `EpicRow.tsx` (the row opens the epic; its GitHub issue is a link beside the row, never inside the button), `EpicPage.tsx` ("In its way" as `DecisionRow`, `QuestionRow` and `ExpectationRow`; "What belongs to it" by kind, where an issue or a pull request is only its reference and opens on GitHub; "Add something"; "Move it here" when the refusal has a problem at `move`), and `EpicDialogs.tsx` (New epic, Edit, and a category's form). Their words are `lib/roadmapText.ts`; a test reads core's `EpicState::label` and fails when they differ. In the store: `roadmap`, `epics`, `epicNotices`, and `roadmapChanges`, which goes up on a `roadmap` change event and on every decision, question and expectation change; the Roadmap screen and an open epic's page read themselves again when it does, and nothing is read while neither shows. Without the team's service the screens show the one line `ROADMAP_NEEDS_SERVICE`. Goals (`Goals.tsx`) is another screen and is not built from these records.
+- Roadmap screens: `components/Roadmap.tsx` (the area drop-down beside Open/Closed, "All areas" or one, remembered between runs in `localStorage` under `ROADMAP_AREA_KEY`; one folding section per category, with Edit and Remove on its heading and under it its areas and one progress line from its `rollup`, "3 of 15 epics done · 41 of 59 items done", then "No category"), `EpicRow.tsx` (the row opens the epic and says its areas and "n of m done"; its GitHub issue is a link beside the row, never inside the button), `EpicPage.tsx` (its areas, "guessed from its project" when guessed, and its progress among the facts; "In its way" as `DecisionRow`, `QuestionRow` and `ExpectationRow`; "What belongs to it" by kind, where an issue or a pull request is its reference, opening on GitHub, with the title last seen, and every item says where it stands from `itemStates` ("Done" with its day, "Dropped", "Open", "Not read yet"); "Add something"; "Move it here" when the refusal has a problem at `move`), and `EpicDialogs.tsx` (New epic, Edit with the Areas checkboxes, and a category's form). Their words are `lib/roadmapText.ts`; a test reads core's `EpicState::label`, `Area::label` and `ItemState::label` and fails when they differ. In the store: `roadmap` (with `roadmap.area`, set by `setRoadmapArea`, which saves it and reads again), `epics`, `epicNotices`, and `roadmapChanges`, which goes up on a `roadmap` change event and on every decision, question and expectation change; the Roadmap screen and an open epic's page read themselves again when it does, and nothing is read while neither shows. Without the team's service the screens show the one line `ROADMAP_NEEDS_SERVICE`.
+- Goals (`components/Goals.tsx`, `#/goals`, `?decisionsList=goals`): each category of the roadmap as a goal, and "No category" while its rollup has open epics, read as `RoadmapView` with `show: "all"` and `detail: true` (store `goals`, `loadGoals`) in the area the Roadmap screen chose (`roadmap.area`, `setRoadmapArea`, which reads nothing itself: the screen on view reads again because its area changed, and one not on view reads when it next opens). "Decide these first" is the first `DECIDE_FIRST_COUNT` open decisions of `list` with `order: "frees"` (store `decideFirst`, `loadDecideFirst`), from both registers on a desktop and the team's on a phone and the web page; when they cannot be read the section says so in one line and the goals still show. A card (`GoalCard`) shows its title, `rollup.areas`, "Yours" from `detail.yours`, its progress from the `rollup` with a `.meter` and its text (the same totals as the Roadmap heading's `rollupText`, with the open epics that have nothing in them named in a clause of their own: `goalProgress`), `detail.done` as a wrapped line of chips, `detail.left` grouped by epic then `detail.emptyEpics`, "Open decisions: N" (and questions, expectations) from `rollup.inTheWay`, each a button that lists the records (a region named by its button, closed again when its count drops to none) as `DecisionRow`, `QuestionRow` and `ExpectationRow` (read by id when not held), and the epics as `GoalEpicRow`. `GoalCard` takes `actions` (buttons at the end of its header) and `extra` (a line under its progress), and `GoalEpicRow` takes `actions`, for what comes later. Both screens read again when `roadmapChanges` goes up. It shows wherever `features.roadmap` is true, the web page too. Its words are `lib/goalText.ts`.
 - Why an epic slipped: `components/WhyItSlipped.tsx`, on `EpicPage.tsx` above "In its way", shows `EpicView.slip` as it is sent: the level, the causes and their order, the waits and the events are never worked out in the UI, and the section is not shown when `slip` is absent. Its words are `lib/slipText.ts`; a test reads core's `SlipLevel::label` and `SlipLevel::sentence` and fails when they differ. The mock's rules are `mock/slipEngine.ts`, a port of core's `roadmap/slip.rs` (`oneEpicViewOf` is core's `EpicView::one`); its test replays core's `epic-slip.json`, so change it together with core. The tied rules it shares with "In its way" are `decisionIsTied`, `questionIsTied` and `expectationIsTied` in `mock/roadmapEngine.ts`. On a phone the id of each event keeps its touch height in a column of its own. `WhyItSlipped` is a lazy chunk of its own (it keeps the web page's main chunk under 500 kB), fetched as the page opens; when it cannot be fetched the section shows one line instead and the rest of the page stays (`EpicPage.notLoaded.test.tsx`). Nothing in the main chunk may import `lib/slipText.ts` or `WhyItSlipped.tsx`, or the split is lost.
 - "What's left?": `runTypes.ts` (re-exported from `types.ts`) mirrors
   core's `roadmap/runs/` and `api/runs.rs`. `api.ts` has `askRoadmapRun`,
