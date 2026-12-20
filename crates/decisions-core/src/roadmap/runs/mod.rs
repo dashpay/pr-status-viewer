@@ -13,7 +13,7 @@
 //! tagged by `kind` in JSON. What is common to all of them is here: who
 //! may ask, take, hand in, fail and stop a run, when a run that waits or
 //! runs is given up, and what a screen shows of one ([`RunStateKind`]).
-//! [`whats_left`] is the one kind so far.
+//! [`whats_left`] and [`qa`] are the kinds so far.
 //!
 //! A run is never restricted: it lives in the team's register only, as
 //! the roadmap does.
@@ -26,18 +26,24 @@ use serde::{Deserialize, Serialize};
 use crate::claim::{Claim, Claimant};
 use crate::ids::{CategoryName, DeviceId, EpicId, Login, Repo, RoadmapRunId, ThreadId};
 use crate::limits::{
-    MAX_BRIEF_FIELD_CHARS, MAX_FAILURE_CHARS, ROADMAP_RUN_LEASE_SECONDS, ROADMAP_RUN_WAIT_HOURS,
-    chars,
+    MAX_BRIEF_FIELD_CHARS, MAX_FAILURE_CHARS, QA_RUN_LEASE_SECONDS, ROADMAP_RUN_LEASE_SECONDS,
+    ROADMAP_RUN_WAIT_HOURS, chars,
 };
+use crate::roadmap::Area;
 use crate::validate::Problem;
 
+pub mod qa;
 pub mod whats_left;
 #[cfg(test)]
 mod wire;
 
+pub use qa::{
+    CheckSource, CoveringCheck, EpicQaRecord, QaAnswer, QaAsk, QaCheck, QaCoverage, QaCoverageKind,
+    QaInput, QaNetwork, QaNetworkKind, QaPart, QaReport, QaRollup, Verdict, VerdictCounts,
+};
 pub use whats_left::{
-    AnswerLine, AnswerRef, LeftLine, NextAction, ReadCommit, WhatsLeftAnswer, WhatsLeftInput,
-    WhatsLeftReport,
+    AnswerLine, AnswerRef, LeftLine, NextAction, ReadCommit, RunWorld, WhatsLeftAnswer,
+    WhatsLeftInput, WhatsLeftReport,
 };
 
 /// What a run is asked to do. Each kind has its own input, report and
@@ -48,23 +54,28 @@ pub enum RunKind {
     /// "What's left?": what is done and what is left of the epic or the
     /// category, and the work that belongs to it but is not listed.
     WhatsLeft,
+    /// QA: the checks asked for, run on a local network of
+    /// dashpay/platform, each mapped to the epics it covers.
+    Qa,
 }
 
 impl RunKind {
     /// Every kind.
-    pub const ALL: [RunKind; 1] = [RunKind::WhatsLeft];
+    pub const ALL: [RunKind; 2] = [RunKind::WhatsLeft, RunKind::Qa];
 
     /// The words shown to people, as the heading of its section.
     pub fn label(self) -> &'static str {
         match self {
             RunKind::WhatsLeft => "What's left",
+            RunKind::Qa => "QA",
         }
     }
 }
 
-/// What a run is about: one epic, or one category with its open epics. In
-/// JSON it is an object tagged by `kind`, for example
-/// `{"kind":"epic","epic":"R-3"}` or `{"kind":"category","category":"pqai"}`.
+/// What a run is about: one epic, one category with its open epics, or
+/// everything (every open epic; a QA run only). In JSON it is an object
+/// tagged by `kind`, for example `{"kind":"epic","epic":"R-3"}`,
+/// `{"kind":"category","category":"pqai"}` or `{"kind":"everything"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -82,6 +93,22 @@ pub enum RunScope {
         /// That category.
         category: CategoryName,
     },
+    /// Every open epic of the roadmap, or, when `area` names one, every
+    /// open epic in that area (`Epic::effective_areas`). Only a QA run
+    /// is asked of it.
+    Everything {
+        /// Only the open epics in this area. Left out of the JSON when
+        /// none is named.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        area: Option<Area>,
+    },
+}
+
+impl RunScope {
+    /// Every open epic of the roadmap, in every area.
+    pub fn everything() -> Self {
+        RunScope::Everything { area: None }
+    }
 }
 
 impl fmt::Display for RunScope {
@@ -89,6 +116,10 @@ impl fmt::Display for RunScope {
         match self {
             RunScope::Epic { epic } => write!(f, "epic {epic}"),
             RunScope::Category { category } => write!(f, "category {category}"),
+            RunScope::Everything { area: None } => f.write_str("everything"),
+            RunScope::Everything { area: Some(area) } => {
+                write!(f, "everything in {}", area.label())
+            }
         }
     }
 }
@@ -186,6 +217,8 @@ impl RunState {
 pub enum RunInput {
     /// The input of a "What's left?" run.
     WhatsLeft(WhatsLeftInput),
+    /// The input of a QA run.
+    Qa(QaInput),
 }
 
 impl RunInput {
@@ -193,6 +226,7 @@ impl RunInput {
     pub fn kind(&self) -> RunKind {
         match self {
             RunInput::WhatsLeft(_) => RunKind::WhatsLeft,
+            RunInput::Qa(_) => RunKind::Qa,
         }
     }
 }
@@ -204,6 +238,8 @@ impl RunInput {
 pub enum RunReport {
     /// The report of a "What's left?" run.
     WhatsLeft(WhatsLeftReport),
+    /// The report of a QA run.
+    Qa(QaReport),
 }
 
 impl RunReport {
@@ -211,6 +247,7 @@ impl RunReport {
     pub fn kind(&self) -> RunKind {
         match self {
             RunReport::WhatsLeft(_) => RunKind::WhatsLeft,
+            RunReport::Qa(_) => RunKind::Qa,
         }
     }
 
@@ -223,6 +260,11 @@ impl RunReport {
             (RunReport::WhatsLeft(report), RunInput::WhatsLeft(input)) => {
                 report.answer(input).map(RunAnswer::WhatsLeft)
             }
+            (RunReport::Qa(report), RunInput::Qa(input)) => report.answer(input).map(RunAnswer::Qa),
+            (RunReport::WhatsLeft(_) | RunReport::Qa(_), _) => Err(vec![Problem::new(
+                "report.kind",
+                "The report is not of the run's kind.",
+            )]),
         }
     }
 }
@@ -234,6 +276,8 @@ impl RunReport {
 pub enum RunAnswer {
     /// The answer of a "What's left?" run.
     WhatsLeft(WhatsLeftAnswer),
+    /// The answer of a QA run.
+    Qa(QaAnswer),
 }
 
 impl RunAnswer {
@@ -241,6 +285,7 @@ impl RunAnswer {
     pub fn kind(&self) -> RunKind {
         match self {
             RunAnswer::WhatsLeft(_) => RunKind::WhatsLeft,
+            RunAnswer::Qa(_) => RunKind::Qa,
         }
     }
 }
@@ -282,6 +327,10 @@ pub struct RoadmapRun {
     /// What its thread was given, once a computer took it. Its report is
     /// checked against this.
     pub input: Option<RunInput>,
+    /// What a QA run was asked to test: the branch and the parts. Left out
+    /// of the JSON for every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qa: Option<QaAsk>,
 }
 
 /// Why a run may not be asked for, taken, handed in, failed or stopped.
@@ -299,6 +348,12 @@ pub enum RunError {
     /// The category holds no open epic.
     #[error("the category {0} has no open epic to ask about")]
     NoOpenEpic(CategoryName),
+    /// The roadmap holds no open epic.
+    #[error("the roadmap has no open epic to test")]
+    NoOpenEpics,
+    /// The roadmap holds no open epic in the area.
+    #[error("the roadmap has no open epic in the {} area to test", .0.label())]
+    NoOpenEpicsIn(Area),
     /// The epic has no project: no repository can be named for the
     /// thread to read.
     #[error(
@@ -348,9 +403,48 @@ pub enum RunError {
     Invalid(Vec<Problem>),
 }
 
-/// How long a computer holds a run.
-pub fn run_lease() -> TimeDelta {
-    TimeDelta::try_seconds(ROADMAP_RUN_LEASE_SECONDS).unwrap_or(TimeDelta::zero())
+/// How long a computer holds a run of `kind`: three hours for "What's
+/// left?", nine for a QA run, which takes hours.
+pub fn run_lease(kind: RunKind) -> TimeDelta {
+    let seconds = match kind {
+        RunKind::WhatsLeft => ROADMAP_RUN_LEASE_SECONDS,
+        RunKind::Qa => QA_RUN_LEASE_SECONDS,
+    };
+    TimeDelta::try_seconds(seconds).unwrap_or(TimeDelta::zero())
+}
+
+/// The title of the epic, the category or everything `scope` names, and
+/// the repository a run of `kind` about it runs in, by that kind's rule.
+/// Refused with a plain reason when it may not be asked for.
+pub fn scope_target(
+    kind: RunKind,
+    world: &RunWorld<'_>,
+    scope: &RunScope,
+) -> Result<(String, Repo), RunError> {
+    match kind {
+        RunKind::WhatsLeft => whats_left::scope_target(world, scope),
+        RunKind::Qa => qa::scope_target(world, scope),
+    }
+}
+
+/// What the thread of `run` is given, built from `world` as it is now:
+/// for "What's left?" with `previous`, the run that answered last about
+/// the same scope; for QA with what the person asked to test. Refused
+/// with a plain reason when the scope is gone.
+pub fn build_input(
+    world: &RunWorld<'_>,
+    run: &RoadmapRun,
+    previous: Option<&RoadmapRun>,
+) -> Result<RunInput, RunError> {
+    match run.kind {
+        RunKind::WhatsLeft => {
+            whats_left::build_input(world, &run.scope, &run.repo, previous).map(RunInput::WhatsLeft)
+        }
+        RunKind::Qa => {
+            let ask = run.qa.clone().unwrap_or_default();
+            qa::build_input(world, &run.scope, &run.repo, &ask).map(RunInput::Qa)
+        }
+    }
 }
 
 /// How long a run waits for a computer before it is given up.
@@ -396,6 +490,7 @@ impl RoadmapRun {
             model: None,
             ended_at: None,
             input: None,
+            qa: None,
         }
     }
 
@@ -482,7 +577,8 @@ impl RoadmapRun {
     }
 
     /// The computer `device` (named `computer`) of `caller` takes the run
-    /// at `now`, for [`run_lease`], and its thread is to be given `input`.
+    /// at `now`, for the [`run_lease`] of its kind, and its thread is to be
+    /// given `input`.
     pub fn claim(
         &mut self,
         caller: &Login,
@@ -502,7 +598,7 @@ impl RoadmapRun {
             Claimant {
                 device,
                 computer,
-                lease: run_lease(),
+                lease: run_lease(self.kind),
             }
             .claim(now),
         );
@@ -985,7 +1081,7 @@ mod tests {
 
     #[test]
     fn should_refuse_a_report_of_another_kind_than_its_input() {
-        // There is one kind so far; the tag is what keeps two apart.
+        // The tag is what keeps two kinds apart.
         let json = serde_json::to_value(report()).unwrap();
         assert_eq!(json["kind"], "whatsLeft");
         let read: RunReport = serde_json::from_value(json).unwrap();
@@ -993,5 +1089,63 @@ mod tests {
         let mut unknown = serde_json::to_value(report()).unwrap();
         unknown["kind"] = "qa".into();
         assert!(serde_json::from_value::<RunReport>(unknown).is_err());
+        // A QA report for a "What's left?" input, and the other way round.
+        let qa_report = RunReport::Qa(qa::testing::report());
+        assert!(matches!(
+            qa_report.answer(&input()),
+            Err(problems) if problems[0].field == "report.kind"
+        ));
+        assert!(
+            report()
+                .answer(&RunInput::Qa(qa::testing::input()))
+                .is_err()
+        );
+        let mut run = asked(1, epic_scope());
+        run.claim(&login("sam"), &device("mac"), "Mac", input(), december(20))
+            .unwrap();
+        assert!(matches!(
+            run.accept(&device("mac"), &qa_report, "m"),
+            Err(RunError::Invalid(problems)) if problems[0].field == "report.kind"
+        ));
+    }
+
+    #[test]
+    fn should_hold_a_qa_run_for_nine_hours_and_ask_it_of_everything() {
+        assert_eq!(RunKind::Qa.label(), "QA");
+        assert_eq!(serde_json::to_value(RunKind::Qa).unwrap(), "qa");
+        assert_eq!(
+            serde_json::to_value(RunScope::everything()).unwrap(),
+            serde_json::json!({"kind": "everything"})
+        );
+        assert_eq!(RunScope::everything().to_string(), "everything");
+        assert_eq!(run_lease(RunKind::WhatsLeft), TimeDelta::hours(3));
+        assert_eq!(run_lease(RunKind::Qa), TimeDelta::hours(9));
+        let mut run = RoadmapRun::ask(
+            RoadmapRunId::parse("run_9").unwrap(),
+            RunKind::Qa,
+            RunScope::everything(),
+            "Everything".to_owned(),
+            crate::testing::repo("dashpay/platform"),
+            &login("sam"),
+            december(20),
+        );
+        run.qa = Some(QaAsk::default());
+        run.claim(
+            &login("sam"),
+            &device("mac"),
+            "Mac",
+            RunInput::Qa(qa::testing::input()),
+            december(20),
+        )
+        .unwrap();
+        assert_eq!(
+            run.claim.as_ref().unwrap().expires_at,
+            december(20) + TimeDelta::hours(9)
+        );
+        let json = serde_json::to_value(&run).unwrap();
+        assert_eq!(json["qa"]["parts"][0], "testSuite");
+        // A "What's left?" run has no `qa` in its JSON at all.
+        let plain = serde_json::to_value(asked(1, epic_scope())).unwrap();
+        assert!(plain.get("qa").is_none());
     }
 }

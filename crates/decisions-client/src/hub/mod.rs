@@ -46,13 +46,13 @@ use decisions_core::api::{
     ListQuestionsQuery, ListRoadmapRunsQuery, LogEntry, MeResponse, MeetingResponse, MeetingView,
     MoveExpectationRequest, MoveQuestionRequest, NotADecisionRequest, NudgeSettingsView, Page,
     PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest, PutCategoryRequest,
-    PutNudgeSettingsRequest, PutTeamRequest, QuestionResponse, QuestionView, ReadFeedQuery,
-    ReadRoadmapQuery, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
-    ReplaceRequest, ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportEpicItemsRequest,
-    ReportEpicItemsResponse, ReportPullRequestsRequest, ReportPullRequestsResponse, ResumeRequest,
-    RoadmapRunResponse, RoadmapRunsResponse, RoadmapView, StatusFilter, TeamResponse,
-    TeamsResponse, UpdateDecisionRequest, UpdateEpicRequest, UpdateEpicResponse, VersionQuery,
-    WithdrawRequest,
+    PutNudgeSettingsRequest, PutTeamRequest, QaCoverageQuery, QaCoverageResponse, QuestionResponse,
+    QuestionView, ReadFeedQuery, ReadRoadmapQuery, RecordOutcomeRequest, RecordOutcomeResponse,
+    RegradeRequest, RegradeResponse, ReplaceRequest, ReportEpicIssuesRequest,
+    ReportEpicIssuesResponse, ReportEpicItemsRequest, ReportEpicItemsResponse,
+    ReportPullRequestsRequest, ReportPullRequestsResponse, ResumeRequest, RoadmapRunResponse,
+    RoadmapRunsResponse, RoadmapView, StatusFilter, TeamResponse, TeamsResponse,
+    UpdateDecisionRequest, UpdateEpicRequest, UpdateEpicResponse, VersionQuery, WithdrawRequest,
 };
 use decisions_core::decision::Visibility;
 use decisions_core::expectation::Trace;
@@ -1405,7 +1405,7 @@ impl Hub {
     }
 
     // ------------------------------------------------------------------
-    // Runs of roadmap jobs ("What's left?"): the team's service only, as
+    // Runs of roadmap jobs ("What's left?", QA): the team's service only, as
     // the roadmap is. A person asks and stops; a computer of theirs takes
     // the run, hands its thread's report in, or fails it.
 
@@ -1468,6 +1468,15 @@ impl Hub {
         run: &RoadmapRunId,
     ) -> Result<RoadmapRunResponse, HubError> {
         self.team::<port::StopRoadmapRun>(run, &Empty {}).await
+    }
+
+    /// What QA has shown of the epics of one epic, one category or every
+    /// open epic, with the branch a QA run of it would test.
+    pub async fn qa_coverage(
+        &self,
+        query: QaCoverageQuery,
+    ) -> Result<QaCoverageResponse, HubError> {
+        self.team::<port::ReadQaCoverage>(&(), &query).await
     }
 
     // ------------------------------------------------------------------

@@ -1814,7 +1814,9 @@ async fn should_ask_whats_left_from_the_web_page_and_let_only_the_askers_compute
         .send(app)
         .await
         .json();
-    let RunInput::WhatsLeft(input) = &claimed.input;
+    let RunInput::WhatsLeft(input) = &claimed.input else {
+        panic!("not a \"What's left?\" input");
+    };
     assert_eq!(input.epics[0].title, "Post-quantum keys");
     assert_eq!(claimed.run.computer.as_deref(), Some("Sam's Mac Studio"));
 

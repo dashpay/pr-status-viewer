@@ -1,5 +1,7 @@
-//! Pins the JSON of a run of a roadmap job: a finished "What's left?" run
-//! about a category, written exactly as the fixture file shows it. A
+//! Pins the JSON of runs of roadmap jobs: a finished "What's left?" run
+//! about a category (`roadmap-run.json`) and a finished QA run about
+//! everything (`qa-run.json`), written exactly as the fixture files show
+//! them. A
 //! change to a field's name, order or form fails here first. The fixture
 //! is also the example to write a store, a screen or the mock against.
 //!
@@ -11,17 +13,23 @@
 use chrono::TimeDelta;
 use pretty_assertions::assert_eq;
 
+use super::qa::{
+    CheckSource, QA_MODEL, QaCheckReport, QaNetworkKind, QaNetworkReport, QaReport, Verdict,
+};
 use super::whats_left::{CommitEntry, ReportLeftLine, ReportLine, RunWorld, build_input};
 use super::{
     NextAction, RoadmapRun, RunInput, RunKind, RunReport, RunScope, RunState, WhatsLeftReport,
 };
 use crate::ids::{DecisionId, RoadmapRunId};
-use crate::roadmap::testing::{category, epic, issue, noon, person, pull_request, sighting};
+use crate::roadmap::testing::{
+    category, epic, imported, issue, noon, person, pull_request, sighting,
+};
 use crate::roadmap::way::testing::waiting;
 use crate::roadmap::{Category, EpicChange, GithubState, Item};
 use crate::testing::{device, login, repo, thread};
 
 const RUN_JSON: &str = include_str!("../../../tests/fixtures/roadmap-run.json");
+const QA_JSON: &str = include_str!("../../../tests/fixtures/qa-run.json");
 
 fn pretty(run: &RoadmapRun) -> String {
     let mut text = serde_json::to_string_pretty(run).unwrap();
@@ -216,4 +224,176 @@ fn should_read_the_run_fixture_back_unchanged() {
     );
     assert_eq!(json["input"]["epics"][1]["items"][0]["state"], "open");
     assert!(matches!(read.state, RunState::Done { .. }));
+}
+
+/// The report the QA thread hands in.
+pub(super) fn qa_example_report() -> QaReport {
+    let check =
+        |id: &str, title: &str, source, epics: &[&str], verdict, note: &str| QaCheckReport {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            source,
+            epics: epics.iter().map(|epic| (*epic).to_owned()).collect(),
+            verdict,
+            note: note.to_owned(),
+        };
+    QaReport {
+        summary: "Identities and their keys work on a local network of three nodes. The Swift app does not offer the new key type yet, and the Kotlin plan could not run.".to_owned(),
+        network: QaNetworkReport {
+            kind: QaNetworkKind::Local,
+            nodes: 3,
+            platform: "2.1.0-dev.3".to_owned(),
+            core: "dashpay/dashd:22.1.0".to_owned(),
+            commits: vec![CommitEntry {
+                repository: "dashpay/platform".to_owned(),
+                sha: "abc1234def5678abc1234def5678abc1234def56".to_owned(),
+            }],
+        },
+        checks: vec![
+            check(
+                "CORE-05",
+                "Create an identity with a post-quantum key",
+                CheckSource::SwiftPlan,
+                &["R-1"],
+                Verdict::Fail,
+                "The key type list has no post-quantum entry.",
+            ),
+            check(
+                "Platform Identity should be able to create an identity",
+                "Create an identity",
+                CheckSource::TestSuite,
+                &["R-1"],
+                Verdict::Pass,
+                "",
+            ),
+            check(
+                "KOT-01",
+                "Create a wallet",
+                CheckSource::KotlinPlan,
+                &["R-1"],
+                Verdict::Blocked,
+                "No Android emulator on this computer.",
+            ),
+        ],
+        uncovered_epics: vec!["R-2".to_owned()],
+        network_problems: Vec::new(),
+    }
+}
+
+/// The roadmap holds two open epics: R-1, imported from the epic issue
+/// 7012 in the milestone v5.2 and put in `pqai`, and R-2. Sam asks for QA
+/// of everything at noon on 2026-12-20, with every part and no branch
+/// named. His Mac Studio takes it a minute later, and its thread reports
+/// six hours after that.
+pub(super) fn qa_example() -> RoadmapRun {
+    let sam = person("sam");
+    let at = noon(2026, 12, 18);
+    let pqai = Category::put(None, category("pqai"), "PQAI", None, &sam, at).unwrap();
+    let mut first = imported(1, 7012);
+    let version = first.version;
+    first
+        .apply(
+            vec![
+                EpicChange::Title("Post-quantum identity keys".to_owned()),
+                EpicChange::Category(Some(category("pqai"))),
+            ],
+            &sam,
+            version,
+            at,
+        )
+        .unwrap();
+    let mut second = epic(2, "sam");
+    let version = second.version;
+    second
+        .apply(
+            vec![EpicChange::Title("Key rotation".to_owned())],
+            &sam,
+            version,
+            at,
+        )
+        .unwrap();
+    let epics = [first, second];
+    let world = RunWorld {
+        categories: std::slice::from_ref(&pqai),
+        epics: &epics,
+        decisions: &[],
+        questions: &[],
+        expectations: &[],
+    };
+    let scope = RunScope::everything();
+    let (title, repository) = super::scope_target(RunKind::Qa, &world, &scope).unwrap();
+    let asked_at = noon(2026, 12, 20);
+    let mut run = RoadmapRun::ask(
+        RoadmapRunId::parse("run_2").unwrap(),
+        RunKind::Qa,
+        scope,
+        title,
+        repository,
+        &login("sam"),
+        asked_at,
+    );
+    run.qa = super::qa::ask_of(RunKind::Qa, None).unwrap();
+    let input = super::build_input(&world, &run, None).unwrap();
+    let taken = asked_at + TimeDelta::minutes(1);
+    run.claim(
+        &login("sam"),
+        &device("dev_mac"),
+        "Sam's Mac Studio",
+        input,
+        taken,
+    )
+    .unwrap();
+    let answer = run
+        .accept(
+            &device("dev_mac"),
+            &RunReport::Qa(qa_example_report()),
+            QA_MODEL,
+        )
+        .unwrap();
+    run.finish(
+        &device("dev_mac"),
+        answer,
+        thread("thr_qa"),
+        QA_MODEL,
+        taken + TimeDelta::hours(6),
+    )
+    .unwrap();
+    run
+}
+
+#[test]
+fn should_write_a_finished_qa_run_exactly_as_the_fixture_shows() {
+    assert_eq!(pretty(&qa_example()), QA_JSON);
+}
+
+#[test]
+fn should_read_the_qa_fixture_back_unchanged() {
+    let read: RoadmapRun = serde_json::from_str(QA_JSON).unwrap();
+    assert_eq!(read, qa_example());
+    let json: serde_json::Value = serde_json::from_str(QA_JSON).unwrap();
+    assert_eq!(json["kind"], "qa");
+    assert_eq!(json["scope"], serde_json::json!({"kind": "everything"}));
+    assert_eq!(json["title"], "Everything");
+    assert_eq!(json["repo"], "dashpay/platform");
+    assert_eq!(
+        json["qa"],
+        serde_json::json!({"branch": null, "parts": ["testSuite", "swiftPlan", "kotlinPlan"]})
+    );
+    // Held for nine hours.
+    assert_eq!(json["claim"]["expiresAt"], "2026-12-20T21:01:00Z");
+    assert_eq!(json["input"]["kind"], "qa");
+    assert_eq!(json["input"]["suggestedBranch"], "v5.2-dev");
+    assert_eq!(json["input"]["epics"].as_array().unwrap().len(), 2);
+    let answer = &json["state"]["answer"];
+    assert_eq!(answer["kind"], "qa");
+    assert_eq!(answer["network"]["kind"], "local");
+    assert_eq!(answer["checks"][0]["verdict"], "fail");
+    assert_eq!(answer["checks"][2]["source"], "kotlinPlan");
+    assert_eq!(
+        answer["counts"],
+        serde_json::json!({"passed": 1, "failed": 1, "blocked": 1, "notRun": 0, "total": 3})
+    );
+    assert_eq!(answer["uncovered"], serde_json::json!(["R-2"]));
+    assert_eq!(json["model"], "claude-opus-5-5");
+    assert_eq!(json["endedAt"], "2026-12-20T18:01:00Z");
 }

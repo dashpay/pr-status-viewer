@@ -1,19 +1,40 @@
-//! Runs of roadmap jobs, such as "What's left?": a person asked a question
-//! of an epic or a category, the run waits in the team's register for a
-//! computer of theirs, and this computer takes it, starts ONE thread for
-//! it, and hands in the report the thread returns.
+//! Runs of roadmap jobs, such as "What's left?" and QA: a person asked
+//! for one about an epic, a category or (QA) everything, the run waits in
+//! the team's register for a computer of theirs, and this computer takes
+//! it, starts ONE thread for it, and hands in the report the thread
+//! returns.
 //!
 //! It acts only while two switches are on: "This computer carries out
 //! decisions" and the switch of the run's kind ("Answer “What's left?” on
-//! this computer", `RunnerConfig::answer_whats_left`). Both are off by
-//! default. A run in flight is followed to its end whatever the second
-//! switch says now, as a grouping is; a thread is started, or asked to
-//! hand its report in again, only while both are on.
+//! this computer", `RunnerConfig::answer_whats_left`; "Run QA on this
+//! computer", `RunnerConfig::run_qa`). All are off by default. A run in
+//! flight is followed to its end whatever the second switch says now, as a
+//! grouping is; a thread is started, asked to hand its report in again, or
+//! sent its stop message, only while both are on.
 //!
 //! What differs between kinds is in one place, [`Kind`] and the functions
-//! beside it: the switch, the model tier and effort, how long a thread is
-//! given, the brief, the schema and the request to hand the report in
-//! again. A new kind adds an arm to each; the rest is shared.
+//! beside it: the switch, the model and effort, how long a thread is
+//! given, the free disk it needs, the brief, the schema, the request to
+//! hand the report in again and the stop message. A new kind adds an arm
+//! to each; the rest is shared.
+//!
+//! A QA run takes hours, so three things are its own. It starts only with
+//! [`QA_MIN_FREE_BYTES`] free on the disk of dashpay/platform's T3
+//! project, else it is taken and failed with a sentence that says how much
+//! was free. Its thread is started on the branch the person named (failed
+//! when the clone has no such branch), else on the branch core suggested
+//! when the clone has it, else on the default branch. And a stop is
+//! cooperative, because no `t3` subcommand interrupts a thread: the brief
+//! tells the thread to read its run with `decide run read` between steps
+//! and stop when it says so; when the register, read back as below, says
+//! the person stopped it, or when its eight hours run out while its thread
+//! still works (the run is then failed in the register), this computer
+//! sends the thread ONE stop message (queued as its next turn; one per
+//! run, whichever comes first, noted before it is sent) and keeps the run
+//! held, handing nothing in, until the thread is no longer at work, so
+//! that no second QA run starts beside one that is still tearing its
+//! network down. A thread that never ends holds it an hour past the
+//! run's lease at most ([`STOPPED_HELD_PAST_LEASE`]).
 //!
 //! The thread is an agent with a shell on this computer, and what it reads
 //! was written by other people. So:
@@ -73,8 +94,9 @@ use decisions_core::api::{
 };
 use decisions_core::grading::GraderTier;
 use decisions_core::ids::{IdempotencyKey, Repo, RoadmapRunId, ThreadId};
+use decisions_core::roadmap::runs::qa::{QA_MODEL, qa_repository};
 use decisions_core::roadmap::runs::{
-    RunInput, RunKind, RunReport, RunStateKind, WhatsLeftReport, run_lease,
+    QaInput, QaReport, RunInput, RunKind, RunReport, RunStateKind, WhatsLeftReport, run_lease,
 };
 use serde_json::Value;
 
@@ -100,18 +122,51 @@ pub const RUNS_ASK_EVERY: TimeDelta = TimeDelta::minutes(1);
 /// at least this often, to drop it once it no longer runs there.
 pub const RUNS_CHECK_EVERY: TimeDelta = TimeDelta::minutes(5);
 
+/// How long the thread of a QA run is given before the run is given up:
+/// it brings up a network, builds two apps and runs their test plans.
+pub const QA_GIVE_UP: TimeDelta = TimeDelta::hours(8);
+
+/// A run the person stopped, or one given up here while its thread still
+/// worked, is held until its thread is no longer at work, and never longer
+/// than its lease and this much: a thread that never ends cannot keep this
+/// computer from every later run of its kind.
+pub const STOPPED_HELD_PAST_LEASE: TimeDelta = TimeDelta::hours(1);
+
+/// The free disk a QA run needs on this computer before it is taken: the
+/// network's images and the two apps' builds take tens of gigabytes.
+pub const QA_MIN_FREE_BYTES: u64 = 150 * GIGABYTE;
+
+const GIGABYTE: u64 = 1_000_000_000;
+
+/// Which model a thread of a kind runs.
+pub(crate) enum ModelOf {
+    /// The model of a grader tier, as this computer's settings name it
+    /// (`config::grader`).
+    Grader(GraderTier),
+    /// One named model, the same on every computer, so that what the
+    /// asking dialog says is what runs.
+    Named(&'static str),
+}
+
 /// What is particular to one kind of run.
 pub(crate) struct Kind {
     /// What the thread does, for a sentence: `"What's left?"`.
     pub noun: &'static str,
-    /// The grader tier whose model the thread runs (`config::grader`).
-    pub tier: GraderTier,
+    /// The model the thread runs, with the grader's provider.
+    pub model: ModelOf,
     /// The effort the thread runs at.
     pub effort: &'static str,
     /// How long the thread is given before the run is given up.
     pub give_up: TimeDelta,
     /// The switch's words, for a sentence.
     pub switch: &'static str,
+    /// The bytes that must be free on the disk of the T3 project before a
+    /// run is started; 0 for no check.
+    pub min_free_bytes: u64,
+    /// The ONE message the thread is sent when the person stops the run,
+    /// for a kind whose thread is told; `None` for one that is not, whose
+    /// stop only means that nothing more is sent or taken.
+    pub stop_message: Option<&'static str>,
 }
 
 /// What is particular to `kind`. A new kind adds an arm here and in the
@@ -120,10 +175,21 @@ pub(crate) fn kind_of(kind: RunKind) -> Kind {
     match kind {
         RunKind::WhatsLeft => Kind {
             noun: "\"What's left?\"",
-            tier: GraderTier::Standard,
+            model: ModelOf::Grader(GraderTier::Standard),
             effort: "high",
             give_up: GRADING_GIVE_UP,
             switch: "Answer “What's left?” on this computer",
+            min_free_bytes: 0,
+            stop_message: None,
+        },
+        RunKind::Qa => Kind {
+            noun: "QA",
+            model: ModelOf::Named(QA_MODEL),
+            effort: "high",
+            give_up: QA_GIVE_UP,
+            switch: "Run QA on this computer",
+            min_free_bytes: QA_MIN_FREE_BYTES,
+            stop_message: Some(brief::QA_STOP_MESSAGE),
         },
     }
 }
@@ -132,6 +198,18 @@ pub(crate) fn kind_of(kind: RunKind) -> Kind {
 pub(crate) fn switch_on(kind: RunKind, settings: &RunnerConfig) -> bool {
     match kind {
         RunKind::WhatsLeft => settings.answer_whats_left,
+        RunKind::Qa => settings.run_qa,
+    }
+}
+
+/// The provider and the model a thread of `kind` is started with.
+fn model_for(kind: &Kind, settings: &RunnerConfig) -> (String, String) {
+    match kind.model {
+        ModelOf::Grader(tier) => config::grader(settings, tier),
+        ModelOf::Named(model) => (
+            config::grader(settings, GraderTier::Top).0,
+            model.to_owned(),
+        ),
     }
 }
 
@@ -139,6 +217,7 @@ pub(crate) fn switch_on(kind: RunKind, settings: &RunnerConfig) -> bool {
 fn schema_file(kind: RunKind, cache_dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
     match kind {
         RunKind::WhatsLeft => brief::whats_left_schema_file(cache_dir),
+        RunKind::Qa => brief::qa_schema_file(cache_dir),
     }
 }
 
@@ -146,13 +225,16 @@ fn schema_file(kind: RunKind, cache_dir: &std::path::Path) -> Result<std::path::
 fn hand_in_again(kind: RunKind) -> &'static str {
     match kind {
         RunKind::WhatsLeft => brief::WHATS_LEFT_HAND_IN_AGAIN,
+        RunKind::Qa => brief::QA_HAND_IN_AGAIN,
     }
 }
 
-/// The brief the thread is started with, from what the register gave.
-fn render(input: &RunInput, base: &str) -> Result<String, String> {
+/// The brief the thread of `run` is started with, from what the register
+/// gave.
+fn render(input: &RunInput, base: &str, run: &RoadmapRunId) -> Result<String, String> {
     match input {
         RunInput::WhatsLeft(input) => brief::render_whats_left(input, base),
+        RunInput::Qa(input) => brief::render_qa(input, base, run),
     }
 }
 
@@ -160,6 +242,7 @@ fn render(input: &RunInput, base: &str) -> Result<String, String> {
 fn title(run: &RoadmapRunView) -> String {
     match run.kind {
         RunKind::WhatsLeft => brief::whats_left_title(&run.scope),
+        RunKind::Qa => brief::qa_title(&run.scope),
     }
 }
 
@@ -169,6 +252,35 @@ fn read_report(kind: RunKind, value: Value) -> Option<RunReport> {
         RunKind::WhatsLeft => serde_json::from_value::<WhatsLeftReport>(value)
             .ok()
             .map(RunReport::WhatsLeft),
+        RunKind::Qa => serde_json::from_value::<QaReport>(value)
+            .ok()
+            .map(RunReport::Qa),
+    }
+}
+
+/// Bytes as a sentence says them: whole gigabytes.
+fn gigabytes(bytes: u64) -> String {
+    format!("{} GB", bytes / GIGABYTE)
+}
+
+/// Why a run of `kind` cannot be started with `free` bytes free, or `None`
+/// when that is enough. `None` for `free` means it could not be read.
+fn disk_short(kind: &Kind, free: Option<u64>) -> Option<String> {
+    if kind.min_free_bytes == 0 {
+        return None;
+    }
+    match free {
+        Some(free) if free >= kind.min_free_bytes => None,
+        Some(free) => Some(format!(
+            "This computer has {} free on its data volume, and a {} run needs at least {}, so it was not started.",
+            gigabytes(free),
+            kind.noun,
+            gigabytes(kind.min_free_bytes)
+        )),
+        None => Some(format!(
+            "How much room this computer's disk has could not be read, so the {} run was not started.",
+            kind.noun
+        )),
     }
 }
 
@@ -316,10 +428,19 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
     async fn follow_run(self: &Arc<Self>, hub: &Hub, run: &RoadmapRunThread) -> bool {
         let now = self.clock.now();
         let noun = kind_of(run.kind).noun;
-        if let Some(why) = &run.failing {
+        if run.stopped && now - run.claimed_at >= run_lease(run.kind) + STOPPED_HELD_PAST_LEASE {
+            log::info!(
+                "decisions runner: stopped roadmap run {} is still held an hour past its lease; it is dropped here whatever its thread does",
+                run.run
+            );
+            return true;
+        }
+        if let Some(why) = &run.failing
+            && !run.stopped
+        {
             // It failed here and the register has not heard. Once the
             // hold has run out the register gives the run up by itself.
-            if now - run.claimed_at >= run_lease() {
+            if now - run.claimed_at >= run_lease(run.kind) {
                 return true;
             }
             return self.fail_run(hub, run, why.clone()).await;
@@ -339,14 +460,38 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             return self.fail_run(hub, run, why).await;
         };
         let watch = Self::run_watch(run, thread);
-        match self.look(&watch, now).await {
-            // Its thread is at work: the register says whether the run
-            // still runs, every few minutes and after a change of it.
-            Seen::Running | Seen::Waiting => {
-                self.ended_in_the_register(hub, run, now, RUNS_CHECK_EVERY)
-                    .await
+        let seen = self.look(&watch, now).await;
+        if run.stopped {
+            if let Some(why) = &run.failing {
+                self.tell_given_up(hub, run, why.clone()).await;
             }
-            Seen::Failed(why) => self.fail_run(hub, run, why).await,
+            return self.follow_stopped(run, thread, seen.at_work()).await;
+        }
+        match seen {
+            // Its thread is at work: the register says whether the run
+            // still runs, every few minutes and after a change of it. A run
+            // of a kind whose thread is told is marked stopped instead of
+            // dropped, and its thread is told at once.
+            Seen::Running | Seen::Waiting => {
+                if self
+                    .ended_in_the_register(hub, run, now, RUNS_CHECK_EVERY)
+                    .await
+                {
+                    return true;
+                }
+                if self.marked_stopped(&run.run) {
+                    return self.follow_stopped(run, thread, true).await;
+                }
+                false
+            }
+            // Its time ran out while its thread may still work. A kind
+            // whose thread is told (QA) is failed in the register, its
+            // thread is told to stop, and it stays held as a stopped one
+            // does, so that no second run of its kind starts beside it.
+            Seen::GaveUp(why) if kind_of(run.kind).stop_message.is_some() => {
+                self.give_up_while_at_work(hub, run, thread, why).await
+            }
+            Seen::Failed(why) | Seen::GaveUp(why) => self.fail_run(hub, run, why).await,
             Seen::HandedIn(Err(failure)) => {
                 self.fail_run(hub, run, gave_none(noun, &failure)).await
             }
@@ -422,6 +567,23 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         if state == RunStateKind::Running {
             return false;
         }
+        if state == RunStateKind::Stopped && kind_of(run.kind).stop_message.is_some() {
+            log::info!(
+                "decisions runner: roadmap run {} was stopped by the person who asked; its thread is told, and nothing it hands in is taken",
+                run.run
+            );
+            self.change(|held_state| {
+                if let Some(held) = held_state
+                    .roadmap_runs
+                    .held
+                    .iter_mut()
+                    .find(|held| held.run == run.run)
+                {
+                    held.stopped = true;
+                }
+            });
+            return false;
+        }
         log::info!(
             "decisions runner: roadmap run {} is {} in the register; it is dropped here, and nothing its thread hands in is used",
             run.run,
@@ -441,7 +603,14 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             .roadmap_runs
             .held
             .iter()
-            .filter(|held| held.kind == kind && held.thread.is_some() && held.failing.is_none())
+            .filter(|held| {
+                held.kind == kind
+                    && held.thread.is_some()
+                    && held.failing.is_none()
+                    // A stopped run stays held until its thread ends,
+                    // whatever the register says of it now.
+                    && !held.stopped
+            })
             .cloned()
             .collect();
         for run in &held {
@@ -453,6 +622,194 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             }
         }
         !self.holds(kind)
+    }
+
+    /// True when the run held here as `run` was marked stopped.
+    fn marked_stopped(&self, run: &RoadmapRunId) -> bool {
+        self.state()
+            .roadmap_runs
+            .held
+            .iter()
+            .any(|held| &held.run == run && held.stopped)
+    }
+
+    /// The thread of `run` was given its time and still works (or could
+    /// not be read): the run is marked stopped, with `why` kept to tell
+    /// the register, both before anything is sent; the register is told
+    /// that it failed; and the thread is sent its ONE stop message, as for
+    /// a run the person stopped (whichever comes first sends it). The run
+    /// stays held until its thread is no longer at work, or an hour past
+    /// its lease. False: it has not ended here.
+    async fn give_up_while_at_work(
+        &self,
+        hub: &Hub,
+        run: &RoadmapRunThread,
+        thread: &ThreadId,
+        why: String,
+    ) -> bool {
+        log::info!(
+            "decisions runner: roadmap run {} was given up after {} while its thread may still work; it is failed, its thread is told to stop, and it stays held until the thread is no longer at work",
+            run.run,
+            hours_in_words(kind_of(run.kind).give_up)
+        );
+        self.change(|state| {
+            if let Some(held) = state
+                .roadmap_runs
+                .held
+                .iter_mut()
+                .find(|held| held.run == run.run)
+            {
+                held.stopped = true;
+                held.failing = Some(why.clone());
+            }
+        });
+        self.tell_given_up(hub, run, why).await;
+        self.follow_stopped(run, thread, true).await
+    }
+
+    /// Tells the register that `run`, given up here while its thread
+    /// still works, failed, and stops keeping the reason once the register
+    /// knows or the run is no longer this computer's. The run stays held
+    /// either way. A register that cannot answer just now is told on a
+    /// later pass.
+    async fn tell_given_up(&self, hub: &Hub, run: &RoadmapRunThread, why: String) {
+        let request = FailRoadmapRunRequest {
+            error: why,
+            thread: run.thread.clone(),
+        };
+        let told = match hub.fail_roadmap_run(&run.run, request).await {
+            Ok(_) => {
+                log::info!(
+                    "decisions runner: reported roadmap run {} as failed; it stays held while its thread works",
+                    run.run
+                );
+                true
+            }
+            Err(refused @ HubError::Api(_)) if !can_wait(&refused) => {
+                log::info!(
+                    "decisions runner: roadmap run {} is no longer this computer's ({}); it stays held while its thread works",
+                    run.run,
+                    refused.into_api_error().code
+                );
+                true
+            }
+            Err(_) => false,
+        };
+        if told {
+            self.change(|state| {
+                if let Some(held) = state
+                    .roadmap_runs
+                    .held
+                    .iter_mut()
+                    .find(|held| held.run == run.run)
+                {
+                    held.failing = None;
+                }
+            });
+        }
+    }
+
+    /// One look at a run the person stopped, or this computer gave up
+    /// while its thread worked, of a kind whose thread is told: while its
+    /// thread is at work (`at_work`), it is sent its ONE stop message, and
+    /// the run stays held; once the thread is no longer at work the run is
+    /// forgotten, and nothing it handed in is taken. True when it has ended
+    /// here. (`follow_run` drops it anyway an hour past its lease.)
+    async fn follow_stopped(
+        &self,
+        run: &RoadmapRunThread,
+        thread: &ThreadId,
+        at_work: bool,
+    ) -> bool {
+        if !at_work {
+            log::info!(
+                "decisions runner: the thread of stopped roadmap run {} is no longer at work; what it handed in is dropped",
+                run.run
+            );
+            return true;
+        }
+        let Some(message) = kind_of(run.kind).stop_message else {
+            return false;
+        };
+        let sent = self
+            .state()
+            .roadmap_runs
+            .held
+            .iter()
+            .any(|held| held.run == run.run && held.stop_sent);
+        if sent {
+            return false;
+        }
+        // Only while both switches are on; it is tried again on a later
+        // pass otherwise.
+        if switch_off(run.kind, &self.settings()).is_some() {
+            return false;
+        }
+        let Some(permit) = self.permit() else {
+            return false;
+        };
+        // Noted before it is sent: it is never sent twice.
+        self.change(|state| {
+            if let Some(held) = state
+                .roadmap_runs
+                .held
+                .iter_mut()
+                .find(|held| held.run == run.run)
+            {
+                held.stop_sent = true;
+            }
+        });
+        match self
+            .t3
+            .send_message(&permit, thread.as_str(), message)
+            .await
+        {
+            Ok(()) => log::info!(
+                "decisions runner: sent the stop message to thread {thread} of roadmap run {}",
+                run.run
+            ),
+            Err(failure) => log::info!(
+                "decisions runner: the stop message to thread {thread} of roadmap run {} was not sent{}",
+                run.run,
+                if failure.may_have_happened {
+                    "; it may have gone all the same"
+                } else {
+                    ""
+                }
+            ),
+        }
+        false
+    }
+
+    /// The base of a QA thread's worktree in the clone at `root`: the
+    /// branch the person named (refused when the clone has no such
+    /// branch), else the one core suggested when the clone has it, else
+    /// `default`, the clone's default branch.
+    async fn qa_base(
+        &self,
+        root: &std::path::Path,
+        input: &QaInput,
+        default: String,
+    ) -> Result<String, String> {
+        if let Some(branch) = &input.branch {
+            return self
+                .projects
+                .branch_ref(root, branch.as_str())
+                .await
+                .ok_or_else(|| {
+                    format!(
+                        "The clone of {} at {} has no branch {branch} as it last fetched, so there is nothing to test. Ask again with another branch, or fetch it there first.",
+                        input.repository,
+                        root.display()
+                    )
+                });
+        }
+        if let Some(branch) = &input.suggested_branch
+            && let Some(found) = self.projects.branch_ref(root, branch.as_str()).await
+        {
+            return Ok(found);
+        }
+        Ok(default)
     }
 
     /// True while this computer holds a run of `kind`.
@@ -771,6 +1128,15 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         let projects = self.t3_projects().await.map_err(NotTaken::here)?;
         let schema = schema_file(waiting.kind, &self.cache_dir)
             .map_err(|why| NotTaken::here(refusal(ErrorCode::Unavailable, why)))?;
+        // A kind that needs room on the disk (QA): looked at before the
+        // claim, and the run is failed with how much was free after it.
+        let short = match (
+            kind.min_free_bytes,
+            for_repo(&projects, qa_repository().as_str()),
+        ) {
+            (0, _) | (_, None) => None,
+            (_, Some(project)) => disk_short(&kind, self.projects.free_bytes(&project.root).await),
+        };
         // Where its thread would run, for a run not claimed yet: one this
         // computer cannot answer is left for another.
         let place = match &waiting.repo {
@@ -826,7 +1192,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             }
         };
         let now = self.clock.now();
-        let (provider, model) = config::grader(&settings, kind.tier);
+        let (provider, model) = model_for(&kind, &settings);
         let run = RoadmapRunThread {
             run: claimed.run.id.clone(),
             kind: waiting.kind,
@@ -838,6 +1204,8 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             claimed_at: claimed.run.started_at.unwrap_or(now),
             resubmission_asked_at: None,
             failing: None,
+            stopped: false,
+            stop_sent: false,
         };
         // Noted before anything is started for it. The claim has its
         // answer, so its key is done with. It was read just now.
@@ -887,7 +1255,25 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 return Err(failed(why));
             }
         };
-        let message = match render(&claimed.input, &base) {
+        if let Some(why) = short {
+            log::info!(
+                "decisions runner: roadmap run {} is failed: too little room on the disk",
+                run.run
+            );
+            self.end_run_failed(hub, &run, why.clone()).await;
+            return Err(failed(why));
+        }
+        let base = match &claimed.input {
+            RunInput::Qa(input) => match self.qa_base(&project.root, input, base).await {
+                Ok(base) => base,
+                Err(why) => {
+                    self.end_run_failed(hub, &run, why.clone()).await;
+                    return Err(failed(why));
+                }
+            },
+            RunInput::WhatsLeft(_) => base,
+        };
+        let message = match render(&claimed.input, &base, &claimed.run.id) {
             Ok(message) => message,
             Err(why) => {
                 self.end_run_failed(hub, &run, why.clone()).await;

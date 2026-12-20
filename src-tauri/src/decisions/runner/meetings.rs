@@ -447,7 +447,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         };
         match self.look(&watch, now).await {
             Seen::Running | Seen::Waiting => {}
-            Seen::Failed(why) => self.fail_meeting(id, why),
+            Seen::Failed(why) | Seen::GaveUp(why) => self.fail_meeting(id, why),
             Seen::HandedIn(Err(failure)) => self.fail_meeting(id, gave_none(NOUN, &failure)),
             Seen::HandedIn(Ok(output)) => match serde_json::from_value::<DraftingReport>(output) {
                 Ok(report) => {

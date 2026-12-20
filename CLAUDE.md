@@ -291,8 +291,16 @@ Acting in T3 Code happens in exactly one place, the decisions runner
   claimed (ONE start per run, one run of a kind at a time, and one request
   to hand the report in again, `runner/roadmap_runs.rs`), only while
   "Answer “What's left?” on this computer"
-  (`RunnerConfig::answer_whats_left`, off by default) is on as well. A new
-  reason to act is a change to this list.
+  (`RunnerConfig::answer_whats_left`, off by default) is on as well; and a
+  QA run its person asked for and it claimed (ONE `t3 thread start` per
+  run, one QA run at a time and only with 150 GB free, one request to hand
+  the report in again, and ONE `t3 thread send` per run with the fixed stop
+  message, noted before it is sent, when the person stopped the run or this
+  computer gave it up after its eight hours, whichever comes first, while
+  its thread works, `runner/roadmap_runs.rs`), only while "Run QA on this
+  computer"
+  (`RunnerConfig::run_qa`, off by default) is on as well. A new reason to
+  act is a change to this list.
 
 `run/` builds a pull request's code and opens the project's iOS or Android
 example app on a simulator or emulator. It is separate from the sync engine:
@@ -382,8 +390,8 @@ owns:
   `schemas/new-question.schema.json`, `schemas/epic.schema.json`,
   `schemas/new-epic.schema.json`, `schemas/grouping.schema.json`,
   `schemas/feed.schema.json`, `schemas/meeting.schema.json`,
-  `schemas/drafting.schema.json` and `schemas/whats-left.schema.json` are
-  generated from the types and committed. A test fails when they differ;
+  `schemas/drafting.schema.json`, `schemas/whats-left.schema.json` and
+  `schemas/qa.schema.json` are generated from the types and committed. A test fails when they differ;
   regenerate them with
   `cargo run -p decisions-core --example write_schemas`. The grading schema
   is what a grading agent is held to, so the doc comments on `GradingReport`
@@ -395,8 +403,9 @@ owns:
   the roadmap is held to, in the same narrow form as the grading schema,
   so the doc comments on `GroupingReport` and the types inside it are that
   agent's instructions too. So is the drafting schema, for the thread
-  that drafts from a meeting (`DraftingReport`), and the "What's left"
-  schema, for the thread of a "What's left?" run (`WhatsLeftReport`).
+  that drafts from a meeting (`DraftingReport`), the "What's left"
+  schema, for the thread of a "What's left?" run (`WhatsLeftReport`), and
+  the QA schema, for the coordinator thread of a QA run (`QaReport`).
 - **Expectations** (`expectation/`): what one person expects of another
   person or of a team by a date (`E-<number>`). `mod.rs` is the record,
   who it is between (`Party`, `Team`), what it is about (`About`: epics,
@@ -566,10 +575,14 @@ owns:
   (`check_claimed_again`), so a lost answer does not block the team. The limits are in `limits.rs` (`MAX_GROUPING_*`). Its JSON is
   pinned by `tests/fixtures/grouping-run.json`.
 - **Runs of roadmap jobs** (`roadmap/runs/`): work a person asks a
-  computer of theirs to do about one epic or one category (`RunScope`),
-  whose ONE thread reads and answers. `mod.rs` is what every kind shares:
-  `RoadmapRun` (`run_<n>`, `RoadmapRunId`), its `RunKind` (only
-  `whatsLeft` so far), its `RunState` (`asked`, `running`, `done` with
+  computer of theirs to do about one epic, one category or (QA only)
+  everything (`RunScope`; `Everything { area }` keeps to the open epics
+  in one area when it names one, by `Epic::effective_areas`, and leaves
+  `area` out of the JSON when it does not), whose ONE thread does it and
+  answers. `mod.rs`
+  is what every kind shares: `RoadmapRun` (`run_<n>`, `RoadmapRunId`), its
+  `RunKind` (`whatsLeft`, `qa`), what a QA run was asked to test (`qa`,
+  left out of the JSON for every other kind), its `RunState` (`asked`, `running`, `done` with
   its `RunAnswer`, `failed` with one sentence, `stopped` with who), who
   asked and when, `run_by` (whose computers may run it: the asker), the
   `claim` (device, computer, lease; kept once over), the thread, the
@@ -583,11 +596,13 @@ owns:
   runs), and `give_up_if_expired` (`ROADMAP_RUN_WAIT_HOURS` waiting, or
   the lease run out: `state_at` shows it before a store writes it, and a
   store calls it before it writes anything about the run, so a report
-  that comes after the hold ran out is refused). `open_run` is the rule
+  that comes after the hold ran out is refused). The lease is the kind's
+  (`run_lease`: three hours, nine for QA); `scope_target` and
+  `build_input` send each kind to its module. `open_run` is the rule
   of one open run per kind, scope and asker: asking again returns the
   asker's own run while it waits or runs, and another person's open run
   does not stop anyone from asking; `last_answer` the run that answered
-  last, whoever asked it. `whats_left.rs` is the one kind: `scope_target` (the epic's
+  last, whoever asked it. `whats_left.rs` is the first kind: `scope_target` (the epic's
   project, or the repository most of a category's open epics are about;
   refused for a scope that is not there, a closed epic, a category with no
   open epic, and no repository), `build_input` (`WhatsLeftInput`, from the
@@ -607,17 +622,55 @@ owns:
   request in a repository the input does not name, a bad login, epic,
   a commit id that is not the full 40 hexadecimal digits, or a limit),
   and `WhatsLeftAnswer`, what is kept. An answer
-  changes no record. `api/runs.rs` is the calls and `RoadmapRunView`,
+  changes no record. `qa.rs` is the second kind: what the person asks
+  (`QaAsk`: a `BranchName` of dashpay/platform or none, and the
+  `QaPart`s, at least one; `ask_of` refuses it for any other kind),
+  `scope_target` (always dashpay/platform, `QA_REPOSITORY`; an epic needs
+  no project; everything needs an open epic, in its area when it names
+  one, `NoOpenEpicsIn`; its title is `Everything in Mobile`), `suggested_branch`
+  (`vX.Y-dev` for the newest milestone of the scope's epics), `build_input`
+  (`QaInput`, every text through `clean_text`, held to
+  `MAX_QA_INPUT_CHARS` by dropping items, then summaries, then the epics
+  with the highest numbers, counted in `leftOutCount`), `QaReport` (held to the QA
+  schema: a summary, the local network with its commits, every check with
+  its id, title, `CheckSource`, epics and `Verdict`, the epics no check
+  covers and what went wrong bringing the network up) and its strict check
+  (a check of a part not asked for, an epic not in the input, a check
+  named twice, a commit of another repository, any limit), `QaAnswer`
+  with its `VerdictCounts`, and what QA has shown of each epic
+  (`QaCoverage`: tested with counts and commit, no check covers it, no
+  network came up, or never run). That is the latest finished QA run that
+  had the epic in scope (read from its answer, `answered_epics`, never its
+  input), except that a run whose network never came up (0 nodes) takes
+  the place only of nothing or of another such run
+  (`QaCoverage::replaces`): an older real result stays, and "no network
+  came up" shows only where nothing better is known. The register keeps
+  it per epic as an `EpicQaRecord` (the coverage and the checks of that
+  run that cover the epic), which a run that answers changes through
+  `record_updates`; `records_of` is the same over every run (for the mock
+  and the tests), and `coverage` one epic of it. `QaRollup` is a part's
+  epics together (how many tested, not covered, with no network, never
+  run; the checks, each check of a run once however many of the part's
+  epics it covers; the last run's end). `QA_MODEL` (the
+  latest Opus) and `QA_MODEL_LABEL` are the one name of the model every
+  QA run runs. `api/runs.rs` is the calls and `RoadmapRunView`,
   `ScopeRuns::list` (for each kind and scope, the caller's own run while
   it waits or runs, else the run asked for last, with the last answer of
-  anyone beside it; `waiting` for what waits for the caller's computers).
+  anyone beside it; `waiting` for what waits for the caller's computers),
+  and `QaCoverageResponse::of` (`readQaCoverage`: each epic's
+  `QaCoverage` for one epic, a category's open epics or every open epic,
+  of one area when the query names one, with the suggested branch, the
+  `rollup` of them all, and for everything one `CategoryQa` per category
+  among them (its rollup, and the branch a QA run of it would test) and
+  one for those in none; from the records, never a run).
   Never restricted, never graded, the team's register only; an agent's
   device reads runs and does nothing else with them (`AGENT_ACCESS`). The
   limits are in `limits.rs` (`MAX_RUN_*`, `MAX_WHATS_LEFT_*`,
-  `ROADMAP_RUN_*`). Its JSON is pinned by `tests/fixtures/roadmap-run.json`,
+  `ROADMAP_RUN_*`, `QA_RUN_LEASE_SECONDS`, `MAX_QA_*`). Its JSON is pinned
+  by `tests/fixtures/roadmap-run.json` and `tests/fixtures/qa-run.json`,
   which `runs/wire.rs` builds through the rules. A new kind adds a
   `RunKind`, a variant of `RunInput`, `RunReport` and `RunAnswer`, and a
-  module beside `whats_left.rs`.
+  module beside `whats_left.rs` and `qa.rs`.
 - **Slack nudges** (`nudge/`): a direct message in the team's Slack when
   an expectation or a question lands on someone, and while it still waits
   on them as its date nears and when it passes. `mod.rs` is a person's
@@ -803,10 +856,17 @@ Rules that must not be broken:
   roadmap beyond core's four steps. Runs are in the `grouping_runs` table
   and in the export, as are the imported issues (`epic_imports`).
 - **Runs of roadmap jobs are the team register's only, and core's.**
-  `engine/runs.rs` is seven calls: `ask_roadmap_run` (core's
-  `scope_target` and `open_run`; the caller asking again while their own
-  run waits or runs gets that run), `list_roadmap_runs` and
-  `read_roadmap_run` (anyone signed in, an agent's device too),
+  `engine/runs.rs` is eight calls: `ask_roadmap_run` (core's
+  `qa::ask_of`, `scope_target` and `open_run`; the caller asking again
+  while their own run waits or runs gets that run), `list_roadmap_runs`,
+  `read_roadmap_run` and `read_qa_coverage` (anyone signed in, an agent's
+  device too; the last is core's `QaCoverageResponse::of` over the epics,
+  the categories and the `qa_coverage` table (migration 10: one row per
+  epic a QA run that answered had in scope, core's `EpicQaRecord`,
+  `rows::qa_records`, one small row per epic asked about; no run and no
+  input is read), which `complete_roadmap_run` writes in the same
+  transaction from core's `record_updates`; it is worked out from the
+  runs, so it is not in the export),
   `claim_roadmap_run` (a key remembered with the filing keys,
   `Filed::RoadmapRun`; the input is built at the claim with core's
   `build_input`, and a scope that is gone fails the run, kept, and refuses
@@ -816,12 +876,12 @@ Rules that must not be broken:
   change that names the run (`ChangeEvent::RoadmapRun`, the `roadmap_run`
   column of `events`). Runs are in the `roadmap_runs` table and in the
   export: the record without the input, which has a column of its own and
-  is read only for a claim, a report and the export, and the columns the
-  reads filter by in SQL (`kind`, `scope` as `epic:R-3` or
-  `category:pqai`, `run_by`, the stored `state`, `ended_at`). Asking reads
-  the scope's open runs; a list reads, per kind and scope, only the run
-  asked for last, the caller's open one and the one that answered last
-  (`rows::listed_roadmap_runs`).
+  is read only for a claim, a report and the export, and the
+  columns the reads filter by in SQL (`kind`, `scope` as `epic:R-3`,
+  `category:pqai`, `everything` or `everything:mobile`, `run_by`, the stored `state`,
+  `ended_at`). Asking reads the scope's open runs; a list reads, per kind
+  and scope, only the run asked for last, the caller's open one and the
+  one that answered last (`rows::listed_roadmap_runs`).
 - **Nudges are the team register's only**, as expectations are.
   `engine/nudges.rs` refuses every nudge call on a local register. A
   person reads and changes only their own settings (`readNudgeSettings`,
@@ -975,10 +1035,10 @@ Rules that must not be broken:
   grouping run come in with `claimGrouping`, from the app that read them;
   the service starts no thread and talks to no model. It only hands a run
   to one computer at a time and applies the report that comes back. The
-  same for a "What's left?" run: a person asks (from the app, a phone or
-  the web page; it counts against the filing rate limit), the run waits
-  in the register for a computer of theirs, and the service keeps the
-  answer that comes back.
+  same for a "What's left?" run and a QA run: a person asks (from the app,
+  a phone or the web page; it counts against the filing rate limit), the
+  run waits in the register for a computer of theirs, and the service
+  keeps the answer that comes back. It never starts a network or a test.
 - **Never log a secret**: no `Authorization` or `Cookie` header, token,
   session id, sign-in code, state, verifier, the client secret or Slack's
   token, and never a query string. `tests/logs.rs` captures the log
@@ -1048,11 +1108,12 @@ Rules that must not be broken:
   them too. The three grouping calls
   (`claim_grouping`, `complete_grouping`, `fail_grouping`) are among them.
   The `decide` tool makes none of them: an agent's device is refused all
-  three, and both nudge settings calls. The seven calls of runs of
+  three, and both nudge settings calls. The eight calls of runs of
   roadmap jobs (`ask_roadmap_run`, `roadmap_runs`, `roadmap_run`,
   `claim_roadmap_run`, `complete_roadmap_run`, `fail_roadmap_run`,
-  `stop_roadmap_run`) are the team's service's only too; the tool reads
-  them (`roadmap_runs`) and makes none of the others. So are the six meeting calls
+  `stop_roadmap_run`, `qa_coverage`) are the team's service's only too;
+  the tool reads them (`roadmap_runs`, `roadmap_run`, `qa_coverage`) and
+  makes none of the others. So are the six meeting calls
   (`file_meeting`, `meetings`, `meeting`, `edit_meeting_draft`,
   `confirm_meeting_draft`, `discard_meeting_draft`): a meeting is its
   owner's alone, and an agent's device is refused every one. And so is
@@ -1117,9 +1178,13 @@ Rules that must not be broken:
   `categories_list`, `categories_whats_left`, `teams_list`) only list,
   read, trace and find (`epic list --area` and the `area` of `epics_list`
   only filter a read; `epic list` and `epic read` show each epic's areas,
-  its progress and where each item stands), and `whats-left`
+  its progress and where each item stands), `whats-left`
   (`epics_whats_left`, `categories_whats_left`) reads the latest answer a
-  person asked for.
+  person asked for, and `epic qa` (`epics_qa`) what the latest QA run a
+  person asked for showed of an epic. `run read` (`runs_read`) reads one
+  run: where it stands and its answer; the coordinator thread of a QA run
+  reads its own with it between steps, and stops when it says stopped.
+  Nothing in the tool asks for, takes or stops a run.
   Nothing in the tool sets an expectation, asks or answers a question,
   moves either, or changes the roadmap, and `reach::REACHES` holds only
   their read calls; tests fail on a command or tool of those groups that
@@ -1207,11 +1272,11 @@ call and merges the two registers.
   and starts its one thread (below). There is no command that hands a
   report in: only the runner does. "What's left?":
   `decisions_ask_roadmap_run`, `decisions_roadmap_runs`,
-  `decisions_roadmap_run` and `decisions_stop_roadmap_run` are each one
-  call on the hub, to the team's service only, on any device; on a
-  desktop asking also tells the runner to look at once
-  (`RunnerSide::look_for_roadmap_runs`). There is no command that takes,
-  hands in or fails a run: only the runner does.
+  `decisions_roadmap_run`, `decisions_stop_roadmap_run` and
+  `decisions_qa_coverage` are each one call on the hub, to the team's
+  service only, on any device; on a desktop asking also tells the runner
+  to look at once (`RunnerSide::look_for_roadmap_runs`). There is no
+  command that takes, hands in or fails a run: only the runner does.
 - Slack nudges: `decisions_nudge_settings` and
   `decisions_put_nudge_settings` are each one call on the hub, to the
   team's service only, on a desktop and a phone alike. The app sends no
@@ -1336,7 +1401,8 @@ call and merges the two registers.
   ones this computer took and has not finished.
   `follow.rs` is how a thread started for a report is followed, for a
   grading, a grouping, a draft and a roadmap run alike: one look
-  (`Runner::look`, which gives a thread up after its `Watch::give_up`),
+  (`Runner::look`, which gives a thread up after its `Watch::give_up`, as
+  `Seen::GaveUp` when it may still be at work),
   and the ONE request to hand the report in again (`Runner::ask_again`),
   the only place `T3Actions::request_output` is called from.
   `grouping.rs` groups the roadmap, only while both
@@ -1393,13 +1459,13 @@ call and merges the two registers.
   deleted, whatever became of it, `meeting_queue::KEEP_FOR` (a day) after
   it arrived, on every pass, with the switches on or off. Its log lines
   hold ids and counts, never a title, a quote or the text.
-  `roadmap_runs.rs` takes runs of roadmap jobs ("What's left?"), only
-  while both `RunnerConfig::enabled` and the kind's switch
-  (`RunnerConfig::answer_whats_left`) are on; a run held here is followed
+  `roadmap_runs.rs` takes runs of roadmap jobs ("What's left?" and QA),
+  only while both `RunnerConfig::enabled` and the kind's switch
+  (`RunnerConfig::answer_whats_left`, `RunnerConfig::run_qa`) are on; a run held here is followed
   to its end whatever the second switch says. What differs between kinds
-  is in `Kind` and the functions beside it (switch, model tier, effort,
-  give-up time, brief, schema, request to hand in again); a new kind adds
-  an arm to each. On a pass, with no run of that kind held here, at most
+  is in `Kind` and the functions beside it (switch, model, effort,
+  give-up time, free disk needed, brief, schema, request to hand in again,
+  stop message); a new kind adds an arm to each. On a pass, with no run of that kind held here, at most
   once a minute (`RUNS_ASK_EVERY`) or at once after the person asked on
   this computer: one read of the runs that wait for the person's
   computers (`waiting`), then for the oldest this computer can answer:
@@ -1431,8 +1497,47 @@ call and merges the two registers.
   ended elsewhere) it is dropped, and this computer is free.
   Before asking it again the run is read: one the person stopped is asked
   nothing and dropped, and a report the register refuses because the run
-  is over is dropped too. No `send_message` is ever made for a run. The
-  state file and the log hold ids only.
+  is over is dropped too. No `send_message` is ever made for a "What's
+  left?" run. The state file and the log hold ids only.
+  A QA run differs in this. Before the claim, the free space of the
+  disk of dashpay/platform's T3 project is read (`ProjectSource::
+  free_bytes`); under `QA_MIN_FREE_BYTES` (150 GB) the run is claimed and
+  failed with a sentence that says how much was free. Its thread runs
+  core's `QA_MODEL` (with the grader's provider), effort `high`, the QA
+  schema, the title `QA: R-3` / `QA: pqai` / `QA: everything`, and the
+  brief in `qa_brief.md` with core's `QaInput` (`brief::render_qa`, which
+  also writes the run's id for `decide run read`), on a worktree of the
+  branch the person named (failed when the clone has no such remote
+  branch, `ProjectSource::branch_ref`), else core's suggested branch when
+  the clone has it, else the default branch. It is given eight hours
+  (`QA_GIVE_UP`). Stop is cooperative, because no `t3` subcommand
+  interrupts a thread: the brief tells the coordinator to read its run
+  between steps and stop when it says stopped or failed; when the runner's
+  read-back of a held run (at once on a change of it, else every five
+  minutes) finds a QA run stopped, or when its eight hours run out while
+  its thread may still work (`follow.rs`'s `Seen::GaveUp`; the run is then
+  failed in the register, told again on a later pass when the register
+  cannot answer, `RoadmapRunThread::failing`), it marks it
+  (`RoadmapRunThread::stopped`) instead of dropping it, sends ONE fixed
+  message (`brief::QA_STOP_MESSAGE`, noted as `stop_sent` before it is
+  sent, only while both switches are on; once per run, whichever came
+  first), keeps the run held so no second QA run starts beside it (the
+  read-back before a waiting run is passed over skips a stopped one), and
+  drops it, handing nothing in, once the thread is no longer at work, or
+  an hour past the run's lease whatever the thread does
+  (`STOPPED_HELD_PAST_LEASE`). `qa_brief.md` is an instruction a model follows: a
+  local network only, no key but the local network's own, test only (no
+  commit, push, pull request, issue, comment, decision, fix thread or QA
+  record), not the qa-fix-loop skill's scripts or QA home, sub-agents for
+  the devices only, its own dashmate home (`DASHMATE_HOME_DIR`, never
+  `~/.dashmate`) and the released helper image's tag put back at teardown,
+  a network reused only for the commit it was set up from, debug info off
+  and only the current tree kept, Docker quit only with `docker desktop
+  stop`, no seed-backup screen read and no Kotlin wallet made; a test
+  holds its rules. Its steps follow a trial of
+  this recipe on the owner's Mac Studio (CI's images of the commit, the
+  branch's own dashmate, three nodes; Core SPV cannot sync on three
+  nodes, so rows that need Core funds are blocked).
 
 Rules that must not be broken:
 
@@ -1474,7 +1579,7 @@ Rules that must not be broken:
 - The roadmap: `types.ts` mirrors core's `roadmap/` and `api/roadmap.rs`, with `Epic` or `Roadmap` in front of the names another record also has (`RoadmapSource`, `EpicItem`, `EpicJoin`, `EpicHeld`, `EpicObserved`, `EpicSkipped`, `EpicStateKind`, `RoadmapArea` for core's `Area`, with `ROADMAP_AREAS` its order). The mock's rules are `mock/roadmapEngine.ts`, a port of core's `mod.rs`, `area.rs`, `change.rs`, `way.rs`, `progress.rs`, `detail.rs` and the views; its test replays core's fixture change by change, and lays out `roadmap-detail.json`'s records as that file's view, so change it together with core. The mock's `reportEpicItems` is core's call of that name, for tests. `mock/roadmap.ts` holds the made-up data and the calls; `mockApi.ts` fetches it as a chunk of its own when the mock is made, so the Roadmap screen does not wait on a module the first time it shows. What is in an epic's way there is worked out from the mock's own decisions, questions and expectations. The screens show the backend's `RoadmapView` and `EpicView` as they are sent: which section an epic is in, the order, `inTheWay`, `lateExpectations`, `counts`, `areas`, `areasGuessed`, `progress`, `itemStates`, each `rollup` and each `detail` are never worked out in the UI (the UI never maps a `GithubState` to done or dropped itself, and never decides or orders what is done or left).
 - The automatic grouping in the UI: `RoadmapView.lastGrouping` (core's `LastGrouping`) is all a screen knows of a run. `components/Roadmap.tsx` shows it as one line under the bar (`GroupingLine`), with the thread's notes, the skip reasons and the counts left out behind "Details", and "Group now" in the desktop app only (`features.groupRoadmap`, not on a phone), disabled with the reason from `groupNowBlocked` while a run cannot start. The notes are rendered as plain text, never as markup. The words are in `lib/roadmapText.ts`; a test reads core's `SkipKind::label` and fails when they differ. The UI never builds or sends a report: `groupRoadmapNow` only asks the runner to try. The mock's rules are `mock/groupingEngine.ts`, a port of core's `roadmap/grouping.rs`, loaded when a run is first started; its test replays core's `grouping-run.json`, so change it together with core. What the roadmap read needs of a run (`lastGroupingOf`, `allowedAt`) is in `mock/roadmapEngine.ts`.
 - Roadmap screens: `components/Roadmap.tsx` (the area drop-down beside Open/Closed, "All areas" or one, remembered between runs in `localStorage` under `ROADMAP_AREA_KEY`; one folding section per category, with Edit and Remove on its heading and under it its areas and one progress line from its `rollup`, "3 of 15 epics done · 41 of 59 items done", then "No category"), `EpicRow.tsx` (the row opens the epic and says its areas and "n of m done"; its GitHub issue is a link beside the row, never inside the button), `EpicPage.tsx` (its areas, "guessed from its project" when guessed, and its progress among the facts; "In its way" as `DecisionRow`, `QuestionRow` and `ExpectationRow`; "What belongs to it" by kind, where an issue or a pull request is its reference, opening on GitHub, with the title last seen, and every item says where it stands from `itemStates` ("Done" with its day, "Dropped", "Open", "Not read yet"); "Add something"; "Move it here" when the refusal has a problem at `move`), and `EpicDialogs.tsx` (New epic, Edit with the Areas checkboxes, and a category's form). Their words are `lib/roadmapText.ts`; a test reads core's `EpicState::label`, `Area::label` and `ItemState::label` and fails when they differ. In the store: `roadmap` (with `roadmap.area`, set by `setRoadmapArea`, which saves it and reads again), `epics`, `epicNotices`, and `roadmapChanges`, which goes up on a `roadmap` change event and on every decision, question and expectation change; the Roadmap screen and an open epic's page read themselves again when it does, and nothing is read while neither shows. Without the team's service the screens show the one line `ROADMAP_NEEDS_SERVICE`.
-- Goals (`components/Goals.tsx`, `#/goals`, `?decisionsList=goals`): each category of the roadmap as a goal, and "No category" while its rollup has open epics, read as `RoadmapView` with `show: "all"` and `detail: true` (store `goals`, `loadGoals`) in the area the Roadmap screen chose (`roadmap.area`, `setRoadmapArea`, which reads nothing itself: the screen on view reads again because its area changed, and one not on view reads when it next opens). "Decide these first" is the first `DECIDE_FIRST_COUNT` open decisions of `list` with `order: "frees"` (store `decideFirst`, `loadDecideFirst`), from both registers on a desktop and the team's on a phone and the web page; when they cannot be read the section says so in one line and the goals still show. A card (`GoalCard`) shows its title, `rollup.areas`, "Yours" from `detail.yours`, its progress from the `rollup` with a `.meter` and its text (the same totals as the Roadmap heading's `rollupText`, with the open epics that have nothing in them named in a clause of their own: `goalProgress`), `detail.done` as a wrapped line of chips, `detail.left` grouped by epic then `detail.emptyEpics`, "Open decisions: N" (and questions, expectations) from `rollup.inTheWay`, each a button that lists the records (a region named by its button, closed again when its count drops to none) as `DecisionRow`, `QuestionRow` and `ExpectationRow` (read by id when not held), and the epics as `GoalEpicRow`. `GoalCard` takes `actions` (buttons at the end of its header) and `extra` (a line under its progress), and `GoalEpicRow` takes `actions`, for what comes later. Both screens read again when `roadmapChanges` goes up. It shows wherever `features.roadmap` is true, the web page too. Its words are `lib/goalText.ts`.
+- Goals (`components/Goals.tsx`, `#/goals`, `?decisionsList=goals`): each category of the roadmap as a goal, and "No category" while its rollup has open epics, read as `RoadmapView` with `show: "all"` and `detail: true` (store `goals`, `loadGoals`) in the area the Roadmap screen chose (`roadmap.area`, `setRoadmapArea`, which reads nothing itself: the screen on view reads again because its area changed, and one not on view reads when it next opens). "Decide these first" is the first `DECIDE_FIRST_COUNT` open decisions of `list` with `order: "frees"` (store `decideFirst`, `loadDecideFirst`), from both registers on a desktop and the team's on a phone and the web page; when they cannot be read the section says so in one line and the goals still show. A card (`GoalCard`) shows its title, `rollup.areas`, "Yours" from `detail.yours`, its progress from the `rollup` with a `.meter` and its text (the same totals as the Roadmap heading's `rollupText`, with the open epics that have nothing in them named in a clause of their own: `goalProgress`), `detail.done` as a wrapped line of chips, `detail.left` grouped by epic then `detail.emptyEpics`, "Open decisions: N" (and questions, expectations) from `rollup.inTheWay`, each a button that lists the records (a region named by its button, closed again when its count drops to none) as `DecisionRow`, `QuestionRow` and `ExpectationRow` (read by id when not held), and the epics as `GoalEpicRow`. `GoalCard` takes `actions` (buttons at the end of its header: "What's left?" and "Start QA" for a category, nothing for "No category"), `extra` (its QA line under its progress) and `epicActions` (each `GoalEpicRow`'s `actions`: the epic's QA line); the bar has "Test everything" in the area shown. What QA has shown is read ONCE for the screen (`loadQaCoverage` of everything in the area), never per card (see QA below). Both screens read again when `roadmapChanges` goes up. It shows wherever `features.roadmap` is true, the web page too. Its words are `lib/goalText.ts`.
 - Why an epic slipped: `components/WhyItSlipped.tsx`, on `EpicPage.tsx` above "In its way", shows `EpicView.slip` as it is sent: the level, the causes and their order, the waits and the events are never worked out in the UI, and the section is not shown when `slip` is absent. Its words are `lib/slipText.ts`; a test reads core's `SlipLevel::label` and `SlipLevel::sentence` and fails when they differ. The mock's rules are `mock/slipEngine.ts`, a port of core's `roadmap/slip.rs` (`oneEpicViewOf` is core's `EpicView::one`); its test replays core's `epic-slip.json`, so change it together with core. The tied rules it shares with "In its way" are `decisionIsTied`, `questionIsTied` and `expectationIsTied` in `mock/roadmapEngine.ts`. On a phone the id of each event keeps its touch height in a column of its own. `WhyItSlipped` is a lazy chunk of its own (it keeps the web page's main chunk under 500 kB), fetched as the page opens; when it cannot be fetched the section shows one line instead and the rest of the page stays (`EpicPage.notLoaded.test.tsx`). Nothing in the main chunk may import `lib/slipText.ts` or `WhyItSlipped.tsx`, or the split is lost.
 - "What's left?": `runTypes.ts` (re-exported from `types.ts`) mirrors
   core's `roadmap/runs/` and `api/runs.rs`. `api.ts` has `askRoadmapRun`,
@@ -1502,6 +1607,46 @@ Rules that must not be broken:
   PQAI, and in a browser a made-up computer takes and answers a run asked
   in the app while both switches are on. The switch is "Answer “What's
   left?” on this computer" in Settings (`RunnerSettings.answerWhatsLeft`).
+- QA: `runTypes.ts` mirrors core's `qa.rs` and the QA parts of
+  `api/runs.rs` (`QaAsk`, `QaAnswer`, `QaCheck`, `QaCoverage`, `EpicQa`,
+  `QaCoverageResponse`, `QaRollup`, `CategoryQa`; `RunScope` has
+  `everything` with an optional `area`). `api.ts` has
+  `qaCoverage` (`decisions_qa_coverage`, `readQaCoverage`), and QA is asked
+  with `askRoadmapRun` and `qa`. In the store: `qaRuns` (by
+  `runScopeKey`, which writes `everything` or `everything:mobile` for
+  that scope),
+  `qaCoverage` (by the scope read), `epicQa` (by epic id, from every
+  coverage read), `qaRunViews` (runs read by id), `loadQaRuns`,
+  `loadCategoryQaRuns`, `loadQaCoverage`, `askQa`, `stopQaRun`,
+  `loadQaRun`. The screens are `components/Qa.tsx`, a chunk of its own put
+  in by `QaLazy.tsx`: `QaOnEpic` (the "QA" section on an epic's page, after
+  "What's left"), `QaOnCategory` (the "QA" button on each category's
+  heading, a dialog), `TestEverythingButton` (in the Roadmap's toolbar,
+  open epics only, and in Goals' bar; both pass the area the screen's
+  drop-down shows, and the button and the confirmation say it: "Test
+  everything in Mobile"), `EpicQaLineLazy` (one epic's line, for any
+  list of epics: Goals reads `loadQaCoverage` of everything in its area
+  once and passes `load={false}`), and for Goals' cards `GoalQaLineLazy`
+  (a category's line, or the epics in none: "QA on a local network: 9 of
+  15 epics covered, 41 of 44 checks passed, last run 2 days ago", or
+  "never run", from that read's `CategoryQa`) and `StartQaOnGoalLazy`
+  ("Start QA" of the category, with the branch that read suggests;
+  disabled with its state while the category's run waits or runs). An
+  epic's line names the failed and blocked counts ("12 of 14 passed (1
+  failed, 1 blocked) on a local network, …") and says "No network came
+  up" for core's `noNetwork`. Each opens `StartQaDialog`: what it tests, on
+  whose computer, Opus 5.5, that it takes hours and costs model time, the
+  branch (empty: the suggested one, as its placeholder says) and the
+  parts. The table of checks shows each verdict in words and can show only
+  failures; on a phone each check is a card. What the screens show is the
+  backend's: the counts, the latest run and which epic a check covers are
+  never worked out in the UI. Words are in `lib/qaText.ts` (imported only
+  by that chunk); a test reads core's `Verdict::label`,
+  `CheckSource::label`, `QaPart::label`, `QaCoverageKind::label` and
+  `QA_MODEL_LABEL`. The mock's rules are `mock/qaEngine.ts`, a port of
+  core's `qa.rs`; its test replays core's `qa-run.json`, so change it
+  together with core. The mock seeds a made-up QA run of everything. The
+  switch is "Run QA on this computer" in Settings (`RunnerSettings.runQa`).
 - Slack nudges: `types.ts` mirrors core's `nudge/` and `api/nudges.rs`, with `Nudge` in front of `Subject` (`NudgeSubject`). The viewer's own settings are "Slack nudges" in `SettingsDialog.tsx`, whose body is `components/NudgeSettings.tsx`, loaded as a chunk of its own so the web page stays under 500 kB; it shows on the desktop, a phone and the web page whenever the team's service is connected. It checks a member ID's form before sending (the service cannot read a body with a bad one), saves at the version read and reads the settings again on `version_conflict`. Its words are `lib/nudgeText.ts`; a test reads core's `NudgeKind::label` and `NudgeState::label` and fails when they differ. The mock's rules are `mock/nudges.ts`, a port of core's `NudgeSettings::apply`; its test makes core's fixture again.
 - Meetings: `types.ts` mirrors core's `meeting/` and `api/meetings.rs` (with `MeetingDraftState` for core's draft state, `DraftKind`, `DraftProposal`, `DraftFiling`), and defines `BringInMeetingRequest`, `MeetingQueue`, `MeetingQueueEntry`, `GoogleMeetStatus` and `GoogleReadingSettings` under "Defined by the UI" (mirrored in Rust's `types.rs`). The mock's rules are `mock/meetingEngine.ts`, a port of core's `meeting/mod.rs` (`from_filing`, `check_open`, `filing_for`, `edit`, `confirm`, `discard`, `expire`, `DraftProposal::filing`, `MeetingView::of`); its test rebuilds core's `meeting.json` change by change, so change it together with core. `mock/meetings.ts` holds the made-up data and calls, loaded on first use. Words are in `lib/meetingText.ts`; a test reads core's `label` functions of `MeetingSource`, `DraftKind` and `MeetingDraftState`. The screens show the backend's `MeetingView` as sent: whether a draft can be confirmed as it stands is the backend's `invalid_input`, never worked out in the UI, except that a decision always opens the completion form ("Complete and confirm") and is filed with `visibility: "team"`.
 - Meeting screens: `components/Meetings.tsx` (the list, "Waiting for you" and all; on the desktop "Bring in a meeting" and "On this computer", the queue in `MeetingQueue.tsx`, read again every 10 seconds while it shows), `MeetingRow.tsx`, `MeetingPage.tsx` (the drafting thread's notes as plain text, never markup), `MeetingDraftCard.tsx` (the kind in words, the proposal, the quote, Confirm or "Complete and confirm", Edit, Discard; a settled draft shows only where it ended), `DraftEditForm.tsx`, `CompleteDraftDialog.tsx` (builds the whole filing from the proposal), `BringInMeetingDialog.tsx`, and `GoogleMeetSettings.tsx` in Settings. Navigation `meetings` and `meeting` (`#/meetings`, `#/m/M-4`). In the store: `meetingList`, `meetingDrafts` (the sidebar count), `meetings`, `meetingNotices`, `meetingQueue`; a `meeting` change event reads them again. `features.meetings` shows the screens; `features.bringInMeeting` (desktop app only, never on a phone or the web page) shows bringing in, the queue and Google. Without the team's service the list shows the one line `MEETINGS_NEED_SERVICE`; on the desktop the queue stays below it, because it is on this computer.

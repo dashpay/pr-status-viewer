@@ -50,7 +50,8 @@ pub(super) struct Watch<'a> {
     /// When the work was taken. It is given up `give_up` later.
     pub started_at: DateTime<Utc>,
     /// How long the thread is given: [`GRADING_GIVE_UP`] for a grading,
-    /// a grouping, a draft and a "What's left?" run.
+    /// a grouping, a draft and a "What's left?" run; eight hours for a QA
+    /// run.
     pub give_up: TimeDelta,
     /// When the thread was asked to hand its report in again, if it was.
     pub resubmission_asked_at: Option<DateTime<Utc>>,
@@ -70,6 +71,19 @@ pub(super) enum Seen {
     Finished(Option<Value>),
     /// It ended with no report to be had. One plain sentence saying why.
     Failed(String),
+    /// Its time ran out while it still runs, or could not be read: the
+    /// work is given up, with one plain sentence saying so, but the
+    /// thread may still be at work. Whoever follows it fails the work;
+    /// a QA run is also kept held until the thread is no longer at work.
+    GaveUp(String),
+}
+
+impl Seen {
+    /// True while the thread may still be at work: it runs, a request to
+    /// hand the report in again is out, or its time ran out while it ran.
+    pub(super) fn at_work(&self) -> bool {
+        matches!(self, Self::Running | Self::Waiting | Self::GaveUp(_))
+    }
 }
 
 /// Whether a thread was asked, in this run of the app, to hand its report
@@ -94,6 +108,7 @@ pub(super) fn hours_in_words(span: TimeDelta) -> String {
         1 => "an hour".to_owned(),
         2 => "two hours".to_owned(),
         3 => "three hours".to_owned(),
+        8 => "eight hours".to_owned(),
         hours => format!("{hours} hours"),
     }
 }
@@ -198,7 +213,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                     ));
                 }
                 if now - watch.started_at >= watch.give_up {
-                    return Seen::Failed(format!(
+                    return Seen::GaveUp(format!(
                         "The {noun} did not finish within {}. Its thread is left as it is in T3 Code.",
                         hours_in_words(watch.give_up)
                     ));

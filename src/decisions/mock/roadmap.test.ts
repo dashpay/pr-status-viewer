@@ -368,7 +368,7 @@ describe("the automatic grouping in the mock", () => {
     Object.defineProperty(options, "now", { get: () => clock.now, enumerable: true });
     return { api: createMockDecisionsApi(options), clock };
   }
-  const BOTH_ON = { enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: true, draftMeetings: false, answerWhatsLeft: false };
+  const BOTH_ON = { enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: true, draftMeetings: false, answerWhatsLeft: false, runQa: false };
 
   it("should seed one finished run that is exactly what the rules give for its report", async () => {
     const data = mockRoadmapData(NOW, MOCK_VIEWER);

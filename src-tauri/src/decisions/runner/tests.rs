@@ -239,6 +239,10 @@ struct ProjectsWorld {
     /// `None`: T3 Code is not installed.
     projects: Mutex<Option<Vec<T3Project>>>,
     default_ref: Mutex<Option<String>>,
+    /// The remote branches the clone has, by name.
+    branches: Mutex<Vec<String>>,
+    /// The bytes free on the data volume; `None` when it cannot be read.
+    free_bytes: Mutex<Option<u64>>,
 }
 
 struct FakeProjects(Arc<ProjectsWorld>);
@@ -250,6 +254,20 @@ impl ProjectSource for FakeProjects {
 
     async fn default_ref(&self, _root: &std::path::Path) -> Option<String> {
         self.0.default_ref.lock().unwrap().clone()
+    }
+
+    async fn branch_ref(&self, _root: &std::path::Path, branch: &str) -> Option<String> {
+        self.0
+            .branches
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|held| held == branch)
+            .then(|| format!("origin/{branch}"))
+    }
+
+    async fn free_bytes(&self, _path: &std::path::Path) -> Option<u64> {
+        *self.0.free_bytes.lock().unwrap()
     }
 }
 
@@ -300,6 +318,9 @@ impl Bench {
                 },
             ])),
             default_ref: Mutex::new(Some(DEFAULT_REF.to_owned())),
+            branches: Mutex::new(vec!["v5.2-dev".to_owned()]),
+            // 500 GB free: room for a QA run.
+            free_bytes: Mutex::new(Some(500_000_000_000)),
         });
         // The registers read the real clock, so this one starts there.
         let clock = Arc::new(Mutex::new(Utc::now()));

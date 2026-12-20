@@ -66,7 +66,7 @@ const FILING: NewDecision = {
   dueAt: null,
   visibility: "team",
 };
-const RUNNER: RunnerSettings = { enabled: true, maxStartsPerDay: 3, gradeNewDecisions: false, groupRoadmap: true, draftMeetings: false, answerWhatsLeft: false };
+const RUNNER: RunnerSettings = { enabled: true, maxStartsPerDay: 3, gradeNewDecisions: false, groupRoadmap: true, draftMeetings: false, answerWhatsLeft: false, runQa: false };
 const EXPECTATION: NewExpectation = {
   what: "Post-quantum identity registration is complete on iOS.",
   why: "",
@@ -181,6 +181,7 @@ function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknow
     roadmapRuns: () => api.roadmapRuns({ epic: "R-3", kind: "whatsLeft" }),
     roadmapRun: () => api.roadmapRun("run_4"),
     stopRoadmapRun: () => api.stopRoadmapRun("run_4"),
+    qaCoverage: () => api.qaCoverage({ epic: "R-3" }),
     nudgeSettings: () => api.nudgeSettings(),
     putNudgeSettings: () => api.putNudgeSettings(NUDGE_CHANGE),
     meetings: () => api.meetings({ show: "all" }),

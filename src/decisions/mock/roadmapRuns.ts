@@ -1,12 +1,14 @@
-// The mock's runs of roadmap jobs ("What's left?"): the calls, on the rules
-// in `roadmapRunEngine.ts`, and a made-up answer about the category PQAI.
-// Loaded on first use, a chunk of its own.
+// The mock's runs of roadmap jobs ("What's left?" and QA): the calls, on the
+// rules in `roadmapRunEngine.ts` and `qaEngine.ts`, a made-up answer about
+// the category PQAI and a made-up QA run of everything. Loaded on first use,
+// a chunk of its own.
 //
 // In a browser (`simulateRunner`), a run the viewer asks for in the app is
 // taken by "this computer" a moment later and answered a few seconds after
-// that, while the runner's two switches are on, so the screen can be seen
-// changing. On the web page, or with a switch off, it waits, as it would for
-// the person's own computer. Tests take, answer, fail and stop runs by hand.
+// that, while the runner's switch and the kind's are on, so the screen can be
+// seen changing. On the web page, or with a switch off, it waits, as it would
+// for the person's own computer. Tests take, answer, fail and stop runs by
+// hand.
 
 import { DecisionsError } from "../api";
 import type {
@@ -15,6 +17,10 @@ import type {
   DecisionsChange,
   ListRoadmapRunsQuery,
   Login,
+  QaCoverageQuery,
+  QaCoverageResponse,
+  QaInput,
+  QaReport,
   RoadmapRun,
   RoadmapRunView,
   RunnerSettings,
@@ -39,6 +45,7 @@ import {
   stopRun,
   type RunWorld,
 } from "./roadmapRunEngine";
+import { QA_MODEL, acceptQaReport, buildQaInput, finishQaRun, qaAskOf, qaCoverageOf, qaScopeTarget } from "./qaEngine";
 
 /** The device and computer the mock's runner takes a run as. */
 export const MOCK_RUN_DEVICE = "dev_mock";
@@ -73,7 +80,9 @@ export interface MockRunsApi {
   /** A computer of the viewer's takes the run: core's `claimRoadmapRun`. */
   takeRun(id: string): Promise<RoadmapRunView>;
   /** Its thread answers with `report`, or with a made-up one: core's `completeRoadmapRun`. */
-  answerRun(id: string, report?: WhatsLeftReport): Promise<RoadmapRunView>;
+  answerRun(id: string, report?: WhatsLeftReport | QaReport): Promise<RoadmapRunView>;
+  /** Core's `readQaCoverage`. */
+  qaCoverage(query: QaCoverageQuery): Promise<QaCoverageResponse>;
   /** It fails with this sentence: core's `failRoadmapRun`. */
   failTheRun(id: string, error: string): Promise<RoadmapRunView>;
   /** Another person asks, for their own computers: core's `askRoadmapRun` as `who`. */
@@ -108,6 +117,45 @@ export function mockWhatsLeftReport(input: WhatsLeftInput): WhatsLeftReport {
     left: left.slice(0, 100),
     notListed: [{ epic: "", text: "An open issue about the same work is in no epic.", refs: [`${input.repository}#7300`] }],
     commits: [{ repository: input.repository, sha: MOCK_SHA }],
+  };
+}
+
+/** A made-up QA report that fits `input`: each epic but the last covered, one failure and one blocked row. */
+export function mockQaReport(input: QaInput): QaReport {
+  const checks: QaReport["checks"] = [];
+  const covered = input.epics.length > 1 ? input.epics.slice(0, -1) : input.epics;
+  covered.forEach((epic, index) => {
+    if (input.parts.includes("testSuite")) {
+      checks.push({ id: `Platform ${epic.title} should work end to end`, title: `${epic.title}, end to end`, source: "testSuite", epics: [epic.id], verdict: "pass", note: "" });
+    }
+    if (input.parts.includes("swiftPlan")) {
+      checks.push({
+        id: `ID-0${(index % 9) + 1}`,
+        title: `${epic.title} in the Swift app`,
+        source: "swiftPlan",
+        epics: [epic.id],
+        verdict: index === 0 ? "fail" : "pass",
+        note: index === 0 ? "The screen shows an error after the state transition is sent." : "",
+      });
+    }
+    if (input.parts.includes("kotlinPlan")) {
+      checks.push({
+        id: `CORE-0${(index % 9) + 1}`,
+        title: `${epic.title} from Core funds in the Kotlin app`,
+        source: "kotlinPlan",
+        epics: [epic.id],
+        verdict: "blocked",
+        note: "Core SPV cannot sync on a three-node local network (no DIP0024 quorum).",
+      });
+    }
+  });
+  checks.sort((a, b) => ["fail", "blocked", "notRun", "pass"].indexOf(a.verdict) - ["fail", "blocked", "notRun", "pass"].indexOf(b.verdict));
+  return {
+    summary: `Made up by the mock: ${checks.length} checks on a local network of three nodes, across ${input.epics.length} ${input.epics.length === 1 ? "epic" : "epics"}.`,
+    network: { kind: "local", nodes: 3, platform: "5.1.1", core: "dashpay/dashd:24", commits: [{ repository: input.repository, sha: MOCK_SHA }] },
+    checks: checks.slice(0, 800),
+    uncoveredEpics: input.epics.filter((epic) => !covered.includes(epic)).map((epic) => epic.id),
+    networkProblems: [],
   };
 }
 
@@ -146,6 +194,22 @@ export function createMockRoadmapRuns(deps: MockRunsDeps): MockRunsApi {
       const answer = acceptReport(run, MOCK_RUN_DEVICE, mockWhatsLeftReport(input), MOCK_RUN_MODEL);
       run = finishRun(run, MOCK_RUN_DEVICE, answer, "thr_mock_whats_left", MOCK_RUN_MODEL, asked + 13 * 60_000);
       runs = [...runs, run];
+      // A QA run of everything, a day ago, on this Mac.
+      const everything = { kind: "everything" } as const;
+      let qaTarget;
+      try {
+        qaTarget = qaScopeTarget(world, everything);
+      } catch {
+        return;
+      }
+      const qaAsked = now() - 86_400_000;
+      const ask = qaAskOf("qa", null)!;
+      let qa = askRun(`run_${++number}`, "qa", everything, qaTarget.title, qaTarget.repo, viewer, qaAsked, ask);
+      const qaInput = buildQaInput(world, everything, qaTarget.repo, ask);
+      qa = claimRun(qa, viewer, MOCK_RUN_DEVICE, MOCK_RUN_COMPUTER, { kind: "qa", ...qaInput }, qaAsked + 60_000);
+      const qaAnswer = acceptQaReport(qa, MOCK_RUN_DEVICE, mockQaReport(qaInput), QA_MODEL);
+      qa = finishQaRun(qa, MOCK_RUN_DEVICE, qaAnswer, "thr_mock_qa", QA_MODEL, qaAsked + 5 * 3_600_000);
+      runs = [...runs, qa];
     })();
     return seeding;
   };
@@ -153,8 +217,11 @@ export function createMockRoadmapRuns(deps: MockRunsDeps): MockRunsApi {
   const take = async (id: string): Promise<RoadmapRunView> => {
     const world = await deps.world();
     const run = giveUpIfExpired(find(id), now());
-    const input = buildInput(world, run.scope, run.repo, lastAnswer(runs, run.kind, run.scope));
-    const taken = claimRun(run, viewer, MOCK_RUN_DEVICE, MOCK_RUN_COMPUTER, { kind: "whatsLeft", ...input }, now());
+    const input =
+      run.kind === "qa"
+        ? ({ kind: "qa", ...buildQaInput(world, run.scope, run.repo, run.qa ?? qaAskOf("qa", null)!) } as const)
+        : ({ kind: "whatsLeft", ...buildInput(world, run.scope, run.repo, lastAnswer(runs, run.kind, run.scope)) } as const);
+    const taken = claimRun(run, viewer, MOCK_RUN_DEVICE, MOCK_RUN_COMPUTER, input, now());
     put(taken);
     changed(id);
     return runViewOf(taken, now());
@@ -171,12 +238,19 @@ export function createMockRoadmapRuns(deps: MockRunsDeps): MockRunsApi {
     return run;
   };
 
-  const answer = (id: string, report?: WhatsLeftReport): RoadmapRunView => {
+  const answer = (id: string, report?: WhatsLeftReport | QaReport): RoadmapRunView => {
     const run = current(id);
     if (!run.input) throw fail("invalid_transition", "This run is already over.");
-    const { kind: _, ...input } = run.input;
-    const kept = acceptReport(run, MOCK_RUN_DEVICE, report ?? mockWhatsLeftReport(input), MOCK_RUN_MODEL);
-    const done = finishRun(run, MOCK_RUN_DEVICE, kept, `thr_mock_${id}`, MOCK_RUN_MODEL, now());
+    let done: RoadmapRun;
+    if (run.input.kind === "qa") {
+      const { kind: _, ...input } = run.input;
+      const kept = acceptQaReport(run, MOCK_RUN_DEVICE, (report as QaReport | undefined) ?? mockQaReport(input), QA_MODEL);
+      done = finishQaRun(run, MOCK_RUN_DEVICE, kept, `thr_mock_${id}`, QA_MODEL, now());
+    } else {
+      const { kind: _, ...input } = run.input;
+      const kept = acceptReport(run, MOCK_RUN_DEVICE, (report as WhatsLeftReport | undefined) ?? mockWhatsLeftReport(input), MOCK_RUN_MODEL);
+      done = finishRun(run, MOCK_RUN_DEVICE, kept, `thr_mock_${id}`, MOCK_RUN_MODEL, now());
+    }
     put(done);
     changed(id);
     return runViewOf(done, now());
@@ -185,7 +259,8 @@ export function createMockRoadmapRuns(deps: MockRunsDeps): MockRunsApi {
   /** "This computer" picks the run up and answers it, as the runner would with both switches on. */
   const simulate = (id: string) => {
     const runner = deps.runner();
-    if (!deps.simulateRunner || deps.mode !== "app" || !runner.enabled || !runner.answerWhatsLeft) return;
+    const kindOn = find(id).kind === "qa" ? runner.runQa : runner.answerWhatsLeft;
+    if (!deps.simulateRunner || deps.mode !== "app" || !runner.enabled || !kindOn) return;
     setTimeout(() => {
       void take(id)
         .then(() => setTimeout(() => {
@@ -205,8 +280,10 @@ export function createMockRoadmapRuns(deps: MockRunsDeps): MockRunsApi {
     const open = openRun(runs, request.kind, request.scope, by, now());
     if (open) return { run: runViewOf(open, now()), already: true };
     runs = runs.map((run) => (run.kind === request.kind ? giveUpIfExpired(run, now()) : run));
-    const target = scopeTarget(await deps.world(), request.scope);
-    const run = askRun(`run_${++number}`, request.kind, request.scope, target.title, target.repo, by, now());
+    const qa = qaAskOf(request.kind, request.qa);
+    const world = await deps.world();
+    const target = request.kind === "qa" ? qaScopeTarget(world, request.scope) : scopeTarget(world, request.scope);
+    const run = askRun(`run_${++number}`, request.kind, request.scope, target.title, target.repo, by, now(), qa);
     runs = [...runs, run];
     changed(run.id);
     if (sameLogin(by, viewer)) simulate(run.id);
@@ -245,6 +322,12 @@ export function createMockRoadmapRuns(deps: MockRunsDeps): MockRunsApi {
     takeRun: take,
     async answerRun(id, report) {
       return answer(id, report);
+    },
+    async qaCoverage(query) {
+      await wait();
+      guard();
+      await seed();
+      return qaCoverageOf(await deps.world(), runs, query);
     },
     async failTheRun(id, error) {
       const failed = failRun(current(id), MOCK_RUN_DEVICE, error, null, now());

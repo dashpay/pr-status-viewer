@@ -33,8 +33,12 @@ pub const REACHES: &[&str] = &[
     port::ReadQuestion::NAME,
     port::ReadRoadmap::NAME,
     port::ReadEpic::NAME,
-    // The answers to "What's left?" a person asked for: reading only.
+    // The answers to "What's left?" and QA a person asked for, one run
+    // (the thread of a QA run reads its own, to know when it was
+    // stopped), and what QA has shown of an epic: reading only.
     port::ListRoadmapRuns::NAME,
+    port::ReadRoadmapRun::NAME,
+    port::ReadQaCoverage::NAME,
 ];
 
 /// Words no command and no MCP tool may have in its name: each names

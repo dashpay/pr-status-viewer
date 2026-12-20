@@ -12,7 +12,8 @@ use decisions_core::ids::Login;
 use decisions_core::link::{Direction, Effect, Link};
 use decisions_core::question::{Step as QuestionStep, StepKind as QuestionStepKind};
 use decisions_core::roadmap::runs::{
-    AnswerLine, AnswerRef, LeftLine, RunAnswer, RunScope, RunState, RunStateKind,
+    AnswerLine, AnswerRef, LeftLine, QaAnswer, QaCheck, QaCoverage, RunAnswer, RunScope, RunState,
+    RunStateKind, VerdictCounts,
 };
 use decisions_core::roadmap::{Area, Category, Epic, Item, ItemState, Rollup, Tally};
 use decisions_core::status::{DeferUntil, Status};
@@ -941,6 +942,7 @@ pub fn whats_left(
                 match scope {
                     RunScope::Epic { epic } => epic.to_string(),
                     RunScope::Category { category } => category.to_string(),
+                    RunScope::Everything { .. } => "everything".to_owned(),
                 },
                 flat(&run.title)
             ));
@@ -1003,6 +1005,226 @@ pub fn category(category: &Category, open: usize, closed: usize) -> String {
         text.push_str(&format!("\n     {}", flat(summary)));
     }
     text
+}
+
+/// One check of a QA answer, as one line.
+fn qa_check(check: &QaCheck) -> String {
+    let mut line = format!(
+        "  - {}: {} [{}] ({})",
+        check.verdict.label(),
+        flat(&check.id),
+        check.source.label(),
+        flat(&check.title)
+    );
+    if !check.epics.is_empty() {
+        let epics: Vec<String> = check.epics.iter().map(ToString::to_string).collect();
+        line.push_str(&format!(" covers {}", epics.join(", ")));
+    }
+    if !check.note.is_empty() {
+        line.push_str(&format!(". {}", flat(&check.note)));
+    }
+    line
+}
+
+/// The network and the counts of a QA answer, and its summary.
+fn qa_answer_head(answer: &QaAnswer, lines: &mut Vec<String>) {
+    let counts = answer.counts;
+    let commits: Vec<String> = answer
+        .network
+        .commits
+        .iter()
+        .map(|commit| {
+            let sha = commit.sha.as_str();
+            format!("{}@{}", commit.repo, &sha[..sha.len().min(12)])
+        })
+        .collect();
+    lines.push(format!(
+        "{} of {} passed, {} failed, {} blocked, {} not run, on a local network of {} nodes (Platform {}, Core {}), at {}.",
+        counts.passed,
+        counts.total,
+        counts.failed,
+        counts.blocked,
+        counts.not_run,
+        answer.network.nodes,
+        or_unknown(&answer.network.platform),
+        or_unknown(&answer.network.core),
+        commits.join(", ")
+    ));
+    lines.push(String::new());
+    lines.extend(answer.summary.lines().map(flat));
+    if !answer.network_problems.is_empty() {
+        lines.push(String::new());
+        lines.push("Bringing the network up:".to_owned());
+        lines.extend(
+            answer
+                .network_problems
+                .iter()
+                .map(|line| format!("  - {}", flat(line))),
+        );
+    }
+}
+
+fn or_unknown(text: &str) -> &str {
+    if text.is_empty() { "unknown" } else { text }
+}
+
+/// One run of a roadmap job: what it is, where it stands, and its answer
+/// once it has one. The second line always starts `State: ` and the
+/// state's own word, so that a thread can read it.
+pub fn run(view: &RoadmapRunView) -> String {
+    let mut lines = vec![format!(
+        "{}: {} about {} ({}), asked by {} on {}.",
+        view.id,
+        view.kind.label(),
+        view.scope,
+        flat(&view.title),
+        view.asked_by,
+        day_and_time(view.asked_at)
+    )];
+    let state = match &view.state {
+        RunState::Asked => format!(
+            "State: asked. It waits for a computer of {}'s.",
+            view.run_by
+        ),
+        RunState::Running => format!(
+            "State: running, on {} since {}.",
+            view.computer.as_deref().unwrap_or("a computer"),
+            day_and_time(view.started_at.unwrap_or(view.asked_at))
+        ),
+        RunState::Done { .. } => format!(
+            "State: done, on {}{}.",
+            view.computer.as_deref().unwrap_or("a computer"),
+            view.ended_at
+                .map(|at| format!(" at {}", day_and_time(at)))
+                .unwrap_or_default()
+        ),
+        RunState::Failed { error } => format!("State: failed. {}", flat(error)),
+        RunState::Stopped { by } => format!(
+            "State: stopped by {by}. Stop now: end what you started and hand in what you have."
+        ),
+    };
+    lines.push(state);
+    if let Some(qa) = &view.qa {
+        let parts: Vec<&str> = qa.parts.iter().map(|part| part.label()).collect();
+        lines.push(format!(
+            "Tests {} at {}.",
+            parts.join(", "),
+            qa.branch.as_ref().map_or_else(
+                || "the suggested branch".to_owned(),
+                |branch| branch.to_string()
+            )
+        ));
+    }
+    match &view.state {
+        RunState::Done {
+            answer: RunAnswer::Qa(answer),
+        } => {
+            lines.push(String::new());
+            qa_answer_head(answer, &mut lines);
+            lines.push(String::new());
+            if answer.checks.is_empty() {
+                lines.push("Checks: none.".to_owned());
+            } else {
+                lines.push("Checks:".to_owned());
+                lines.extend(answer.checks.iter().map(qa_check));
+            }
+            if !answer.uncovered.is_empty() {
+                let epics: Vec<String> = answer.uncovered.iter().map(ToString::to_string).collect();
+                lines.push(String::new());
+                lines.push(format!("No check covers {}.", epics.join(", ")));
+            }
+        }
+        RunState::Done {
+            answer: RunAnswer::WhatsLeft(_),
+        } => {
+            lines.push(String::new());
+            lines.push(whats_left(&view.scope, Some(view), Some(view)));
+        }
+        _ => {}
+    }
+    lines.join("\n")
+}
+
+/// How the checks came out, as a line says it: "12 of 14 checks passed,
+/// 1 failed, 1 blocked". Failed, blocked and not run are named only when
+/// there are some.
+fn counts_in_words(counts: &VerdictCounts) -> String {
+    let mut words = vec![format!(
+        "{} of {} {} passed",
+        counts.passed,
+        counts.total,
+        if counts.total == 1 { "check" } else { "checks" }
+    )];
+    if counts.failed > 0 {
+        words.push(format!("{} failed", counts.failed));
+    }
+    if counts.blocked > 0 {
+        words.push(format!("{} blocked", counts.blocked));
+    }
+    if counts.not_run > 0 {
+        words.push(format!("{} not run", counts.not_run));
+    }
+    words.join(", ")
+}
+
+/// What QA has shown of `epic`: the latest finished QA run that had it in
+/// scope (`run`), and each of its checks that covers the epic.
+pub fn epic_qa(
+    epic: &decisions_core::ids::EpicId,
+    coverage: &QaCoverage,
+    run: Option<&RoadmapRunView>,
+) -> String {
+    let answer = run.and_then(|view| match &view.state {
+        RunState::Done {
+            answer: RunAnswer::Qa(answer),
+        } => Some(answer),
+        _ => None,
+    });
+    match coverage {
+        QaCoverage::NeverRun => format!(
+            "QA of {epic}: never run. No finished QA run had it in scope. A person asks for QA in the app or on the web page."
+        ),
+        QaCoverage::NotCovered { run: id, ended_at } => format!(
+            "QA of {epic}: no check covers this. The latest QA run that had it in scope, {id}, ended {}.",
+            day_and_time(*ended_at)
+        ),
+        QaCoverage::NoNetwork { run: id, ended_at } => format!(
+            "QA of {epic}: no network came up. The latest QA run that had it in scope, {id}, ended {} without bringing its local network up, so it tested nothing, and no earlier run tested it.",
+            day_and_time(*ended_at)
+        ),
+        QaCoverage::Tested {
+            run: id,
+            ended_at,
+            counts,
+            commit,
+            ..
+        } => {
+            let mut lines = vec![format!(
+                "QA of {epic}: {} on a local network, {}, at {}, in {id}.",
+                counts_in_words(counts),
+                day_and_time(*ended_at),
+                commit.as_ref().map_or_else(
+                    || "an unknown commit".to_owned(),
+                    |commit| {
+                        let sha = commit.sha.as_str();
+                        format!("{}@{}", commit.repo, &sha[..sha.len().min(12)])
+                    }
+                )
+            )];
+            if let Some(answer) = answer {
+                lines.push(String::new());
+                lines.push("Checks that cover it:".to_owned());
+                lines.extend(
+                    answer
+                        .checks
+                        .iter()
+                        .filter(|check| check.epics.contains(epic))
+                        .map(qa_check),
+                );
+            }
+            lines.join("\n")
+        }
+    }
 }
 
 #[cfg(test)]

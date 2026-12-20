@@ -1,7 +1,8 @@
-// The mock's copy of core's rules for runs of roadmap jobs ("What's left?"):
-// `crates/decisions-core/src/roadmap/runs/mod.rs`, `whats_left.rs` and
-// `api/runs.rs`. Only the mock uses it. Its test replays core's fixture
-// (`roadmap-run.json`) through these rules, so change it together with core.
+// The mock's copy of core's rules for runs of roadmap jobs ("What's left?"
+// and QA): `crates/decisions-core/src/roadmap/runs/mod.rs`, `whats_left.rs`
+// and `api/runs.rs`; QA's own rules are in `qaEngine.ts`. Only the mock uses
+// it. Its tests replay core's fixtures (`roadmap-run.json`, `qa-run.json`)
+// through these rules, so change it together with core.
 
 import { DecisionsError } from "../api";
 import { QUESTION_STATE_LABEL } from "../lib/questionText";
@@ -20,6 +21,7 @@ import type {
   ListRoadmapRunsQuery,
   Login,
   Problem,
+  QaAsk,
   Question,
   ReadCommit,
   Repo,
@@ -56,6 +58,7 @@ export const MAX_WHATS_LEFT_COMMITS = 10;
 export const MAX_RUN_PROBLEMS = 50;
 export const MAX_RUNS_LISTED = 200;
 const MAX_FAILURE_CHARS = 2000;
+export const iso_ = (ms: number) => new Date(ms).toISOString().replace(/\.000Z$/, "Z");
 
 const HOUR = 3_600_000;
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.000Z$/, "Z");
@@ -73,20 +76,37 @@ export function nobodyTookIt(runBy: Login): string {
   return `No computer of ${runBy}'s took it within ${ROADMAP_RUN_WAIT_HOURS} hours. That computer needs "This computer carries out decisions" and the switch for this job on, and T3 Code with a project of the repository.`;
 }
 
+/** Core's `Area::label`, for `scopeText`. */
+const AREA_WORD = { mobile: "Mobile", platform: "Platform", core: "Core" } as const;
+
 /** Core's `RunScope` as `Display` writes it. */
 export function scopeText(scope: RunScope): string {
+  if (scope.kind === "everything") return scope.area ? `everything in ${AREA_WORD[scope.area]}` : "everything";
   return scope.kind === "epic" ? `epic ${scope.epic}` : `category ${scope.category}`;
 }
 
+/** Core's `RunScope` equality: everything of one area is another scope than everything. */
 export function sameScope(a: RunScope, b: RunScope): boolean {
+  if (a.kind === "everything") return b.kind === "everything" && (a.area ?? null) === (b.area ?? null);
   return a.kind === "epic" ? b.kind === "epic" && a.epic === b.epic : b.kind === "category" && a.category === b.category;
+}
+
+/** Core's `run_lease`: three hours for "What's left?", nine for QA. */
+export function leaseSeconds(kind: RunKind): number {
+  return kind === "qa" ? 9 * 3600 : ROADMAP_RUN_LEASE_SECONDS;
+}
+
+/** Core's refusal of "What's left?" about everything. */
+function notOfEverything(): DecisionsError {
+  const message = "“What's left?” is asked of one epic or one category.";
+  return fail("invalid_input", `scope: ${message}`, [{ field: "scope", message }]);
 }
 
 // ---------------------------------------------------------------------------
 // The run's moves.
 
-export function askRun(id: string, kind: RunKind, scope: RunScope, title: string, repo: Repo, by: Login, now: number): RoadmapRun {
-  return {
+export function askRun(id: string, kind: RunKind, scope: RunScope, title: string, repo: Repo, by: Login, now: number, qa: QaAsk | null = null): RoadmapRun {
+  const run: RoadmapRun = {
     id,
     kind,
     scope,
@@ -102,6 +122,9 @@ export function askRun(id: string, kind: RunKind, scope: RunScope, title: string
     endedAt: null,
     input: null,
   };
+  // Left out of the JSON for every kind but QA, as core does.
+  if (qa) run.qa = qa;
+  return run;
 }
 
 const waitEndsAt = (run: RoadmapRun) => ms(run.askedAt) + ROADMAP_RUN_WAIT_HOURS * HOUR;
@@ -144,7 +167,7 @@ export function checkClaim(run: RoadmapRun, caller: Login, now: number): void {
 /** Core's `RoadmapRun::claim`. */
 export function claimRun(run: RoadmapRun, caller: Login, device: string, computer: string, input: RunInput, now: number): RoadmapRun {
   checkClaim(run, caller, now);
-  const claim: WorkClaim = { device, computer, claimedAt: iso(now), expiresAt: iso(now + ROADMAP_RUN_LEASE_SECONDS * 1000) };
+  const claim: WorkClaim = { device, computer, claimedAt: iso(now), expiresAt: iso(now + leaseSeconds(run.kind) * 1000) };
   return { ...run, claim, state: { state: "running" }, input };
 }
 
@@ -160,6 +183,10 @@ export function acceptReport(run: RoadmapRun, device: string, report: WhatsLeftR
   if (!run.input) throw fail("invalid_transition", "This run is already over.");
   const problems: Problem[] = [];
   if (!model.trim()) problems.push({ field: "model", message: "The model's name is empty." });
+  if (run.input.kind !== "whatsLeft") {
+    problems.push({ field: "report.kind", message: "The report is not of the run's kind." });
+    throw fail("invalid_input", problems.map((p) => `${p.field}: ${p.message}`).join(" "), problems);
+  }
   const { answer, problems: found } = readReport(report, run.input);
   problems.push(...found);
   if (problems.length > 0) throw fail("invalid_input", problems.map((p) => `${p.field}: ${p.message}`).join(" "), problems);
@@ -206,7 +233,7 @@ export function lastAnswer(runs: readonly RoadmapRun[], kind: RunKind, scope: Ru
 /** Core's `RoadmapRunView::of`. */
 export function runViewOf(run: RoadmapRun, now: number): RoadmapRunView {
   const { state, endedAt } = stateAt(run, now);
-  return {
+  const view: RoadmapRunView = {
     id: run.id,
     kind: run.kind,
     scope: run.scope,
@@ -223,6 +250,8 @@ export function runViewOf(run: RoadmapRun, now: number): RoadmapRunView {
     model: run.model,
     endedAt,
   };
+  if (run.qa) view.qa = run.qa;
+  return view;
 }
 
 function matches(query: ListRoadmapRunsQuery, run: RoadmapRun): boolean {
@@ -302,6 +331,7 @@ function openEpicsOf(epics: readonly Epic[], category: CategoryName): Epic[] {
 
 /** Core's `scope_target`: the title and the repository, or a refusal with core's sentence. */
 export function scopeTarget(world: RunWorld, scope: RunScope): { title: string; repo: Repo } {
+  if (scope.kind === "everything") throw notOfEverything();
   if (scope.kind === "epic") {
     const epic = world.epics.find((e) => e.id === scope.epic);
     if (!epic) throw fail("not_found", `There is no epic ${scope.epic}.`);
@@ -361,7 +391,7 @@ function expectationItem(world: RunWorld, id: string): WhatsLeftItem {
 }
 
 /** Core's `item_of`: an issue or a pull request carries what an app last saw of it on GitHub, once one has. */
-function itemOf(world: RunWorld, join: EpicJoin): WhatsLeftItem {
+export function itemOf(world: RunWorld, join: EpicJoin): WhatsLeftItem {
   const item = join.item;
   if (item.kind === "issue" || item.kind === "pullRequest") {
     return {
@@ -382,6 +412,7 @@ export function buildInput(world: RunWorld, scope: RunScope, repository: Repo, p
   let summary: string | null;
   let chosen: Epic[];
   let leftOut = 0;
+  if (scope.kind === "everything") throw notOfEverything();
   if (scope.kind === "epic") {
     const epic = world.epics.find((e) => e.id === scope.epic);
     if (!epic) throw fail("not_found", `There is no epic ${scope.epic}.`);
@@ -441,7 +472,7 @@ export function buildInput(world: RunWorld, scope: RunScope, repository: Repo, p
     epics,
     leftOutCount: leftOut,
     previous:
-      answered && answered.state.state === "done"
+      answered && answered.state.state === "done" && answered.state.answer.kind === "whatsLeft"
         ? { answeredAt: answered.endedAt!, answer: withoutKind(answered.state.answer) }
         : null,
     // Core cuts an input longer than its `MAX_RUN_INPUT_CHARS` down; the mock's are far shorter.

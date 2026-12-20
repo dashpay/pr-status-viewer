@@ -222,7 +222,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         let watch = Self::grouping_watch(run, thread);
         match self.look(&watch, now).await {
             Seen::Running | Seen::Waiting => false,
-            Seen::Failed(why) => self.fail_grouping(hub, run, why).await,
+            Seen::Failed(why) | Seen::GaveUp(why) => self.fail_grouping(hub, run, why).await,
             Seen::HandedIn(Err(failure)) => {
                 self.fail_grouping(hub, run, gave_none(NOUN, &failure))
                     .await

@@ -264,6 +264,7 @@ pub(super) async fn read_everything(world: &World) {
         vec!["category", "list"],
         vec!["epic", "whats-left", "R-1"],
         vec!["category", "whats-left", "pqai"],
+        vec!["epic", "qa", "R-1"],
         vec!["team", "list"],
     ] {
         world.ok(&args).await;
@@ -282,6 +283,7 @@ pub(super) async fn read_everything(world: &World) {
         ("categories_list", json!({})),
         ("epics_whats_left", json!({"id": "R-1"})),
         ("categories_whats_left", json!({"name": "pqai"})),
+        ("epics_qa", json!({"id": "R-1"})),
         ("teams_list", json!({})),
     ] {
         mcp::call_tool(&world.app, name, arguments)
@@ -289,6 +291,16 @@ pub(super) async fn read_everything(world: &World) {
             .unwrap_or_else(|| panic!("{name} is not a tool"))
             .unwrap_or_else(|failure| panic!("{name}: {failure:?}"));
     }
+    // One run, which nobody asked for here: the register says so, and the
+    // call was made.
+    let missing = world.app.roadmap_run(&"run_99".parse().unwrap()).await;
+    assert!(missing.is_err());
+    assert!(
+        mcp::call_tool(&world.app, "runs_read", json!({"id": "run_99"}))
+            .await
+            .unwrap()
+            .is_err()
+    );
 }
 
 fn lines(output: &crate::output::Output) -> Vec<&str> {
@@ -972,6 +984,7 @@ async fn should_read_through_mcp_as_through_the_command_line() {
             json!({"name": "pqai"}),
             vec!["category", "whats-left", "pqai"],
         ),
+        ("epics_qa", json!({"id": "R-1"}), vec!["epic", "qa", "R-1"]),
         ("teams_list", json!(null), vec!["team", "list"]),
     ] {
         let by_tool = mcp::call_tool(&world.app, name, arguments.clone())
@@ -1222,7 +1235,10 @@ fn should_take_a_search_as_the_command_line_gives_it() {
         vec!["decide", "question", "read", "E-1"],
         vec!["decide", "epic", "read", "Q-1"],
     ] {
-        assert!(crate::cli::Cli::try_parse_from(&args).is_err(), "{args:?}");
+        assert!(
+            <crate::cli::Cli as clap::Parser>::try_parse_from(&args).is_err(),
+            "{args:?}"
+        );
     }
 }
 
@@ -1256,6 +1272,7 @@ async fn should_show_the_latest_answer_to_whats_left_and_never_ask_for_one() {
                 scope: RunScope::Epic {
                     epic: EpicId::numbered(1),
                 },
+                qa: None,
             },
         )
         .await
@@ -1338,4 +1355,156 @@ async fn should_show_the_latest_answer_to_whats_left_and_never_ask_for_one() {
         .unwrap()
         .unwrap();
     assert_eq!(by_tool, shown);
+}
+
+#[tokio::test]
+async fn should_read_a_qa_run_and_what_it_showed_of_an_epic_and_never_ask_or_stop() {
+    use decisions_core::api::{
+        AskRoadmapRunRequest, ClaimRoadmapRunRequest, CompleteRoadmapRunRequest,
+    };
+    use decisions_core::roadmap::runs::qa::{QaCheckReport, QaNetworkReport};
+    use decisions_core::roadmap::runs::whats_left::CommitEntry;
+    use decisions_core::roadmap::runs::{
+        CheckSource, QaNetworkKind, QaReport, RunKind, RunReport, RunScope, Verdict,
+    };
+
+    let world = world();
+    seed(&world).await;
+    let never = world.ok(&["epic", "qa", "R-1"]).await;
+    assert!(
+        never.text.starts_with("QA of R-1: never run."),
+        "{}",
+        never.text
+    );
+
+    // Sam asks for QA of everything in the app, and his Mac takes it.
+    let sam = person(&world, "sam");
+    let asked = sam
+        .call::<port::AskRoadmapRun>(
+            &(),
+            &AskRoadmapRunRequest {
+                kind: RunKind::Qa,
+                scope: RunScope::everything(),
+                qa: None,
+            },
+        )
+        .await
+        .unwrap();
+    let id = asked.run.id.to_string();
+    let waiting = world.ok(&["run", "read", &id]).await;
+    let lines: Vec<&str> = waiting.text.lines().collect();
+    assert!(
+        lines[0].starts_with(&format!(
+            "{id}: QA about everything (Everything), asked by sam"
+        )),
+        "{}",
+        lines[0]
+    );
+    assert!(lines[1].starts_with("State: asked."), "{}", lines[1]);
+    assert_eq!(waiting.json["run"]["state"]["state"], "asked");
+    sam.call::<port::ClaimRoadmapRun>(
+        &asked.run.id,
+        &ClaimRoadmapRunRequest {
+            key: "qa-decide-1".parse().unwrap(),
+        },
+    )
+    .await
+    .unwrap();
+    let running = world.ok(&["run", "read", &id]).await;
+    assert!(
+        running
+            .text
+            .lines()
+            .nth(1)
+            .unwrap()
+            .starts_with("State: running, on ")
+    );
+    sam.call::<port::CompleteRoadmapRun>(
+        &asked.run.id,
+        &CompleteRoadmapRunRequest {
+            report: RunReport::Qa(QaReport {
+                summary: "Identities work on a local network.".to_owned(),
+                network: QaNetworkReport {
+                    kind: QaNetworkKind::Local,
+                    nodes: 3,
+                    platform: "2.1.0-dev.3".to_owned(),
+                    core: String::new(),
+                    commits: vec![CommitEntry {
+                        repository: "dashpay/platform".to_owned(),
+                        sha: "abc1234def5678abc1234def5678abc1234def56".to_owned(),
+                    }],
+                },
+                checks: vec![QaCheckReport {
+                    id: "CORE-05".to_owned(),
+                    title: "Create an identity".to_owned(),
+                    source: CheckSource::SwiftPlan,
+                    epics: vec!["R-1".to_owned()],
+                    verdict: Verdict::Fail,
+                    note: "The key type is missing.".to_owned(),
+                }],
+                uncovered_epics: Vec::new(),
+                network_problems: Vec::new(),
+            }),
+            thread: ThreadId::parse("thr_qa").unwrap(),
+            model: "claude-opus-5-5".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let done = world.ok(&["run", "read", &id]).await;
+    assert!(done.text.contains("State: done, on "), "{}", done.text);
+    assert!(
+        done.text.contains(
+            "0 of 1 passed, 1 failed, 0 blocked, 0 not run, on a local network of 3 nodes (Platform 2.1.0-dev.3, Core unknown), at dashpay/platform@abc1234def56."
+        ),
+        "{}",
+        done.text
+    );
+    assert!(
+        done.text.contains(
+            "  - Failed: CORE-05 [Swift plan] (Create an identity) covers R-1. The key type is missing."
+        ),
+        "{}",
+        done.text
+    );
+    let shown = world.ok(&["epic", "qa", "R-1"]).await;
+    assert!(
+        shown
+            .text
+            .starts_with("QA of R-1: 0 of 1 check passed, 1 failed on a local network, "),
+        "{}",
+        shown.text
+    );
+    assert!(
+        shown
+            .text
+            .contains("Checks that cover it:\n  - Failed: CORE-05")
+    );
+    assert_eq!(shown.json["coverage"]["state"], "tested");
+    assert_eq!(shown.json["run"]["id"], id.as_str());
+    // The same through MCP.
+    let by_tool = mcp::call_tool(&world.app, "runs_read", json!({"id": id}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(by_tool, done);
+    let by_tool = mcp::call_tool(&world.app, "epics_qa", json!({"id": "R-1"}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(by_tool, shown);
+    // There is no command to ask for QA or to stop a run.
+    for attempt in [
+        vec!["run", "stop", id.as_str()],
+        vec!["epic", "qa-start", "R-1"],
+        vec!["run", "ask"],
+    ] {
+        assert!(
+            <crate::cli::Cli as clap::Parser>::try_parse_from(
+                std::iter::once("decide").chain(attempt.iter().copied())
+            )
+            .is_err()
+        );
+    }
 }

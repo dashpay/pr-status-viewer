@@ -171,6 +171,7 @@ pub const NOT_LOCAL: &[&str] = &[
     port::CompleteRoadmapRun::NAME,
     port::FailRoadmapRun::NAME,
     port::StopRoadmapRun::NAME,
+    port::ReadQaCoverage::NAME,
     // The feed is what other tools of the team's read of the team's
     // register. A restricted register has none: nothing of it may reach
     // another tool.

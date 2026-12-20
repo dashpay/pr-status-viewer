@@ -2169,6 +2169,8 @@ export interface RunnerSettings {
   draftMeetings: boolean;
   /** "Answer “What's left?” on this computer". Off by default, and it does nothing while `enabled` is off. */
   answerWhatsLeft: boolean;
+  /** "Run QA on this computer". Off by default, and it does nothing while `enabled` is off. */
+  runQa: boolean;
 }
 
 /** Defined by the UI. Body of `decisions_bring_in_meeting`: pasted meeting text, kept on this computer until the runner drafts it. */

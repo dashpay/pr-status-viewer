@@ -178,7 +178,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
   let seq = 100;
   let actionNo = 100;
   let eventNo = 1000;
-  let runner: RunnerSettings = { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false };
+  let runner: RunnerSettings = { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false, runQa: false };
   let connection: DecisionsConnection =
     state === "signedOut"
       ? { address: MOCK_ADDRESS, state: "signedOut", login: null, message: "The service did not accept this computer's token. Sign in again." }
@@ -1036,6 +1036,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     roadmapRuns: async (query) => (await runsMock()).roadmapRuns(query),
     roadmapRun: async (id) => (await runsMock()).roadmapRun(id),
     stopRoadmapRun: async (id) => (await runsMock()).stopRoadmapRun(id),
+    qaCoverage: async (query) => (await runsMock()).qaCoverage(query),
     roadmap: async (query) => (await roadmapMock()).roadmap(query),
     epic: async (id) => (await roadmapMock()).epic(id),
     createEpic: async (request) => (await roadmapMock()).createEpic(request),

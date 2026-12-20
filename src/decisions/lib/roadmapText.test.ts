@@ -250,6 +250,7 @@ describe("words for the automatic grouping", () => {
     groupRoadmap: true,
     draftMeetings: false,
     answerWhatsLeft: false,
+    runQa: false,
     ...extra,
   });
 

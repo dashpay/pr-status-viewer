@@ -20,7 +20,7 @@ import {
 
 const NOW = Date.UTC(2026, 11, 18, 12);
 const mock = (options: MockDecisionsOptions = {}) => createMockDecisionsApi({ latencyMs: 0, now: NOW, simulateRunner: false, ...options });
-const ON = { enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: true, answerWhatsLeft: false };
+const ON = { enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: true, answerWhatsLeft: false, runQa: false };
 
 async function refusal(pending: Promise<unknown>): Promise<DecisionsError> {
   try {
@@ -160,7 +160,7 @@ describe("this computer's meetings", () => {
     const waiting = async () => (await api.meetingQueue()).find((e) => e.state === "waiting")?.reason;
     expect((await api.meetingQueue()).map((e) => e.state)).toEqual(["drafting", "waiting", "failed", "waiting"]);
     expect(await waiting()).toBe(MOCK_QUEUE_RUNNER_OFF);
-    await api.setRunnerSettings({ ...ON, draftMeetings: false, answerWhatsLeft: false });
+    await api.setRunnerSettings({ ...ON, draftMeetings: false, answerWhatsLeft: false, runQa: false });
     expect(await waiting()).toBe(MOCK_QUEUE_SWITCH_OFF);
     await api.setRunnerSettings(ON);
     expect(await waiting()).toBe(MOCK_QUEUE_CAP);

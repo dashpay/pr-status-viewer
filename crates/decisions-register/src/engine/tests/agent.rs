@@ -587,6 +587,7 @@ fn attempt(
                     scope: decisions_core::roadmap::runs::RunScope::Epic {
                         epic: decisions_core::ids::EpicId::numbered(1),
                     },
+                    qa: None,
                 },
                 now,
             )
@@ -644,6 +645,9 @@ fn attempt(
             .map(drop),
         "stopRoadmapRun" => register
             .stop_roadmap_run(caller, &"run_1".parse().unwrap(), now)
+            .map(drop),
+        "readQaCoverage" => register
+            .read_qa_coverage(caller, decisions_core::api::QaCoverageQuery::default(), now)
             .map(drop),
         "readFeed" => register
             .read_feed(caller, decisions_core::api::ReadFeedQuery::default(), now)

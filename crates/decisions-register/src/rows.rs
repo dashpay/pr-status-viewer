@@ -1,6 +1,8 @@
 //! Rows: reading and writing each table. Nothing here knows a rule; the
 //! engine decides what to write and these functions write it.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, SecondsFormat, Utc};
 use decisions_core::action::{Action, ActionState};
 use decisions_core::api::{
@@ -21,7 +23,7 @@ use decisions_core::job::{GradingJob, JobState};
 use decisions_core::meeting::Meeting;
 use decisions_core::nudge::{NudgeRecord, NudgeSettings};
 use decisions_core::question::Question;
-use decisions_core::roadmap::runs::{RoadmapRun, RunKind, RunScope};
+use decisions_core::roadmap::runs::{EpicQaRecord, RoadmapRun, RunKind, RunScope};
 use decisions_core::roadmap::{Category, Epic, GroupingRun, IssueRef};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -1271,11 +1273,14 @@ pub(crate) fn update_grouping_run(conn: &Connection, run: &GroupingRun) -> Run<(
     Ok(())
 }
 
-/// How a run's scope is kept in its row: `epic:R-3` or `category:pqai`.
+/// How a run's scope is kept in its row: `epic:R-3`, `category:pqai` or
+/// `everything`.
 fn scope_key(scope: &RunScope) -> String {
     match scope {
         RunScope::Epic { epic } => format!("epic:{epic}"),
         RunScope::Category { category } => format!("category:{category}"),
+        RunScope::Everything { area: None } => "everything".to_owned(),
+        RunScope::Everything { area: Some(area) } => format!("everything:{}", area.as_str()),
     }
 }
 
@@ -1373,6 +1378,8 @@ pub(crate) fn listed_roadmap_runs(
     let about = query.about.map(|about| match about {
         ScopeKind::Epic => "epic:%",
         ScopeKind::Category => "category:%",
+        // `everything` and `everything:mobile` alike.
+        ScopeKind::Everything => "everything%",
     });
     let kind = query.kind.as_ref().map(key_of).transpose()?;
     let mut statement = conn.prepare_cached(
@@ -1406,6 +1413,43 @@ pub(crate) fn listed_roadmap_runs(
         )?
         .collect::<Result<_, _>>()?;
     runs_of(records)
+}
+
+/// What the register keeps of each of `epics` that a QA run that answered
+/// had in scope (core's `EpicQaRecord`); an epic with none is not in the
+/// map. One small row per epic: no run, and nothing a thread was given,
+/// is read.
+pub(crate) fn qa_records<'a>(
+    conn: &Connection,
+    epics: impl IntoIterator<Item = &'a EpicId>,
+) -> Run<BTreeMap<EpicId, EpicQaRecord>> {
+    let mut statement = conn.prepare_cached("SELECT record FROM qa_coverage WHERE epic = ?1")?;
+    let mut records = BTreeMap::new();
+    for epic in epics {
+        let record: Option<String> = statement
+            .query_row([epic.as_str()], |row| row.get(0))
+            .optional()?;
+        if let Some(record) = record {
+            records.insert(epic.clone(), from_json(&record, "a QA record")?);
+        }
+    }
+    Ok(records)
+}
+
+/// Keeps `record` as what QA has shown of `epic`, in place of what was
+/// kept.
+pub(crate) fn put_qa_record(conn: &Connection, epic: &EpicId, record: &EpicQaRecord) -> Run<()> {
+    let run = record
+        .coverage
+        .run()
+        .map(RoadmapRunId::as_str)
+        .unwrap_or("");
+    conn.execute(
+        "INSERT INTO qa_coverage (epic, run, record) VALUES (?1, ?2, ?3)
+         ON CONFLICT (epic) DO UPDATE SET run = excluded.run, record = excluded.record",
+        params![epic.as_str(), run, to_json(record)?],
+    )?;
+    Ok(())
 }
 
 /// The run of a roadmap job with this id, with what its thread was given,

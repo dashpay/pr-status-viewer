@@ -343,6 +343,7 @@ serve! {
     CompleteRoadmapRun => |r, c, id, q, now| r.complete_roadmap_run(c, &id, q, now);
     FailRoadmapRun => |r, c, id, q, now| r.fail_roadmap_run(c, &id, q, now);
     StopRoadmapRun => |r, c, id, _, now| r.stop_roadmap_run(c, &id, now);
+    ReadQaCoverage => |r, c, (), q, now| r.read_qa_coverage(c, q, now);
 
     ReadNudgeSettings => |r, c, (), _, _now| r.read_nudge_settings(c);
     PutNudgeSettings => |r, c, (), q, now| r.put_nudge_settings(c, q, now);

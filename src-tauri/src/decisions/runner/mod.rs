@@ -23,11 +23,14 @@
 //!   takes a grouping run when one is due and starts ONE thread for it
 //!   (`grouping.rs`, with the brief in `grouping_brief.md`);
 //! - follows the thread of each run of a roadmap job it holds ("What's
-//!   left?" about an epic or a category) and hands its report in; and,
-//!   when "Answer “What's left?” on this computer" is on too, takes the
-//!   oldest run that waits for the person's computers and starts ONE
-//!   thread for it (`roadmap_runs.rs`, with the brief in
-//!   `whats_left_brief.md`);
+//!   left?" about an epic or a category, QA about an epic, a category or
+//!   everything) and hands its report in; and, when the kind's switch
+//!   ("Answer “What's left?” on this computer", "Run QA on this
+//!   computer") is on too, takes the oldest run of that kind that waits
+//!   for the person's computers and starts ONE thread for it
+//!   (`roadmap_runs.rs`, with the briefs in `whats_left_brief.md` and
+//!   `qa_brief.md`), and sends a QA thread ONE stop message when its
+//!   person stopped the run;
 //! - follows the thread drafting a meeting and hands its drafts in; and,
 //!   when "Draft from meetings on this computer" is on too, starts ONE
 //!   thread for the oldest meeting that waits (`meetings.rs`, with the

@@ -310,6 +310,21 @@ const MIGRATIONS: &[&str] = &[
 
     ALTER TABLE events ADD COLUMN roadmap_run TEXT;
     ",
+    // 10: what QA last showed of each epic, written when a QA run
+    // answers, so that reading it never loads a run.
+    "
+    -- One row per epic a QA run that answered had in scope: core's
+    -- `EpicQaRecord` as JSON (what QA has shown of it, and the checks of
+    -- that run that cover it), and the run it comes from. Core's
+    -- `record_updates` says which rows a run that answers writes; nothing
+    -- else writes here. It is worked out from the runs, so it is not in
+    -- the export.
+    CREATE TABLE qa_coverage (
+        epic TEXT PRIMARY KEY,
+        run TEXT NOT NULL,
+        record TEXT NOT NULL
+    );
+    ",
 ];
 
 /// Why a store could not be opened, pinned to a kind, or copied.

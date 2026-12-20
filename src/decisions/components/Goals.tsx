@@ -19,9 +19,15 @@
 // It is read again whenever the roadmap, a decision, a question or an
 // expectation changes. Without the team's service it says so in one line.
 //
-// Room is kept for what comes later: a card's header and an epic row each
-// take `actions` (for "What's left?" and "Start QA"), and a card takes
-// `extra`, one more line under its progress (for "QA on a local network").
+// QA and "What's left?": the bar has "Test everything" in the area it shows;
+// a category's card has "What's left?" and "Start QA" in its header
+// (`actions`; "No category" has neither, as nothing can be asked of it
+// together), and every card one line under its progress, "QA on a local
+// network: 9 of 15 epics covered, …" (`extra`); each epic row says what QA
+// showed of it. All of it is a chunk of its own (`QaLazy.tsx`,
+// `WhatsLeftLazy.tsx`), and what QA has shown is read ONCE for the screen
+// (`loadQaCoverage` of everything in its area), never per card: the counts are
+// core's (`QaRollup`, `CategoryQa`).
 
 import { memo, useEffect, useId, useState, type ReactNode } from "react";
 import { useNow } from "../../lib/useNow";
@@ -57,6 +63,8 @@ import {
   type WayKind,
 } from "../lib/goalText";
 import { DecisionRow } from "./DecisionRow";
+import { EpicQaLineLazy, GoalQaLineLazy, StartQaOnGoalLazy, TestEverythingButton } from "./QaLazy";
+import { WhatsLeftOnCategory } from "./WhatsLeftLazy";
 import { ExpectationRow } from "./ExpectationRow";
 import { EmptyLine, onRowKeys, Toolbar } from "./ListParts";
 import { EpicStatePill } from "./Marks";
@@ -68,6 +76,8 @@ import "./Goals.css";
 /** One goal as the screen shows it: a category, or the epics in none. */
 interface GoalPart {
   key: string;
+  /** The category's name; null for the epics in none. */
+  category: string | null;
   title: string;
   summary: string | null;
   epics: EpicView[];
@@ -79,6 +89,7 @@ interface GoalPart {
 function goalsOf(view: RoadmapView): GoalPart[] {
   const parts: GoalPart[] = view.categories.map((entry) => ({
     key: `category:${entry.category.name}`,
+    category: entry.category.name,
     title: entry.category.title,
     summary: entry.category.summary,
     epics: entry.epics,
@@ -88,6 +99,7 @@ function goalsOf(view: RoadmapView): GoalPart[] {
   if (view.uncategorizedRollup.epics.open > 0) {
     parts.push({
       key: "uncategorized",
+      category: null,
       title: NO_CATEGORY_GOAL,
       summary: null,
       epics: view.uncategorized,
@@ -105,6 +117,8 @@ export function Goals() {
   const loadFirst = useDecisions((s) => s.loadDecideFirst);
   const setArea = useDecisions((s) => s.setRoadmapArea);
   const changes = useDecisions((s) => s.roadmapChanges);
+  const loadQa = useDecisions((s) => s.loadQaCoverage);
+  const runChanges = useDecisions((s) => s.roadmapRunChanges);
   const areaId = useId();
 
   // Read when the screen opens, and again whenever something it shows may have changed, or the area does.
@@ -119,6 +133,11 @@ export function Goals() {
   const parts = view ? goalsOf(view) : [];
   const shown = view != null && !goals.unavailable && !goals.error;
 
+  // What QA has shown, read once for the whole screen (every card and epic row reads it from the store), in the area shown.
+  useEffect(() => {
+    if (shown) void loadQa(area ? { kind: "everything", area } : { kind: "everything" });
+  }, [loadQa, shown, area, changes, runChanges]);
+
   let body: ReactNode;
   if (goals.unavailable) body = <EmptyLine>{ROADMAP_NEEDS_SERVICE}</EmptyLine>;
   else if (goals.error) body = <EmptyLine>{goals.error}</EmptyLine>;
@@ -131,7 +150,24 @@ export function Goals() {
           <EmptyLine>{noGoalsText(area)}</EmptyLine>
         ) : (
           parts.map((part) => (
-            <GoalCard key={part.key} title={part.title} summary={part.summary} epics={part.epics} rollup={part.rollup} detail={part.detail} />
+            <GoalCard
+              key={part.key}
+              title={part.title}
+              summary={part.summary}
+              epics={part.epics}
+              rollup={part.rollup}
+              detail={part.detail}
+              actions={
+                part.category != null ? (
+                  <>
+                    <WhatsLeftOnCategory category={part.category} title={part.title} />
+                    <StartQaOnGoalLazy category={part.category} title={part.title} area={area} />
+                  </>
+                ) : undefined
+              }
+              extra={<GoalQaLineLazy category={part.category} area={area} />}
+              epicActions={epicQaLine}
+            />
           ))
         )}
       </>
@@ -139,7 +175,7 @@ export function Goals() {
 
   return (
     <section className="dl-screen" aria-label="Goals" onKeyDown={onRowKeys}>
-      <Toolbar>
+      <Toolbar actions={shown ? <TestEverythingButton area={area} /> : undefined}>
         <label className="sr-only" htmlFor={areaId}>
           Area
         </label>
@@ -161,6 +197,11 @@ export function Goals() {
       {body}
     </section>
   );
+}
+
+/** An epic row's QA line, from the screen's one read. */
+function epicQaLine(view: EpicView): ReactNode {
+  return <EpicQaLineLazy epic={view.epic.id} load={false} />;
 }
 
 /** "Decide these first": the open decisions that free the most, as the backend ordered them. Nothing when there are none. */
@@ -210,10 +251,12 @@ export interface GoalCardProps {
   actions?: ReactNode;
   /** One more line under the progress ("QA on a local network: …"). */
   extra?: ReactNode;
+  /** What goes beside each epic row (its QA line). */
+  epicActions?: (view: EpicView) => ReactNode;
 }
 
 /** One goal: its title, areas and progress, what is done, what is left, what is in its way, and its epics. */
-export function GoalCard({ title, summary, epics, rollup, detail, actions, extra }: GoalCardProps) {
+export function GoalCard({ title, summary, epics, rollup, detail, actions, extra, epicActions }: GoalCardProps) {
   const titleId = useId();
   const openEpic = useOpenEpic();
   const progress = goalProgress(rollup);
@@ -261,7 +304,7 @@ export function GoalCard({ title, summary, epics, rollup, detail, actions, extra
         </>
       )}
       <WayButtons way={rollup.inTheWay} />
-      <EpicList epics={epics} onOpen={go} />
+      <EpicList epics={epics} onOpen={go} actions={epicActions} />
     </section>
   );
 }
@@ -478,7 +521,7 @@ function WayRows({ id, labelledBy, kind, ids }: { id: string; labelledBy: string
 }
 
 /** The goal's epics as compact rows. */
-function EpicList({ epics, onOpen }: { epics: EpicView[]; onOpen(id: string): void }) {
+function EpicList({ epics, onOpen, actions }: { epics: EpicView[]; onOpen(id: string): void; actions?: (view: EpicView) => ReactNode }) {
   const titleId = useId();
   return (
     <div className="gl-part" role="group" aria-labelledby={titleId}>
@@ -490,7 +533,7 @@ function EpicList({ epics, onOpen }: { epics: EpicView[]; onOpen(id: string): vo
       ) : (
         <div className="gl-epics">
           {epics.map((view) => (
-            <GoalEpicRow key={view.epic.id} view={view} onOpen={onOpen} />
+            <GoalEpicRow key={view.epic.id} view={view} onOpen={onOpen} actions={actions?.(view)} />
           ))}
         </div>
       )}

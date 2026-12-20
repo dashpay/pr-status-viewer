@@ -176,6 +176,17 @@ pub async fn default_remote_branch<H: Host>(host: &H, dir: &Path) -> Option<Stri
     .filter(|s| s.starts_with("origin/") && s.len() > "origin/".len())
 }
 
+/// `origin/<branch>` when the clone at `dir` has that remote branch, as it
+/// last fetched it. `None` when it has not. Read-only; `branch` is a
+/// checked branch name, so it can never be read as a flag.
+pub async fn remote_branch<H: Host>(host: &H, dir: &Path, branch: &str) -> Option<String> {
+    let full = format!("refs/remotes/origin/{branch}");
+    query(host, dir, &["rev-parse", "--verify", "--quiet", &full])
+        .await
+        .filter(|sha| !sha.trim().is_empty())
+        .map(|_| format!("origin/{branch}"))
+}
+
 pub async fn toplevel<H: Host>(host: &H, dir: &Path) -> Option<PathBuf> {
     query(host, dir, &["rev-parse", "--show-toplevel"])
         .await

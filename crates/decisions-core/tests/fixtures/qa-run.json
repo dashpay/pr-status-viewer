@@ -1,0 +1,134 @@
+{
+  "id": "run_2",
+  "kind": "qa",
+  "scope": {
+    "kind": "everything"
+  },
+  "title": "Everything",
+  "repo": "dashpay/platform",
+  "askedBy": "sam",
+  "askedAt": "2026-12-20T12:00:00Z",
+  "runBy": "sam",
+  "state": {
+    "state": "done",
+    "answer": {
+      "kind": "qa",
+      "summary": "Identities and their keys work on a local network of three nodes. The Swift app does not offer the new key type yet, and the Kotlin plan could not run.",
+      "network": {
+        "kind": "local",
+        "nodes": 3,
+        "platform": "2.1.0-dev.3",
+        "core": "dashpay/dashd:22.1.0",
+        "commits": [
+          {
+            "repo": "dashpay/platform",
+            "sha": "abc1234def5678abc1234def5678abc1234def56"
+          }
+        ]
+      },
+      "parts": [
+        "testSuite",
+        "swiftPlan",
+        "kotlinPlan"
+      ],
+      "checks": [
+        {
+          "id": "CORE-05",
+          "title": "Create an identity with a post-quantum key",
+          "source": "swiftPlan",
+          "epics": [
+            "R-1"
+          ],
+          "verdict": "fail",
+          "note": "The key type list has no post-quantum entry."
+        },
+        {
+          "id": "Platform Identity should be able to create an identity",
+          "title": "Create an identity",
+          "source": "testSuite",
+          "epics": [
+            "R-1"
+          ],
+          "verdict": "pass",
+          "note": ""
+        },
+        {
+          "id": "KOT-01",
+          "title": "Create a wallet",
+          "source": "kotlinPlan",
+          "epics": [
+            "R-1"
+          ],
+          "verdict": "blocked",
+          "note": "No Android emulator on this computer."
+        }
+      ],
+      "counts": {
+        "passed": 1,
+        "failed": 1,
+        "blocked": 1,
+        "notRun": 0,
+        "total": 3
+      },
+      "uncovered": [
+        "R-2"
+      ],
+      "networkProblems": []
+    }
+  },
+  "claim": {
+    "device": "dev_mac",
+    "computer": "Sam's Mac Studio",
+    "claimedAt": "2026-12-20T12:01:00Z",
+    "expiresAt": "2026-12-20T21:01:00Z"
+  },
+  "thread": "thr_qa",
+  "model": "claude-opus-5-5",
+  "endedAt": "2026-12-20T18:01:00Z",
+  "input": {
+    "kind": "qa",
+    "scope": {
+      "kind": "everything"
+    },
+    "title": "Everything",
+    "repository": "dashpay/platform",
+    "branch": null,
+    "suggestedBranch": "v5.2-dev",
+    "parts": [
+      "testSuite",
+      "swiftPlan",
+      "kotlinPlan"
+    ],
+    "epics": [
+      {
+        "id": "R-1",
+        "title": "Post-quantum identity keys",
+        "summary": null,
+        "category": "pqai",
+        "project": "dashpay/platform",
+        "milestone": "v5.2",
+        "anchor": "dashpay/platform#7012",
+        "items": []
+      },
+      {
+        "id": "R-2",
+        "title": "Key rotation",
+        "summary": null,
+        "category": null,
+        "project": null,
+        "milestone": null,
+        "anchor": null,
+        "items": []
+      }
+    ],
+    "leftOutCount": 0
+  },
+  "qa": {
+    "branch": null,
+    "parts": [
+      "testSuite",
+      "swiftPlan",
+      "kotlinPlan"
+    ]
+  }
+}

@@ -86,6 +86,8 @@
 .gl-epic__open { flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr); border-bottom: 0; }
 .gl-epic__way { color: var(--foreground); font-weight: 600; }
 .gl-epic__actions { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 4px; }
+/* An epic's QA line beside its row. */
+.gl-epic__actions .qa-line { max-width: 34ch; font-size: 11.5px; }
 
 :root[data-layout="phone"] .gl-area { min-height: var(--touch); font-size: var(--phone-input-font); }
 :root[data-layout="phone"] .gl-first__title { padding: 14px calc(var(--phone-gutter) + var(--safe-right)) 0 calc(var(--phone-gutter) + var(--safe-left)); font-size: 16px; }
@@ -122,3 +124,4 @@
 }
 :root[data-layout="phone"] .gl-epic { flex-wrap: wrap; }
 :root[data-layout="phone"] .gl-epic__actions { flex-basis: 100%; padding: 0 calc(var(--phone-gutter) + var(--safe-right)) 10px calc(var(--phone-gutter) + var(--safe-left)); }
+:root[data-layout="phone"] .gl-epic__actions .qa-line { max-width: none; font-size: 13px; }

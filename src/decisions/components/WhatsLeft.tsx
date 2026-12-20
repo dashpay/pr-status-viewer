@@ -53,7 +53,7 @@ export interface WhatsLeftProps {
 /** The answer of the latest run, or of the run that answered last. */
 function answerOf(latest: RoadmapRunView | undefined, answered: RoadmapRunView | null | undefined): { run: RoadmapRunView; answer: WhatsLeftAnswer } | null {
   for (const run of [latest, answered]) {
-    if (run?.state.state === "done") return { run, answer: run.state.answer };
+    if (run?.state.state === "done" && run.state.answer.kind === "whatsLeft") return { run, answer: run.state.answer };
   }
   return null;
 }
@@ -64,11 +64,10 @@ function useRuns(scope: RunScope) {
   const state = useDecisions((s) => s.roadmapRuns[key]);
   const load = useDecisions((s) => s.loadRoadmapRuns);
   const changes = useDecisions((s) => s.roadmapRunChanges);
-  const scopeKind = scope.kind;
-  const scopeId = scope.kind === "epic" ? scope.epic : scope.category;
+  // The key names the scope in full, so the effect runs again only when it changes.
   useEffect(() => {
-    void load(scopeKind === "epic" ? { kind: "epic", epic: scopeId } : { kind: "category", category: scopeId });
-  }, [load, scopeKind, scopeId, changes]);
+    void load(scope);
+  }, [load, key, changes]);
   return state;
 }
 

@@ -46,6 +46,7 @@ import {
 import { countText } from "../lib/text";
 import { EpicRow } from "./EpicRow";
 import { EmptyLine, onRowKeys, Toolbar } from "./ListParts";
+import { QaOnCategory, TestEverythingButton } from "./QaLazy";
 import { WhatsLeftOnCategory } from "./WhatsLeftLazy";
 import "./Roadmap.css";
 
@@ -96,6 +97,7 @@ export function Roadmap() {
             onEdit={() => setDialog({ kind: "category", category: entry.category })}
             onRemove={() => setRemoving(entry.category)}
             whatsLeft={<WhatsLeftOnCategory category={entry.category.name} title={entry.category.title} />}
+            qa={<QaOnCategory category={entry.category.name} title={entry.category.title} />}
           />
         ))}
         {view.uncategorized.length > 0 && (
@@ -119,6 +121,7 @@ export function Roadmap() {
         actions={
           roadmap.unavailable ? undefined : (
             <>
+              {!closed && <TestEverythingButton area={roadmap.area} />}
               <button type="button" className="btn" onClick={() => setDialog({ kind: "category" })}>
                 New category
               </button>
@@ -274,6 +277,7 @@ function CategorySection({
   onEdit,
   onRemove,
   whatsLeft,
+  qa,
 }: {
   title: string;
   summary: string | null;
@@ -289,6 +293,8 @@ function CategorySection({
   onRemove?(): void;
   /** "What's left?" on the heading, for a category of the roadmap. */
   whatsLeft?: ReactNode;
+  /** "QA" on the heading, for a category of the roadmap. */
+  qa?: ReactNode;
 }) {
   const [open, setOpen] = useState(true);
   const id = useId();
@@ -313,6 +319,7 @@ function CategorySection({
           </span>
         )}
         {whatsLeft}
+        {qa}
         {onEdit && (
           <button type="button" className="btn ghost rm-cat__action" aria-label={`Edit the category ${title}`} onClick={onEdit}>
             Edit
