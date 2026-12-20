@@ -32,7 +32,7 @@ use tokio::time::Instant;
 
 use crate::error::{AppError, AppResult};
 use crate::feed::FeedSnapshot;
-use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
+use crate::github::decisions::{GhPrObserved, GhRef};
 use crate::github::roadmap::{GhCandidates, GhEpicIssues, GhItemState};
 use crate::github::types::{GhAccountKind, GhPrAuthor, GhProject};
 use crate::merge::{self, MergeInput, PostedSelfReview, ProjectInput};
@@ -1206,20 +1206,6 @@ where
         let client = self.client().await.map_err(|e| self.absorb(e))?;
         client
             .pull_request_states(prs)
-            .await
-            .map_err(|e| self.absorb(e))
-    }
-
-    /// The title and address of issues decisions link to as epics, in one
-    /// small query. Read-only.
-    pub async fn issue_titles(&self, issues: &[GhRef]) -> AppResult<Vec<GhIssueTitle>> {
-        if issues.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.decisions_read_allowed()?;
-        let client = self.client().await.map_err(|e| self.absorb(e))?;
-        client
-            .issue_titles(issues)
             .await
             .map_err(|e| self.absorb(e))
     }

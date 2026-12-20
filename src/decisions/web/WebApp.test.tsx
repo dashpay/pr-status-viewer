@@ -29,7 +29,7 @@ describe("the web page", () => {
     expect(screen.queryByRole("button", { name: "New decision" })).toBeNull();
   });
 
-  it("should offer Needs me, Expectations, Questions, the Roadmap, Meetings, the team log and the inbox, and nothing of the app's", async () => {
+  it("should offer Needs me, Expectations, Questions, the Roadmap, Meetings, Goals, the team log and the inbox, and nothing of the app's", async () => {
     await web();
     const nav = within(screen.getByRole("navigation", { name: "Decisions" }));
     expect(nav.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
@@ -38,14 +38,15 @@ describe("the web page", () => {
       "#/questions",
       "#/roadmap",
       "#/meetings",
+      "#/goals",
       "#/log",
       "#/inbox",
     ]);
     expect(nav.getByRole("link", { name: /^Needs me/ })).toHaveAttribute("aria-current", "page");
-    // No restricted decisions, no goals, no runner.
+    // No restricted decisions and no runner. Goals is the roadmap's, so the page has it.
     expect(document.querySelector("[data-dl-row='L-3']")).toBeNull();
     expect(screen.queryByText("Only on this Mac")).toBeNull();
-    expect(nav.queryByRole("link", { name: "Goals" })).toBeNull();
+    expect(nav.getByRole("link", { name: "Goals" })).toHaveAttribute("href", "#/goals");
   });
 
   it("should follow the address's hash, and write it when a decision opens", async () => {

@@ -49,7 +49,7 @@ export interface MockDecisionsOptions {
   latencyMs?: number;
   /** The clock the made-up data is built around, read again at every call. Default: now. */
   now?: number;
-  /** `app`: the desktop app's backend (restricted decisions, goals, the runner). `web`: the decisions service's own page. */
+  /** `app`: the desktop app's backend (restricted decisions, the runner). `web`: the decisions service's own page. */
   mode?: "app" | "web";
   /** Start in one of these states (`?decisionsState=` in a browser). */
   state?: MockDecisionsState;
@@ -80,7 +80,6 @@ export const MOCK_BAD_TOKEN = "bad-token";
 const APP_FEATURES: DecisionsFeatures = {
   restricted: true,
   followUp: true,
-  goals: true,
   runner: true,
   connectionSettings: true,
   expectations: true,
@@ -94,7 +93,6 @@ const APP_FEATURES: DecisionsFeatures = {
 const WEB_FEATURES: DecisionsFeatures = {
   restricted: false,
   followUp: false,
-  goals: false,
   runner: false,
   connectionSettings: false,
   expectations: true,
@@ -163,7 +161,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
   const simulateRunner = options.simulateRunner ?? latency > 0;
   const data: MockData =
     state === "empty"
-      ? { ...mockData(start), decisions: [], actions: [], events: [], drafts: [], goals: { goals: [] } }
+      ? { ...mockData(start), decisions: [], actions: [], events: [], drafts: [] }
       : mockData(start);
 
   let decisions: Decision[] = data.decisions.filter((d) => mode === "app" || !d.id.startsWith("L-"));
@@ -530,7 +528,9 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
         .sort(
           query.order === "recent"
             ? (a, b) => Date.parse(b.decision.updatedAt) - Date.parse(a.decision.updatedAt)
-            : compareViews,
+            : query.order === "frees"
+              ? freesMost
+              : compareViews,
         );
       return page(rows, query.cursor, query.limit);
     },
@@ -918,20 +918,6 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       drafts = drafts.map((x) => (x.id === draftId ? settled : x));
       emit({ subject: "inbox", seq: ++seq, at: iso(), draft: draftId });
       return settled;
-    },
-    async goals() {
-      await wait();
-      if (mode !== "app") throw fail("not_allowed", "Goals are only in the PR Status app.");
-      const open = views().filter((v) => isOpenStatus(v.decision.status));
-      const openIds = new Set(open.map((v) => v.decision.id));
-      return {
-        goals: data.goals.goals.map((g) => ({ ...g, decisions: g.decisions.filter((id) => openIds.has(id)) })),
-        topDecisions: open
-          .filter((v) => v.decision.status.state === "needsYou")
-          .sort(freesMost)
-          .slice(0, 3)
-          .map((v) => v.decision.id),
-      };
     },
     async people() {
       await wait();

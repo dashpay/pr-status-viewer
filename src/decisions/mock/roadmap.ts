@@ -565,7 +565,7 @@ export function createMockRoadmap(deps: MockRoadmapDeps): MockRoadmapApi {
     async roadmap(query) {
       await wait();
       guard();
-      return roadmapViewOf(categories, epics, query.show ?? "open", await world(), now(), lastGrouping(), query.area ?? null);
+      return roadmapViewOf(categories, epics, query.show ?? "open", await world(), now(), lastGrouping(), query.area ?? null, query.detail ? viewer : null);
     },
 
     async epic(id) {

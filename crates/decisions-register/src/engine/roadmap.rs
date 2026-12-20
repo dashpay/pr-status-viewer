@@ -281,11 +281,11 @@ impl Register {
         self.read(now, |ctx| {
             let book = Book::load(ctx)?;
             let latest = rows::latest_grouping_run(ctx.conn)?;
-            Ok(RoadmapView::of(
+            Ok(RoadmapView::read(
                 &book.categories,
                 &book.epics,
-                query.show.unwrap_or_default(),
-                query.area,
+                &query,
+                &caller.login,
                 &book.world(ctx),
                 now,
             )

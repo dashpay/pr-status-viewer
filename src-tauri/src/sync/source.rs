@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 use crate::config::{self, ConfigStore};
 use crate::error::AppResult;
 use crate::feed::{FeedClient, FeedSnapshot};
-use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
+use crate::github::decisions::{GhPrObserved, GhRef};
 use crate::github::roadmap::{GhCandidates, GhEpicIssues, GhItemState};
 use crate::github::types::{GhAccount, GhMergeCheck, GhPrAuthor, GhProject, GhSelfReviewCheck};
 use crate::github::{self, GitHubClient};
@@ -86,12 +86,6 @@ pub trait GitHubApi: Send + Sync + 'static {
         &self,
         prs: &[GhRef],
     ) -> impl Future<Output = AppResult<Vec<GhPrObserved>>> + Send;
-    /// The title and address of each issue in `issues`, in one small query.
-    /// One the viewer cannot see is left out. Read-only.
-    fn issue_titles(
-        &self,
-        issues: &[GhRef],
-    ) -> impl Future<Output = AppResult<Vec<GhIssueTitle>>> + Send;
     /// The open and closed issues of `repo` that carry the roadmap epic
     /// label, in one small query (at most
     /// `github::roadmap::MAX_EPIC_ISSUES`). Read-only.
@@ -268,10 +262,6 @@ impl GitHubApi for GitHubClient {
 
     async fn pull_request_states(&self, prs: &[GhRef]) -> AppResult<Vec<GhPrObserved>> {
         GitHubClient::pull_request_states(self, prs).await
-    }
-
-    async fn issue_titles(&self, issues: &[GhRef]) -> AppResult<Vec<GhIssueTitle>> {
-        GitHubClient::issue_titles(self, issues).await
     }
 
     async fn epic_issues(&self, repo: &str) -> AppResult<GhEpicIssues> {

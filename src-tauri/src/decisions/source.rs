@@ -21,7 +21,7 @@ use super::types::{
     GoogleReadingSettings, MeetingQueue, MeetingQueueEntry, PrepareQuestionRequest,
 };
 use crate::error::AppResult;
-use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
+use crate::github::decisions::{GhPrObserved, GhRef};
 use crate::github::roadmap::{GhCandidates, GhEpicIssues, GhItemState};
 use crate::model::{DecisionsSettings, Snapshot};
 use crate::sync::Engine;
@@ -48,11 +48,6 @@ pub trait AppSide: Send + Sync + 'static {
         &self,
         prs: &[GhRef],
     ) -> impl Future<Output = AppResult<Vec<GhPrObserved>>> + Send;
-    /// The title and address of issues, in one small query. Read-only.
-    fn issue_titles(
-        &self,
-        issues: &[GhRef],
-    ) -> impl Future<Output = AppResult<Vec<GhIssueTitle>>> + Send;
     /// The issues of `repo` labelled as roadmap epics, open and closed, in
     /// one small query. Read-only.
     fn epic_issues(&self, repo: &str) -> impl Future<Output = AppResult<GhEpicIssues>> + Send;
@@ -105,10 +100,6 @@ where
 
     async fn pull_request_states(&self, prs: &[GhRef]) -> AppResult<Vec<GhPrObserved>> {
         Engine::pull_request_states(self, prs).await
-    }
-
-    async fn issue_titles(&self, issues: &[GhRef]) -> AppResult<Vec<GhIssueTitle>> {
-        Engine::issue_titles(self, issues).await
     }
 
     async fn epic_issues(&self, repo: &str) -> AppResult<GhEpicIssues> {

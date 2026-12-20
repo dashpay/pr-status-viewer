@@ -148,6 +148,7 @@ pub(crate) fn roadmap(register: &Register, show: EpicFilter) -> RoadmapView {
             ReadRoadmapQuery {
                 show: Some(show),
                 area: None,
+                detail: None,
             },
             noon(2026, 12, 20),
         )
@@ -1291,6 +1292,7 @@ fn should_hold_the_areas_a_person_sets_and_filter_the_roadmap_by_area() {
                 ReadRoadmapQuery {
                     show: Some(EpicFilter::Open),
                     area,
+                    detail: None,
                 },
                 noon(2026, 12, 20),
             )

@@ -92,6 +92,10 @@ pub(crate) enum Cursor {
     /// decision has left the list since.
     #[serde(rename = "i")]
     Importance { after: String, offset: u64 },
+    /// What frees the most first: after this decision, or at this offset
+    /// when the decision has left the list since.
+    #[serde(rename = "m")]
+    Frees { after: String, offset: u64 },
     /// Most recent first: below this time and decision number.
     #[serde(rename = "r")]
     Recent { at: String, number: u64 },

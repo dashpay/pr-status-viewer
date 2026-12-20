@@ -24,7 +24,6 @@ use decisions_core::ids::Login;
 use decisions_core::validate::Problem;
 use tokio::sync::watch;
 
-use super::goals::EpicTitles;
 use super::items::ItemWatcher;
 use super::observe::Observer;
 use super::roadmap::EpicImporter;
@@ -139,7 +138,6 @@ pub struct Decisions<A: AppSide, B: HubBuilder> {
     pub(crate) observer: Observer,
     pub(crate) importer: EpicImporter,
     pub(crate) items: ItemWatcher,
-    pub(crate) epics: EpicTitles,
     runner: OnceLock<Arc<dyn RunnerSide>>,
     /// False on a phone: no register is kept there, and nothing acts.
     pub(crate) desktop: bool,
@@ -184,7 +182,6 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             observer: Observer::default(),
             importer: EpicImporter::default(),
             items: ItemWatcher::default(),
-            epics: EpicTitles::default(),
             runner: OnceLock::new(),
             desktop,
             me: me.clone(),

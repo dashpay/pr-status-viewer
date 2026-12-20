@@ -446,6 +446,14 @@ async fn should_carry_a_decision_through_its_life_over_http() {
             .await
             .json();
     assert_eq!(needs_sam.items.len(), 1);
+    // "Decide these first" is the first open decisions in this order.
+    let first: Page<DecisionView> =
+        get("/api/v1/decisions?status=needsYou,grading&order=frees&limit=3")
+            .bearer(&sam)
+            .send(app)
+            .await
+            .json();
+    assert_eq!(first.items.len(), 1);
     let none: Page<DecisionView> = get("/api/v1/decisions?status=done")
         .bearer(&sam)
         .send(app)
@@ -1154,6 +1162,28 @@ async fn should_carry_the_roadmap_from_an_imported_issue_to_a_done_epic_over_htt
         .await
         .json();
     assert!(core.categories.is_empty() && core.uncategorized.is_empty());
+    // With its detail, each part says what it has done, with the title an
+    // app saw; without it, no part carries one.
+    let goals: RoadmapView = get("/api/v1/roadmap?show=all&detail=true")
+        .bearer(&ana)
+        .send(app)
+        .await
+        .json();
+    let done: Vec<Option<String>> = goals
+        .categories
+        .iter()
+        .filter_map(|part| part.detail.as_ref())
+        .chain(goals.uncategorized_detail.as_ref())
+        .flat_map(|detail| detail.done.iter().map(|entry| entry.title.clone()))
+        .collect();
+    assert_eq!(done, vec![Some("Key rotation".to_owned())]);
+    let plain: RoadmapView = get("/api/v1/roadmap?show=all")
+        .bearer(&ana)
+        .send(app)
+        .await
+        .json();
+    assert!(plain.uncategorized_detail.is_none());
+    assert!(plain.categories.iter().all(|part| part.detail.is_none()));
     let reply = post("/api/v1/epics/R-2/items")
         .bearer(&tool)
         .json(&serde_json::json!({"version": 1, "item": issue}))
