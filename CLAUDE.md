@@ -294,9 +294,11 @@ Acting in T3 Code happens in exactly one place, the decisions runner
   (`RunnerConfig::answer_whats_left`, off by default) is on as well; and a
   QA run its person asked for and it claimed (ONE `t3 thread start` per
   run, one QA run at a time and only with 150 GB free, one request to hand
-  the report in again, and ONE `t3 thread send` with the fixed stop message
-  when the person stopped the run while its thread works,
-  `runner/roadmap_runs.rs`), only while "Run QA on this computer"
+  the report in again, and ONE `t3 thread send` per run with the fixed stop
+  message, noted before it is sent, when the person stopped the run or this
+  computer gave it up after its eight hours, whichever comes first, while
+  its thread works, `runner/roadmap_runs.rs`), only while "Run QA on this
+  computer"
   (`RunnerConfig::run_qa`, off by default) is on as well. A new reason to
   act is a change to this list.
 
@@ -1375,7 +1377,8 @@ call and merges the two registers.
   ones this computer took and has not finished.
   `follow.rs` is how a thread started for a report is followed, for a
   grading, a grouping, a draft and a roadmap run alike: one look
-  (`Runner::look`, which gives a thread up after its `Watch::give_up`),
+  (`Runner::look`, which gives a thread up after its `Watch::give_up`, as
+  `Seen::GaveUp` when it may still be at work),
   and the ONE request to hand the report in again (`Runner::ask_again`),
   the only place `T3Actions::request_output` is called from.
   `grouping.rs` groups the roadmap, only while both
@@ -1485,14 +1488,20 @@ call and merges the two registers.
   the clone has it, else the default branch. It is given eight hours
   (`QA_GIVE_UP`). Stop is cooperative, because no `t3` subcommand
   interrupts a thread: the brief tells the coordinator to read its run
-  between steps and stop when it says stopped; when the runner's read-back
-  of a held run (at once on a change of it, else every five minutes) finds
-  a QA run stopped, it marks it (`RoadmapRunThread::stopped`) instead of
-  dropping it, sends ONE fixed message
-  (`brief::QA_STOP_MESSAGE`, noted as `stop_sent` before it is sent, only
-  while both switches are on), keeps the run held so no second QA run
-  starts beside it, and drops it, handing nothing in, once the thread is
-  no longer at work. `qa_brief.md` is an instruction a model follows: a
+  between steps and stop when it says stopped or failed; when the runner's
+  read-back of a held run (at once on a change of it, else every five
+  minutes) finds a QA run stopped, or when its eight hours run out while
+  its thread may still work (`follow.rs`'s `Seen::GaveUp`; the run is then
+  failed in the register, told again on a later pass when the register
+  cannot answer, `RoadmapRunThread::failing`), it marks it
+  (`RoadmapRunThread::stopped`) instead of dropping it, sends ONE fixed
+  message (`brief::QA_STOP_MESSAGE`, noted as `stop_sent` before it is
+  sent, only while both switches are on; once per run, whichever came
+  first), keeps the run held so no second QA run starts beside it (the
+  read-back before a waiting run is passed over skips a stopped one), and
+  drops it, handing nothing in, once the thread is no longer at work, or
+  an hour past the run's lease whatever the thread does
+  (`STOPPED_HELD_PAST_LEASE`). `qa_brief.md` is an instruction a model follows: a
   local network only, no key but the local network's own, test only (no
   commit, push, pull request, issue, comment, decision, fix thread or QA
   record), not the qa-fix-loop skill's scripts or QA home, sub-agents for

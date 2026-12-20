@@ -218,10 +218,13 @@ pub struct RoadmapRunThread {
     /// for the run.
     #[serde(default)]
     pub failing: Option<String>,
-    /// The person who asked stopped the run (a kind that is told, such as
-    /// QA, reads its run while its thread works). Nothing it hands in is
-    /// taken; the run is held here until its thread is no longer at work,
-    /// so that no second one of its kind starts beside it.
+    /// The person who asked stopped the run, or this computer gave it up
+    /// when its time ran out while its thread still worked (a kind that is
+    /// told, such as QA, reads its run while its thread works). Nothing it
+    /// hands in is taken; the run is held here until its thread is no
+    /// longer at work, so that no second one of its kind starts beside it,
+    /// and never longer than an hour past its lease. With `failing` set as
+    /// well, it was given up and the register is still to be told.
     #[serde(default)]
     pub stopped: bool,
     /// The thread was sent the one stop message. Written before it is

@@ -27,10 +27,14 @@
 //! cooperative, because no `t3` subcommand interrupts a thread: the brief
 //! tells the thread to read its run with `decide run read` between steps
 //! and stop when it says so; when the register, read back as below, says
-//! the person stopped it, this computer sends the thread ONE stop message
-//! (queued as its next turn) and keeps the run held, handing nothing in,
-//! until the thread is no longer at work, so that no second QA run starts
-//! beside one that is still tearing its network down.
+//! the person stopped it, or when its eight hours run out while its thread
+//! still works (the run is then failed in the register), this computer
+//! sends the thread ONE stop message (queued as its next turn; one per
+//! run, whichever comes first, noted before it is sent) and keeps the run
+//! held, handing nothing in, until the thread is no longer at work, so
+//! that no second QA run starts beside one that is still tearing its
+//! network down. A thread that never ends holds it an hour past the
+//! run's lease at most ([`STOPPED_HELD_PAST_LEASE`]).
 //!
 //! The thread is an agent with a shell on this computer, and what it reads
 //! was written by other people. So:
@@ -121,6 +125,12 @@ pub const RUNS_CHECK_EVERY: TimeDelta = TimeDelta::minutes(5);
 /// How long the thread of a QA run is given before the run is given up:
 /// it brings up a network, builds two apps and runs their test plans.
 pub const QA_GIVE_UP: TimeDelta = TimeDelta::hours(8);
+
+/// A run the person stopped, or one given up here while its thread still
+/// worked, is held until its thread is no longer at work, and never longer
+/// than its lease and this much: a thread that never ends cannot keep this
+/// computer from every later run of its kind.
+pub const STOPPED_HELD_PAST_LEASE: TimeDelta = TimeDelta::hours(1);
 
 /// The free disk a QA run needs on this computer before it is taken: the
 /// network's images and the two apps' builds take tens of gigabytes.
@@ -418,7 +428,16 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
     async fn follow_run(self: &Arc<Self>, hub: &Hub, run: &RoadmapRunThread) -> bool {
         let now = self.clock.now();
         let noun = kind_of(run.kind).noun;
-        if let Some(why) = &run.failing {
+        if run.stopped && now - run.claimed_at >= run_lease(run.kind) + STOPPED_HELD_PAST_LEASE {
+            log::info!(
+                "decisions runner: stopped roadmap run {} is still held an hour past its lease; it is dropped here whatever its thread does",
+                run.run
+            );
+            return true;
+        }
+        if let Some(why) = &run.failing
+            && !run.stopped
+        {
             // It failed here and the register has not heard. Once the
             // hold has run out the register gives the run up by itself.
             if now - run.claimed_at >= run_lease(run.kind) {
@@ -443,7 +462,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         let watch = Self::run_watch(run, thread);
         let seen = self.look(&watch, now).await;
         if run.stopped {
-            return self.follow_stopped(run, thread, &seen).await;
+            if let Some(why) = &run.failing {
+                self.tell_given_up(hub, run, why.clone()).await;
+            }
+            return self.follow_stopped(run, thread, seen.at_work()).await;
         }
         match seen {
             // Its thread is at work: the register says whether the run
@@ -458,11 +480,18 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                     return true;
                 }
                 if self.marked_stopped(&run.run) {
-                    return self.follow_stopped(run, thread, &seen).await;
+                    return self.follow_stopped(run, thread, true).await;
                 }
                 false
             }
-            Seen::Failed(why) => self.fail_run(hub, run, why).await,
+            // Its time ran out while its thread may still work. A kind
+            // whose thread is told (QA) is failed in the register, its
+            // thread is told to stop, and it stays held as a stopped one
+            // does, so that no second run of its kind starts beside it.
+            Seen::GaveUp(why) if kind_of(run.kind).stop_message.is_some() => {
+                self.give_up_while_at_work(hub, run, thread, why).await
+            }
+            Seen::Failed(why) | Seen::GaveUp(why) => self.fail_run(hub, run, why).await,
             Seen::HandedIn(Err(failure)) => {
                 self.fail_run(hub, run, gave_none(noun, &failure)).await
             }
@@ -574,7 +603,14 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             .roadmap_runs
             .held
             .iter()
-            .filter(|held| held.kind == kind && held.thread.is_some() && held.failing.is_none())
+            .filter(|held| {
+                held.kind == kind
+                    && held.thread.is_some()
+                    && held.failing.is_none()
+                    // A stopped run stays held until its thread ends,
+                    // whatever the register says of it now.
+                    && !held.stopped
+            })
             .cloned()
             .collect();
         for run in &held {
@@ -597,13 +633,95 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             .any(|held| &held.run == run && held.stopped)
     }
 
-    /// One look at a run the person stopped, of a kind whose thread is
-    /// told: while its thread works, it is sent its ONE stop message, and
+    /// The thread of `run` was given its time and still works (or could
+    /// not be read): the run is marked stopped, with `why` kept to tell
+    /// the register, both before anything is sent; the register is told
+    /// that it failed; and the thread is sent its ONE stop message, as for
+    /// a run the person stopped (whichever comes first sends it). The run
+    /// stays held until its thread is no longer at work, or an hour past
+    /// its lease. False: it has not ended here.
+    async fn give_up_while_at_work(
+        &self,
+        hub: &Hub,
+        run: &RoadmapRunThread,
+        thread: &ThreadId,
+        why: String,
+    ) -> bool {
+        log::info!(
+            "decisions runner: roadmap run {} was given up after {} while its thread may still work; it is failed, its thread is told to stop, and it stays held until the thread is no longer at work",
+            run.run,
+            hours_in_words(kind_of(run.kind).give_up)
+        );
+        self.change(|state| {
+            if let Some(held) = state
+                .roadmap_runs
+                .held
+                .iter_mut()
+                .find(|held| held.run == run.run)
+            {
+                held.stopped = true;
+                held.failing = Some(why.clone());
+            }
+        });
+        self.tell_given_up(hub, run, why).await;
+        self.follow_stopped(run, thread, true).await
+    }
+
+    /// Tells the register that `run`, given up here while its thread
+    /// still works, failed, and stops keeping the reason once the register
+    /// knows or the run is no longer this computer's. The run stays held
+    /// either way. A register that cannot answer just now is told on a
+    /// later pass.
+    async fn tell_given_up(&self, hub: &Hub, run: &RoadmapRunThread, why: String) {
+        let request = FailRoadmapRunRequest {
+            error: why,
+            thread: run.thread.clone(),
+        };
+        let told = match hub.fail_roadmap_run(&run.run, request).await {
+            Ok(_) => {
+                log::info!(
+                    "decisions runner: reported roadmap run {} as failed; it stays held while its thread works",
+                    run.run
+                );
+                true
+            }
+            Err(refused @ HubError::Api(_)) if !can_wait(&refused) => {
+                log::info!(
+                    "decisions runner: roadmap run {} is no longer this computer's ({}); it stays held while its thread works",
+                    run.run,
+                    refused.into_api_error().code
+                );
+                true
+            }
+            Err(_) => false,
+        };
+        if told {
+            self.change(|state| {
+                if let Some(held) = state
+                    .roadmap_runs
+                    .held
+                    .iter_mut()
+                    .find(|held| held.run == run.run)
+                {
+                    held.failing = None;
+                }
+            });
+        }
+    }
+
+    /// One look at a run the person stopped, or this computer gave up
+    /// while its thread worked, of a kind whose thread is told: while its
+    /// thread is at work (`at_work`), it is sent its ONE stop message, and
     /// the run stays held; once the thread is no longer at work the run is
     /// forgotten, and nothing it handed in is taken. True when it has ended
-    /// here.
-    async fn follow_stopped(&self, run: &RoadmapRunThread, thread: &ThreadId, seen: &Seen) -> bool {
-        if !matches!(seen, Seen::Running | Seen::Waiting) {
+    /// here. (`follow_run` drops it anyway an hour past its lease.)
+    async fn follow_stopped(
+        &self,
+        run: &RoadmapRunThread,
+        thread: &ThreadId,
+        at_work: bool,
+    ) -> bool {
+        if !at_work {
             log::info!(
                 "decisions runner: the thread of stopped roadmap run {} is no longer at work; what it handed in is dropped",
                 run.run

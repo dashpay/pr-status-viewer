@@ -71,6 +71,19 @@ pub(super) enum Seen {
     Finished(Option<Value>),
     /// It ended with no report to be had. One plain sentence saying why.
     Failed(String),
+    /// Its time ran out while it still runs, or could not be read: the
+    /// work is given up, with one plain sentence saying so, but the
+    /// thread may still be at work. Whoever follows it fails the work;
+    /// a QA run is also kept held until the thread is no longer at work.
+    GaveUp(String),
+}
+
+impl Seen {
+    /// True while the thread may still be at work: it runs, a request to
+    /// hand the report in again is out, or its time ran out while it ran.
+    pub(super) fn at_work(&self) -> bool {
+        matches!(self, Self::Running | Self::Waiting | Self::GaveUp(_))
+    }
 }
 
 /// Whether a thread was asked, in this run of the app, to hand its report
@@ -200,7 +213,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                     ));
                 }
                 if now - watch.started_at >= watch.give_up {
-                    return Seen::Failed(format!(
+                    return Seen::GaveUp(format!(
                         "The {noun} did not finish within {}. Its thread is left as it is in T3 Code.",
                         hours_in_words(watch.give_up)
                     ));

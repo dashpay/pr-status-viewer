@@ -118,7 +118,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 self.fail_grading(hub, run, gave_none(NOUN, &failure)).await
             }
             Seen::Finished(reply) => self.finished(hub, run, reply, now).await,
-            Seen::Failed(why) => self.fail_grading(hub, run, why).await,
+            Seen::Failed(why) | Seen::GaveUp(why) => self.fail_grading(hub, run, why).await,
         }
     }
 

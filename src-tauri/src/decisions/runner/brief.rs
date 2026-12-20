@@ -209,7 +209,7 @@ pub const QA_HAND_IN_AGAIN: &str = "Hand in your final QA report again as the st
 /// What the coordinator of a QA run is sent, once, when the person who
 /// asked stopped the run. T3 Code queues it as the thread's next turn: it
 /// interrupts nothing. Fixed: nothing of the run is in it.
-pub const QA_STOP_MESSAGE: &str = "Stop now: the person who asked for this QA run stopped it. Start nothing new. Tear the local network down as the brief's step 9 says (`yarn dashmate group stop`, keeping its data unless the disk has less than 150 GB free), shut your own simulator and emulator down, tell your sub-agents to stop, and end your turn with a short report of what you have, every check you did not get to as notRun. Nothing you hand in now is kept. Do nothing else.";
+pub const QA_STOP_MESSAGE: &str = "Stop now: this QA run is over, because the person who asked for it stopped it or its eight hours ran out. Start nothing new. Tear the local network down as the brief's step 9 says (`yarn dashmate group stop`, keeping its data unless the disk has less than 150 GB free), shut your own simulator and emulator down, tell your sub-agents to stop, and end your turn with a short report of what you have, every check you did not get to as notRun. Nothing you hand in now is kept. Do nothing else.";
 
 /// The title of the coordinator thread of a QA run about `scope`: ids
 /// only.

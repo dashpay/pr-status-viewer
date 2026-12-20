@@ -11,12 +11,14 @@ use decisions_core::roadmap::runs::qa::{QA_MODEL, QaCheckReport, QaNetworkReport
 use decisions_core::roadmap::runs::whats_left::{CommitEntry, ReportLeftLine};
 use decisions_core::roadmap::runs::{
     CheckSource, NextAction, QaAsk, QaNetworkKind, QaPart, QaReport, RunKind, RunScope, RunState,
-    RunStateKind, Verdict, WhatsLeftReport,
+    RunStateKind, Verdict, WhatsLeftReport, run_lease,
 };
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::decisions::runner::roadmap_runs::{RUNS_ASK_EVERY, RUNS_CHECK_EVERY, switch_off};
+use crate::decisions::runner::roadmap_runs::{
+    QA_GIVE_UP, RUNS_ASK_EVERY, RUNS_CHECK_EVERY, STOPPED_HELD_PAST_LEASE, switch_off,
+};
 use crate::decisions::runner::state::RoadmapRunThread;
 use crate::decisions::testing::settle;
 use crate::model::RunnerConfig;
@@ -790,7 +792,8 @@ async fn should_run_one_qa_run_at_a_time_and_give_its_thread_eight_hours() {
     assert_eq!(run(&bench, &first.id).await.state, RunState::Running);
     assert_eq!(bench.t3.starts().len(), 1);
     // Eight hours after the register gave it (a moment after this clock
-    // started), it is given up.
+    // started), it is given up: failed in the register, and its thread,
+    // which still works, is told to stop once.
     bench.pass_time(TimeDelta::hours(5) + TimeDelta::minutes(1));
     bench.runner.pass().await;
     let failed = run(&bench, &first.id).await;
@@ -799,10 +802,133 @@ async fn should_run_one_qa_run_at_a_time_and_give_its_thread_eight_hours() {
         "{}",
         failure(&failed)
     );
-    // (Whether the next one is then taken is not looked at here: the
-    // register keeps the real time, eight hours behind this clock, so its
-    // hold would look too short. The stop test takes the next one.)
+    assert_eq!(
+        bench.t3.sends(),
+        vec![("thr_1".to_owned(), brief::QA_STOP_MESSAGE.to_owned())]
+    );
+    // Held as a stopped run is, so no second QA run starts beside a thread
+    // that may still be tearing its network down.
+    let state = held(&bench);
+    assert_eq!(state.len(), 1);
+    assert!(state[0].stopped && state[0].stop_sent);
+    assert_eq!(state[0].failing, None);
+    for _ in 0..3 {
+        bench.pass_time(RUNS_CHECK_EVERY);
+        bench.runner.pass().await;
+    }
+    assert_eq!(bench.t3.starts().len(), 1);
+    assert_eq!(bench.t3.sends().len(), 1);
+    assert_eq!(run(&bench, &second.id).await.state, RunState::Asked);
+    // Once its thread is no longer at work it is dropped, handing nothing
+    // in, and this computer takes the next run. (The register keeps the
+    // real time, eight hours behind this clock, so the next one's hold
+    // looks too short here and it is failed at once: what matters is that
+    // it was taken.)
+    bench.t3.set(
+        "thr_1",
+        ThreadState::Finished {
+            output: Some(serde_json::to_value(qa_report()).unwrap()),
+        },
+    );
+    bench.runner.pass().await;
     assert!(held(&bench).iter().all(|held| held.run != first.id));
+    assert_eq!(
+        run(&bench, &first.id).await.state.kind(),
+        RunStateKind::Failed
+    );
+    assert!(bench.t3.requests().is_empty());
+    bench.pass_time(RUNS_ASK_EVERY);
+    bench.runner.pass().await;
+    assert_ne!(run(&bench, &second.id).await.state, RunState::Asked);
+    assert_eq!(bench.t3.sends().len(), 1);
+}
+
+#[tokio::test]
+async fn should_tell_the_register_of_a_given_up_qa_run_on_a_later_pass_when_it_could_not_answer() {
+    let bench = qa_bench();
+    let id = epic(&bench).await;
+    let asked = ask_qa(&bench, RunScope::Epic { epic: id }, None).await;
+    bench.runner.pass().await;
+    bench.world.service.set_busy(&["failRoadmapRun"]);
+    bench.pass_time(QA_GIVE_UP + TimeDelta::minutes(1));
+    bench.runner.pass().await;
+    // Marked and told to stop, before and whatever the register says.
+    let state = held(&bench);
+    assert!(state[0].stopped && state[0].stop_sent);
+    assert!(
+        state[0]
+            .failing
+            .as_deref()
+            .is_some_and(|why| why.contains("did not finish within eight hours"))
+    );
+    assert_eq!(bench.t3.sends().len(), 1);
+    assert_eq!(run(&bench, &asked.id).await.state, RunState::Running);
+    // The register answers again: it is told, and the run stays held.
+    bench.world.service.set_busy(&[]);
+    bench.runner.pass().await;
+    assert_eq!(
+        run(&bench, &asked.id).await.state.kind(),
+        RunStateKind::Failed
+    );
+    let state = held(&bench);
+    assert_eq!(state.len(), 1);
+    assert_eq!(state[0].failing, None);
+    assert_eq!(bench.t3.sends().len(), 1);
+}
+
+#[tokio::test]
+async fn should_drop_a_stopped_qa_run_an_hour_past_its_lease_whatever_its_thread_does() {
+    let bench = qa_bench();
+    let id = epic(&bench).await;
+    ask_qa(&bench, RunScope::Epic { epic: id }, None).await;
+    bench.runner.pass().await;
+    bench.pass_time(QA_GIVE_UP + TimeDelta::minutes(1));
+    bench.runner.pass().await;
+    assert!(held(&bench)[0].stopped);
+    // Past its nine-hour lease the thread still runs: still held.
+    bench.pass_time(TimeDelta::hours(1) + TimeDelta::minutes(30));
+    bench.runner.pass().await;
+    assert_eq!(held(&bench).len(), 1);
+    // An hour past its lease it is dropped, whatever the thread does.
+    bench.pass_time(TimeDelta::minutes(31));
+    bench.runner.pass().await;
+    assert!(
+        held(&bench).is_empty(),
+        "{:?} past the claim, lease {:?} and {:?}",
+        held(&bench).first().map(|held| held.claimed_at),
+        run_lease(RunKind::Qa),
+        STOPPED_HELD_PAST_LEASE
+    );
+    assert_eq!(bench.t3.sends().len(), 1);
+}
+
+#[tokio::test]
+async fn should_send_one_stop_message_whether_the_person_or_the_clock_stops_it_first() {
+    let bench = qa_bench();
+    let id = epic(&bench).await;
+    let asked = ask_qa(&bench, RunScope::Epic { epic: id }, None).await;
+    bench.runner.pass().await;
+    bench
+        .world
+        .area
+        .stop_roadmap_run(asked.id.clone())
+        .await
+        .unwrap();
+    bench.pass_time(RUNS_ASK_EVERY);
+    bench.runner.pass().await;
+    assert_eq!(bench.t3.sends().len(), 1);
+    // Its eight hours run out while the thread still works: no second
+    // message, nothing more told to the register, still held.
+    bench.pass_time(QA_GIVE_UP);
+    bench.runner.pass().await;
+    assert_eq!(bench.t3.sends().len(), 1);
+    assert_eq!(held(&bench).len(), 1);
+    assert_eq!(held(&bench)[0].failing, None);
+    assert_eq!(
+        run(&bench, &asked.id).await.state.kind(),
+        RunStateKind::Stopped
+    );
+    assert_eq!(calls(&bench, "failRoadmapRun"), 0);
 }
 
 #[tokio::test]
