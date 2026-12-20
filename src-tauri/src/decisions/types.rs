@@ -84,6 +84,8 @@ pub struct RunnerSettings {
     /// "Answer “What's left?” on this computer". Does nothing while
     /// `enabled` is off.
     pub answer_whats_left: bool,
+    /// "Run QA on this computer". Does nothing while `enabled` is off.
+    pub run_qa: bool,
 }
 
 /// [`RunnerSettings`] as the UI sends it. The cap is read as any number so
@@ -104,6 +106,9 @@ pub struct RunnerSettingsInput {
     /// Off when a caller written before this setting leaves it out.
     #[serde(default)]
     pub answer_whats_left: bool,
+    /// Off when a caller written before this setting leaves it out.
+    #[serde(default)]
+    pub run_qa: bool,
 }
 
 /// Core's `Action`, with why the runner on this computer is holding it
@@ -513,6 +518,7 @@ mod tests {
             group_roadmap: false,
             draft_meetings: true,
             answer_whats_left: false,
+            run_qa: true,
         };
         assert_eq!(
             serde_json::to_value(settings).unwrap(),
@@ -522,7 +528,8 @@ mod tests {
                 "gradeNewDecisions": true,
                 "groupRoadmap": false,
                 "draftMeetings": true,
-                "answerWhatsLeft": false
+                "answerWhatsLeft": false,
+                "runQa": true
             })
         );
         // Sent without the newer settings, they are off.
@@ -533,6 +540,7 @@ mod tests {
         assert!(!input.group_roadmap);
         assert!(!input.draft_meetings);
         assert!(!input.answer_whats_left);
+        assert!(!input.run_qa);
         let goals = GoalsView {
             goals: vec![Goal {
                 id: "milestone:dashpay/platform:v5.1.0".into(),

@@ -189,6 +189,10 @@ export const DRAFT_MEETINGS_EXPLAINED =
 export const ANSWER_WHATS_LEFT_EXPLAINED =
   "When you ask “What's left?” of an epic or a category, from here, your phone or the web page, this computer starts an agent thread that reads the code and GitHub and answers. Each answer costs a model run, counted against the cap above.";
 
+/** The one sentence under "Run QA on this computer". */
+export const RUN_QA_EXPLAINED =
+  "When you ask for QA from here, your phone or the web page, this computer brings up a local network and runs the tests on it with Opus 5.5, one run at a time and only with 150 GB free; each run can take hours, costs model time and counts against the cap above.";
+
 /** The one sentence under "Group the roadmap on this computer". */
 export const GROUP_ROADMAP_EXPLAINED =
   "By itself it starts at most one agent thread every 20 hours for the whole team, which puts issues, pull requests and decisions into epics, and each run costs money.";
@@ -205,6 +209,7 @@ function RunnerSection() {
   const groupingId = useId();
   const meetingsId = useId();
   const whatsLeftId = useId();
+  const qaId = useId();
 
   useEffect(() => {
     if (!runner) void loadRunner();
@@ -221,7 +226,7 @@ function RunnerSection() {
       setError(message(e));
     }
   };
-  const current: RunnerSettings = runner ?? { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false };
+  const current: RunnerSettings = runner ?? { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false, runQa: false };
   const saveCap = () => {
     const n = Number(cap);
     if (Number.isInteger(n) && n !== current.maxStartsPerDay) void save({ ...current, maxStartsPerDay: n });
@@ -308,6 +313,18 @@ function RunnerSection() {
         </label>
         <p className="dl-settings__text dl-settings__note dim" id={whatsLeftId}>
           {ANSWER_WHATS_LEFT_EXPLAINED}
+        </p>
+        <label className="dl-check">
+          <input
+            type="checkbox"
+            checked={current.runQa}
+            aria-describedby={qaId}
+            onChange={(e) => void save({ ...current, runQa: e.target.checked })}
+          />
+          <span>Run QA on this computer</span>
+        </label>
+        <p className="dl-settings__text dl-settings__note dim" id={qaId}>
+          {RUN_QA_EXPLAINED}
         </p>
       </fieldset>
       {error && (

@@ -92,9 +92,16 @@ import type {
   RecordOutcomeResponse,
   RoadmapView,
   RoadmapRunId,
+  RoadmapRunView,
   RunScope,
   RunnerSettings,
   ScopeRuns,
+  EpicQa,
+  ListRoadmapRunsQuery,
+  QaAsk,
+  QaCoverageQuery,
+  QaCoverageResponse,
+  RunKind,
   Standing,
   Team,
   Trace,
@@ -126,9 +133,26 @@ export interface RoadmapRunsState {
   error: string | null;
 }
 
-/** How runs of one scope are kept in `roadmapRuns`: `epic:R-3` or `category:pqai`. */
+/** How runs of one scope are kept in `roadmapRuns` and `qaRuns`: `epic:R-3`, `category:pqai` or `everything`. */
 export function runScopeKey(scope: RunScope): string {
+  if (scope.kind === "everything") return "everything";
   return scope.kind === "epic" ? `epic:${scope.epic}` : `category:${scope.category}`;
+}
+
+/** The list query for the runs of `kind` about `scope`. */
+function runsQuery(scope: RunScope, kind: RunKind): ListRoadmapRunsQuery {
+  if (scope.kind === "epic") return { epic: scope.epic, kind };
+  if (scope.kind === "category") return { category: scope.category, kind };
+  return { about: "everything", kind };
+}
+
+/** What QA has shown of the epics of one scope, as core's `readQaCoverage` sent it. */
+export interface QaCoverageState {
+  coverage: QaCoverageResponse | null;
+  loaded: boolean;
+  /** True when the team's service did not answer: runs live there only. */
+  unavailable: boolean;
+  error: string | null;
 }
 
 /** What an epic's page says after a change lost to someone else's. */
@@ -319,6 +343,14 @@ export interface DecisionsState {
   roadmapRuns: Record<string, RoadmapRunsState>;
   /** Goes up with every `roadmapRun` change event, and when the connection changes. The screens that show runs read them again. */
   roadmapRunChanges: number;
+  /** QA runs a screen shows, by `runScopeKey`: the latest QA run of each scope, with the last answer beside it. */
+  qaRuns: Record<string, RoadmapRunsState>;
+  /** What QA has shown of the epics of a scope, by `runScopeKey` of the scope read (`epic:R-3`, `category:pqai`, `everything`). */
+  qaCoverage: Record<string, QaCoverageState>;
+  /** What QA has shown of each epic, by epic id, from every coverage read: what a card or a line shows of one epic. */
+  epicQa: Record<EpicId, EpicQa>;
+  /** QA runs read by id (the run an epic's QA line names, whatever its scope), for their checks. */
+  qaRunViews: Record<RoadmapRunId, RoadmapRunView>;
   /** The Meetings screen. */
   meetingList: MeetingListState;
   /** How many drafts of the viewer's meetings wait for them, for the sidebar. */
@@ -442,6 +474,18 @@ export interface DecisionsState {
   askWhatsLeft(scope: RunScope): Promise<void>;
   /** Stops a run that waits or runs. Rejects with the one sentence that says why not. */
   stopRoadmapRun(scope: RunScope, id: RoadmapRunId): Promise<void>;
+  /** Reads the QA runs of one epic, category or everything. Never rejects. */
+  loadQaRuns(scope: RunScope): Promise<void>;
+  /** Reads the QA runs of every category, in one call, for the Roadmap's headings. Never rejects. */
+  loadCategoryQaRuns(): Promise<void>;
+  /** Reads what QA has shown of the epics of one epic, category or everything, and the branch a run of it would test. Never rejects. */
+  loadQaCoverage(scope: RunScope): Promise<void>;
+  /** "Start QA" and "Test everything": asks for a QA run with what to test. Rejects with the one sentence that says why not. */
+  askQa(scope: RunScope, ask: QaAsk): Promise<void>;
+  /** Stops a QA run that waits or runs. Rejects with the one sentence that says why not. */
+  stopQaRun(scope: RunScope, id: RoadmapRunId): Promise<void>;
+  /** Reads one QA run by id into `qaRunViews`. Never rejects. */
+  loadQaRun(id: RoadmapRunId): Promise<void>;
   /** Replaces what a draft proposes, at the version the page showed. On a version conflict it reads the meeting again. */
   editMeetingDraft(meeting: MeetingId, draft: MeetingDraftId, version: number, proposal: DraftProposal): Promise<MeetingView>;
   /** Files the record a draft proposes, as the viewer: the proposal as it stands (`filing` null) or as completed. On a version conflict it reads the meeting again. */
@@ -747,6 +791,10 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
     let categoryRunsPending: Promise<void> | null = null;
     /** `roadmapRunChanges` when the categories' runs were last asked for: a change after it reads them again. */
     let categoryRunsAt = -1;
+    const qaRunsReads = new Map<string, number>();
+    let categoryQaRunsRead = 0;
+    let categoryQaRunsPending: Promise<void> | null = null;
+    const qaCoverageReads = new Map<string, number>();
     /** The latest read of each epic: an answer to an earlier one is dropped. */
     const epicRuns = new Map<EpicId, number>();
 
@@ -949,6 +997,10 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       roadmapChanges: 0,
       roadmapRuns: {},
       roadmapRunChanges: 0,
+      qaRuns: {},
+      qaCoverage: {},
+      epicQa: {},
+      qaRunViews: {},
       meetingList: NO_MEETINGS,
       meetingDrafts: 0,
       meetings: {},
@@ -1480,7 +1532,7 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         runsReads.set(key, run);
         let next: RoadmapRunsState;
         try {
-          const found = await api.roadmapRuns(scope.kind === "epic" ? { epic: scope.epic, kind: "whatsLeft" } : { category: scope.category, kind: "whatsLeft" });
+          const found = await api.roadmapRuns(runsQuery(scope, "whatsLeft"));
           next = { runs: found[0] ?? null, loaded: true, unavailable: false, error: null };
         } catch (e) {
           const away = needsTheService(e);
@@ -1532,6 +1584,85 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
           throw toDecisionsError(e);
         } finally {
           await get().loadRoadmapRuns(scope);
+        }
+      },
+      async loadQaRuns(scope) {
+        const key = runScopeKey(scope);
+        const run = (qaRunsReads.get(key) ?? 0) + 1;
+        qaRunsReads.set(key, run);
+        let next: RoadmapRunsState;
+        try {
+          const found = await api.roadmapRuns(runsQuery(scope, "qa"));
+          next = { runs: found.find((held) => runScopeKey(held.scope) === key) ?? null, loaded: true, unavailable: false, error: null };
+        } catch (e) {
+          const away = needsTheService(e);
+          next = { runs: get().qaRuns[key]?.runs ?? null, loaded: true, unavailable: away, error: away ? null : toDecisionsError(e).message };
+        }
+        if (qaRunsReads.get(key) === run) set({ qaRuns: { ...get().qaRuns, [key]: next } });
+      },
+      loadCategoryQaRuns() {
+        // Every heading asks at once: one read answers them all.
+        categoryQaRunsPending ??= (async () => {
+          const run = ++categoryQaRunsRead;
+          let found: ScopeRuns[];
+          try {
+            found = await api.roadmapRuns({ about: "category", kind: "qa" });
+          } catch {
+            // The headings show no state; a category's own dialog reads it again.
+            return;
+          }
+          if (run !== categoryQaRunsRead) return;
+          const next = { ...get().qaRuns };
+          for (const key of Object.keys(next)) if (key.startsWith("category:")) delete next[key];
+          for (const scope of found) next[runScopeKey(scope.scope)] = { runs: scope, loaded: true, unavailable: false, error: null };
+          set({ qaRuns: next });
+        })().finally(() => {
+          categoryQaRunsPending = null;
+        });
+        return categoryQaRunsPending;
+      },
+      async loadQaCoverage(scope) {
+        const key = runScopeKey(scope);
+        const run = (qaCoverageReads.get(key) ?? 0) + 1;
+        qaCoverageReads.set(key, run);
+        const query: QaCoverageQuery = scope.kind === "epic" ? { epic: scope.epic } : scope.kind === "category" ? { category: scope.category } : {};
+        let next: QaCoverageState;
+        let epics: Record<EpicId, EpicQa> | null = null;
+        try {
+          const coverage = await api.qaCoverage(query);
+          next = { coverage, loaded: true, unavailable: false, error: null };
+          epics = Object.fromEntries(coverage.epics.map((held) => [held.epic, held]));
+        } catch (e) {
+          const away = needsTheService(e);
+          next = { coverage: get().qaCoverage[key]?.coverage ?? null, loaded: true, unavailable: away, error: away ? null : toDecisionsError(e).message };
+        }
+        if (qaCoverageReads.get(key) !== run) return;
+        set({ qaCoverage: { ...get().qaCoverage, [key]: next }, ...(epics ? { epicQa: { ...get().epicQa, ...epics } } : {}) });
+      },
+      async askQa(scope, ask) {
+        try {
+          await api.askRoadmapRun({ kind: "qa", scope, qa: ask });
+        } catch (e) {
+          throw toDecisionsError(e);
+        } finally {
+          await get().loadQaRuns(scope);
+        }
+      },
+      async stopQaRun(scope, id) {
+        try {
+          await api.stopRoadmapRun(id);
+        } catch (e) {
+          throw toDecisionsError(e);
+        } finally {
+          await get().loadQaRuns(scope);
+        }
+      },
+      async loadQaRun(id) {
+        try {
+          const view = await api.roadmapRun(id);
+          set({ qaRunViews: { ...get().qaRunViews, [id]: view } });
+        } catch {
+          // The line above it still says what it can; the checks wait for the next read.
         }
       },
 

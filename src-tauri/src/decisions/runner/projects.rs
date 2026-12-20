@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use crate::error::AppResult;
 use crate::t3::T3Project;
 
-/// T3 Code's projects on this computer, and what git says of a clone.
+/// T3 Code's projects on this computer, what git says of a clone, and how
+/// much room the disk has.
 pub trait ProjectSource: Send + Sync + 'static {
     /// T3 Code's live projects, each with the GitHub repository its clone
     /// points at. `Ok(None)` when T3 Code is not installed here.
@@ -21,6 +22,12 @@ pub trait ProjectSource: Send + Sync + 'static {
     /// The default branch of the clone at `root`, as `origin/<branch>`.
     /// `None` when the clone does not say.
     fn default_ref(&self, root: &Path) -> impl Future<Output = Option<String>> + Send;
+    /// `origin/<branch>` when the clone at `root` has that remote branch.
+    /// `None` when it has not, as far as its last fetch knows.
+    fn branch_ref(&self, root: &Path, branch: &str) -> impl Future<Output = Option<String>> + Send;
+    /// How many bytes are free, for a program that is not root, on the
+    /// volume that holds `path`. `None` when it could not be read.
+    fn free_bytes(&self, path: &Path) -> impl Future<Output = Option<u64>> + Send;
 }
 
 /// The project that is a clone of `repo` (`owner/name`, any case): the
@@ -85,6 +92,44 @@ impl ProjectSource for T3Projects {
     async fn default_ref(&self, root: &Path) -> Option<String> {
         crate::run::git::default_remote_branch(&crate::run::host::RealHost, root).await
     }
+
+    async fn branch_ref(&self, root: &Path, branch: &str) -> Option<String> {
+        crate::run::git::remote_branch(&crate::run::host::RealHost, root, branch).await
+    }
+
+    async fn free_bytes(&self, path: &Path) -> Option<u64> {
+        let path = path.to_path_buf();
+        tokio::task::spawn_blocking(move || free_bytes_at(&path))
+            .await
+            .ok()
+            .flatten()
+    }
+}
+
+/// The bytes free for a program that is not root on the volume that holds
+/// `path`, from `statvfs`. `None` when it fails.
+#[cfg(unix)]
+fn free_bytes_at(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: `path` is a valid C string that lives across the call, and
+    // `stats` is a writable `statvfs` the call fills in; it is read only
+    // after the call said it succeeded.
+    let done = unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) };
+    if done != 0 {
+        return None;
+    }
+    // SAFETY: `statvfs` returned 0, so it filled `stats` in.
+    let stats = unsafe { stats.assume_init() };
+    #[allow(clippy::unnecessary_cast)]
+    let free = (stats.f_bavail as u64).checked_mul(stats.f_frsize as u64)?;
+    Some(free)
+}
+
+#[cfg(not(unix))]
+fn free_bytes_at(_path: &Path) -> Option<u64> {
+    None
 }
 
 #[cfg(test)]
@@ -110,6 +155,14 @@ mod tests {
             Some(Path::new("/src/platform"))
         );
         assert_eq!(for_repo(&projects, "dashpay/grovedb"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn should_read_the_free_space_of_the_volume_a_folder_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(free_bytes_at(dir.path()).is_some_and(|free| free > 0));
+        assert_eq!(free_bytes_at(Path::new("/no/such/folder/here")), None);
     }
 
     #[test]

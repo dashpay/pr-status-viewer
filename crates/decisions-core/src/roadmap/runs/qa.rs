@@ -34,8 +34,8 @@ use super::{RoadmapRun, RunAnswer, RunError, RunInput, RunKind, RunScope};
 use crate::ids::{BranchName, CategoryName, CommitSha, EpicId, Repo, RoadmapRunId};
 use crate::limits::{
     MAX_QA_CHECK_EPICS, MAX_QA_CHECK_ID_CHARS, MAX_QA_CHECK_TITLE_CHARS, MAX_QA_CHECKS,
-    MAX_QA_COMMITS, MAX_QA_EPICS, MAX_QA_ITEMS, MAX_QA_NETWORK_PROBLEMS, MAX_QA_NODES,
-    MAX_QA_NOTE_CHARS, MAX_QA_SUMMARY_CHARS, MAX_QA_VERSION_CHARS, MAX_RUN_PROBLEMS,
+    MAX_QA_COMMITS, MAX_QA_EPICS, MAX_QA_INPUT_CHARS, MAX_QA_ITEMS, MAX_QA_NETWORK_PROBLEMS,
+    MAX_QA_NODES, MAX_QA_NOTE_CHARS, MAX_QA_SUMMARY_CHARS, MAX_QA_VERSION_CHARS, MAX_RUN_PROBLEMS,
     MAX_RUN_SUMMARY_CHARS, MAX_RUN_TITLE_CHARS,
 };
 use crate::roadmap::grouping::{clean_text, plain_text};
@@ -386,7 +386,7 @@ pub fn build_input(
             }
         })
         .collect();
-    Ok(QaInput {
+    let mut input = QaInput {
         scope: scope.clone(),
         title,
         repository: repository.clone(),
@@ -395,7 +395,44 @@ pub fn build_input(
         parts: ask.parts.clone(),
         epics,
         left_out_count: count(left_out),
-    })
+    };
+    fit_input(&mut input, MAX_QA_INPUT_CHARS);
+    Ok(input)
+}
+
+/// The length of `input` as compact JSON.
+fn input_chars(input: &QaInput) -> usize {
+    serde_json::to_string(input).map_or(usize::MAX, |json| json.chars().count())
+}
+
+/// Cuts `input` down to `max` characters of compact JSON, the least
+/// useful parts first: the items of each epic (halved, round after round,
+/// from the end), then the epics' summaries, then the epics with the
+/// highest numbers. Each item and epic left out is counted in
+/// `left_out_count`.
+fn fit_input(input: &mut QaInput, max: usize) {
+    if input_chars(input) <= max {
+        return;
+    }
+    let mut left_out = input.left_out_count as usize;
+    let mut keep = MAX_QA_ITEMS;
+    while keep > 0 && input_chars(input) > max {
+        keep /= 2;
+        for epic in &mut input.epics {
+            left_out += epic.items.len().saturating_sub(keep);
+            epic.items.truncate(keep);
+        }
+    }
+    if input_chars(input) > max {
+        for epic in &mut input.epics {
+            epic.summary = None;
+        }
+    }
+    while input.epics.len() > 1 && input_chars(input) > max {
+        input.epics.pop();
+        left_out += 1;
+    }
+    input.left_out_count = count(left_out);
 }
 
 // ---------------------------------------------------------------------
@@ -557,7 +594,7 @@ pub struct QaReport {
     pub summary: String,
     /// The network the checks ran on.
     pub network: QaNetworkReport,
-    /// Every check you ran or could not run, at most 600, failures first.
+    /// Every check you ran or could not run, at most 800, failures first.
     pub checks: Vec<QaCheckReport>,
     /// The `id` of each epic of the input that no check covers, such as
     /// `R-7`. Empty when every epic is covered.
@@ -1394,6 +1431,47 @@ mod tests {
             ),
             Err(RunError::NoSuchCategory(category("gone")))
         );
+    }
+
+    #[test]
+    fn should_cut_a_long_input_down_items_first_and_count_what_was_left_out() {
+        let mut long = input();
+        let item = |n: u64| WhatsLeftItem {
+            reference: format!("dashpay/platform#{n}"),
+            kind: crate::roadmap::grouping::CandidateKind::Issue,
+            title: None,
+            state: None,
+        };
+        long.epics[0].items = (1..=40).map(item).collect();
+        long.epics[0].summary = Some("x".repeat(500));
+        long.epics[1].items = (41..=80).map(item).collect();
+        let whole = input_chars(&long);
+        // A little short: some items go, the summaries stay.
+        let mut cut = long.clone();
+        fit_input(&mut cut, whole - 100);
+        assert!(input_chars(&cut) <= whole - 100);
+        assert_eq!(cut.epics.len(), 2);
+        assert_eq!(cut.epics[0].items.len(), 20);
+        assert!(cut.epics[0].summary.is_some());
+        assert_eq!(cut.left_out_count, 40);
+        // Far too long: no item, no summary, and the last epic goes.
+        let mut tiny = long.clone();
+        let bare = {
+            let mut bare = long.clone();
+            bare.epics.truncate(1);
+            bare.epics[0].items.clear();
+            bare.epics[0].summary = None;
+            input_chars(&bare)
+        };
+        fit_input(&mut tiny, bare);
+        assert_eq!(tiny.epics.len(), 1);
+        assert!(tiny.epics[0].items.is_empty());
+        assert_eq!(tiny.epics[0].summary, None);
+        assert_eq!(tiny.left_out_count, 81);
+        // One that fits is left alone.
+        let mut fits = long.clone();
+        fit_input(&mut fits, whole);
+        assert_eq!(fits, long);
     }
 
     #[test]

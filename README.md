@@ -485,7 +485,7 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 - **Goals**, **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
 - **Only on this Mac**: restricted decisions are kept on this computer, never sent to the team's service; only you can move one to the team register.
-- **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer", "Draft from meetings on this computer" and "Answer “What's left?” on this computer" under it (off by default too), Google Meet, people and devices.
+- **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer", "Draft from meetings on this computer", "Answer “What's left?” on this computer" and "Run QA on this computer" under it (off by default too), Google Meet, people and devices.
 
 The decisions service also serves these screens as a web page for teammates who do not run PR Status (`npm run build:decisions-web`, see Development).
 
@@ -503,17 +503,18 @@ With it on, PR Status looks for work every 20 seconds and:
 - **Groups the roadmap**, only when "Group the roadmap on this computer" is on as well (see Roadmap below). It starts one thread, at most once every 20 hours for the whole team, and hands in what the thread returns.
 - **Drafts from meetings**, only when "Draft from meetings on this computer" is on as well (see Meetings below). It starts one thread for each meeting you bring in, one meeting at a time, and hands in the drafts for you to confirm.
 - **Answers "What's left?"**, only when "Answer “What's left?” on this computer" is on as well (see Roadmap below). For each run you asked for, from this computer, your phone or the web page, it starts one thread, one run at a time, and hands in the answer.
+- **Runs QA on a local network**, only when "Run QA on this computer" is on as well (see Roadmap below). For each QA run you asked for, it starts one thread on Opus 5.5, one QA run at a time and only with 150 GB free on the disk, which brings up a local network, runs the tests for up to eight hours and hands in what passed. When you stop the run it sends that thread one message to stop and tear the network down.
 
 What it does not do: it never answers a decision, never runs what an answer starts before you confirmed it, never acts in T3 Code on another computer, and never changes T3 Code's settings or files. It uses only `t3 thread start`, `t3 thread send` and `t3 thread show`.
 
 Two limits hold back the threads an answer starts. The decision's page says which one a waiting start is held by.
 
 - **Five open pull requests.** A start waits while you have five or more open pull requests (drafts count) in that repository, among the pull requests PR Status lists.
-- **A daily cap.** At most "threads a day" new threads (5 unless you change it, 1 to 50) are started for answers on one day. A thread that prepares a question as a decision counts too, and so does a thread that groups the roadmap, drafts from a meeting or answers "What's left?": when the cap is reached, no grouping run starts, and meetings and "What's left?" runs wait for the next day. Grading threads are not counted.
+- **A daily cap.** At most "threads a day" new threads (5 unless you change it, 1 to 50) are started for answers on one day. A thread that prepares a question as a decision counts too, and so does a thread that groups the roadmap, drafts from a meeting or answers "What's left?", and so does a QA run: when the cap is reached, no grouping run starts, and meetings, "What's left?" and QA runs wait for the next day. Grading threads are not counted.
 
 If something fails, the decision's page shows the reason. A failed action is tried three times in all, a few minutes apart, then left until you press Retry. When T3 Code or GitHub gave no clear answer, so that the action may have happened anyway, it is not tried again by itself: look first, then press Retry. A failed grading is tried three times too; after that, ask for the decision to be graded again.
 
-It remembers the grading threads in flight, today's count, which threads it told the answer to a question, the grouping run and the "What's left?" runs it holds, which Google Meet conferences it has read (by id only), and what it must not repeat in `decisions-runner.json`, in the app's data folder: `~/Library/Application Support/org.dash.prstatus/` on macOS, `~/.local/share/org.dash.prstatus/` on Linux. If the file is lost, a grading that was running is taken again once this computer's hold on it has run out, and today's count starts at zero. Every step is one line in the app's log, with ids only.
+It remembers the grading threads in flight, today's count, which threads it told the answer to a question, the grouping run and the "What's left?" and QA runs it holds, which Google Meet conferences it has read (by id only), and what it must not repeat in `decisions-runner.json`, in the app's data folder: `~/Library/Application Support/org.dash.prstatus/` on macOS, `~/.local/share/org.dash.prstatus/` on Linux. If the file is lost, a grading that was running is taken again once this computer's hold on it has run out, and today's count starts at zero. Every step is one line in the app's log, with ids only.
 
 Grading threads run on the T3 Code provider `claudeAgent`, on one of two models: the top model (`claude-fable-5-2`) or the standard model (`claude-opus-5-5`). Which one, and at what effort, follows from the decision:
 
@@ -853,6 +854,51 @@ at. It writes nothing anywhere.
   in a repository the input does not name) is not used at all.
 - An agent's token can read the answers (`decide epic whats-left R-3`,
   `decide category whats-left pqai`) and can ask for none.
+
+**QA on a local network.** "Start QA" on an epic's page, "QA" on a
+category's heading and "Test everything" on the Roadmap ask a computer of
+yours to test dashpay/platform on a local network: it brings up dashmate's
+local network of three nodes on that computer, runs the parts you choose
+(the Platform test suite, the Swift example app's test plan on a
+simulator, the Kotlin example app's test plan on an emulator), and says
+which checks passed, which failed or could not run, and which epics no
+check covers. You can ask from the app, a phone or the service's web page;
+it runs on your computer that carries out decisions.
+
+- **The confirmation.** It says what is tested, on whose computer, that it
+  runs with Opus 5.5, can take several hours and costs model time. The
+  branch of dashpay/platform is a field: empty, it tests the `vX.Y-dev`
+  branch of the newest milestone of the epics (`v5.2-dev` for v5.2) when
+  that computer's clone has it, else the default branch. The three parts
+  are boxes, all ticked.
+- **One switch more.** "This computer carries out decisions", and under it
+  "Run QA on this computer", both off by default, on the computer that is
+  to test. A QA run counts against the daily cap, runs one at a time, and
+  starts only with at least 150 GB free on that computer's disk; with less
+  it fails at once with a sentence that says how much was free. Its thread
+  is given eight hours.
+- **Test only, on a local network only.** The thread brings the network
+  up, funds tests from the local network's own regtest faucet, runs them,
+  maps each check to the epics it covers, reports, and stops the network
+  (keeping its data for the next run). It never touches testnet or
+  mainnet, `~/.dash-qa/`, a key, or a wallet of yours; it commits,
+  pushes, opens, comments on and files nothing; it runs none of the
+  qa-fix-loop skill's scripts. A Core sync on three nodes does not finish,
+  so the app rows that need Core funds come back blocked, with that reason.
+- **Stop.** T3 Code has no way to interrupt a thread, so stopping is
+  cooperative: the thread reads its run (`decide run read`) between steps
+  and stops when it says stopped, and your computer also sends it one
+  message to stop and tear the network down. Nothing it hands in after a
+  stop is kept.
+- **What you see.** While it waits or runs, one line says where it stands
+  and what it tests, with "Stop" for you. Then, for each epic, what the
+  latest QA run that had it in scope showed: "12 of 14 passed on a local
+  network, 2 days ago, at platform abc1234", or "No check covers this", or
+  "Never run". Under it the checks of that run (its id, what it checks,
+  where it comes from, the verdict in words and a note), which can show
+  only the failures; on a phone each check is a card.
+- An agent's token can read the results (`decide epic qa R-3`,
+  `decide run read run_4`) and can ask for and stop none.
 
 **What belongs to an epic.** Issues and pull requests on GitHub, and
 decisions, questions and expectations in the register. An issue or a pull
@@ -1285,8 +1331,8 @@ Tokens are not in it, only their SHA-256, but the decisions are.
 `export` prints the whole register as JSON instead: every decision, every
 grading, the history, drafts, people and devices, the expectations,
 questions, epics and categories, the GitHub epic issues that were imported,
-every run of the automatic grouping, every "What's left?" run with what
-its thread was given and answered, everyone's nudge settings and the
+every run of the automatic grouping, every "What's left?" and QA run with
+what its thread was given and answered, everyone's nudge settings and the
 record of the nudges sent (never a message's text), without any token or
 session. It is for reading and for moving the data elsewhere, not for
 restoring.
@@ -1413,6 +1459,8 @@ document, also for an error (`{"error": {...}}`).
 | `epic read` | Shows one epic: its GitHub issue, what belongs to it, what is in its way (also `show`) | `decide epic read R-3` |
 | `epic find` | Finds the epic that holds an issue, a pull request, a decision, a question or an expectation, is anchored to it or has it in its way; or epics by a few words | `decide epic find --item dashpay/platform#7044` |
 | `epic whats-left` | Shows the latest answer to "What's left?" about one epic, and where a newer run stands | `decide epic whats-left R-3` |
+| `epic qa` | Shows what the latest QA run on a local network showed of one epic, with the checks that cover it | `decide epic qa R-3` |
+| `run read` | Shows where one run of a roadmap job stands, and its answer once it has one (a QA thread reads its own with it) | `decide run read run_4` |
 | `category list` | Lists the roadmap's categories with how many epics each has | `decide category list` |
 | `category whats-left` | Shows the latest answer to "What's left?" about one category | `decide category whats-left pqai` |
 | `team list` | Lists the teams, with their leads and members | `decide team list` |

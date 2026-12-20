@@ -121,7 +121,7 @@ describe("bringing in a meeting and the meetings on this computer", () => {
     // With the runner off, the backend says why in one sentence.
     await user.click(within(queued("mq_5c8e")).getByRole("button", { name: "Draft it: Wallet review" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(MOCK_QUEUE_RUNNER_OFF);
-    await api.setRunnerSettings({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: true, answerWhatsLeft: false });
+    await api.setRunnerSettings({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: true, answerWhatsLeft: false, runQa: false });
     const draft = vi.spyOn(api, "draftMeeting");
     await user.click(within(queued("mq_5c8e")).getByRole("button", { name: "Draft it: Wallet review" }));
     expect(draft).toHaveBeenCalledWith("mq_5c8e");

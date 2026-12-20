@@ -239,7 +239,7 @@ describe("the Roadmap", () => {
   const groupNow = () => within(grouping()).getByRole("button", { name: "Group now" });
   const bothSwitchesOn = async (api: Awaited<ReturnType<typeof open>>["api"], decisions: Awaited<ReturnType<typeof open>>["decisions"]) => {
     await act(async () => {
-      await decisions.getState().setRunner({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: true, draftMeetings: false, answerWhatsLeft: false });
+      await decisions.getState().setRunner({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: true, draftMeetings: false, answerWhatsLeft: false, runQa: false });
     });
     expect(await api.runnerSettings()).toMatchObject({ enabled: true, groupRoadmap: true });
   };
@@ -295,7 +295,7 @@ describe("the Roadmap", () => {
     expect(groupNow()).toBeDisabled();
     expect(groupNow()).toHaveAccessibleDescription("Turn on “This computer carries out decisions” in the Decisions settings to group the roadmap here.");
     await act(async () => {
-      await decisions.getState().setRunner({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false });
+      await decisions.getState().setRunner({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false, runQa: false });
     });
     expect(groupNow()).toBeDisabled();
     expect(groupNow()).toHaveAccessibleDescription("Turn on “Group the roadmap on this computer” in the Decisions settings to group the roadmap here.");
@@ -367,7 +367,7 @@ describe("the Roadmap", () => {
     const { user, decisions, api } = await open();
     await bothSwitchesOn(api, decisions);
     // The switch is turned off behind the screen's back: the backend's own sentence is shown.
-    await api.setRunnerSettings({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false });
+    await api.setRunnerSettings({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false, runQa: false });
     await user.click(groupNow());
     expect(await within(grouping()).findByRole("alert")).toHaveTextContent(
       "Turn on \"Group the roadmap on this computer\" in the Decisions settings to group the roadmap here.",

@@ -50,7 +50,8 @@ pub(super) struct Watch<'a> {
     /// When the work was taken. It is given up `give_up` later.
     pub started_at: DateTime<Utc>,
     /// How long the thread is given: [`GRADING_GIVE_UP`] for a grading,
-    /// a grouping, a draft and a "What's left?" run.
+    /// a grouping, a draft and a "What's left?" run; eight hours for a QA
+    /// run.
     pub give_up: TimeDelta,
     /// When the thread was asked to hand its report in again, if it was.
     pub resubmission_asked_at: Option<DateTime<Utc>>,
@@ -94,6 +95,7 @@ pub(super) fn hours_in_words(span: TimeDelta) -> String {
         1 => "an hour".to_owned(),
         2 => "two hours".to_owned(),
         3 => "three hours".to_owned(),
+        8 => "eight hours".to_owned(),
         hours => format!("{hours} hours"),
     }
 }

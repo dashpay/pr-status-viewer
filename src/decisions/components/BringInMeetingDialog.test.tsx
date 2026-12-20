@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderDecisions } from "../testUtils";
 import { BRING_IN_EXPLAINED, BRING_IN_NEEDS_RUNNER, BringInMeetingDialog } from "./BringInMeetingDialog";
 
-const ON = { enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: true, answerWhatsLeft: false };
+const ON = { enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: true, answerWhatsLeft: false, runQa: false };
 
 async function openForm({ on = true }: { on?: boolean } = {}) {
   const onClose = vi.fn();
@@ -72,7 +72,7 @@ describe("bringing in a meeting", () => {
     expect(f.getByRole("button", { name: "Bring it in" })).toBeDisabled();
     // The runner on is not enough: drafting from meetings has its own switch.
     await act(async () => {
-      await decisions.getState().setRunner({ ...ON, draftMeetings: false, answerWhatsLeft: false });
+      await decisions.getState().setRunner({ ...ON, draftMeetings: false, answerWhatsLeft: false, runQa: false });
     });
     expect(form).toHaveTextContent(BRING_IN_NEEDS_RUNNER);
     await act(async () => {

@@ -706,6 +706,13 @@ pub struct RunnerConfig {
     /// and GitHub and answers. Each thread costs money, and counts against
     /// the day's cap.
     pub answer_whats_left: bool,
+    /// "Run QA on this computer". Off unless the person turns it on, and
+    /// it does nothing unless `enabled` is on too: then this computer takes
+    /// the QA runs its person asked for, one at a time and only with 150 GB
+    /// free, and starts one thread for each on the latest Opus, which
+    /// brings up a local network and runs the tests for hours. Each costs
+    /// model time, and counts against the day's cap.
+    pub run_qa: bool,
     /// Which meetings are read from Google Meet, while `draft_meetings` is
     /// on and the person is signed in to Google. Nothing by default.
     pub google_reading: GoogleReadingConfig,
@@ -736,6 +743,7 @@ impl Default for RunnerConfig {
             group_roadmap: false,
             draft_meetings: false,
             answer_whats_left: false,
+            run_qa: false,
             google_reading: GoogleReadingConfig::default(),
             grader_provider: crate::config::DEFAULT_GRADER_PROVIDER.to_owned(),
             grader_model: crate::config::DEFAULT_GRADER_MODEL.to_owned(),

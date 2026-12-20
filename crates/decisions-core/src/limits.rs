@@ -222,10 +222,14 @@ pub const QA_RUN_LEASE_SECONDS: i64 = 9 * 3_600;
 pub const MAX_QA_EPICS: usize = 150;
 /// Most items of one epic the thread of a QA run is shown.
 pub const MAX_QA_ITEMS: usize = 40;
+/// Longest input of one QA run, as compact JSON. Anything longer is cut
+/// down: items first, then summaries, then the epics with the highest
+/// numbers, and the input counts what was left out.
+pub const MAX_QA_INPUT_CHARS: usize = 200_000;
 /// Longest summary of one QA answer.
 pub const MAX_QA_SUMMARY_CHARS: usize = 1_500;
 /// Most checks one QA answer holds.
-pub const MAX_QA_CHECKS: usize = 600;
+pub const MAX_QA_CHECKS: usize = 800;
 /// Longest id of one check of a QA answer: a test plan's row id, or a
 /// test's full name.
 pub const MAX_QA_CHECK_ID_CHARS: usize = 200;

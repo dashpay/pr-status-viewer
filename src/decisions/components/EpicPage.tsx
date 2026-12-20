@@ -42,6 +42,7 @@ import { EpicSourceTag, EpicStatePill } from "./Marks";
 import { PhoneScreen } from "./PhoneScreen";
 import { ExternalLink } from "./PrLine";
 import { QuestionRow } from "./QuestionRow";
+import { QaOnEpic } from "./QaLazy";
 import { WhatsLeftOnEpic } from "./WhatsLeftLazy";
 import "./DecisionPage.css";
 import "./ExpectationPage.css";
@@ -234,6 +235,7 @@ function EpicBody({ view, ...opens }: { view: EpicView } & Opens) {
         </Suspense>
       )}
       <WhatsLeftOnEpic epic={epic.id} closed={epic.state.state !== "open"} />
+      <QaOnEpic epic={epic.id} title={epic.title} closed={epic.state.state !== "open"} />
       <InTheWay view={view} me={me} now={now} {...opens} />
       <Belongs view={view} me={me} {...opens} />
       <AddSomething view={view} />

@@ -9,7 +9,7 @@ import fixture from "../../../crates/decisions-core/tests/fixtures/roadmap-run.j
 import coreLimits from "../../../crates/decisions-core/src/limits.rs?raw";
 import coreRuns from "../../../crates/decisions-core/src/roadmap/runs/mod.rs?raw";
 import { DecisionsError } from "../api";
-import type { Decision, Epic, EpicItem, RoadmapRun, RoadmapSource, WhatsLeftReport } from "../types";
+import type { Decision, Epic, EpicItem, RoadmapRun, RoadmapSource, RunInput, WhatsLeftReport } from "../types";
 import {
   MAX_RUN_EPICS,
   MAX_RUN_ITEMS,
@@ -182,7 +182,7 @@ describe("the rules", () => {
     bad.done.push({ epic: "R-9", text: "Done elsewhere.", refs: ["D-99"] });
     bad.left.push({ epic: "", text: "Ask.", next: "other", waitsOn: "not a login!", refs: ["evil/repo#1", "nonsense"] });
     bad.commits.push({ repository: "other/repo", sha: "xyz" });
-    const fields = readReport(bad, held.input!).problems.map((p) => p.field);
+    const fields = readReport(bad, held.input as Extract<RunInput, { kind: "whatsLeft" }>).problems.map((p) => p.field);
     expect(fields).toEqual([
       "done[1].epic",
       "done[1].refs[0]",

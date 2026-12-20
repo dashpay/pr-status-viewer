@@ -245,6 +245,7 @@ pub fn run() {
             decisions::commands::decisions_roadmap_runs,
             decisions::commands::decisions_roadmap_run,
             decisions::commands::decisions_stop_roadmap_run,
+            decisions::commands::decisions_qa_coverage,
             decisions::commands::decisions_roadmap,
             decisions::commands::decisions_epic,
             decisions::commands::decisions_create_epic,

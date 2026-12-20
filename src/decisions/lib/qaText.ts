@@ -1,0 +1,123 @@
+// The words of QA runs: a check's verdict and source, the parts a run is
+// asked to run, what QA has shown of an epic ("12 of 14 passed on a local
+// network, 2 days ago, at platform abc1234", "Never run", "No check covers
+// this"), the line about a finished run, and the asking dialog's sentences.
+// Core's own labels are copied here, and a test reads core's files and fails
+// when they differ. Only the QA chunk (`Qa.tsx`) imports this file.
+
+import type { CheckSource, QaAnswer, QaCoverage, QaCoverageKind, QaPart, RoadmapRunView, RunScope, Verdict } from "../types";
+
+/** Core's `Verdict::label`: a check's verdict, in words, never by colour alone. */
+export const VERDICT_LABEL: Record<Verdict, string> = {
+  pass: "Passed",
+  fail: "Failed",
+  blocked: "Blocked",
+  notRun: "Not run",
+};
+
+/** Core's `CheckSource::label`: where a check comes from. */
+export const CHECK_SOURCE_LABEL: Record<CheckSource, string> = {
+  testSuite: "Test suite",
+  swiftPlan: "Swift plan",
+  kotlinPlan: "Kotlin plan",
+  other: "Other",
+};
+
+/** Core's `QaPart::label`: a part's box in the asking dialog. */
+export const QA_PART_LABEL: Record<QaPart, string> = {
+  testSuite: "Platform test suite",
+  swiftPlan: "Swift example app plan",
+  kotlinPlan: "Kotlin example app plan",
+};
+
+/** Core's `QaPart::ALL`, in its order. */
+export const QA_PARTS: readonly QaPart[] = ["testSuite", "swiftPlan", "kotlinPlan"];
+
+/** Core's `QaCoverageKind::label`: what QA has shown of an epic, where there are no counts. */
+export const QA_COVERAGE_LABEL: Record<QaCoverageKind, string> = {
+  neverRun: "Never run",
+  notCovered: "No check covers this",
+  tested: "Tested",
+};
+
+/** Core's `QA_MODEL_LABEL`: the model every QA run runs. */
+export const QA_MODEL_LABEL = "Opus 5.5";
+
+/** The button that asks for QA of an epic or a category. */
+export const START_QA = "Start QA";
+/** The button on the Roadmap that asks for QA of every open epic. */
+export const TEST_EVERYTHING = "Test everything";
+/** The one line where QA cannot be read because the team's service does not answer. */
+export const QA_NEEDS_SERVICE = "QA needs the team's decisions service, which is not connected.";
+/** The dialog's sentence on what a run costs. */
+export const QA_COST = `It runs with ${QA_MODEL_LABEL}, can take several hours and costs model time.`;
+/** Under the branch field. */
+export const QA_BRANCH_HINT = "A branch of dashpay/platform. Leave it empty for the repository's default branch.";
+
+/** What a QA run is about, for a sentence: "R-3", "the category PQAI" or "every open epic". */
+export function qaScopeWords(scope: RunScope, title: string): string {
+  if (scope.kind === "everything") return "every open epic";
+  return scope.kind === "epic" ? scope.epic : `the category ${title}`;
+}
+
+/** The dialog's first sentence: what is tested, and on whose computer. */
+export function qaWhat(scope: RunScope, title: string, login: string | null): string {
+  const whose = login ? `a computer of ${login}'s` : "a computer of yours";
+  return `QA of ${qaScopeWords(scope, title)}: ${whose} with “Run QA on this computer” on brings up a local network of dashpay/platform, runs the parts below against it, and says which checks pass and which epics no check covers. It tests only: it changes no code and files nothing.`;
+}
+
+/** How long ago, in words: "just now", "5 minutes ago", "3 hours ago", "2 days ago". */
+export function agoInWords(iso: string | null | undefined, now: number): string {
+  const at = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(at)) return "at an unknown time";
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return "just now";
+  const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"} ago`;
+  if (minutes < 60) return unit(minutes, "minute");
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return unit(hours, "hour");
+  return unit(Math.floor(hours / 24), "day");
+}
+
+/** The short form of a commit id. */
+export function shortCommit(sha: string): string {
+  return sha.slice(0, 7);
+}
+
+/** What QA has shown of one epic, as one line: "12 of 14 passed on a local network, 2 days ago, at platform abc1234". */
+export function epicQaLine(coverage: QaCoverage, now: number): string {
+  if (coverage.state !== "tested") return QA_COVERAGE_LABEL[coverage.state];
+  const { passed, total } = coverage.counts;
+  const at = coverage.commit ? `, at platform ${shortCommit(coverage.commit.sha)}` : "";
+  return `${passed} of ${total} passed on a local network, ${agoInWords(coverage.endedAt, now)}${at}`;
+}
+
+/** The counts of a finished run beside "passed": "1 failed, 2 blocked, 3 not run", leaving out the noughts. */
+export function otherCounts(answer: QaAnswer): string {
+  const parts: string[] = [];
+  if (answer.counts.failed) parts.push(`${answer.counts.failed} failed`);
+  if (answer.counts.blocked) parts.push(`${answer.counts.blocked} blocked`);
+  if (answer.counts.notRun) parts.push(`${answer.counts.notRun} not run`);
+  return parts.join(", ");
+}
+
+/** The one line about a finished QA run: counts, network, when, commit and computer. */
+export function qaRunLine(run: RoadmapRunView, answer: QaAnswer, now: number): string {
+  const { passed, total } = answer.counts;
+  const rest = otherCounts(answer);
+  const nodes = answer.network.nodes;
+  const network = nodes > 0 ? `on a local network of ${nodes} ${nodes === 1 ? "node" : "nodes"}` : "with no network up";
+  const commit = answer.network.commits[0];
+  const parts = [`${passed} of ${total} passed${rest ? ` (${rest})` : ""}`, network, agoInWords(run.endedAt, now)];
+  if (commit) parts.push(`at platform ${shortCommit(commit.sha)}`);
+  if (run.computer) parts.push(`on ${run.computer}`);
+  return parts.join(", ");
+}
+
+/** What a QA run that waits or runs tests, for its status line: "Tests the Swift example app plan at v5.2-dev". */
+export function qaAskLine(run: RoadmapRunView): string | null {
+  if (!run.qa) return null;
+  const parts = run.qa.parts.map((part) => QA_PART_LABEL[part]);
+  const named = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : (parts[0] ?? "nothing");
+  return `Tests the ${named} at ${run.qa.branch ?? "the suggested branch"}.`;
+}

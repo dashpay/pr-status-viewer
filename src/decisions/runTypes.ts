@@ -1,5 +1,5 @@
-// Runs of roadmap jobs, such as "What's left?": core's `roadmap/runs/` and
-// `api/runs.rs`, field for field. Re-exported from `types.ts`; kept in a
+// Runs of roadmap jobs, such as "What's left?" and QA: core's
+// `roadmap/runs/` (with `qa.rs`) and `api/runs.rs`, field for field. Re-exported from `types.ts`; kept in a
 // file of their own so that the roadmap's own types stay as they are.
 
 import type { CategoryName, EpicId, ExpectationId, Login, QuestionId, Repo, DecisionId, EpicStateKind, SubIssues, WorkClaim } from "./types";
@@ -8,10 +8,100 @@ import type { CategoryName, EpicId, ExpectationId, Login, QuestionId, Repo, Deci
 export type RoadmapRunId = string;
 
 /** What a run is asked to do. Each kind has its own input, report and answer. */
-export type RunKind = "whatsLeft";
+export type RunKind = "whatsLeft" | "qa";
 
-/** What a run is about: one epic, or one category with its open epics. */
-export type RunScope = { kind: "epic"; epic: EpicId } | { kind: "category"; category: CategoryName };
+/** What a run is about: one epic, one category with its open epics, or (QA only) every open epic. */
+export type RunScope = { kind: "epic"; epic: EpicId } | { kind: "category"; category: CategoryName } | { kind: "everything" };
+
+/** A part of the QA material a QA run can be asked to run: core's `QaPart`. */
+export type QaPart = "testSuite" | "swiftPlan" | "kotlinPlan";
+
+/** What a person asks a QA run to test: core's `QaAsk`. A null branch is the one core suggests from the epics' milestones, else the default branch. */
+export interface QaAsk {
+  branch: string | null;
+  parts: QaPart[];
+}
+
+/** Where a check comes from: core's `CheckSource`. */
+export type CheckSource = "testSuite" | "swiftPlan" | "kotlinPlan" | "other";
+
+/** How a check came out: core's `Verdict`. Shown in words, never by colour alone. */
+export type Verdict = "pass" | "fail" | "blocked" | "notRun";
+
+/** The kind of network a QA run's checks ran on: always a local one. */
+export type QaNetworkKind = "local";
+
+/** The network a QA run's checks ran on. */
+export interface QaNetwork {
+  kind: QaNetworkKind;
+  nodes: number;
+  /** The version, or image, of Platform; empty when not known. */
+  platform: string;
+  /** The version, or image, of Dash Core; empty when not known. */
+  core: string;
+  commits: ReadCommit[];
+}
+
+/** One check of a QA answer. Plain text. */
+export interface QaCheck {
+  /** A test plan's row id, or a test's full name. */
+  id: string;
+  title: string;
+  source: CheckSource;
+  epics: EpicId[];
+  verdict: Verdict;
+  /** One plain line, or an empty text. */
+  note: string;
+}
+
+/** How many checks came out each way: core's `VerdictCounts`. */
+export interface VerdictCounts {
+  passed: number;
+  failed: number;
+  blocked: number;
+  notRun: number;
+  total: number;
+}
+
+/** What a QA run answered: core's `QaAnswer`. */
+export interface QaAnswer {
+  summary: string;
+  network: QaNetwork;
+  parts: QaPart[];
+  checks: QaCheck[];
+  counts: VerdictCounts;
+  /** The run's epics that no check covers. */
+  uncovered: EpicId[];
+  /** What went wrong bringing the network up, one line each. */
+  networkProblems: string[];
+}
+
+/** What QA has shown of one epic: core's `QaCoverage`, tagged by `state`. */
+export type QaCoverage =
+  | { state: "neverRun" }
+  | { state: "notCovered"; run: RoadmapRunId; endedAt: string }
+  | { state: "tested"; run: RoadmapRunId; endedAt: string; counts: VerdictCounts; network: QaNetworkKind; commit: ReadCommit | null };
+
+export type QaCoverageKind = QaCoverage["state"];
+
+/** What QA has shown of one epic: core's `EpicQa`. */
+export interface EpicQa {
+  epic: EpicId;
+  coverage: QaCoverage;
+}
+
+/** Sent as a query string: one epic, the open epics of one category, or (neither) every open epic. */
+export interface QaCoverageQuery {
+  epic?: EpicId | null;
+  category?: CategoryName | null;
+}
+
+/** Core's `QaCoverageResponse`. */
+export interface QaCoverageResponse {
+  /** The branch a QA run of the scope tests when the person names none; null for the default branch. */
+  branch: string | null;
+  epics: EpicQa[];
+}
 
 /** Which kind of scope: core's `ScopeKind`. */
 export type ScopeKind = RunScope["kind"];
@@ -60,7 +150,7 @@ export interface WhatsLeftAnswer {
 }
 
 /** What a finished run answered, tagged by its kind. */
-export type RunAnswer = { kind: "whatsLeft" } & WhatsLeftAnswer;
+export type RunAnswer = ({ kind: "whatsLeft" } & WhatsLeftAnswer) | ({ kind: "qa" } & QaAnswer);
 
 /** Where a run stands. Tagged by `state`. A failure is one plain sentence. */
 export type RunState =
@@ -95,6 +185,8 @@ export interface RoadmapRunView {
   thread: string | null;
   model: string | null;
   endedAt: string | null;
+  /** What a QA run was asked to test. Absent for every other kind. */
+  qa?: QaAsk;
 }
 
 /** The runs of one kind about one scope: the latest, and the latest answer when the latest has none. */
@@ -126,6 +218,8 @@ export interface RoadmapRunResponse {
 export interface AskRoadmapRunRequest {
   kind: RunKind;
   scope: RunScope;
+  /** For a QA run: what to test. Left out, the suggested branch and every part. Refused for any other kind. */
+  qa?: QaAsk;
 }
 
 export interface AskRoadmapRunResponse {
@@ -185,7 +279,46 @@ export interface Shortened {
   items: number;
 }
 
-export type RunInput = { kind: "whatsLeft" } & WhatsLeftInput;
+/** An epic as the thread of a QA run is shown it: core's `QaEpic`. */
+export interface QaEpic {
+  id: EpicId;
+  title: string;
+  summary: string | null;
+  category: CategoryName | null;
+  project: Repo | null;
+  milestone: string | null;
+  anchor: string | null;
+  items: WhatsLeftItem[];
+}
+
+/** Everything the thread of a QA run is given: core's `QaInput`. */
+export interface QaInput {
+  scope: RunScope;
+  title: string;
+  repository: Repo;
+  branch: string | null;
+  suggestedBranch: string | null;
+  parts: QaPart[];
+  epics: QaEpic[];
+  leftOutCount: number;
+}
+
+export type RunInput = ({ kind: "whatsLeft" } & WhatsLeftInput) | ({ kind: "qa" } & QaInput);
+
+/** The report a QA thread returns: core's `QaReport`. Every field is text as the thread wrote it. */
+export interface QaReport {
+  summary: string;
+  network: {
+    kind: QaNetworkKind;
+    nodes: number;
+    platform: string;
+    core: string;
+    commits: { repository: string; sha: string }[];
+  };
+  checks: { id: string; title: string; source: CheckSource; epics: string[]; verdict: Verdict; note: string }[];
+  uncoveredEpics: string[];
+  networkProblems: string[];
+}
 
 /** A line of a report, as the thread writes it: every field is text. */
 export interface ReportLine {
@@ -227,4 +360,6 @@ export interface RoadmapRun {
   model: string | null;
   endedAt: string | null;
   input: RunInput | null;
+  /** What a QA run was asked to test. Absent for every other kind. */
+  qa?: QaAsk;
 }

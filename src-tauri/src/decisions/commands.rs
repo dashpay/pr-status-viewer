@@ -32,8 +32,8 @@ use decisions_core::api::{
     VersionQuery, WithdrawRequest,
 };
 use decisions_core::api::{
-    AskRoadmapRunRequest, AskRoadmapRunResponse, ListRoadmapRunsQuery, RoadmapRunResponse,
-    RoadmapRunsResponse,
+    AskRoadmapRunRequest, AskRoadmapRunResponse, ListRoadmapRunsQuery, QaCoverageQuery,
+    QaCoverageResponse, RoadmapRunResponse, RoadmapRunsResponse,
 };
 use decisions_core::api::{
     CategoryResponse, CreateEpicRequest, CreateEpicResponse, EpicResponse, JoinEpicRequest,
@@ -136,6 +136,7 @@ pub const COMMANDS: &[&str] = &[
     "decisions_roadmap_runs",
     "decisions_roadmap_run",
     "decisions_stop_roadmap_run",
+    "decisions_qa_coverage",
     "decisions_nudge_settings",
     "decisions_put_nudge_settings",
     "decisions_connection",
@@ -642,6 +643,14 @@ pub async fn decisions_roadmap_run(
     id: RoadmapRunId,
 ) -> Result<RoadmapRunResponse, ApiError> {
     area.roadmap_run(id).await
+}
+
+#[tauri::command]
+pub async fn decisions_qa_coverage(
+    area: Area<'_>,
+    query: QaCoverageQuery,
+) -> Result<QaCoverageResponse, ApiError> {
+    area.qa_coverage(query).await
 }
 
 #[tauri::command]

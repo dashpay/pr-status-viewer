@@ -925,189 +925,6 @@ pub fn category(category: &Category, open: usize, closed: usize) -> String {
     text
 }
 
-#[cfg(test)]
-mod tests {
-    use chrono::NaiveDate;
-    use chrono::TimeZone;
-    use decisions_core::api::RoadmapWorld;
-    use decisions_core::expectation::{
-        Expectation, Explanation, Party, Standing, TraceStep, Tree, Trouble,
-    };
-    use decisions_core::ids::ExpectationId;
-    use decisions_core::question::Question;
-    use pretty_assertions::assert_eq;
-
-    use super::*;
-
-    // Core's own pinned records, as the register sends them.
-    const EXPECTATION: &str = include_str!("../../decisions-core/tests/fixtures/expectation.json");
-    const QUESTION: &str = include_str!("../../decisions-core/tests/fixtures/question.json");
-    const EPIC: &str = include_str!("../../decisions-core/tests/fixtures/epic.json");
-
-    fn login(text: &str) -> Login {
-        text.parse().unwrap()
-    }
-
-    fn noon(day: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap()
-    }
-
-    #[test]
-    fn should_show_an_expectation_with_its_whole_exchange() {
-        let held: Expectation = serde_json::from_str(EXPECTATION).unwrap();
-        let all = [held.clone()];
-        let view = ExpectationView::of(&held, &Tree::new(&all), &login("sam"), noon(29));
-        let text = expectation(&view, &login("sam"));
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(
-            lines[..2],
-            [
-                "Expectation E-7: Post-quantum identity registration is complete on iOS.",
-                "sam expects it of the mobile team (bruno), by 2027-01-20 (first asked for 2027-01-15).",
-            ]
-        );
-        for line in [
-            "Why: The 5.2 wallets cannot ship without it.",
-            "It is about: epic dashpay/platform#7012, decision D-5.",
-            "  2026-12-17  sam expected this by 2027-01-15.",
-            "  2026-12-18  bruno asked a follow-up: \"Does that include the iPad layout?\"",
-            "  2026-12-18  sam replied: \"No, phones only.\"",
-            "  2026-12-19  bruno offered another date, 2027-01-20: \"The signer lands on the 16th.\"",
-            "  2026-12-19  sam accepted the date, 2027-01-20.",
-            "  2026-12-28  bruno said why, naming decision D-15: \"The key type for voting is still open.\"",
-            "  2026-12-28  bruno offered another date, 2027-01-27.",
-            "Version 7.",
-        ] {
-            assert!(lines.contains(&line), "{line}\n{text}");
-        }
-        // The other date waits on sam, who expects it: their moves.
-        assert!(text.contains("Waits on sam."), "{text}");
-        assert!(
-            text.contains("sam can now: Accept the date, Keep the date"),
-            "{text}"
-        );
-        assert!(
-            text.contains("Only sam can, in PR Status or on the web page."),
-            "{text}"
-        );
-        // Someone else reading it is told nothing waits on them.
-        let other = ExpectationView::of(&held, &Tree::new(&all), &login("ana"), noon(29));
-        assert!(expectation(&other, &login("ana")).contains("Nothing waits on ana here."));
-    }
-
-    #[test]
-    fn should_show_a_question_with_its_changed_answer() {
-        let held: Question = serde_json::from_str(QUESTION).unwrap();
-        let view = QuestionView::of(&held, &login("sam"), noon(20));
-        let text = question(&view, &login("sam"));
-        for line in [
-            "Question Q-3: Are we using ML-DSA-44 for voting keys?",
-            "sam asked the crypto team (petra) on 2026-12-17.",
-            "State: Answered.",
-            "Answer by petra on 2026-12-19 (the answer was changed once): No: We settled on Falcon-512 for its smaller signatures.",
-            "Context: The wallet has to know the key size before the 5.2 freeze.",
-            "Answers to pick from: Yes, No.",
-            "What waits on the answer: pull request dashpay/platform#6101, decision D-15.",
-            "Threads to tell when it is answered: thr_wallet.",
-            "A computer of the asker has taken this answer to tell them.",
-            "  2026-12-17  sam asked this.",
-            "  2026-12-17  petra asked back: \"For identity keys too, or only voting?\"",
-            "  2026-12-18  sam replied: \"Only voting.\"",
-            "  2026-12-18  sam added context: \"The audit starts on Monday.\"",
-            "Version 6.",
-        ] {
-            assert!(text.lines().any(|held| held == line), "{line}\n{text}");
-        }
-        assert!(text.contains("petra answered: \"Yes\"\n"), "{text}");
-        assert!(
-            text.contains(
-                "petra changed the answer: \"No\", with a note: \"We settled on Falcon-512 for its smaller signatures.\""
-            ),
-            "{text}"
-        );
-        assert_eq!(
-            question_row(&view),
-            "Q-3  Answered  sam asked the crypto team (petra): Are we using ML-DSA-44 for voting keys?  Answer: No: We settled on Falcon-512 for its smaller signatures."
-        );
-    }
-
-    #[test]
-    fn should_show_an_epic_with_its_github_issue_and_what_belongs_to_it() {
-        let held: Epic = serde_json::from_str(EPIC).unwrap();
-        let view = EpicView::of(&held, &RoadmapWorld::new(&[], &[], &[]), noon(20));
-        let text = epic(&view);
-        for line in [
-            "Epic R-3: Post-quantum identity keys",
-            "State: Done. Category: pqai. Made by the import from GitHub.",
-            "Its GitHub issue: issue dashpay/platform#7012 (milestone v5.2, 6 of 8 sub-issues done) https://github.com/dashpay/platform/issues/7012",
-            "Summary: Identity keys that stay safe against a quantum computer.",
-            "Nothing open is in its way.",
-            "  issue dashpay/platform#7100 (joined by the automatic grouping on 2026-12-17)",
-            "  decision D-15 (joined by sam on 2026-12-18)",
-            "Taken out by a person, and not joined again automatically: issue dashpay/platform#7101.",
-            "Version 11.",
-        ] {
-            assert!(text.lines().any(|held| held == line), "{line}\n{text}");
-        }
-        assert_eq!(
-            epic_row(&view),
-            "R-3  Done  Post-quantum identity keys  dashpay/platform  issue dashpay/platform#7012 (milestone v5.2, 6 of 8 sub-issues done)  1 issue, 1 pull request"
-        );
-    }
-
-    #[test]
-    fn should_trace_down_to_where_it_slipped_first() {
-        let step = |id: u64, depth: u32, troubles: Vec<Trouble>| TraceStep {
-            expectation: ExpectationId::numbered(id),
-            depth,
-            what: format!("Part {id} is done."),
-            expected_by: login("sam"),
-            expected_of: Party::Person {
-                login: login("bruno"),
-            },
-            due: NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
-            first_due: NaiveDate::from_ymd_opt(2027, 1, 10).unwrap(),
-            standing: if troubles.is_empty() {
-                Standing::AtRisk
-            } else {
-                Standing::Late
-            },
-            days_late: (!troubles.is_empty()).then_some(3),
-            troubles,
-            named: depth > 0,
-            explanations: Vec::new(),
-        };
-        let mut late = step(9, 1, vec![Trouble::Late, Trouble::DateMoved]);
-        late.explanations.push(Explanation {
-            by: login("bruno"),
-            at: noon(28),
-            note: "The signer waited on a decision.".to_owned(),
-            because: Some(Cause::Decision {
-                decision: "D-15".parse().unwrap(),
-            }),
-        });
-        let traced = Trace {
-            of: ExpectationId::numbered(7),
-            steps: vec![step(7, 0, vec![]), late],
-            causes: vec![ExpectationId::numbered(9)],
-            decisions: vec!["D-15".parse().unwrap()],
-            truncated: true,
-        };
-        assert_eq!(
-            trace(&traced),
-            "Trace of E-7:
-  E-7  At risk  due 2027-01-15  sam expects of bruno: Part 7 is done.
-    E-9  Late  due 2027-01-15  sam expects of bruno: Part 9 is done.  (3 days late)  [named as the cause]
-       It is late.
-       Its date moved later than first asked.
-       2026-12-28  bruno said why, naming decision D-15: \"The signer waited on a decision.\"
-Where it slipped first: E-9.
-Decisions named as a cause: D-15.
-The chain goes deeper than the trace follows."
-        );
-    }
-}
-
 /// One check of a QA answer, as one line.
 fn qa_check(check: &QaCheck) -> String {
     let mut line = format!(
@@ -1300,5 +1117,188 @@ pub fn epic_qa(
             }
             lines.join("\n")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+    use chrono::TimeZone;
+    use decisions_core::api::RoadmapWorld;
+    use decisions_core::expectation::{
+        Expectation, Explanation, Party, Standing, TraceStep, Tree, Trouble,
+    };
+    use decisions_core::ids::ExpectationId;
+    use decisions_core::question::Question;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    // Core's own pinned records, as the register sends them.
+    const EXPECTATION: &str = include_str!("../../decisions-core/tests/fixtures/expectation.json");
+    const QUESTION: &str = include_str!("../../decisions-core/tests/fixtures/question.json");
+    const EPIC: &str = include_str!("../../decisions-core/tests/fixtures/epic.json");
+
+    fn login(text: &str) -> Login {
+        text.parse().unwrap()
+    }
+
+    fn noon(day: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn should_show_an_expectation_with_its_whole_exchange() {
+        let held: Expectation = serde_json::from_str(EXPECTATION).unwrap();
+        let all = [held.clone()];
+        let view = ExpectationView::of(&held, &Tree::new(&all), &login("sam"), noon(29));
+        let text = expectation(&view, &login("sam"));
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[..2],
+            [
+                "Expectation E-7: Post-quantum identity registration is complete on iOS.",
+                "sam expects it of the mobile team (bruno), by 2027-01-20 (first asked for 2027-01-15).",
+            ]
+        );
+        for line in [
+            "Why: The 5.2 wallets cannot ship without it.",
+            "It is about: epic dashpay/platform#7012, decision D-5.",
+            "  2026-12-17  sam expected this by 2027-01-15.",
+            "  2026-12-18  bruno asked a follow-up: \"Does that include the iPad layout?\"",
+            "  2026-12-18  sam replied: \"No, phones only.\"",
+            "  2026-12-19  bruno offered another date, 2027-01-20: \"The signer lands on the 16th.\"",
+            "  2026-12-19  sam accepted the date, 2027-01-20.",
+            "  2026-12-28  bruno said why, naming decision D-15: \"The key type for voting is still open.\"",
+            "  2026-12-28  bruno offered another date, 2027-01-27.",
+            "Version 7.",
+        ] {
+            assert!(lines.contains(&line), "{line}\n{text}");
+        }
+        // The other date waits on sam, who expects it: their moves.
+        assert!(text.contains("Waits on sam."), "{text}");
+        assert!(
+            text.contains("sam can now: Accept the date, Keep the date"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Only sam can, in PR Status or on the web page."),
+            "{text}"
+        );
+        // Someone else reading it is told nothing waits on them.
+        let other = ExpectationView::of(&held, &Tree::new(&all), &login("ana"), noon(29));
+        assert!(expectation(&other, &login("ana")).contains("Nothing waits on ana here."));
+    }
+
+    #[test]
+    fn should_show_a_question_with_its_changed_answer() {
+        let held: Question = serde_json::from_str(QUESTION).unwrap();
+        let view = QuestionView::of(&held, &login("sam"), noon(20));
+        let text = question(&view, &login("sam"));
+        for line in [
+            "Question Q-3: Are we using ML-DSA-44 for voting keys?",
+            "sam asked the crypto team (petra) on 2026-12-17.",
+            "State: Answered.",
+            "Answer by petra on 2026-12-19 (the answer was changed once): No: We settled on Falcon-512 for its smaller signatures.",
+            "Context: The wallet has to know the key size before the 5.2 freeze.",
+            "Answers to pick from: Yes, No.",
+            "What waits on the answer: pull request dashpay/platform#6101, decision D-15.",
+            "Threads to tell when it is answered: thr_wallet.",
+            "A computer of the asker has taken this answer to tell them.",
+            "  2026-12-17  sam asked this.",
+            "  2026-12-17  petra asked back: \"For identity keys too, or only voting?\"",
+            "  2026-12-18  sam replied: \"Only voting.\"",
+            "  2026-12-18  sam added context: \"The audit starts on Monday.\"",
+            "Version 6.",
+        ] {
+            assert!(text.lines().any(|held| held == line), "{line}\n{text}");
+        }
+        assert!(text.contains("petra answered: \"Yes\"\n"), "{text}");
+        assert!(
+            text.contains(
+                "petra changed the answer: \"No\", with a note: \"We settled on Falcon-512 for its smaller signatures.\""
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            question_row(&view),
+            "Q-3  Answered  sam asked the crypto team (petra): Are we using ML-DSA-44 for voting keys?  Answer: No: We settled on Falcon-512 for its smaller signatures."
+        );
+    }
+
+    #[test]
+    fn should_show_an_epic_with_its_github_issue_and_what_belongs_to_it() {
+        let held: Epic = serde_json::from_str(EPIC).unwrap();
+        let view = EpicView::of(&held, &RoadmapWorld::new(&[], &[], &[]), noon(20));
+        let text = epic(&view);
+        for line in [
+            "Epic R-3: Post-quantum identity keys",
+            "State: Done. Category: pqai. Made by the import from GitHub.",
+            "Its GitHub issue: issue dashpay/platform#7012 (milestone v5.2, 6 of 8 sub-issues done) https://github.com/dashpay/platform/issues/7012",
+            "Summary: Identity keys that stay safe against a quantum computer.",
+            "Nothing open is in its way.",
+            "  issue dashpay/platform#7100 (joined by the automatic grouping on 2026-12-17)",
+            "  decision D-15 (joined by sam on 2026-12-18)",
+            "Taken out by a person, and not joined again automatically: issue dashpay/platform#7101.",
+            "Version 11.",
+        ] {
+            assert!(text.lines().any(|held| held == line), "{line}\n{text}");
+        }
+        assert_eq!(
+            epic_row(&view),
+            "R-3  Done  Post-quantum identity keys  dashpay/platform  issue dashpay/platform#7012 (milestone v5.2, 6 of 8 sub-issues done)  1 issue, 1 pull request"
+        );
+    }
+
+    #[test]
+    fn should_trace_down_to_where_it_slipped_first() {
+        let step = |id: u64, depth: u32, troubles: Vec<Trouble>| TraceStep {
+            expectation: ExpectationId::numbered(id),
+            depth,
+            what: format!("Part {id} is done."),
+            expected_by: login("sam"),
+            expected_of: Party::Person {
+                login: login("bruno"),
+            },
+            due: NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
+            first_due: NaiveDate::from_ymd_opt(2027, 1, 10).unwrap(),
+            standing: if troubles.is_empty() {
+                Standing::AtRisk
+            } else {
+                Standing::Late
+            },
+            days_late: (!troubles.is_empty()).then_some(3),
+            troubles,
+            named: depth > 0,
+            explanations: Vec::new(),
+        };
+        let mut late = step(9, 1, vec![Trouble::Late, Trouble::DateMoved]);
+        late.explanations.push(Explanation {
+            by: login("bruno"),
+            at: noon(28),
+            note: "The signer waited on a decision.".to_owned(),
+            because: Some(Cause::Decision {
+                decision: "D-15".parse().unwrap(),
+            }),
+        });
+        let traced = Trace {
+            of: ExpectationId::numbered(7),
+            steps: vec![step(7, 0, vec![]), late],
+            causes: vec![ExpectationId::numbered(9)],
+            decisions: vec!["D-15".parse().unwrap()],
+            truncated: true,
+        };
+        assert_eq!(
+            trace(&traced),
+            "Trace of E-7:
+  E-7  At risk  due 2027-01-15  sam expects of bruno: Part 7 is done.
+    E-9  Late  due 2027-01-15  sam expects of bruno: Part 9 is done.  (3 days late)  [named as the cause]
+       It is late.
+       Its date moved later than first asked.
+       2026-12-28  bruno said why, naming decision D-15: \"The signer waited on a decision.\"
+Where it slipped first: E-9.
+Decisions named as a cause: D-15.
+The chain goes deeper than the trace follows."
+        );
     }
 }

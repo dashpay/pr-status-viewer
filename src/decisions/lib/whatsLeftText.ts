@@ -11,6 +11,7 @@ import { githubUrl } from "./text";
 /** Core's `RunKind::label`: the heading of its section. */
 export const RUN_KIND_LABEL: Record<RunKind, string> = {
   whatsLeft: "What's left",
+  qa: "QA",
 };
 
 /** Core's `RunStateKind::label`: the pill beside a run. */
@@ -43,6 +44,7 @@ export const WHATS_LEFT_NEEDS_SERVICE = "“What's left?” needs the team's dec
 
 /** What a run is about, in words: "R-3" or "the category PQAI". */
 export function scopeWords(scope: RunScope, title: string): string {
+  if (scope.kind === "everything") return "every open epic";
   return scope.kind === "epic" ? scope.epic : `the category ${title}`;
 }
 

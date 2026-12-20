@@ -2221,6 +2221,7 @@ async fn should_refuse_on_a_phone_what_is_desktop_only_and_keep_no_register_ther
             group_roadmap: false,
             draft_meetings: false,
             answer_whats_left: false,
+            run_qa: false,
         })),
         ErrorCode::NotAllowed
     );
@@ -2322,7 +2323,8 @@ async fn should_keep_the_runner_settings_within_their_limits() {
             "gradeNewDecisions": true,
             "groupRoadmap": false,
             "draftMeetings": false,
-            "answerWhatsLeft": false
+            "answerWhatsLeft": false,
+            "runQa": false
         })
     );
     for bad in [0.0, 51.0, 2.5, -1.0, f64::NAN] {
@@ -2335,6 +2337,7 @@ async fn should_keep_the_runner_settings_within_their_limits() {
                 group_roadmap: false,
                 draft_meetings: false,
                 answer_whats_left: false,
+                run_qa: false,
             })
             .unwrap_err();
         assert_eq!(refused.code, ErrorCode::InvalidInput, "{bad}");
@@ -2368,7 +2371,8 @@ async fn should_keep_the_runner_settings_within_their_limits() {
             "gradeNewDecisions": false,
             "groupRoadmap": false,
             "draftMeetings": false,
-            "answerWhatsLeft": false
+            "answerWhatsLeft": false,
+            "runQa": false
         })
     );
     let held = world.app.settings.lock().unwrap().runner.clone();
@@ -2389,6 +2393,7 @@ async fn should_keep_the_runner_settings_within_their_limits() {
             group_roadmap: true,
             draft_meetings: false,
             answer_whats_left: false,
+            run_qa: false,
         })
         .unwrap();
     assert!(saved.group_roadmap);
@@ -2404,6 +2409,7 @@ async fn should_keep_the_runner_settings_within_their_limits() {
             group_roadmap: true,
             draft_meetings: true,
             answer_whats_left: false,
+            run_qa: false,
         })
         .unwrap();
     assert!(saved.draft_meetings);
@@ -2419,10 +2425,27 @@ async fn should_keep_the_runner_settings_within_their_limits() {
             group_roadmap: true,
             draft_meetings: true,
             answer_whats_left: true,
+            run_qa: false,
         })
         .unwrap();
     assert!(saved.answer_whats_left);
     assert!(world.app.settings.lock().unwrap().runner.answer_whats_left);
+    // "Run QA on this computer" too.
+    assert!(!saved.run_qa);
+    let saved = world
+        .area
+        .set_runner_settings(RunnerSettingsInput {
+            enabled: true,
+            max_starts_per_day: 50.0,
+            grade_new_decisions: false,
+            group_roadmap: true,
+            draft_meetings: true,
+            answer_whats_left: true,
+            run_qa: true,
+        })
+        .unwrap();
+    assert!(saved.run_qa);
+    assert!(world.app.settings.lock().unwrap().runner.run_qa);
     // A config file written before the setting loads, with it off.
     let old: crate::model::RunnerConfig = serde_json::from_value(json!({
         "enabled": true,
@@ -2441,6 +2464,8 @@ async fn should_keep_the_runner_settings_within_their_limits() {
     assert!(!crate::model::RunnerConfig::default().draft_meetings);
     assert!(!old.answer_whats_left);
     assert!(!crate::model::RunnerConfig::default().answer_whats_left);
+    assert!(!old.run_qa);
+    assert!(!crate::model::RunnerConfig::default().run_qa);
     assert_eq!(
         old.google_reading,
         crate::model::GoogleReadingConfig::default()
@@ -2455,6 +2480,7 @@ async fn should_keep_the_runner_settings_within_their_limits() {
             group_roadmap: false,
             draft_meetings: false,
             answer_whats_left: false,
+            run_qa: false,
         })),
         ErrorCode::Unavailable
     );

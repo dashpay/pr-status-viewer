@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { MOCK_BAD_TOKEN, createMockDecisionsApi } from "../mock/mockApi";
 import { PHONE, renderDecisions } from "../testUtils";
-import { DRAFT_MEETINGS_EXPLAINED, GROUP_ROADMAP_EXPLAINED, SettingsDialog } from "./SettingsDialog";
+import { DRAFT_MEETINGS_EXPLAINED, GROUP_ROADMAP_EXPLAINED, RUN_QA_EXPLAINED, SettingsDialog } from "./SettingsDialog";
 import { GOOGLE_EXPLAINED } from "./GoogleMeetSettings";
 import { MOCK_GOOGLE_EMAIL } from "../mock/meetings";
 
@@ -63,11 +63,32 @@ describe("Decisions settings", () => {
     await user.click(grouping);
     await waitFor(() => expect(decisions.getState().runner?.groupRoadmap).toBe(true));
     expect(grouping).toBeChecked();
-    expect(await api.runnerSettings()).toEqual({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: true, draftMeetings: false, answerWhatsLeft: false });
+    expect(await api.runnerSettings()).toEqual({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: true, draftMeetings: false, answerWhatsLeft: false, runQa: false });
     // The other settings are left as they were.
     await user.click(grouping);
     await waitFor(() => expect(decisions.getState().runner?.groupRoadmap).toBe(false));
-    expect(await api.runnerSettings()).toEqual({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false });
+    expect(await api.runnerSettings()).toEqual({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false, runQa: false });
+  });
+
+  it("should offer running QA off by default, say what it costs, and save it", async () => {
+    const user = userEvent.setup();
+    const { decisions, api } = await renderDecisions(<SettingsDialog onClose={() => undefined} />);
+    const runner = section("This computer");
+    const qa = await within(runner).findByRole("checkbox", { name: "Run QA on this computer" });
+    expect(qa).not.toBeChecked();
+    expect(qa).toBeDisabled();
+    expect(qa).toHaveAccessibleDescription(RUN_QA_EXPLAINED);
+    for (const words of [/local network/, /Opus 5\.5/, /one run at a time/, /150 GB free/, /can take hours, costs model time/, /counts against the cap above/]) {
+      expect(RUN_QA_EXPLAINED).toMatch(words);
+    }
+    const toggle = within(runner).getByRole("switch", { name: /This computer carries out decisions/ });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await user.click(toggle);
+    await waitFor(() => expect(decisions.getState().runner?.enabled).toBe(true));
+    expect(decisions.getState().runner?.runQa).toBe(false);
+    await user.click(qa);
+    await waitFor(() => expect(decisions.getState().runner?.runQa).toBe(true));
+    expect((await api.runnerSettings()).runQa).toBe(true);
   });
 
   it("should not offer the runner on a phone", async () => {
@@ -93,7 +114,7 @@ describe("Decisions settings", () => {
     expect(decisions.getState().runner?.draftMeetings).toBe(false);
     await user.click(drafting);
     await waitFor(() => expect(decisions.getState().runner?.draftMeetings).toBe(true));
-    expect(await api.runnerSettings()).toMatchObject({ enabled: true, draftMeetings: true, answerWhatsLeft: false });
+    expect(await api.runnerSettings()).toMatchObject({ enabled: true, draftMeetings: true, answerWhatsLeft: false, runQa: false });
   });
 
   it("should sign in to Google Meet, say what can be read, and sign out again", async () => {
