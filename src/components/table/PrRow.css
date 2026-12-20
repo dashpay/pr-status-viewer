@@ -175,6 +175,15 @@
 }
 .pr-row.draft .pr-row__title-text { color: var(--dim); }
 
+/* Into a branch other than the repository's default (a stacked PR, a feature
+   or release branch): the whole row a little greyed out, so the PRs that land
+   on the default branch stand out. The second line says "into <branch>", so
+   the dimming is never the only signal. The row itself keeps its hover,
+   focus and open backgrounds at full strength; only its contents fade, and an
+   open row is shown in full. */
+.pr-row.off-default > * { opacity: var(--quiet-row); }
+.pr-row.off-default.expanded > * { opacity: 1; }
+
 /* "Running on iOS" beside the title while this PR's example app is being built and opened. */
 .pr-row__run {
   flex: none;

@@ -199,6 +199,7 @@ impl Context<'_> {
             finding_counts: findings::finding_counts(&pr.findings, &pr.last_rounds, &pr.head_sha),
             traits: pr.traits.clone(),
             base_branch: pr.merge.base_branch.clone(),
+            default_branch: pr.default_branch.clone(),
             stacked_on,
             unresolved_threads: pr.merge.unresolved_threads,
             merge: readiness(&pr.merge, pr.is_draft),
@@ -414,6 +415,7 @@ pub(crate) mod tests {
             head_sha: "head".into(),
             head_branch: None,
             head_from_fork: false,
+            default_branch: None,
             review_decision: None,
             reviews: vec![],
             review_requests: vec![],
@@ -1217,6 +1219,7 @@ pub(crate) mod tests {
                 url: "https://dashpay.github.io/contract-visualizer/?base=a&head=b".into(),
             }],
         }];
+        pr.default_branch = Some("main".into());
         pr.merge = GhMergeFacts {
             node_id: "PR_kw1".into(),
             base_branch: "main".into(),
@@ -1250,7 +1253,7 @@ pub(crate) mod tests {
             t3: Some(&links),
             self_reviews: &[],
         });
-        let pr_json = json!({
+        let mut pr_json = json!({
         "id": "o/r#1",
         "repo": "o/r",
         "number": 1,
@@ -1317,6 +1320,8 @@ pub(crate) mod tests {
         "needsMe": false,
         "needsMeReason": null
         });
+        // Apart, as one more key in the literal above passes json!'s recursion limit.
+        pr_json["defaultBranch"] = json!("main");
         let expected = json!({
             "generatedAt": "2026-11-21T20:05:00Z",
             "signInRequired": false,

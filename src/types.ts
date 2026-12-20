@@ -174,6 +174,13 @@ export interface PullRequest {
   /** The branch the PR merges into. */
   baseBranch: string;
   /**
+   * The default branch of the repository the PR merges into, e.g.
+   * "v5.2-dev". A PR into any other branch (a stacked PR, a feature or
+   * release branch) shows quieter in the list (`lib/base.ts`). null when
+   * GitHub did not say.
+   */
+  defaultBranch: string | null;
+  /**
    * The number of the PR this one is stacked on: the PR in the same project,
    * in this snapshot, whose head branch (not from a fork) is this PR's base
    * branch. null when there is none, or when that branch is shared rather

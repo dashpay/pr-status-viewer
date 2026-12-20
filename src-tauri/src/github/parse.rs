@@ -457,6 +457,11 @@ pub(crate) struct PrNode {
     /// reads as false.
     #[serde(default)]
     is_cross_repository: Option<bool>,
+    /// The repository the PR merges into. Missing or null (older captures,
+    /// or a repository GitHub would not show) means its default branch is
+    /// not known.
+    #[serde(default)]
+    base_repository: Option<BaseRepositoryNode>,
     #[serde(default)]
     milestone: Option<MilestoneNode>,
     #[serde(flatten)]
@@ -492,6 +497,19 @@ fn logins(connection: Option<Connection<Login>>) -> Vec<String> {
 #[derive(Debug, Deserialize)]
 pub(crate) struct MilestoneNode {
     title: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BaseRepositoryNode {
+    /// Null for an empty repository.
+    #[serde(default)]
+    default_branch_ref: Option<RefNode>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct RefNode {
+    name: String,
 }
 
 /// The `MergeFields` fragment.
@@ -1316,6 +1334,11 @@ pub(crate) fn pr_from_node(node: PrNode, repo: &str) -> (GhPullRequest, PrThread
         head_sha: node.head_ref_oid,
         head_branch: node.head_ref_name.filter(|b| !b.is_empty()),
         head_from_fork: node.is_cross_repository.unwrap_or(false),
+        default_branch: node
+            .base_repository
+            .and_then(|r| r.default_branch_ref)
+            .map(|r| r.name)
+            .filter(|n| !n.is_empty()),
         review_decision,
         reviews,
         review_requests,
@@ -1685,6 +1708,41 @@ mod tests {
         let followed = parse_followed(resp, "dashpay/platform").unwrap().prs;
         let p6036 = followed.iter().find(|p| p.number == 6036).unwrap();
         assert!(!p6036.head_from_fork);
+    }
+
+    #[test]
+    fn default_branch_is_read_and_missing_or_null_means_unknown() {
+        let followed = parse_followed(ok("followed.json"), "dashpay/platform")
+            .unwrap()
+            .prs;
+        let pr = |n: u64| followed.iter().find(|p| p.number == n).unwrap();
+        assert_eq!(pr(6041).default_branch.as_deref(), Some("v6.0-dev"));
+        assert_eq!(pr(6041).merge.base_branch, "v6.0-dev");
+        assert_eq!(pr(6036).default_branch.as_deref(), Some("v6.0-dev"));
+        assert_eq!(
+            pr(6036).merge.base_branch,
+            "fix/funding-pool-lost-row-in-window"
+        );
+        // An older capture without the field.
+        for p in &mine().prs {
+            assert_eq!(p.default_branch, None, "PR {}", p.number);
+        }
+
+        // A null repository, a null ref (an empty repository) and a blank name.
+        for odd in [
+            Value::Null,
+            serde_json::json!({ "defaultBranchRef": null }),
+            serde_json::json!({ "defaultBranchRef": { "name": "" } }),
+        ] {
+            let mut v: Value = serde_json::from_slice(&fixture("followed.json")).unwrap();
+            v["data"]["repository"]["pr6041"]["baseRepository"] = odd.clone();
+            let body = serde_json::to_vec(&v).unwrap();
+            let resp =
+                interpret::<FollowedData>(200, RateHeaders::default(), &body, now()).unwrap();
+            let followed = parse_followed(resp, "dashpay/platform").unwrap().prs;
+            let p6041 = followed.iter().find(|p| p.number == 6041).unwrap();
+            assert_eq!(p6041.default_branch, None, "{odd}");
+        }
     }
 
     #[test]

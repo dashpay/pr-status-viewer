@@ -249,6 +249,16 @@ describe("subLineParts", () => {
       "Cancelled",
     );
   });
+  it("says the base branch right after the number when it is not the default", () => {
+    const approved: BotReview = { state: "approved", at: null };
+    const pr = basePr({ bot: approved, baseBranch: "feat/random-token-amounts", defaultBranch: "v5.2-dev" });
+    expect(subLineParts(pr, NOW, { showRepo: false })).toEqual(["#6033", "into feat/random-token-amounts", "+1132 −329"]);
+    const onDefault = basePr({ bot: approved, baseBranch: "v5.2-dev", defaultBranch: "v5.2-dev" });
+    expect(subLineParts(onDefault, NOW, { showRepo: false })).toEqual(["#6033", "+1132 −329"]);
+    // Unknown default branch: nothing said.
+    const unknown = basePr({ bot: approved, baseBranch: "feat/x", defaultBranch: null });
+    expect(subLineParts(unknown, NOW, { showRepo: false })).toEqual(["#6033", "+1132 −329"]);
+  });
   it("puts the milestone right after the size, and nothing without one", () => {
     const approved: BotReview = { state: "approved", at: null };
     const pr = basePr({ milestone: "v5.1.0", isMine: false, author: "lklimek", bot: approved });

@@ -13,6 +13,7 @@ import { traitLabel, traitsOf } from "../../lib/traits";
 import { rowMarkerText } from "../../lib/run";
 import { rowNextStepWithCue } from "../../lib/selfReview";
 import { stackedLabel, type StackPlace } from "../../lib/stack";
+import { intoText, offDefaultBase } from "../../lib/base";
 import { useApp } from "../../state/store";
 import { FindingBubble } from "./FindingBubbles";
 import { CiMark, ConflictIcon, conflictText } from "./PrRow";
@@ -47,6 +48,8 @@ function PrCardImpl({ pr, now, showRepo, focused, tabStop, stack, onOpen, onFocu
   if (focused) classes.push("focused");
   if (pr.isDraft) classes.push("draft");
   if (stack) classes.push("stacked");
+  const base = offDefaultBase(pr);
+  if (base != null) classes.push("off-default");
 
   const meta: ReactNode[] = [];
   if (showRepo) meta.push(pr.repo);
@@ -55,6 +58,7 @@ function PrCardImpl({ pr, now, showRepo, focused, tabStop, stack, onOpen, onFocu
       #{pr.number}
     </span>,
   );
+  if (base != null) meta.push(intoText(base));
   if (!pr.isMine) meta.push(pr.author);
   if (opened) meta.push(`opened ${opened}`);
 

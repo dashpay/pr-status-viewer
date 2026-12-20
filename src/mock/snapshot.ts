@@ -53,7 +53,10 @@ interface PrSeed {
   selfReview?: SelfReview;
   t3Threads?: T3Thread[];
   headBranch?: string;
-  /** Omitted: v5.1-dev. A stacked PR's base is its parent's head branch. */
+  /**
+   * Omitted: v5.1-dev, the mock repos' default branch. A stacked PR's base is
+   * its parent's head branch.
+   */
   baseBranch?: string;
   /** The PR in the same project this one is stacked on; omitted: none. */
   stackedOn?: number;
@@ -194,6 +197,7 @@ function pr(now: number, s: PrSeed): PullRequest {
     lastReviewAt: s.lastReview == null ? null : at(now, -s.lastReview),
     findingCounts: s.findings ?? NO_FINDINGS,
     baseBranch: s.baseBranch ?? "v5.1-dev",
+    defaultBranch: "v5.1-dev",
     stackedOn: s.stackedOn ?? null,
     unresolvedThreads: s.unresolvedThreads ?? 0,
     merge: s.merge ?? READY,
