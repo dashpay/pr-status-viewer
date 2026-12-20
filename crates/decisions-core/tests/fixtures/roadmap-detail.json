@@ -1,0 +1,1321 @@
+{
+  "now": "2026-12-20T12:00:00Z",
+  "viewer": "sam",
+  "categories": [
+    {
+      "name": "pqai",
+      "title": "PQAI",
+      "summary": null,
+      "madeBy": {
+        "kind": "person",
+        "login": "sam"
+      },
+      "held": {
+        "title": true,
+        "summary": false
+      },
+      "createdAt": "2026-12-10T12:00:00Z",
+      "updatedAt": "2026-12-10T12:00:00Z"
+    },
+    {
+      "name": "wallets",
+      "title": "Wallets",
+      "summary": null,
+      "madeBy": {
+        "kind": "person",
+        "login": "sam"
+      },
+      "held": {
+        "title": true,
+        "summary": false
+      },
+      "createdAt": "2026-12-10T12:00:00Z",
+      "updatedAt": "2026-12-10T12:00:00Z"
+    }
+  ],
+  "epics": [
+    {
+      "id": "R-1",
+      "title": "Identity keys",
+      "summary": null,
+      "category": "pqai",
+      "project": null,
+      "areas": [
+        "mobile",
+        "platform"
+      ],
+      "anchor": null,
+      "items": [
+        {
+          "item": {
+            "kind": "pullRequest",
+            "repo": "dashpay/platform",
+            "number": 6101
+          },
+          "by": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "at": "2026-12-11T12:00:00Z",
+          "seen": {
+            "title": "feat(identity): hybrid signer",
+            "state": "merged",
+            "closedAt": "2026-12-17T12:00:00Z",
+            "observedAt": "2026-12-20T12:00:00Z"
+          }
+        },
+        {
+          "item": {
+            "kind": "issue",
+            "repo": "dashpay/platform",
+            "number": 7101
+          },
+          "by": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "at": "2026-12-11T12:00:00Z",
+          "seen": {
+            "title": "Key type registry",
+            "state": "completed",
+            "closedAt": "2026-12-19T12:00:00Z",
+            "observedAt": "2026-12-20T12:00:00Z"
+          }
+        },
+        {
+          "item": {
+            "kind": "issue",
+            "repo": "dashpay/platform",
+            "number": 7102
+          },
+          "by": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "at": "2026-12-11T12:00:00Z",
+          "seen": {
+            "title": "Wallet migration",
+            "state": "open",
+            "closedAt": null,
+            "observedAt": "2026-12-20T12:00:00Z"
+          }
+        },
+        {
+          "item": {
+            "kind": "decision",
+            "decision": "D-1"
+          },
+          "by": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "at": "2026-12-11T12:00:00Z"
+        },
+        {
+          "item": {
+            "kind": "question",
+            "question": "Q-1"
+          },
+          "by": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "at": "2026-12-11T12:00:00Z"
+        }
+      ],
+      "leftOut": [],
+      "state": {
+        "state": "open"
+      },
+      "madeBy": {
+        "kind": "person",
+        "login": "sam"
+      },
+      "held": {
+        "title": true,
+        "summary": false,
+        "category": true,
+        "state": false,
+        "project": false,
+        "anchor": false,
+        "areas": true
+      },
+      "observed": null,
+      "version": 6,
+      "createdAt": "2026-12-10T12:00:00Z",
+      "updatedAt": "2026-12-11T12:00:00Z"
+    },
+    {
+      "id": "R-2",
+      "title": "Segwit",
+      "summary": null,
+      "category": "pqai",
+      "project": null,
+      "areas": [],
+      "anchor": null,
+      "items": [
+        {
+          "item": {
+            "kind": "pullRequest",
+            "repo": "dashpay/platform",
+            "number": 6140
+          },
+          "by": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "at": "2026-12-11T12:00:00Z",
+          "seen": {
+            "title": "feat(segwit): witness serialization",
+            "state": "merged",
+            "closedAt": "2026-12-14T12:00:00Z",
+            "observedAt": "2026-12-20T12:00:00Z"
+          }
+        },
+        {
+          "item": {
+            "kind": "issue",
+            "repo": "dashpay/platform",
+            "number": 7131
+          },
+          "by": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "at": "2026-12-11T12:00:00Z"
+        }
+      ],
+      "leftOut": [],
+      "state": {
+        "state": "done",
+        "at": "2026-12-15T12:00:00Z"
+      },
+      "madeBy": {
+        "kind": "person",
+        "login": "sam"
+      },
+      "held": {
+        "title": true,
+        "summary": false,
+        "category": true,
+        "state": true,
+        "project": false,
+        "anchor": false,
+        "areas": false
+      },
+      "observed": null,
+      "version": 4,
+      "createdAt": "2026-12-10T12:00:00Z",
+      "updatedAt": "2026-12-15T12:00:00Z"
+    },
+    {
+      "id": "R-3",
+      "title": "Hybrid signatures",
+      "summary": null,
+      "category": "pqai",
+      "project": null,
+      "areas": [
+        "core"
+      ],
+      "anchor": null,
+      "items": [],
+      "leftOut": [],
+      "state": {
+        "state": "open"
+      },
+      "madeBy": {
+        "kind": "person",
+        "login": "sam"
+      },
+      "held": {
+        "title": true,
+        "summary": false,
+        "category": true,
+        "state": false,
+        "project": false,
+        "anchor": false,
+        "areas": true
+      },
+      "observed": null,
+      "version": 1,
+      "createdAt": "2026-12-10T12:00:00Z",
+      "updatedAt": "2026-12-10T12:00:00Z"
+    },
+    {
+      "id": "R-4",
+      "title": "Backups",
+      "summary": null,
+      "category": "wallets",
+      "project": null,
+      "areas": [
+        "mobile"
+      ],
+      "anchor": null,
+      "items": [
+        {
+          "item": {
+            "kind": "expectation",
+            "expectation": "E-1"
+          },
+          "by": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "at": "2026-12-11T12:00:00Z"
+        },
+        {
+          "item": {
+            "kind": "issue",
+            "repo": "dashpay/platform",
+            "number": 7150
+          },
+          "by": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "at": "2026-12-11T12:00:00Z"
+        }
+      ],
+      "leftOut": [],
+      "state": {
+        "state": "open"
+      },
+      "madeBy": {
+        "kind": "person",
+        "login": "sam"
+      },
+      "held": {
+        "title": true,
+        "summary": false,
+        "category": true,
+        "state": false,
+        "project": false,
+        "anchor": false,
+        "areas": true
+      },
+      "observed": null,
+      "version": 3,
+      "createdAt": "2026-12-10T12:00:00Z",
+      "updatedAt": "2026-12-11T12:00:00Z"
+    },
+    {
+      "id": "R-5",
+      "title": "Loose",
+      "summary": null,
+      "category": null,
+      "project": null,
+      "areas": [],
+      "anchor": null,
+      "items": [
+        {
+          "item": {
+            "kind": "issue",
+            "repo": "dashpay/platform",
+            "number": 7160
+          },
+          "by": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "at": "2026-12-11T12:00:00Z",
+          "seen": {
+            "title": "An old idea",
+            "state": "notPlanned",
+            "closedAt": "2026-12-16T12:00:00Z",
+            "observedAt": "2026-12-20T12:00:00Z"
+          }
+        }
+      ],
+      "leftOut": [],
+      "state": {
+        "state": "open"
+      },
+      "madeBy": {
+        "kind": "person",
+        "login": "sam"
+      },
+      "held": {
+        "title": true,
+        "summary": false,
+        "category": false,
+        "state": false,
+        "project": false,
+        "anchor": false,
+        "areas": false
+      },
+      "observed": null,
+      "version": 2,
+      "createdAt": "2026-12-10T12:00:00Z",
+      "updatedAt": "2026-12-11T12:00:00Z"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-1",
+      "question": "Which way should number 1 go?",
+      "whyItMatters": "It settles how number 1 is built.",
+      "decider": "sam",
+      "filedBy": {
+        "login": "ana",
+        "thread": "t-filer"
+      },
+      "project": "dashpay/platform",
+      "area": null,
+      "importance": {
+        "level": "low",
+        "overridden": null
+      },
+      "cannotBeUndone": false,
+      "gradingDepth": "full",
+      "options": [
+        {
+          "id": "A",
+          "title": "Option A",
+          "whatItMeans": "What A means.",
+          "pros": [
+            "Pro of A."
+          ],
+          "cons": [
+            "Con of A."
+          ],
+          "whatHappensNext": "Next for A.",
+          "effort": "small",
+          "canBeUndone": true,
+          "source": "filer"
+        },
+        {
+          "id": "B",
+          "title": "Option B",
+          "whatItMeans": "What B means.",
+          "pros": [
+            "Pro of B."
+          ],
+          "cons": [
+            "Con of B."
+          ],
+          "whatHappensNext": "Next for B.",
+          "effort": "small",
+          "canBeUndone": true,
+          "source": "filer"
+        }
+      ],
+      "authorPick": {
+        "option": "A",
+        "reason": "A is the least work."
+      },
+      "links": [],
+      "linkedDecisions": [],
+      "readAt": [],
+      "dueAt": null,
+      "visibility": "team",
+      "status": {
+        "state": "needsYou"
+      },
+      "outcome": null,
+      "grading": null,
+      "version": 1,
+      "createdAt": "2026-12-16T12:00:00Z",
+      "updatedAt": "2026-12-16T12:00:00Z"
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q-1",
+      "question": "Are we using ML-DSA-44 for voting keys?",
+      "context": "",
+      "askedBy": "sam",
+      "askedOf": {
+        "kind": "person",
+        "login": "petra"
+      },
+      "choices": [
+        "Yes",
+        "No"
+      ],
+      "project": null,
+      "blocks": [],
+      "threads": [],
+      "state": {
+        "state": "answered",
+        "answer": {
+          "choice": 0,
+          "text": null,
+          "by": "petra",
+          "at": "2026-12-18T12:00:00Z"
+        }
+      },
+      "exchange": [
+        {
+          "kind": "asked",
+          "by": "sam",
+          "at": "2026-12-17T12:00:00Z",
+          "choice": null,
+          "text": null
+        },
+        {
+          "kind": "answered",
+          "by": "petra",
+          "at": "2026-12-18T12:00:00Z",
+          "choice": 0,
+          "text": null
+        }
+      ],
+      "answers": 1,
+      "told": null,
+      "version": 2,
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2026-12-18T12:00:00Z"
+    }
+  ],
+  "expectations": [
+    {
+      "id": "E-1",
+      "what": "Post-quantum identity registration is complete on iOS.",
+      "why": "",
+      "expectedBy": "sam",
+      "expectedOf": {
+        "kind": "person",
+        "login": "bruno"
+      },
+      "due": "2027-01-15",
+      "firstDue": "2027-01-15",
+      "parent": null,
+      "project": null,
+      "about": [],
+      "state": {
+        "state": "proposed"
+      },
+      "exchange": [
+        {
+          "kind": "proposed",
+          "by": "sam",
+          "at": "2026-12-17T12:00:00Z",
+          "due": "2027-01-15",
+          "note": null,
+          "because": null
+        }
+      ],
+      "version": 1,
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2026-12-17T12:00:00Z"
+    }
+  ],
+  "query": {
+    "show": "all",
+    "detail": true
+  },
+  "view": {
+    "categories": [
+      {
+        "category": {
+          "name": "pqai",
+          "title": "PQAI",
+          "summary": null,
+          "madeBy": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "held": {
+            "title": true,
+            "summary": false
+          },
+          "createdAt": "2026-12-10T12:00:00Z",
+          "updatedAt": "2026-12-10T12:00:00Z"
+        },
+        "epics": [
+          {
+            "epic": {
+              "id": "R-3",
+              "title": "Hybrid signatures",
+              "summary": null,
+              "category": "pqai",
+              "project": null,
+              "areas": [
+                "core"
+              ],
+              "anchor": null,
+              "items": [],
+              "leftOut": [],
+              "state": {
+                "state": "open"
+              },
+              "madeBy": {
+                "kind": "person",
+                "login": "sam"
+              },
+              "held": {
+                "title": true,
+                "summary": false,
+                "category": true,
+                "state": false,
+                "project": false,
+                "anchor": false,
+                "areas": true
+              },
+              "observed": null,
+              "version": 1,
+              "createdAt": "2026-12-10T12:00:00Z",
+              "updatedAt": "2026-12-10T12:00:00Z"
+            },
+            "inTheWay": {
+              "decisions": [],
+              "questions": [],
+              "expectations": []
+            },
+            "lateExpectations": 0,
+            "counts": {
+              "issues": 0,
+              "pullRequests": 0
+            },
+            "areas": [
+              "core"
+            ],
+            "areasGuessed": false,
+            "progress": {
+              "all": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "issues": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "pullRequests": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "decisions": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "questions": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "expectations": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              }
+            }
+          },
+          {
+            "epic": {
+              "id": "R-1",
+              "title": "Identity keys",
+              "summary": null,
+              "category": "pqai",
+              "project": null,
+              "areas": [
+                "mobile",
+                "platform"
+              ],
+              "anchor": null,
+              "items": [
+                {
+                  "item": {
+                    "kind": "pullRequest",
+                    "repo": "dashpay/platform",
+                    "number": 6101
+                  },
+                  "by": {
+                    "kind": "person",
+                    "login": "sam"
+                  },
+                  "at": "2026-12-11T12:00:00Z",
+                  "seen": {
+                    "title": "feat(identity): hybrid signer",
+                    "state": "merged",
+                    "closedAt": "2026-12-17T12:00:00Z",
+                    "observedAt": "2026-12-20T12:00:00Z"
+                  }
+                },
+                {
+                  "item": {
+                    "kind": "issue",
+                    "repo": "dashpay/platform",
+                    "number": 7101
+                  },
+                  "by": {
+                    "kind": "person",
+                    "login": "sam"
+                  },
+                  "at": "2026-12-11T12:00:00Z",
+                  "seen": {
+                    "title": "Key type registry",
+                    "state": "completed",
+                    "closedAt": "2026-12-19T12:00:00Z",
+                    "observedAt": "2026-12-20T12:00:00Z"
+                  }
+                },
+                {
+                  "item": {
+                    "kind": "issue",
+                    "repo": "dashpay/platform",
+                    "number": 7102
+                  },
+                  "by": {
+                    "kind": "person",
+                    "login": "sam"
+                  },
+                  "at": "2026-12-11T12:00:00Z",
+                  "seen": {
+                    "title": "Wallet migration",
+                    "state": "open",
+                    "closedAt": null,
+                    "observedAt": "2026-12-20T12:00:00Z"
+                  }
+                },
+                {
+                  "item": {
+                    "kind": "decision",
+                    "decision": "D-1"
+                  },
+                  "by": {
+                    "kind": "person",
+                    "login": "sam"
+                  },
+                  "at": "2026-12-11T12:00:00Z"
+                },
+                {
+                  "item": {
+                    "kind": "question",
+                    "question": "Q-1"
+                  },
+                  "by": {
+                    "kind": "person",
+                    "login": "sam"
+                  },
+                  "at": "2026-12-11T12:00:00Z"
+                }
+              ],
+              "leftOut": [],
+              "state": {
+                "state": "open"
+              },
+              "madeBy": {
+                "kind": "person",
+                "login": "sam"
+              },
+              "held": {
+                "title": true,
+                "summary": false,
+                "category": true,
+                "state": false,
+                "project": false,
+                "anchor": false,
+                "areas": true
+              },
+              "observed": null,
+              "version": 6,
+              "createdAt": "2026-12-10T12:00:00Z",
+              "updatedAt": "2026-12-11T12:00:00Z"
+            },
+            "inTheWay": {
+              "decisions": [
+                "D-1"
+              ],
+              "questions": [],
+              "expectations": []
+            },
+            "lateExpectations": 0,
+            "counts": {
+              "issues": 2,
+              "pullRequests": 1
+            },
+            "areas": [
+              "mobile",
+              "platform"
+            ],
+            "areasGuessed": false,
+            "progress": {
+              "all": {
+                "done": 3,
+                "open": 2,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "issues": {
+                "done": 1,
+                "open": 1,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "pullRequests": {
+                "done": 1,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "decisions": {
+                "done": 0,
+                "open": 1,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "questions": {
+                "done": 1,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "expectations": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              }
+            }
+          },
+          {
+            "epic": {
+              "id": "R-2",
+              "title": "Segwit",
+              "summary": null,
+              "category": "pqai",
+              "project": null,
+              "areas": [],
+              "anchor": null,
+              "items": [
+                {
+                  "item": {
+                    "kind": "pullRequest",
+                    "repo": "dashpay/platform",
+                    "number": 6140
+                  },
+                  "by": {
+                    "kind": "person",
+                    "login": "sam"
+                  },
+                  "at": "2026-12-11T12:00:00Z",
+                  "seen": {
+                    "title": "feat(segwit): witness serialization",
+                    "state": "merged",
+                    "closedAt": "2026-12-14T12:00:00Z",
+                    "observedAt": "2026-12-20T12:00:00Z"
+                  }
+                },
+                {
+                  "item": {
+                    "kind": "issue",
+                    "repo": "dashpay/platform",
+                    "number": 7131
+                  },
+                  "by": {
+                    "kind": "person",
+                    "login": "sam"
+                  },
+                  "at": "2026-12-11T12:00:00Z"
+                }
+              ],
+              "leftOut": [],
+              "state": {
+                "state": "done",
+                "at": "2026-12-15T12:00:00Z"
+              },
+              "madeBy": {
+                "kind": "person",
+                "login": "sam"
+              },
+              "held": {
+                "title": true,
+                "summary": false,
+                "category": true,
+                "state": true,
+                "project": false,
+                "anchor": false,
+                "areas": false
+              },
+              "observed": null,
+              "version": 4,
+              "createdAt": "2026-12-10T12:00:00Z",
+              "updatedAt": "2026-12-15T12:00:00Z"
+            },
+            "inTheWay": {
+              "decisions": [],
+              "questions": [],
+              "expectations": []
+            },
+            "lateExpectations": 0,
+            "counts": {
+              "issues": 1,
+              "pullRequests": 1
+            },
+            "areas": [
+              "platform"
+            ],
+            "areasGuessed": true,
+            "progress": {
+              "all": {
+                "done": 1,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 1
+              },
+              "issues": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 1
+              },
+              "pullRequests": {
+                "done": 1,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "decisions": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "questions": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "expectations": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              }
+            }
+          }
+        ],
+        "rollup": {
+          "areas": [
+            "mobile",
+            "platform",
+            "core"
+          ],
+          "epics": {
+            "done": 1,
+            "open": 2,
+            "dropped": 0
+          },
+          "items": {
+            "done": 4,
+            "open": 2,
+            "dropped": 0,
+            "unseen": 1
+          },
+          "emptyOpenEpics": 1,
+          "inTheWay": {
+            "decisions": [
+              "D-1"
+            ],
+            "questions": [],
+            "expectations": []
+          }
+        },
+        "detail": {
+          "done": [
+            {
+              "epic": "R-2",
+              "item": {
+                "kind": "pullRequest",
+                "repo": "dashpay/platform",
+                "number": 6140
+              },
+              "title": "feat(segwit): witness serialization",
+              "state": "done",
+              "at": "2026-12-14T12:00:00Z"
+            },
+            {
+              "epic": "R-1",
+              "item": {
+                "kind": "pullRequest",
+                "repo": "dashpay/platform",
+                "number": 6101
+              },
+              "title": "feat(identity): hybrid signer",
+              "state": "done",
+              "at": "2026-12-17T12:00:00Z"
+            },
+            {
+              "epic": "R-1",
+              "item": {
+                "kind": "question",
+                "question": "Q-1"
+              },
+              "title": "Are we using ML-DSA-44 for voting keys?",
+              "state": "done",
+              "at": "2026-12-18T12:00:00Z"
+            },
+            {
+              "epic": "R-1",
+              "item": {
+                "kind": "issue",
+                "repo": "dashpay/platform",
+                "number": 7101
+              },
+              "title": "Key type registry",
+              "state": "done",
+              "at": "2026-12-19T12:00:00Z"
+            }
+          ],
+          "left": [
+            {
+              "epic": "R-1",
+              "item": {
+                "kind": "issue",
+                "repo": "dashpay/platform",
+                "number": 7102
+              },
+              "title": "Wallet migration",
+              "state": "open",
+              "at": null
+            },
+            {
+              "epic": "R-1",
+              "item": {
+                "kind": "decision",
+                "decision": "D-1"
+              },
+              "title": "Which way should number 1 go?",
+              "state": "open",
+              "at": null
+            }
+          ],
+          "emptyEpics": [
+            "R-3"
+          ],
+          "yours": true
+        }
+      },
+      {
+        "category": {
+          "name": "wallets",
+          "title": "Wallets",
+          "summary": null,
+          "madeBy": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "held": {
+            "title": true,
+            "summary": false
+          },
+          "createdAt": "2026-12-10T12:00:00Z",
+          "updatedAt": "2026-12-10T12:00:00Z"
+        },
+        "epics": [
+          {
+            "epic": {
+              "id": "R-4",
+              "title": "Backups",
+              "summary": null,
+              "category": "wallets",
+              "project": null,
+              "areas": [
+                "mobile"
+              ],
+              "anchor": null,
+              "items": [
+                {
+                  "item": {
+                    "kind": "expectation",
+                    "expectation": "E-1"
+                  },
+                  "by": {
+                    "kind": "person",
+                    "login": "sam"
+                  },
+                  "at": "2026-12-11T12:00:00Z"
+                },
+                {
+                  "item": {
+                    "kind": "issue",
+                    "repo": "dashpay/platform",
+                    "number": 7150
+                  },
+                  "by": {
+                    "kind": "person",
+                    "login": "sam"
+                  },
+                  "at": "2026-12-11T12:00:00Z"
+                }
+              ],
+              "leftOut": [],
+              "state": {
+                "state": "open"
+              },
+              "madeBy": {
+                "kind": "person",
+                "login": "sam"
+              },
+              "held": {
+                "title": true,
+                "summary": false,
+                "category": true,
+                "state": false,
+                "project": false,
+                "anchor": false,
+                "areas": true
+              },
+              "observed": null,
+              "version": 3,
+              "createdAt": "2026-12-10T12:00:00Z",
+              "updatedAt": "2026-12-11T12:00:00Z"
+            },
+            "inTheWay": {
+              "decisions": [],
+              "questions": [],
+              "expectations": [
+                "E-1"
+              ]
+            },
+            "lateExpectations": 0,
+            "counts": {
+              "issues": 1,
+              "pullRequests": 0
+            },
+            "areas": [
+              "mobile"
+            ],
+            "areasGuessed": false,
+            "progress": {
+              "all": {
+                "done": 0,
+                "open": 1,
+                "dropped": 0,
+                "unseen": 1
+              },
+              "issues": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 1
+              },
+              "pullRequests": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "decisions": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "questions": {
+                "done": 0,
+                "open": 0,
+                "dropped": 0,
+                "unseen": 0
+              },
+              "expectations": {
+                "done": 0,
+                "open": 1,
+                "dropped": 0,
+                "unseen": 0
+              }
+            }
+          }
+        ],
+        "rollup": {
+          "areas": [
+            "mobile"
+          ],
+          "epics": {
+            "done": 0,
+            "open": 1,
+            "dropped": 0
+          },
+          "items": {
+            "done": 0,
+            "open": 1,
+            "dropped": 0,
+            "unseen": 1
+          },
+          "emptyOpenEpics": 0,
+          "inTheWay": {
+            "decisions": [],
+            "questions": [],
+            "expectations": [
+              "E-1"
+            ]
+          }
+        },
+        "detail": {
+          "done": [],
+          "left": [
+            {
+              "epic": "R-4",
+              "item": {
+                "kind": "expectation",
+                "expectation": "E-1"
+              },
+              "title": "Post-quantum identity registration is complete on iOS.",
+              "state": "open",
+              "at": null
+            },
+            {
+              "epic": "R-4",
+              "item": {
+                "kind": "issue",
+                "repo": "dashpay/platform",
+                "number": 7150
+              },
+              "title": null,
+              "state": "unseen",
+              "at": null
+            }
+          ],
+          "emptyEpics": [],
+          "yours": false
+        }
+      }
+    ],
+    "uncategorized": [
+      {
+        "epic": {
+          "id": "R-5",
+          "title": "Loose",
+          "summary": null,
+          "category": null,
+          "project": null,
+          "areas": [],
+          "anchor": null,
+          "items": [
+            {
+              "item": {
+                "kind": "issue",
+                "repo": "dashpay/platform",
+                "number": 7160
+              },
+              "by": {
+                "kind": "person",
+                "login": "sam"
+              },
+              "at": "2026-12-11T12:00:00Z",
+              "seen": {
+                "title": "An old idea",
+                "state": "notPlanned",
+                "closedAt": "2026-12-16T12:00:00Z",
+                "observedAt": "2026-12-20T12:00:00Z"
+              }
+            }
+          ],
+          "leftOut": [],
+          "state": {
+            "state": "open"
+          },
+          "madeBy": {
+            "kind": "person",
+            "login": "sam"
+          },
+          "held": {
+            "title": true,
+            "summary": false,
+            "category": false,
+            "state": false,
+            "project": false,
+            "anchor": false,
+            "areas": false
+          },
+          "observed": null,
+          "version": 2,
+          "createdAt": "2026-12-10T12:00:00Z",
+          "updatedAt": "2026-12-11T12:00:00Z"
+        },
+        "inTheWay": {
+          "decisions": [],
+          "questions": [],
+          "expectations": []
+        },
+        "lateExpectations": 0,
+        "counts": {
+          "issues": 1,
+          "pullRequests": 0
+        },
+        "areas": [
+          "platform"
+        ],
+        "areasGuessed": true,
+        "progress": {
+          "all": {
+            "done": 0,
+            "open": 0,
+            "dropped": 1,
+            "unseen": 0
+          },
+          "issues": {
+            "done": 0,
+            "open": 0,
+            "dropped": 1,
+            "unseen": 0
+          },
+          "pullRequests": {
+            "done": 0,
+            "open": 0,
+            "dropped": 0,
+            "unseen": 0
+          },
+          "decisions": {
+            "done": 0,
+            "open": 0,
+            "dropped": 0,
+            "unseen": 0
+          },
+          "questions": {
+            "done": 0,
+            "open": 0,
+            "dropped": 0,
+            "unseen": 0
+          },
+          "expectations": {
+            "done": 0,
+            "open": 0,
+            "dropped": 0,
+            "unseen": 0
+          }
+        }
+      }
+    ],
+    "uncategorizedRollup": {
+      "areas": [
+        "platform"
+      ],
+      "epics": {
+        "done": 0,
+        "open": 1,
+        "dropped": 0
+      },
+      "items": {
+        "done": 0,
+        "open": 0,
+        "dropped": 1,
+        "unseen": 0
+      },
+      "emptyOpenEpics": 0,
+      "inTheWay": {
+        "decisions": [],
+        "questions": [],
+        "expectations": []
+      }
+    },
+    "uncategorizedDetail": {
+      "done": [],
+      "left": [],
+      "emptyEpics": [],
+      "yours": false
+    },
+    "lastGrouping": null
+  }
+}

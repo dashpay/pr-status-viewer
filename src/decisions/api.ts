@@ -74,7 +74,6 @@ import type {
   FindDecisionsQuery,
   FindDecisionsResponse,
   FollowUpRequest,
-  GoalsView,
   InboxDraft,
   LinkId,
   ListDecisionsQuery,
@@ -192,7 +191,6 @@ export interface TauriContract {
   decisions_inbox: { args: { query: ListDraftsQuery }; result: Page<InboxDraft> };
   decisions_confirm_draft: { args: { draft: DraftId; request: ConfirmDraftRequest }; result: ConfirmDraftResponse };
   decisions_dismiss_draft: { args: { draft: DraftId; request: DismissDraftRequest }; result: DraftResponse };
-  decisions_goals: { args: Empty; result: GoalsView };
   decisions_people: { args: Empty; result: PeopleResponse };
   decisions_add_person: { args: { request: AddPersonRequest }; result: PersonResponse };
   decisions_remove_person: { args: { login: Login }; result: Empty };
@@ -413,12 +411,6 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
     when: "\"Dismiss\" in the inbox, with a short reason. Core's `dismissDraft`.",
     errors: EDIT,
     definedBy: "core",
-  },
-  decisions_goals: {
-    method: "goals",
-    when: "Goals: each roadmap epic and milestone with its pull requests (from the app's snapshot), the open decisions in its way (ordered) and the viewer's next step, and the three open decisions that free the most.",
-    errors: ["unauthorized", "unavailable"],
-    definedBy: "ui",
   },
   decisions_people: { method: "people", when: "Settings, People. Core's `listPeople`.", errors: ["not_allowed", "unauthorized", "unavailable"], definedBy: "core" },
   decisions_add_person: { method: "addPerson", when: "Settings, People (admin). Core's `addPerson`.", errors: SERVICE, definedBy: "core" },
@@ -719,8 +711,6 @@ export interface DecisionsFeatures {
   restricted: boolean;
   /** "Ask the grader": a question to the grading's thread. */
   followUp: boolean;
-  /** The Goals view. */
-  goals: boolean;
   /** The runner switch. */
   runner: boolean;
   /** Setting the service's address and signing in with a device token. */
@@ -779,7 +769,6 @@ export interface DecisionsApi {
   inbox(query: ListDraftsQuery): Promise<Page<InboxDraft>>;
   confirmDraft(draft: DraftId, request: ConfirmDraftRequest): Promise<ConfirmDraftResponse>;
   dismissDraft(draft: DraftId, request: DismissDraftRequest): Promise<InboxDraft>;
-  goals(): Promise<GoalsView>;
   people(): Promise<Person[]>;
   addPerson(request: AddPersonRequest): Promise<Person>;
   removePerson(login: Login): Promise<void>;
@@ -936,7 +925,6 @@ export function isTauri(): boolean {
 const ALL_FEATURES: DecisionsFeatures = {
   restricted: true,
   followUp: true,
-  goals: true,
   runner: true,
   connectionSettings: true,
   expectations: true,
@@ -997,7 +985,6 @@ export function createTauriDecisionsApi(): DecisionsApi {
     inbox: (query) => call("decisions_inbox", { query }),
     confirmDraft: (draft, request) => call("decisions_confirm_draft", { draft, request }),
     dismissDraft: async (draft, request) => (await call("decisions_dismiss_draft", { draft, request })).draft,
-    goals: () => call("decisions_goals", {}),
     people: async () => (await call("decisions_people", {})).people,
     addPerson: async (request) => (await call("decisions_add_person", { request })).person,
     removePerson: async (login) => {
@@ -1219,7 +1206,6 @@ export interface HttpOptions {
 const WEB_FEATURES: DecisionsFeatures = {
   restricted: false,
   followUp: false,
-  goals: false,
   runner: false,
   connectionSettings: false,
   expectations: true,
@@ -1333,7 +1319,6 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
     inbox: (query) => get(ROUTES.INBOX, query),
     confirmDraft: (draft, body) => post(fillRoute(ROUTES.INBOX_CONFIRM, draft), body),
     dismissDraft: async (draft, body) => (await post<DraftResponse>(fillRoute(ROUTES.INBOX_DISMISS, draft), body)).draft,
-    goals: () => notOnTheWeb("Goals"),
     people: async () => (await get<PeopleResponse>(ROUTES.PEOPLE)).people,
     addPerson: async (body) => (await post<PersonResponse>(ROUTES.PEOPLE, body)).person,
     removePerson: async (login) => {

@@ -6,15 +6,16 @@ use serde::{Deserialize, Serialize};
 use crate::api::LastGrouping;
 use crate::decision::Decision;
 use crate::expectation::{Expectation, Standing, Tree};
-use crate::ids::{EpicId, IdempotencyKey, Repo};
+use crate::ids::{EpicId, IdempotencyKey, Login, Repo};
 use crate::limits::{MAX_EPIC_ISSUE_REPORTS, MAX_EPIC_ITEM_REPORTS, MAX_OBSERVED_TEXT_CHARS};
 use crate::question::Question;
+use crate::roadmap::detail::{DetailPart, Records};
 use crate::roadmap::grouping::clean_text;
 use crate::roadmap::progress::{RollupPart, StateIndex};
 use crate::roadmap::{
     Area, Category, Epic, EpicChange, EpicItemState, EpicProgress, EpicSlip, GithubState,
-    GroupingRun, InTheWay, IssueRef, Item, NewEpic, Observed, Rollup, Sighting, Skipped, SubIssues,
-    in_the_way,
+    GroupingRun, InTheWay, IssueRef, Item, NewEpic, Observed, PartDetail, Rollup, Sighting,
+    Skipped, SubIssues, in_the_way,
 };
 use crate::validate::Problem;
 
@@ -167,6 +168,12 @@ pub struct CategoryView {
     /// (only those in the area the query asked for, when it named one).
     #[serde(default)]
     pub rollup: Rollup,
+    /// What every epic of the category has done and has left, item by
+    /// item, whatever `epics` holds, and whether the viewer decides
+    /// something in its way. Only in a read that asks for it
+    /// ([`ReadRoadmapQuery::detail`]); left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<PartDetail>,
 }
 
 /// The whole roadmap: every category with its epics, then the epics that
@@ -185,6 +192,10 @@ pub struct RoadmapView {
     /// one).
     #[serde(default)]
     pub uncategorized_rollup: Rollup,
+    /// What every epic in no category has done and has left, as
+    /// [`CategoryView::detail`]. Only in a read that asks for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncategorized_detail: Option<PartDetail>,
     /// The latest run of the automatic grouping: where it stands, who ran
     /// it, what it did, and when the next one may start. `None` when the
     /// roadmap was never grouped automatically.
@@ -212,6 +223,41 @@ impl RoadmapView {
         world: &RoadmapWorld<'_>,
         now: DateTime<Utc>,
     ) -> Self {
+        Self::laid_out(categories, epics, show, area, None, world, now)
+    }
+
+    /// The roadmap a read with `query` answers `viewer` with: [`Self::of`]
+    /// with the query's filters, and each part's detail when the query
+    /// asks for it ([`ReadRoadmapQuery::detail`]).
+    pub fn read(
+        categories: &[Category],
+        epics: &[Epic],
+        query: &ReadRoadmapQuery,
+        viewer: &Login,
+        world: &RoadmapWorld<'_>,
+        now: DateTime<Utc>,
+    ) -> Self {
+        let detail_for = query.detail.unwrap_or(false).then_some(viewer);
+        Self::laid_out(
+            categories,
+            epics,
+            query.show.unwrap_or_default(),
+            query.area,
+            detail_for,
+            world,
+            now,
+        )
+    }
+
+    fn laid_out(
+        categories: &[Category],
+        epics: &[Epic],
+        show: EpicFilter,
+        area: Option<Area>,
+        detail_for: Option<&Login>,
+        world: &RoadmapWorld<'_>,
+        now: DateTime<Utc>,
+    ) -> Self {
         let mut ordered: Vec<&Category> = categories.iter().collect();
         ordered.sort_by(|a, b| {
             folded(&a.title)
@@ -235,6 +281,9 @@ impl RoadmapView {
                 .as_ref()
                 .is_some_and(|name| categories.iter().any(|category| &category.name == name))
         };
+        // Only built when a part's detail is asked for.
+        let records =
+            detail_for.map(|_| Records::new(world.decisions, world.questions, world.expectations));
         let part = |wanted: &dyn Fn(&Epic) -> bool| {
             let views: Vec<&EpicView> = counted.iter().filter(|view| wanted(&view.epic)).collect();
             let parts: Vec<RollupPart<'_>> = views
@@ -242,31 +291,46 @@ impl RoadmapView {
                 .map(|view| (&view.epic, &view.in_the_way, &view.progress))
                 .collect();
             let rollup = Rollup::of(&parts, world.decisions, world.questions, world.expectations);
+            let detail = detail_for.zip(records.as_ref()).map(|(viewer, records)| {
+                let states: Vec<Vec<EpicItemState>> = views
+                    .iter()
+                    .map(|view| world.states.states_of(&view.epic))
+                    .collect();
+                let parts: Vec<DetailPart<'_>> = views
+                    .iter()
+                    .zip(states.iter())
+                    .map(|(view, states)| (&view.epic, states.as_slice()))
+                    .collect();
+                PartDetail::of(&parts, &rollup.in_the_way, records, viewer)
+            });
             let shown: Vec<EpicView> = views
                 .into_iter()
                 .filter(|view| show.allows(&view.epic))
                 .cloned()
                 .collect();
-            (shown, rollup)
+            (shown, rollup, detail)
         };
         let categories = ordered
             .into_iter()
             .filter_map(|category| {
-                let (epics, rollup) =
+                let (epics, rollup, detail) =
                     part(&|epic: &Epic| epic.category.as_ref() == Some(&category.name));
                 // With an area, a category with no epic in it is left out.
                 (area.is_none() || rollup.epics.total() > 0).then(|| CategoryView {
                     category: category.clone(),
                     epics,
                     rollup,
+                    detail,
                 })
             })
             .collect();
-        let (uncategorized, uncategorized_rollup) = part(&|epic: &Epic| !in_a_category(epic));
+        let (uncategorized, uncategorized_rollup, uncategorized_detail) =
+            part(&|epic: &Epic| !in_a_category(epic));
         Self {
             categories,
             uncategorized,
             uncategorized_rollup,
+            uncategorized_detail,
             last_grouping: None,
         }
     }
@@ -290,6 +354,12 @@ pub struct ReadRoadmapQuery {
     /// ([`Epic::effective_areas`]), when given. Every area when not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area: Option<Area>,
+    /// With each part's detail ([`CategoryView::detail`],
+    /// [`RoadmapView::uncategorized_detail`]) when true: what it has done
+    /// and has left, item by item. The Goals screen asks for it; the
+    /// roadmap's own list does not, which keeps that answer small.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<bool>,
 }
 
 /// Which epics a roadmap holds.
@@ -841,6 +911,7 @@ mod tests {
             serde_json::to_string(&ReadRoadmapQuery {
                 show: Some(EpicFilter::Closed),
                 area: None,
+                detail: None,
             })
             .unwrap(),
             r#"{"show":"closed"}"#
@@ -849,6 +920,7 @@ mod tests {
             serde_json::to_string(&ReadRoadmapQuery {
                 show: None,
                 area: Some(Area::Mobile),
+                detail: None,
             })
             .unwrap(),
             r#"{"show":null,"area":"mobile"}"#

@@ -1,15 +1,16 @@
 // The web page's frame: a bar with the area's name, its views (Needs me,
-// Expectations, Questions, Roadmap, Meetings, Team log, Inbox, with counts), New decision,
-// Settings and who is signed in; the area under it. The screen follows the
-// address's hash, written by hand: `#/needs-me`, `#/expectations`,
-// `#/questions`, `#/roadmap`, `#/meetings`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`,
-// `#/r/R-3`, `#/m/M-4`, `#/log`, `#/inbox`, so Back and links work.
+// Expectations, Questions, Roadmap, Meetings, Goals, Team log, Inbox, with
+// counts), New decision, Settings and who is signed in; the area under it.
+// The screen follows the address's hash, written by hand: `#/needs-me`,
+// `#/expectations`, `#/questions`, `#/roadmap`, `#/meetings`, `#/goals`,
+// `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`, `#/m/M-4`, `#/log`, `#/inbox`,
+// so Back and links work.
 
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { Dialog } from "../../components/ui/Dialog";
 import { useApp } from "../../state/store";
 import { useDecisions } from "../state/store";
-import { EXPECTATIONS, hashToScreen, listOf, MEETINGS, NEEDS_ME, QUESTIONS, ROADMAP, sameScreen, screenToHash, type DecisionListScreen } from "../nav";
+import { EXPECTATIONS, GOALS, hashToScreen, listOf, MEETINGS, NEEDS_ME, QUESTIONS, ROADMAP, sameScreen, screenToHash, type DecisionListScreen } from "../nav";
 import { DecisionsArea } from "../components/DecisionsArea";
 import "./WebApp.css";
 
@@ -47,6 +48,7 @@ const LINKS: { screen: DecisionListScreen; label: string }[] = [
   { screen: QUESTIONS, label: "Questions" },
   { screen: ROADMAP, label: "Roadmap" },
   { screen: MEETINGS, label: "Meetings" },
+  { screen: GOALS, label: "Goals" },
   { screen: { kind: "log" }, label: "Team log" },
   { screen: { kind: "inbox" }, label: "Inbox" },
 ];
@@ -109,6 +111,7 @@ export function WebApp() {
                 (l.screen.kind !== "expectations" || expectations) &&
                 (l.screen.kind !== "questions" || questions) &&
                 (l.screen.kind !== "roadmap" || roadmap) &&
+                (l.screen.kind !== "goals" || roadmap) &&
                 (l.screen.kind !== "meetings" || meetings),
             ).map(({ screen: s, label }) => {
               const count =

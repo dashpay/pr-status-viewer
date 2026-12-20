@@ -58,10 +58,10 @@ export function Roadmap() {
   const openEpic = useOpenEpic();
   const [removing, setRemoving] = useState<Category | null>(null);
 
-  // Read it when the screen opens, and again whenever something it shows may have changed.
+  // Read it when the screen opens, and again whenever something it shows may have changed, or the area does.
   useEffect(() => {
     void load();
-  }, [load, changes]);
+  }, [load, changes, roadmap.area]);
 
   const go = (id: string) => openEpic(id, ROADMAP);
   const closed = roadmap.show === "closed";

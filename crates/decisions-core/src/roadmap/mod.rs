@@ -18,6 +18,9 @@
 //! - [`progress`]: how far an epic, and a category, has got: the state of
 //!   each thing that belongs to it, and the counts. Worked out, never
 //!   stored.
+//! - [`detail`]: what a part of the roadmap has done and has left, item
+//!   by item, for a screen that shows each category as a goal. Worked
+//!   out, never stored.
 //! - [`slip`]: why an epic slipped: what tied to it was missed, is at
 //!   risk or held it up, and what happened, in time order. Worked out,
 //!   never stored.
@@ -46,6 +49,7 @@ use crate::validate::{Problem, Problems};
 
 pub mod area;
 pub mod change;
+pub mod detail;
 pub mod grouping;
 pub mod progress;
 pub mod slip;
@@ -55,6 +59,7 @@ mod wire;
 
 pub use area::{Area, area_set};
 pub use change::{EpicChange, EpicError, EpicField, Joined, Skipped, StateKind, join_among};
+pub use detail::{PartDetail, PartItem};
 pub use grouping::{
     GroupingError, GroupingInput, GroupingOutcome, GroupingReport, GroupingRun, GroupingState,
 };

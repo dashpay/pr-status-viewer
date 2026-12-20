@@ -1699,6 +1699,7 @@ impl App {
         hub.roadmap(ReadRoadmapQuery {
             show: Some(show.epics()),
             area,
+            detail: None,
         })
         .await
         .map_err(team_only)

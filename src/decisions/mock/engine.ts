@@ -294,6 +294,7 @@ export function compareViews(a: DecisionView, b: DecisionView): number {
   );
 }
 
+/** Core's `ListOrder::Frees`: what frees the most work first, then as `compareViews`. */
 export function freesMost(a: DecisionView, b: DecisionView): number {
   return workItems(b.frees) - workItems(a.frees) || compareViews(a, b);
 }

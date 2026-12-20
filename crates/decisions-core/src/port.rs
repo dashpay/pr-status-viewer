@@ -833,6 +833,7 @@ mod tests {
             &ReadRoadmapQuery {
                 show: Some(EpicFilter::Closed),
                 area: Some(crate::roadmap::Area::Core),
+                detail: None,
             },
         );
         assert_flat(

@@ -482,7 +482,7 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 - **Needs me** (sidebar, ⌘4, or the Decisions tab on a phone): your decisions waiting for you, most important first. Each row shows the importance, "Cannot be undone" where it applies, what answering frees, its age, the author's pick, the grader's pick with its grade when it was graded, and whether they agree. Deferred decisions are folded below.
 - **A decision**: the question, the options side by side with their scores, the grader's reasoning and the facts it checked, both picks ("They disagree" when they do), what it blocks (pull requests the app lists are drawn as rows), and its history with comments. **Grade** asks for a grading of a decision that has none, and **Grade again** for another; "Grading asked for" shows while one waits or runs. "May be out of date" appears when what was graded has moved: the old grading stays until someone asks for a new one.
 - **Deciding**: choose an option or give another answer. The sheet shows what the answer will run ("Choosing B messages 1 thread and starts 2 new threads.") before anything is recorded. **Record this answer**, then **Run these now** or **Not now**. A decision marked "cannot be undone" asks you to type the option's letter, or the word `decide`, first.
-- **Goals**, **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
+- **Goals** (each category of the roadmap, with what is done, what is left and what is in its way; see below), **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
 - **Only on this Mac**: restricted decisions are kept on this computer, never sent to the team's service; only you can move one to the team register.
 - **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer" and "Draft from meetings on this computer" under it (off by default too), Google Meet, people and devices.
@@ -874,8 +874,8 @@ It is worked out each time, never stored, and comes only with one epic's
 page, not with the Roadmap's list.
 
 In the app, Roadmap is in the Decisions group of the sidebar, after
-Questions. On the service's web page it is in the bar, at `#/roadmap`, and
-one epic is at `#/r/R-3`. Goals is a separate screen and works as before.
+Questions, and Goals after Meetings. On the service's web page both are in
+the bar, at `#/roadmap` and `#/goals`, and one epic is at `#/r/R-3`.
 
 - **The Roadmap** shows the open epics or the closed ones (done or dropped),
   of every area or of one ("All areas", "Mobile", "Platform", "Core"; the
@@ -903,7 +903,34 @@ one epic is at `#/r/R-3`. Goals is a separate screen and works as before.
   read yet"), who joined it and "Take out". "Add something" takes an issue
   or pull request as `owner/name#123` or its link, or an id such as `D-12`,
   `Q-3` or `E-7`. "Edit" changes the title, the summary, the category, the
-  project, the state, the GitHub issue and the areas.
+  project, the state, the GitHub issue and the areas; "New epic" takes the
+  areas too.
+- **Goals** shows each category of the roadmap as a goal, and "No category"
+  while it has open epics, of every area or of one (the same choice as the
+  Roadmap's, remembered). At the top, **Decide these first**: the three open
+  decisions that free the most (what answering each frees, then the order of
+  Needs me). Each goal's card says:
+  - its title, its areas, and **Yours** when you decide one of the open
+    decisions in its way;
+  - how complete it is, with a meter: "2 of 5 epics done · 9 of 14 items
+    done · 1 epic with no work listed yet", the same totals as the Roadmap
+    heading;
+  - **Done**: every finished item on one line, oldest first, each with its
+    day, from every epic of the goal (done ones too). Each opens the issue
+    or pull request on GitHub, or the decision, question or expectation here;
+  - **Left**: the open items of its open epics, epic by epic, with those not
+    read on GitHub yet, then the open epics with no work listed yet;
+  - "Open decisions: 2", "Open questions: 7" and "Open expectations: 1":
+    each a button that lists those records as their own rows, and hides them
+    again;
+  - its epics as short rows (where each stands, its title, its milestone, its
+    areas, how much of it is done and the decisions in its way), each opening
+    the epic.
+
+  What is done or left, and in what order, comes from the team's service,
+  so Goals is the same in the app, on a phone and on the web page. It reads
+  every epic of the roadmap with this detail; the Roadmap's own list leaves
+  the detail out, which keeps it small.
 
 The roadmap needs the team's service. Without it these screens say so in one
 line.

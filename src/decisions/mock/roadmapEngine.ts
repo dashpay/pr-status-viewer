@@ -3,8 +3,9 @@
 // (`mod.rs`), the areas and the one table that guesses an epic's area
 // (`area.rs`), every way an epic changes and what the import and the automatic
 // grouping may not change (`change.rs`), what is in an epic's way (`way.rs`),
-// where each item stands and what a category adds up to (`progress.rs`), and
-// the views worked out for a caller (`api/roadmap.rs`). Only the mock uses
+// where each item stands and what a category adds up to (`progress.rs`), what
+// a category has done and has left, item by item (`detail.rs`), and the views
+// worked out for a caller (`api/roadmap.rs`). Only the mock uses
 // this; the UI shows what the backend's views say and never works a rule out
 // itself. Every refusal carries core's code and core's sentence.
 //
@@ -39,6 +40,9 @@ import type {
   Question,
   GroupingRun,
   LastGrouping,
+  Login,
+  PartDetail,
+  PartItem,
   RoadmapArea,
   RoadmapSource,
   RoadmapView,
@@ -887,13 +891,61 @@ export function allowsEpic(show: EpicFilter, epic: Epic): boolean {
 const folded = (text: string) => text.toLowerCase();
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** The title of a decision, a question or an expectation the register holds: core's `Records::title_of`. */
+function recordTitle(item: EpicItem, world: RoadmapWorld): string | null {
+  if (item.kind === "decision") return world.decisions.find((d) => d.id === item.decision)?.question.trim() ?? null;
+  if (item.kind === "question") return world.questions.find((q) => q.id === item.question)?.question.trim() ?? null;
+  if (item.kind === "expectation") return world.expectations.find((e) => e.id === item.expectation)?.what.trim() ?? null;
+  return null;
+}
+
 /**
- * Core's `RoadmapView::of` and `with_grouping`: categories by title; inside,
- * open epics first, then by title; only the epics in `area` when one is
- * given, and then only the categories with one; each part's rollup over
- * every epic of it in that area, whatever `show` lets through; and the latest
- * run of the automatic grouping as `groupingEngine.ts` views it, when there
- * has been one.
+ * Core's `PartDetail::of`: the done items of every epic of a part, oldest
+ * first and those with no day last; the open items and those not read yet of
+ * its open epics, epic by epic; its open epics with nothing in them; and
+ * whether the viewer decides an open decision in its way. A decision, question
+ * or expectation in several of its epics is listed once.
+ */
+export function partDetailOf(epics: readonly Epic[], inTheWay: InTheWay, world: RoadmapWorld, viewer: Login): PartDetail {
+  const done: PartItem[] = [];
+  const left: PartItem[] = [];
+  const emptyEpics: EpicId[] = [];
+  // What is in several epics is listed once, under the first that lists it.
+  const listed = new Set<string>();
+  for (const epic of epics) {
+    if (isOpenEpic(epic) && epic.items.length === 0) emptyEpics.push(epic.id);
+    const states = itemStatesOf(epic, world);
+    epic.items.forEach((join, index) => {
+      const shared = !inOneEpicOnly(join.item);
+      if (shared && listed.has(describeItem(join.item))) return;
+      const { state, at } = states[index];
+      const entry = (): PartItem => ({ epic: epic.id, item: join.item, title: join.seen ? join.seen.title : recordTitle(join.item, world), state, at });
+      const list = state === "done" ? done : (state === "open" || state === "unseen") && isOpenEpic(epic) ? left : null;
+      if (!list) return;
+      list.push(entry());
+      if (shared) listed.add(describeItem(join.item));
+    });
+  }
+  // Oldest first, those with no day last; the sort is stable. Core orders to the nanosecond, so the
+  // digits below the millisecond break a tie that `Date.parse` cannot see.
+  const key = (entry: PartItem) => (entry.at == null ? Number.POSITIVE_INFINITY : Date.parse(entry.at));
+  const below = (entry: PartItem) => (entry.at == null ? 0 : subMillisecondNanos(entry.at));
+  done.sort((a, b) => key(a) - key(b) || below(a) - below(b));
+  const yours = inTheWay.decisions.some((id) => {
+    const decision = world.decisions.find((d) => d.id === id);
+    return decision != null && isOpenStatus(decision.status) && same(decision.decider, viewer);
+  });
+  return { done, left, emptyEpics, yours };
+}
+
+/**
+ * Core's `RoadmapView::of`, `RoadmapView::read` and `with_grouping`:
+ * categories by title; inside, open epics first, then by title; only the
+ * epics in `area` when one is given, and then only the categories with one;
+ * each part's rollup over every epic of it in that area, whatever `show` lets
+ * through; each part's detail for `detailFor` when it is given (a read with
+ * `detail`); and the latest run of the automatic grouping as
+ * `groupingEngine.ts` views it, when there has been one.
  */
 export function roadmapViewOf(
   categories: readonly Category[],
@@ -903,6 +955,7 @@ export function roadmapViewOf(
   now: number,
   lastGrouping: LastGrouping | null = null,
   area: RoadmapArea | null = null,
+  detailFor: Login | null = null,
 ): RoadmapView {
   const tree = new Tree(world.expectations);
   const ordered = [...categories].sort((a, b) => byText(folded(a.title), folded(b.title)) || byText(a.name, b.name));
@@ -916,14 +969,24 @@ export function roadmapViewOf(
   const inACategory = (epic: Epic) => epic.category != null && categories.some((category) => category.name === epic.category);
   const part = (wanted: (epic: Epic) => boolean) => {
     const views = counted.filter((view) => wanted(view.epic));
-    return { shown: views.filter((view) => allowsEpic(show, view.epic)), rollup: rollupOf(views, world) };
+    const rollup = rollupOf(views, world);
+    const detail =
+      detailFor == null
+        ? undefined
+        : partDetailOf(
+            views.map((view) => view.epic),
+            rollup.inTheWay,
+            world,
+            detailFor,
+          );
+    return { shown: views.filter((view) => allowsEpic(show, view.epic)), rollup, detail };
   };
   const sections: CategoryView[] = [];
   for (const category of ordered) {
-    const { shown, rollup } = part((epic) => epic.category === category.name);
+    const { shown, rollup, detail } = part((epic) => epic.category === category.name);
     // With an area, a category with no epic in it is left out.
     if (area == null || rollup.epics.done + rollup.epics.open + rollup.epics.dropped > 0) {
-      sections.push({ category, epics: shown, rollup });
+      sections.push(detail ? { category, epics: shown, rollup, detail } : { category, epics: shown, rollup });
     }
   }
   const loose = part((epic) => !inACategory(epic));
@@ -931,6 +994,7 @@ export function roadmapViewOf(
     categories: sections,
     uncategorized: loose.shown,
     uncategorizedRollup: loose.rollup,
+    ...(loose.detail ? { uncategorizedDetail: loose.detail } : {}),
     lastGrouping,
   };
 }
@@ -995,4 +1059,10 @@ export function lastGroupingOf(run: GroupingRun, now: number): LastGrouping {
     nextAllowedAt: later(false),
     nextByPersonAt: later(true),
   };
+}
+
+/** The nanoseconds below the millisecond of an RFC 3339 time: "…:00.123456789Z" gives 456789. */
+export function subMillisecondNanos(iso: string): number {
+  const fraction = /\.(\d+)/.exec(iso)?.[1] ?? "";
+  return Number(`${fraction}000000000`.slice(3, 9));
 }

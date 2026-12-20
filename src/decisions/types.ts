@@ -1192,7 +1192,8 @@ export interface ListDecisionsQuery {
   limit?: number | null;
 }
 
-export type ListOrder = "importance" | "recent";
+/** `frees`: what frees the most first, then as `importance`; "Decide these first" on Goals is the first few open decisions in it. */
+export type ListOrder = "importance" | "recent" | "frees";
 
 export type FieldChange =
   | { field: "question"; value: string }
@@ -1640,12 +1641,38 @@ export interface EpicView {
   slip?: EpicSlip;
 }
 
+/** One thing that belongs to an epic of a part of the roadmap, as the part's detail lists it (core's `PartItem`). */
+export interface PartItem {
+  /** The epic it belongs to. */
+  epic: EpicId;
+  item: EpicItem;
+  /** For an issue or a pull request, what an app last saw of its title; for a decision or a question, its question; for an expectation, what is expected. Null when not known. */
+  title: string | null;
+  state: ItemState;
+  /** When it was done, when that is known. Null while open or not read yet. */
+  at: string | null;
+}
+
+/** What a part of the roadmap has done and has left, item by item (core's `PartDetail`). Only in a read with `detail`. */
+export interface PartDetail {
+  /** Its finished items, oldest first; those whose day is not known last. */
+  done: PartItem[];
+  /** The open items and those not read yet of its open epics, epic by epic in the order of the part's epics. */
+  left: PartItem[];
+  /** Its open epics with nothing in them yet, in the order of the part's epics. */
+  emptyEpics: EpicId[];
+  /** True when the viewer decides one of the open decisions in its way. */
+  yours: boolean;
+}
+
 export interface CategoryView {
   category: Category;
   /** Open ones first, then by title. */
   epics: EpicView[];
   /** What every epic of the category adds up to (only those in the area asked for). */
   rollup: Rollup;
+  /** What every epic of it has done and has left. Only in a read with `detail`. */
+  detail?: PartDetail;
 }
 
 /** Every category in the order of their titles, then the epics in none. */
@@ -1654,6 +1681,8 @@ export interface RoadmapView {
   uncategorized: EpicView[];
   /** What every epic in no category adds up to (only those in the area asked for). */
   uncategorizedRollup: Rollup;
+  /** What every epic in no category has done and has left. Only in a read with `detail`. */
+  uncategorizedDetail?: PartDetail;
   /** The latest run of the automatic grouping. Null when the roadmap was never grouped automatically. */
   lastGrouping: LastGrouping | null;
 }
@@ -1812,6 +1841,8 @@ export interface ReadRoadmapQuery {
   show?: EpicFilter | null;
   /** Only the epics in this area, set or guessed. */
   area?: RoadmapArea | null;
+  /** With each part's detail (`CategoryView.detail`, `RoadmapView.uncategorizedDetail`). The Goals screen asks for it; the Roadmap screen does not. */
+  detail?: boolean | null;
 }
 
 /** What an app saw of one issue or pull request of an epic on GitHub (core's `EpicItemReport`). Only the mock takes one. */
@@ -2053,38 +2084,6 @@ export interface PutNudgeSettingsRequest extends NudgeChange {
 // Defined by the UI. Core has no counterpart yet; the contract table in
 // `api.ts` lists the commands that carry these.
 // ---------------------------------------------------------------------------
-
-/** Defined by the UI. Answer of `decisions_goals`. */
-export interface GoalsView {
-  goals: Goal[];
-  /** The three open decisions that free the most, most first. */
-  topDecisions: DecisionId[];
-}
-
-/** Defined by the UI. A roadmap epic or a milestone, and what stands in its way. */
-export interface Goal {
-  id: string;
-  kind: "epic" | "milestone";
-  title: string;
-  url: string;
-  repo: Repo;
-  pullRequests: GoalPullRequest[];
-  /** Open decisions in its way, already ordered. */
-  decisions: DecisionId[];
-  /** The viewer's next step towards it, as one sentence, or null. */
-  nextStep: string | null;
-  /** True when the viewer owns it. */
-  yours: boolean;
-}
-
-/** Defined by the UI. */
-export interface GoalPullRequest {
-  repo: Repo;
-  number: number;
-  title: string;
-  url: string;
-  state: PullRequestState;
-}
 
 /** Defined by the UI. Core's `Action` with whether a start waits for a free pull request slot. */
 export interface ActionView {

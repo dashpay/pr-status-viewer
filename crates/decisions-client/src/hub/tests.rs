@@ -610,6 +610,7 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
         .roadmap(ReadRoadmapQuery {
             show: Some(EpicFilter::All),
             area: None,
+            detail: None,
         })
         .await
         .unwrap();
@@ -620,6 +621,7 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
         .roadmap(ReadRoadmapQuery {
             show: Some(EpicFilter::All),
             area: Some(Area::Core),
+            detail: None,
         })
         .await
         .unwrap();

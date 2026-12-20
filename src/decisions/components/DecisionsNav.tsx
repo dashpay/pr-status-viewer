@@ -39,7 +39,6 @@ export function DecisionsNav({ onAction }: { onAction?(): void }) {
   const ready = useDecisions((s) => s.status === "ready");
   const needsMe = useDecisions((s) => s.needsMe.length);
   const inbox = useDecisions((s) => s.inbox.length);
-  const goals = useDecisions((s) => s.features.goals);
   const expectations = useDecisions((s) => s.features.expectations);
   const needYou = useDecisions((s) => s.needsMeExpectations.length);
   const questions = useDecisions((s) => s.features.questions);
@@ -66,7 +65,7 @@ export function DecisionsNav({ onAction }: { onAction?(): void }) {
       <ul className="nav-list">
         {ROWS.filter(
           (r) =>
-            (r.screen.kind !== "goals" || goals) &&
+            (r.screen.kind !== "goals" || roadmap) &&
             (r.screen.kind !== "expectations" || expectations) &&
             (r.screen.kind !== "questions" || questions) &&
             (r.screen.kind !== "roadmap" || roadmap) &&

@@ -3,9 +3,9 @@
 // category", and "Edit" on a category's heading).
 //
 // An epic's form holds its title, its summary, its category (one the register
-// has), its project and its GitHub issue; editing adds where it stands and
-// its areas (Mobile, Platform, Core, as checkboxes: none checked means the
-// area is guessed from its project, and what the person sets is held). Only
+// has), its project, its GitHub issue and its areas (Mobile, Platform, Core,
+// as checkboxes: none checked means the area is guessed from its project, and
+// what the person sets is held); editing adds where it stands. Only
 // what changed is sent, at the version the page shows. Every problem the
 // backend returns is shown next to the field it names (`problems[].field`);
 // the rest are listed above the buttons. A new epic's key is made once per
@@ -204,6 +204,7 @@ export function NewEpicDialog({ category, onClose }: { category?: string; onClos
   const categories = useCategories();
   const [key] = useState(newIdempotencyKey);
   const [draft, setDraft] = useState<EpicDraft>({ title: "", summary: "", category: category ?? "", project: "", issue: "" });
+  const [areas, setAreas] = useState<RoadmapArea[]>([]);
   const [busy, setBusy] = useState(false);
   const failure = useFailure();
   const base = useId();
@@ -220,6 +221,8 @@ export function NewEpicDialog({ category, onClose }: { category?: string; onClos
       category: draft.category || null,
       project: read.project,
       anchor: read.anchor,
+      // None checked: left out, and the area is guessed from the project.
+      ...(areas.length ? { areas: inOrder(areas) } : {}),
     };
     setBusy(true);
     try {
@@ -237,7 +240,8 @@ export function NewEpicDialog({ category, onClose }: { category?: string; onClos
       <form className="dl-dialog-form" onSubmit={(event) => void submit(event)} noValidate>
         <div className="dialog-body dl-dialog dl-new__body">
           <EpicFields base={base} draft={draft} onChange={setDraft} categories={categories} problemOf={failure.of} />
-          <Problems error={failure.error} problems={failure.problems.filter((p) => !KNOWN.test(p.field))} />
+          <AreaChecks base={base} areas={areas} onChange={setAreas} problem={failure.of("areas")} />
+          <Problems error={failure.error} problems={failure.problems.filter((p) => !KNOWN.test(p.field) && !p.field.startsWith("areas"))} />
         </div>
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose}>

@@ -206,17 +206,28 @@ pub enum ListOrder {
     Importance,
     /// Most recently changed first.
     Recent,
+    /// The ones that free the most first: the most work items held up
+    /// ([`crate::importance::Frees::work_items`]), then as "Needs me"
+    /// orders them. "Decide these first" on the Goals screen is the first
+    /// few open decisions in this order.
+    Frees,
 }
 
 impl ListOrder {
     /// Compares two views as a list in this order holds them: for
     /// importance, exactly as "Needs me" does ([`compare_ranked`]); for
-    /// recent, the one changed last first. The id settles what is still
+    /// recent, the one changed last first; for frees, the one that frees
+    /// more work first, then as importance. The id settles what is still
     /// equal. A program that merges lists from two stores uses this, so
     /// the merged list has the order each store's own list has.
     pub fn compare(self, a: &DecisionView, b: &DecisionView) -> Ordering {
         match self {
             ListOrder::Importance => compare_ranked(&a.ranked(), &b.ranked()),
+            ListOrder::Frees => b
+                .frees
+                .work_items()
+                .cmp(&a.frees.work_items())
+                .then_with(|| compare_ranked(&a.ranked(), &b.ranked())),
             ListOrder::Recent => b
                 .decision
                 .updated_at
@@ -646,6 +657,48 @@ mod tests {
         assert_eq!(
             ListOrder::Importance.compare(&local_view, &local_view),
             Ordering::Equal
+        );
+        assert_ne!(
+            ListOrder::Frees.compare(&local_view, &twin),
+            Ordering::Equal
+        );
+    }
+
+    #[test]
+    fn should_put_what_frees_the_most_first_then_the_order_of_needs_me() {
+        // One due tomorrow (critical, frees nothing) and one that holds up
+        // three pull requests (high).
+        let mut soon = decision(1);
+        soon.status = Status::NeedsYou;
+        soon.due_at = Some(at(30) + chrono::Duration::days(1));
+        let mut blocking = decision(2);
+        blocking.status = Status::NeedsYou;
+        for number in [5, 6, 7] {
+            let id = blocking.next_link_id();
+            blocking.links.push(
+                NewLink::blocks(LinkTarget::pull_request(repo("dashpay/platform"), number))
+                    .into_link(id, login("ana")),
+            );
+        }
+        let mut quiet = decision(3);
+        quiet.status = Status::NeedsYou;
+        let store = [soon.clone(), blocking.clone(), quiet.clone()];
+        let register = Register::new(&store);
+        let mut views: Vec<DecisionView> = store
+            .iter()
+            .map(|d| DecisionView::of(d, &register, at(30)))
+            .collect();
+        views.sort_by(|a, b| ListOrder::Importance.compare(a, b));
+        let ids = |views: &[DecisionView]| -> Vec<String> {
+            views.iter().map(|v| v.decision.id.to_string()).collect()
+        };
+        assert_eq!(ids(&views), ["D-1", "D-2", "D-3"]);
+        views.sort_by(|a, b| ListOrder::Frees.compare(a, b));
+        // What frees the most first; the rest as Needs me orders them.
+        assert_eq!(ids(&views), ["D-2", "D-1", "D-3"]);
+        assert_eq!(
+            serde_json::to_string(&ListOrder::Frees).unwrap(),
+            "\"frees\""
         );
     }
 

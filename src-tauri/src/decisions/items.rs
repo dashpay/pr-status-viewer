@@ -380,6 +380,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             .roadmap(ReadRoadmapQuery {
                 show: Some(EpicFilter::All),
                 area: None,
+                detail: None,
             })
             .await
             .map_err(api)?;

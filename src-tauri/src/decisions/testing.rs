@@ -24,7 +24,7 @@ use super::service::{Decisions, token_account};
 use super::source::{AppSide, DecisionsEvents, HubBuilder};
 use super::types::DecisionsChange;
 use crate::error::{AppError, AppResult};
-use crate::github::decisions::{GhIssueTitle, GhPrLife, GhPrObserved, GhRef};
+use crate::github::decisions::{GhPrLife, GhPrObserved, GhRef};
 use crate::github::roadmap::{GhCandidate, GhCandidates, GhEpicIssue, GhEpicIssues, GhItemState};
 use crate::model::{
     DecisionsSettings, FeedHealth, ProjectSnapshot, PullRequest, Snapshot, SourceHealth, T3Thread,
@@ -62,8 +62,6 @@ pub struct FakeApp {
     pub state_queries: Mutex<Vec<Vec<GhRef>>>,
     /// GitHub cannot be read.
     pub github_fails: AtomicBool,
-    pub titles: Mutex<HashMap<(String, u64), String>>,
-    pub title_queries: Mutex<Vec<Vec<GhRef>>>,
     /// The epic issues GitHub has, by lower-cased repository.
     pub epic_issues: Mutex<HashMap<String, Vec<GhEpicIssue>>>,
     /// Every read of a project's epic issues: the repository asked for.
@@ -164,26 +162,6 @@ impl AppSide for FakeApp {
                     number: *number,
                     state: *state,
                     head_sha: head.clone(),
-                })
-            })
-            .collect())
-    }
-
-    async fn issue_titles(&self, issues: &[GhRef]) -> AppResult<Vec<GhIssueTitle>> {
-        self.title_queries.lock().unwrap().push(issues.to_vec());
-        if self.github_fails.load(Ordering::SeqCst) {
-            return Err(AppError::Network("GitHub is away".into()));
-        }
-        let known = self.titles.lock().unwrap();
-        Ok(issues
-            .iter()
-            .filter_map(|(repo, number)| {
-                let title = known.get(&(repo.to_ascii_lowercase(), *number))?;
-                Some(GhIssueTitle {
-                    repo: repo.clone(),
-                    number: *number,
-                    title: title.clone(),
-                    url: format!("https://github.com/{repo}/issues/{number}"),
                 })
             })
             .collect())

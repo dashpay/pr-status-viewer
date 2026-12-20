@@ -1,11 +1,14 @@
 // The mock's copy of core's rules for the roadmap, held to the same cases as
 // core's own tests (`crates/decisions-core/src/roadmap/`), and to core's
 // fixture: the example there is replayed through these rules, change by
-// change, and must come out as the file shows it.
+// change, and must come out as the file shows it. A roadmap read with each
+// part's detail is held to `roadmap-detail.json` the same way: the records in,
+// the view out.
 import { describe, expect, it } from "vitest";
 import fixture from "../../../crates/decisions-core/tests/fixtures/epic.json";
+import detailFixture from "../../../crates/decisions-core/tests/fixtures/roadmap-detail.json";
 import { DecisionsError } from "../api";
-import type { Category, Decision, Epic, EpicItem, EpicObserved, Expectation, GithubState, Question, RoadmapSource, Sighting } from "../types";
+import type { Category, Decision, Epic, EpicItem, EpicObserved, Expectation, GithubState, Question, ReadRoadmapQuery, RoadmapSource, RoadmapView, Sighting } from "../types";
 import { mockData } from "./data";
 import { applyMove, fromFiling } from "./expectationEngine";
 import { applyQuestionMove, questionFromFiling } from "./questionEngine";
@@ -33,11 +36,13 @@ import {
   joinItem,
   leaveItem,
   noLaterThan,
+  partDetailOf,
   putCategory,
   reportSighting,
   roadmapViewOf,
   seeIssue,
   seeItem,
+  subMillisecondNanos,
 } from "./roadmapEngine";
 
 /** Noon UTC on a day of December 2026. */
@@ -748,5 +753,58 @@ describe("core's fixture", () => {
     expect(Object.keys(e.items[0].seen!)).toEqual(Object.keys(fixture.items[0].seen!));
     expect(Object.keys(e.held)).toEqual(Object.keys(fixture.held));
     expect(Object.keys(e.observed!)).toEqual(Object.keys(fixture.observed));
+  });
+});
+
+describe("core's fixture of a read with each part's detail", () => {
+  const records = detailFixture as unknown as {
+    now: string;
+    viewer: string;
+    categories: Category[];
+    epics: Epic[];
+    decisions: Decision[];
+    questions: Question[];
+    expectations: Expectation[];
+    query: ReadRoadmapQuery;
+    view: RoadmapView;
+  };
+  const world = { decisions: records.decisions, questions: records.questions, expectations: records.expectations };
+  const read = (detailFor: string | null) =>
+    roadmapViewOf(records.categories, records.epics, records.query.show ?? "open", world, Date.parse(records.now), null, records.query.area ?? null, detailFor);
+
+  it("should lay the roadmap out, with what each part has done and has left, exactly as core writes it", () => {
+    expect(read(records.viewer)).toEqual(records.view);
+  });
+
+  it("should send no detail when the read does not ask for it", () => {
+    const plain = read(null);
+    expect(plain.categories.every((part) => part.detail === undefined)).toBe(true);
+    expect("uncategorizedDetail" in plain).toBe(false);
+  });
+
+  it("should list a decision or question in several epics of a part once, under the first that lists it", () => {
+    const [keys, , hybrid] = records.epics;
+    const by = { kind: "person" as const, login: "sam" };
+    let shared = joinItem(hybrid, { kind: "question", question: "Q-1" }, by, hybrid.version, Date.parse(records.now)).epic;
+    shared = joinItem(shared, { kind: "decision", decision: "D-1" }, by, shared.version, Date.parse(records.now)).epic;
+    const detail = partDetailOf([keys, shared], { decisions: [], questions: [], expectations: [] }, world, records.viewer);
+    expect(detail.done.filter((entry) => entry.item.kind === "question").map((entry) => entry.epic)).toEqual(["R-1"]);
+    expect(detail.left.filter((entry) => entry.item.kind === "decision").map((entry) => entry.epic)).toEqual(["R-1"]);
+  });
+
+  it("should say a part is the viewer's only when they decide an open decision in its way", () => {
+    const pqai = records.view.categories[0];
+    const epics = records.epics.filter((epic) => epic.category === "pqai");
+    expect(partDetailOf(epics, pqai.rollup.inTheWay, world, "SAM").yours).toBe(true);
+    expect(partDetailOf(epics, pqai.rollup.inTheWay, world, "petra").yours).toBe(false);
+  });
+});
+
+describe("subMillisecondNanos", () => {
+  it("should read the digits below the millisecond, as core's nanosecond order needs", () => {
+    expect(subMillisecondNanos("2026-12-18T10:00:00.123456789Z")).toBe(456789);
+    expect(subMillisecondNanos("2026-12-18T10:00:00.123457Z")).toBe(457000);
+    expect(subMillisecondNanos("2026-12-18T10:00:00.5Z")).toBe(0);
+    expect(subMillisecondNanos("2026-12-18T10:00:00Z")).toBe(0);
   });
 });
