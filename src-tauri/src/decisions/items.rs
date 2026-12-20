@@ -9,22 +9,39 @@
 //! and only while GitHub could be read, the service is set up and the
 //! viewer is signed in to it. What it costs:
 //!
-//! - one read of the roadmap from the register (its open epics), at most
-//!   every [`ITEMS_EVERY`];
+//! - one read of the whole roadmap from the register (every epic, open,
+//!   done or dropped, since a category's progress counts them all), at
+//!   most every [`ITEMS_EVERY`];
 //! - nothing from GitHub for a pull request the snapshot already holds:
-//!   it is open, with its title;
-//! - for every other issue or pull request of an open epic that is not
-//!   known done or dropped, ONE GitHub query per [`BATCH`] of them (an
-//!   alias each, no connection: GitHub counts each query as one point of
-//!   the 5,000 an hour), at most [`MAX_ITEM_QUERIES`] queries a pass, each
-//!   item at most every [`ITEM_READ_EVERY`], and never again once it is
-//!   seen done or dropped.
+//!   it is open, with its title, as of the snapshot, even when the
+//!   register holds it merged or closed (it was reopened);
+//! - for every other issue or pull request of any epic that is not known
+//!   done or dropped, ONE GitHub query per [`BATCH`] of them (an alias
+//!   each, no connection: GitHub counts each query as one point of the
+//!   5,000 an hour), at most [`MAX_ITEM_QUERIES`] queries a pass, those of
+//!   open epics first, each item at most every [`ITEM_READ_EVERY`], and
+//!   never again once it is seen done or dropped. The items of a done or
+//!   dropped epic cost the same as those of an open one until each is
+//!   settled, and most are by the time their epic closes;
+//! - an item GitHub gave no answer for [`MISSES_BEFORE_BACKING_OFF`] times
+//!   in a row (deleted, transferred, joined as the other kind, or in a
+//!   repository this viewer cannot read) is asked at most every
+//!   [`MISSING_ITEM_READ_EVERY`] after, and stays "Not read yet".
+//!
+//! An item counts as asked only once GitHub answered and the register took
+//! what was reported of it: one in a query that failed, or in a report the
+//! register did not take, is asked again on a later pass, at most
+//! [`ITEMS_EVERY`] after.
+//!
+//! A reopened issue, and a reopened pull request the snapshot does not
+//! hold, keep the done or dropped state they were last seen in: they are
+//! never asked about again.
 //!
 //! What is sent is only what changed from what the register holds. A
 //! report holds repository names, numbers, titles and states, and the log
 //! holds counts only. Nothing here writes to GitHub.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -53,6 +70,12 @@ pub const ITEM_READ_EVERY: Duration = Duration::from_secs(30 * 60);
 /// The most GitHub queries one pass makes. What is left waits for the next
 /// pass.
 pub const MAX_ITEM_QUERIES: usize = 4;
+/// How many answers in a row with nothing for an item before it is asked
+/// about only every [`MISSING_ITEM_READ_EVERY`].
+pub const MISSES_BEFORE_BACKING_OFF: u32 = 3;
+/// The least time between two reads of an item GitHub gave no answer for
+/// [`MISSES_BEFORE_BACKING_OFF`] times in a row.
+pub const MISSING_ITEM_READ_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// An issue or a pull request: lower-cased repository, number, and true
 /// for a pull request.
@@ -72,8 +95,11 @@ fn key_of(item: &Item) -> Option<Key> {
 struct State {
     /// When the next pass may run.
     next_pass: Option<Instant>,
-    /// When each item was last asked of GitHub.
+    /// When GitHub last answered for each item, and the register took what
+    /// was reported of it.
     asked: HashMap<Key, Instant>,
+    /// How many answers in a row GitHub gave nothing for each item.
+    misses: HashMap<Key, u32>,
 }
 
 /// What the pass remembers between snapshots.
@@ -95,12 +121,22 @@ pub struct ItemsReported {
     pub reported: usize,
 }
 
-/// An issue or a pull request of an open epic that is not known done or
-/// dropped, with what the register last heard of it.
+/// An issue or a pull request of an epic, with what the register last
+/// heard of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Wanted {
     pub item: Item,
     pub seen: Option<Sighting>,
+}
+
+impl Wanted {
+    /// True when it was last seen done or dropped: GitHub is not asked
+    /// about it again.
+    fn settled(&self) -> bool {
+        self.seen
+            .as_ref()
+            .is_some_and(|seen| seen.state.progress() != StateKind::Open)
+    }
 }
 
 impl ItemWatcher {
@@ -125,16 +161,18 @@ impl ItemWatcher {
         true
     }
 
-    /// The items among `wanted` to ask GitHub about now: not on the
-    /// snapshot's list and not asked in the last [`ITEM_READ_EVERY`], at
-    /// most [`MAX_ITEM_QUERIES`] queries' worth. They are noted as asked.
+    /// The items among `wanted` to ask GitHub about now: not known done or
+    /// dropped, not on the snapshot's list, and not asked in the last
+    /// [`ITEM_READ_EVERY`] ([`MISSING_ITEM_READ_EVERY`] for one GitHub
+    /// keeps giving nothing for), at most [`MAX_ITEM_QUERIES`] queries'
+    /// worth. Nothing is noted: [`ItemWatcher::answered`] does that.
     pub(crate) fn to_ask(
         &self,
         wanted: &[Wanted],
         listed: &HashMap<Key, String>,
         now: Instant,
     ) -> Vec<Item> {
-        let mut state = self.lock();
+        let state = self.lock();
         let mut ask = Vec::new();
         for entry in wanted {
             if ask.len() >= BATCH * MAX_ITEM_QUERIES {
@@ -143,25 +181,57 @@ impl ItemWatcher {
             let Some(key) = key_of(&entry.item) else {
                 continue;
             };
-            if listed.contains_key(&key) {
+            if entry.settled() || listed.contains_key(&key) {
                 continue;
             }
+            let every = if state
+                .misses
+                .get(&key)
+                .is_some_and(|misses| *misses >= MISSES_BEFORE_BACKING_OFF)
+            {
+                MISSING_ITEM_READ_EVERY
+            } else {
+                ITEM_READ_EVERY
+            };
             if state
                 .asked
                 .get(&key)
-                .is_some_and(|at| now.duration_since(*at) < ITEM_READ_EVERY)
+                .is_some_and(|at| now.duration_since(*at) < every)
             {
                 continue;
             }
-            state.asked.insert(key, now);
             ask.push(entry.item.clone());
         }
         ask
     }
+
+    /// Notes that GitHub answered at `now` for each of `answers`, and the
+    /// register took what was reported of it: the item with whether GitHub
+    /// had it.
+    pub(crate) fn answered(&self, answers: impl IntoIterator<Item = (Key, bool)>, now: Instant) {
+        let mut state = self.lock();
+        for (key, found) in answers {
+            if found {
+                state.misses.remove(&key);
+            } else {
+                let misses = state.misses.entry(key.clone()).or_default();
+                *misses = misses.saturating_add(1);
+            }
+            state.asked.insert(key, now);
+        }
+    }
+
+    /// Lets the next pass run at once, keeping what was asked.
+    #[cfg(test)]
+    pub(crate) fn allow_pass(&self) {
+        self.lock().next_pass = None;
+    }
 }
 
-/// The issues and pull requests of the open epics in `roadmap` that are
-/// not known done or dropped, each once, in the order of the roadmap.
+/// The issues and pull requests of every epic in `roadmap`, each once:
+/// those of open epics first, then those of done and dropped ones, each in
+/// the order of the roadmap. Settled ones too: the snapshot can show one
+/// open again.
 pub(crate) fn wanted_in(roadmap: &RoadmapView) -> Vec<Wanted> {
     let views: Vec<&EpicView> = roadmap
         .categories
@@ -169,17 +239,12 @@ pub(crate) fn wanted_in(roadmap: &RoadmapView) -> Vec<Wanted> {
         .flat_map(|category| &category.epics)
         .chain(&roadmap.uncategorized)
         .collect();
+    let (open, closed): (Vec<&EpicView>, Vec<&EpicView>) =
+        views.into_iter().partition(|view| view.epic.is_open());
     let mut wanted: Vec<Wanted> = Vec::new();
-    for view in views.into_iter().filter(|view| view.epic.is_open()) {
+    for view in open.into_iter().chain(closed) {
         for join in &view.epic.items {
-            if key_of(&join.item).is_none() {
-                continue;
-            }
-            let settled = join
-                .seen
-                .as_ref()
-                .is_some_and(|seen| seen.state.progress() != StateKind::Open);
-            if settled || wanted.iter().any(|known| known.item == join.item) {
+            if key_of(&join.item).is_none() || wanted.iter().any(|known| known.item == join.item) {
                 continue;
             }
             wanted.push(Wanted {
@@ -249,6 +314,15 @@ pub(crate) fn report_of(
     }
 }
 
+/// What GitHub said of the item `key`, when it said anything of that kind.
+fn found_for<'a>(key: &Key, found: &'a [GhItemState]) -> Option<&'a GhItemState> {
+    found.iter().find(|state| {
+        state.number == key.1
+            && state.pull_request == key.2
+            && state.repo.eq_ignore_ascii_case(&key.0)
+    })
+}
+
 /// What GitHub said of the items asked about, as reports: one whose kind
 /// on GitHub is not the kind joined (an issue joined as a pull request)
 /// is left out.
@@ -261,11 +335,7 @@ pub(crate) fn reports_from(
         .iter()
         .filter_map(|wanted| {
             let key = key_of(&wanted.item)?;
-            let state = found.iter().find(|state| {
-                state.number == key.1
-                    && state.pull_request == key.2
-                    && state.repo.eq_ignore_ascii_case(&key.0)
-            })?;
+            let state = found_for(&key, found)?;
             report_of(
                 &wanted.item,
                 wanted.seen.as_ref(),
@@ -288,7 +358,7 @@ fn reference(item: &Item) -> Option<GhRef> {
 }
 
 impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
-    /// One pass: read the open epics from the register, then report where
+    /// One pass: read every epic from the register, then report where
     /// their issues and pull requests stand. Nothing happens before the
     /// first snapshot, while GitHub cannot be read, while the service is
     /// not set up or the viewer is signed out of it, or sooner than
@@ -304,22 +374,27 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         if !self.items.take_pass(Instant::now()) {
             return Ok(ItemsReported::default());
         }
+        // Every epic: a category's progress counts done and dropped ones
+        // too, and their items may not all have been seen settled.
         let roadmap = hub
             .roadmap(ReadRoadmapQuery {
-                show: Some(EpicFilter::Open),
+                show: Some(EpicFilter::All),
                 area: None,
             })
             .await
             .map_err(api)?;
         let wanted = wanted_in(&roadmap);
         let listed = listed_in(&snapshot);
-        let seen_at = Utc::now();
+        // As of the snapshot, so that one a few minutes old never passes
+        // for newer than what another app saw since.
+        let seen_at = snapshot.generated_at;
         let mut done = ItemsReported {
             ran: true,
             ..ItemsReported::default()
         };
 
-        // The pull requests the snapshot holds are open: no query.
+        // The pull requests the snapshot holds are open, even one the
+        // register holds merged or closed (it was reopened): no query.
         let mut reports: Vec<EpicItemReport> = wanted
             .iter()
             .filter_map(|entry| {
@@ -335,8 +410,11 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             })
             .collect();
 
-        // The rest from GitHub, one query a batch.
-        let ask = self.items.to_ask(&wanted, &listed, Instant::now());
+        // The rest from GitHub, one query a batch. What GitHub answered is
+        // noted as asked only once the register took its report.
+        let now = Instant::now();
+        let ask = self.items.to_ask(&wanted, &listed, now);
+        let mut answers: Vec<(Key, bool)> = Vec::new();
         for batch in ask.chunks(BATCH) {
             let refs: Vec<GhRef> = batch.iter().filter_map(reference).collect();
             done.queries += 1;
@@ -354,16 +432,37 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
                 .cloned()
                 .collect();
             reports.extend(reports_from(&asked, &found, Utc::now()));
+            answers.extend(batch.iter().filter_map(key_of).map(|key| {
+                let had = found_for(&key, &found).is_some();
+                (key, had)
+            }));
         }
 
+        let mut failed: Option<ApiError> = None;
+        let mut unsent: HashSet<Key> = HashSet::new();
         for chunk in reports.chunks(MAX_EPIC_ITEM_REPORTS) {
-            let request = ReportEpicItemsRequest {
-                items: chunk.to_vec(),
-            };
-            hub.report_epic_items(request).await.map_err(api)?;
-            done.reported += chunk.len();
+            if failed.is_none() {
+                let request = ReportEpicItemsRequest {
+                    items: chunk.to_vec(),
+                };
+                match hub.report_epic_items(request).await {
+                    Ok(_) => {
+                        done.reported += chunk.len();
+                        continue;
+                    }
+                    Err(error) => failed = Some(api(error)),
+                }
+            }
+            unsent.extend(chunk.iter().filter_map(|report| key_of(&report.item)));
         }
-        Ok(done)
+        self.items.answered(
+            answers.into_iter().filter(|(key, _)| !unsent.contains(key)),
+            now,
+        );
+        match failed {
+            Some(error) => Err(error),
+            None => Ok(done),
+        }
     }
 
     /// A pass after a snapshot, with its one line in the log: counts only,
@@ -418,14 +517,28 @@ mod tests {
         Wanted { item, seen: None }
     }
 
+    fn key(item: &Item) -> Key {
+        key_of(item).unwrap()
+    }
+
     #[test]
     fn should_ask_each_item_at_most_every_thirty_minutes_and_skip_the_listed_ones() {
         let watcher = ItemWatcher::default();
         let start = Instant::now();
+        let settled = Wanted {
+            item: issue(4),
+            seen: Some(Sighting {
+                title: "Done".into(),
+                state: GithubState::Completed,
+                closed_at: None,
+                observed_at: noon(18),
+            }),
+        };
         let all = vec![
             wanted(issue(1)),
             wanted(pull_request(2)),
             wanted(pull_request(3)),
+            settled,
         ];
         let listed: HashMap<Key, String> = [(
             ("dashpay/platform".to_owned(), 3, true),
@@ -435,6 +548,12 @@ mod tests {
         assert_eq!(
             watcher.to_ask(&all, &listed, start),
             vec![issue(1), pull_request(2)]
+        );
+        // Not noted until GitHub answered and the register took it.
+        assert_eq!(watcher.to_ask(&all, &listed, start).len(), 2);
+        watcher.answered(
+            [(key(&issue(1)), true), (key(&pull_request(2)), true)],
+            start,
         );
         assert!(watcher.to_ask(&all, &listed, start).is_empty());
         let nearly = start + ITEM_READ_EVERY - Duration::from_secs(1);
@@ -458,6 +577,41 @@ mod tests {
         assert!(watcher.take_pass(start + ITEMS_EVERY));
         watcher.forget();
         assert!(watcher.take_pass(start));
+    }
+
+    #[test]
+    fn should_ask_less_often_about_an_item_github_keeps_giving_nothing_for() {
+        let watcher = ItemWatcher::default();
+        let start = Instant::now();
+        let gone = vec![wanted(issue(1))];
+        let none = HashMap::new();
+        let mut at = start;
+        for _ in 0..MISSES_BEFORE_BACKING_OFF {
+            assert_eq!(watcher.to_ask(&gone, &none, at), vec![issue(1)]);
+            watcher.answered([(key(&issue(1)), false)], at);
+            at += ITEM_READ_EVERY;
+        }
+        // Three empty answers in a row: once a day after.
+        assert!(watcher.to_ask(&gone, &none, at).is_empty());
+        let last = at - ITEM_READ_EVERY;
+        let nearly = last + MISSING_ITEM_READ_EVERY - Duration::from_secs(1);
+        assert!(watcher.to_ask(&gone, &none, nearly).is_empty());
+        let day = last + MISSING_ITEM_READ_EVERY;
+        assert_eq!(watcher.to_ask(&gone, &none, day), vec![issue(1)]);
+        // Found again: back to every thirty minutes.
+        watcher.answered([(key(&issue(1)), true)], day);
+        assert_eq!(
+            watcher.to_ask(&gone, &none, day + ITEM_READ_EVERY),
+            vec![issue(1)]
+        );
+        // Two empty answers are not yet enough.
+        let other = vec![wanted(issue(2))];
+        watcher.answered([(key(&issue(2)), false)], start);
+        watcher.answered([(key(&issue(2)), false)], start);
+        assert_eq!(
+            watcher.to_ask(&other, &none, start + ITEM_READ_EVERY),
+            vec![issue(2)]
+        );
     }
 
     #[test]

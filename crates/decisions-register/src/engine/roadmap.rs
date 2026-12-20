@@ -483,7 +483,11 @@ impl Register {
     /// is anchored to gets an epic, once: the import. An issue whose epic
     /// was imported before and has since been given another issue, or
     /// none, is not imported again. The change is announced only when
-    /// something a screen shows is different.
+    /// something a screen shows is different. What was seen is kept as
+    /// seen no later than `now`
+    /// ([`Observed::no_later_than`](decisions_core::roadmap::Observed::no_later_than)),
+    /// so an app whose clock runs ahead cannot make every later report
+    /// look older.
     pub fn report_epic_issues(
         &self,
         caller: &Caller,
@@ -502,7 +506,7 @@ impl Register {
             for report in &request.issues {
                 let anchor = report.anchor();
                 if let Some(epic) = epics.iter_mut().find(|epic| epic.is_anchored_to(&anchor)) {
-                    if epic.see(report.observed()) {
+                    if epic.see(report.observed().no_later_than(now)) {
                         rows::update_epic(ctx.conn, epic)?;
                         response.changed.push(epic.id.clone());
                     }
@@ -512,9 +516,13 @@ impl Register {
                     continue;
                 }
                 let number = rows::next_number(ctx.conn, Numbered::Epics)?;
-                let epic =
-                    Epic::from_issue(anchor, report.observed(), EpicId::numbered(number), now)
-                        .map_err(ApiError::invalid)?;
+                let epic = Epic::from_issue(
+                    anchor,
+                    report.observed().no_later_than(now),
+                    EpicId::numbered(number),
+                    now,
+                )
+                .map_err(ApiError::invalid)?;
                 rows::insert_epic(ctx.conn, number, &epic)?;
                 response.created.push(epic.id.clone());
                 epics.push(epic);
@@ -539,7 +547,11 @@ impl Register {
     /// [`Epic::see_item`]. One that is in no epic (taken out since the app
     /// read the roadmap) is passed over. Nothing changes an epic's state or
     /// raises a version. The change is announced only when something a
-    /// screen shows is different.
+    /// screen shows is different. Each sight is kept as seen no later than
+    /// `now`
+    /// ([`Sighting::no_later_than`](decisions_core::roadmap::Sighting::no_later_than)):
+    /// the time is the app's clock, and one running ahead would otherwise
+    /// pin the item.
     pub fn report_epic_items(
         &self,
         caller: &Caller,
@@ -559,7 +571,8 @@ impl Register {
                 let Some(at) = epics.iter().position(|epic| epic.has(&report.item)) else {
                     continue;
                 };
-                if epics[at].see_item(&report.item, report.sighting()) && !changed.contains(&at) {
+                let seen = report.sighting().no_later_than(now);
+                if epics[at].see_item(&report.item, seen) && !changed.contains(&at) {
                     changed.push(at);
                 }
             }

@@ -7,8 +7,9 @@ use crate::api::LastGrouping;
 use crate::decision::Decision;
 use crate::expectation::{Expectation, Standing, Tree};
 use crate::ids::{EpicId, IdempotencyKey, Repo};
-use crate::limits::{MAX_EPIC_ISSUE_REPORTS, MAX_EPIC_ITEM_REPORTS};
+use crate::limits::{MAX_EPIC_ISSUE_REPORTS, MAX_EPIC_ITEM_REPORTS, MAX_OBSERVED_TEXT_CHARS};
 use crate::question::Question;
+use crate::roadmap::grouping::clean_text;
 use crate::roadmap::progress::{RollupPart, StateIndex};
 use crate::roadmap::{
     Area, Category, Epic, EpicChange, EpicItemState, EpicProgress, EpicSlip, GithubState,
@@ -615,10 +616,14 @@ pub struct EpicItemReport {
 
 impl EpicItemReport {
     /// The sight to note on the epic the item belongs to (see
-    /// [`Epic::see_item`]): the title trimmed, as other observed text is.
+    /// [`Epic::see_item`]). The title is anyone's on GitHub and is shown
+    /// on screens, by `decide` and to agents, so it is cleaned as the
+    /// grouping's input is ([`clean_text`]): one line, with no control
+    /// character, backtick or hidden character, cut to
+    /// [`MAX_OBSERVED_TEXT_CHARS`].
     pub fn sighting(&self) -> Sighting {
         Sighting {
-            title: self.title.trim().to_owned(),
+            title: clean_text(&self.title, MAX_OBSERVED_TEXT_CHARS),
             state: self.state,
             closed_at: self.closed_at,
             observed_at: self.observed_at,
@@ -1128,6 +1133,45 @@ mod tests {
         assert_eq!(platform.categories.len(), 1);
     }
 
+    #[test]
+    fn a_decision_in_two_epics_of_one_category_counts_once() {
+        let categories = [put("pqai", "PQAI")];
+        let mut answered = waiting(1, None);
+        answered.status = crate::status::Status::Done;
+        let decisions = [answered];
+        let tie = |mut epic: Epic| {
+            let v = epic.version;
+            epic.join(
+                Item::Decision {
+                    decision: DecisionId::service(1),
+                },
+                &person("sam"),
+                v,
+                noon(2026, 12, 18),
+            )
+            .unwrap();
+            epic
+        };
+        let epics = [
+            tie(made(1, "Segwit", Some("pqai"))),
+            tie(made(2, "Addresses", Some("pqai"))),
+        ];
+        let world = RoadmapWorld::new(&decisions, &[], &[]);
+        let view = RoadmapView::of(
+            &categories,
+            &epics,
+            EpicFilter::All,
+            None,
+            &world,
+            noon(2026, 12, 19),
+        );
+        assert_eq!(view.categories[0].rollup.items.total(), 1);
+        assert_eq!(view.categories[0].rollup.items.done, 1);
+        // Each epic still counts it as its own.
+        assert_eq!(view.categories[0].epics[0].progress.all.done, 1);
+        assert_eq!(view.categories[0].epics[1].progress.all.done, 1);
+    }
+
     fn item_report(item: Item, state: GithubState) -> EpicItemReport {
         EpicItemReport {
             item,
@@ -1148,6 +1192,27 @@ mod tests {
         };
         assert!(good.problems().is_empty());
         assert_eq!(good.items[0].sighting().title, "Hybrid signer");
+        // Anyone's title on GitHub: one line, no control, hidden or
+        // backtick character, cut to what is kept.
+        let mut odd = item_report(issue(7102), GithubState::Open);
+        odd.title = "\u{1b}[31mHybrid\u{200b} `signer`\n\tfor keys\u{7}".to_owned();
+        assert_eq!(odd.sighting().title, "[31mHybrid signer for keys");
+        odd.title = "é".repeat(MAX_OBSERVED_TEXT_CHARS + 10);
+        assert_eq!(
+            odd.sighting().title.chars().count(),
+            MAX_OBSERVED_TEXT_CHARS
+        );
+        assert!(
+            ReportEpicItemsRequest { items: vec![odd] }
+                .problems()
+                .is_empty()
+        );
+        let mut blank = item_report(issue(7103), GithubState::Open);
+        blank.title = "\u{1b}\u{7}\n".to_owned();
+        assert_eq!(
+            ReportEpicItemsRequest { items: vec![blank] }.problems()[0].field,
+            "items[0].title"
+        );
         let json = serde_json::to_value(&good.items[1]).unwrap();
         assert_eq!(json["state"], "merged");
         assert_eq!(json["closedAt"], "2026-12-19T12:00:00Z");

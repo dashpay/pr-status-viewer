@@ -743,17 +743,22 @@ areas to an epic that has none and that nobody set; the import gives none.
 A category's areas are those of its epics.
 
 **How far an epic has got.** PR Status also tells the register where each
-issue and pull request of an open epic stands on GitHub: its title, and
-whether it is done (an issue closed as completed, a merged pull request),
-dropped (an issue closed as not planned or a duplicate, a pull request closed
-without merging) or still open. A pull request on your lists costs nothing to
-read; every other one, and every issue, is read in batches of 50 per small
-query, each at most every thirty minutes, and never again once it is done or
-dropped. Until an app has read one it is "Not read yet". A decision, a
-question or an expectation in an epic is done when it was answered or met,
-dropped when it was withdrawn or closed any other way, and open otherwise.
-None of this ever changes where an epic stands: it is shown, and a person
-decides.
+issue and pull request of an epic stands on GitHub, open or closed epic
+alike: its title, and whether it is done (an issue closed as completed, a
+merged pull request), dropped (an issue closed as not planned or a duplicate,
+a pull request closed without merging) or still open. A pull request on your
+lists costs nothing to read, and one that was merged or closed and is open
+again on your lists is shown open again; every other one, and every issue, is
+read in batches of 50 per small query, each at most every thirty minutes, and
+never again once it is done or dropped (so a reopened issue, or a reopened
+pull request not on your lists, keeps its old state). Until an app has read
+one it is "Not read yet"; one GitHub gives no answer for three times in a row
+(deleted, moved, or in a repository you cannot read) is asked about once a
+day after. A decision, a question or an expectation in an epic is done when
+it was answered or met, dropped when it was withdrawn or closed any other
+way, and open otherwise, and counts once in a category however many of its
+epics hold it. None of this ever changes where an epic stands: it is shown,
+and a person decides.
 
 **What a person sets stays.** Every epic, category and item says who made it:
 a person, the import ("From GitHub"), or the automatic grouping ("Grouped

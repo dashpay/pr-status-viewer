@@ -498,6 +498,20 @@ async fn should_list_epics_by_category_and_read_one() {
     assert_eq!(lines(&core), vec!["No epics match."]);
     let platform = world.ok(&["epic", "list", "--area", "Platform"]).await;
     assert_eq!(lines(&platform).len(), 4);
+    // A category with no epic in the area is there all the same: empty.
+    let pqai_core = world
+        .ok(&["epic", "list", "--category", "pqai", "--area", "core"])
+        .await;
+    assert_eq!(lines(&pqai_core), vec!["No epics match."]);
+    assert_eq!(pqai_core.json["categories"], json!([]));
+    let missing = world
+        .run(&["epic", "list", "--category", "nope", "--area", "core"])
+        .await
+        .unwrap_err();
+    assert_eq!(
+        missing.message,
+        "There is no category named nope. The categories are: pqai."
+    );
     assert_eq!(listed.json["categories"][0]["category"]["name"], "pqai");
     assert_eq!(
         listed.json["categories"][0]["epics"][0]["epic"]["id"],

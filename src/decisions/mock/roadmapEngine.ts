@@ -48,6 +48,7 @@ import type {
 } from "../types";
 import { ROADMAP_AREAS } from "../types";
 import { isOpenStatus } from "./engine";
+import { cleanText } from "./groupingEngine";
 import { dayOf, invalid, isOpen as isOpenExpectation, Tree } from "./expectationEngine";
 import { isOpenQuestion } from "./questionEngine";
 
@@ -568,9 +569,23 @@ export function seeItem(epic: Epic, item: EpicItem, seen: Sighting): { epic: Epi
   return { epic: { ...epic, items }, changed: true };
 }
 
-/** Core's `EpicItemReport::sighting`: the title trimmed. */
+/** Core's `EpicItemReport::sighting`: the title cleaned as the grouping's input is (`clean_text`), cut to what is kept. */
 export function reportSighting(report: EpicItemReport): Sighting {
-  return { title: report.title.trim(), state: report.state, closedAt: report.closedAt, observedAt: report.observedAt };
+  return {
+    title: cleanText(report.title, MAX_OBSERVED_TEXT_CHARS),
+    state: report.state,
+    closedAt: report.closedAt,
+    observedAt: report.observedAt,
+  };
+}
+
+/**
+ * Core's `Sighting::no_later_than` and `Observed::no_later_than`: the same
+ * sight, seen no later than `now`, so an app whose clock runs ahead cannot
+ * make every later sight look older.
+ */
+export function noLaterThan<T extends { observedAt: string }>(seen: T, now: number): T {
+  return Date.parse(seen.observedAt) > now ? { ...seen, observedAt: new Date(now).toISOString() } : seen;
 }
 
 /** Core's `ReportEpicItemsRequest::problems`. */
@@ -802,17 +817,31 @@ export const emptyRollup = (): Rollup => ({
   inTheWay: { decisions: [], questions: [], expectations: [] },
 });
 
-/** Core's `Rollup::of`: what these epics add up to, with what is in the way listed in filing order. */
+/**
+ * Core's `Rollup::of`: what these epics add up to, with what is in the way
+ * listed in filing order. Each epic's issues and pull requests come from its
+ * progress; a decision, question or expectation counts once, however many of
+ * the epics hold it.
+ */
 export function rollupOf(views: readonly EpicView[], world: RoadmapWorld): Rollup {
   const rollup = emptyRollup();
   const areas: RoadmapArea[] = [];
   const decisions = new Set<string>();
   const questions = new Set<string>();
   const expectations = new Set<string>();
+  const shared = new Set<string>();
   for (const view of views) {
     areas.push(...effectiveAreas(view.epic).areas);
     rollup.epics[view.epic.state.state] += 1;
-    addAll(rollup.items, view.progress.all);
+    addAll(rollup.items, view.progress.issues);
+    addAll(rollup.items, view.progress.pullRequests);
+    for (const entry of itemStatesOf(view.epic, world)) {
+      if (inOneEpicOnly(entry.item)) continue;
+      const id = describeItem(entry.item);
+      if (shared.has(id)) continue;
+      shared.add(id);
+      rollup.items[entry.state] += 1;
+    }
     if (isOpenEpic(view.epic) && view.epic.items.length === 0) rollup.emptyOpenEpics += 1;
     view.inTheWay.decisions.forEach((id) => decisions.add(id));
     view.inTheWay.questions.forEach((id) => questions.add(id));

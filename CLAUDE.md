@@ -425,7 +425,13 @@ owns:
   `duplicate`, `merged`, `closed`), when it was merged or closed, and when
   it was seen), the epic's own GitHub issue (`anchor`) and what an app last
   saw of it (`observed`). Noting either sight never raises the version, an
-  older sight is ignored and the same one keeps its first time. `area.rs`
+  older sight is ignored and the same one keeps its first time. The
+  register keeps each sight as seen no later than its own clock
+  (`Sighting::no_later_than`, `Observed::no_later_than`), so one app whose
+  clock runs ahead cannot make every later sight look older. An item's
+  title is anyone's on GitHub: `EpicItemReport::sighting` cleans it as the
+  grouping's input is (`clean_text`: one line, no control, backtick or
+  hidden character, cut to `MAX_OBSERVED_TEXT_CHARS`). `area.rs`
   is the closed set of areas (`Area`: `mobile`, `platform`, `core`) and the
   ONE table that guesses an epic's area from its project
   (`Area::of_project`: `dashpay/dash` and `dashpay/rust-dashcore` are Core,
@@ -457,7 +463,9 @@ owns:
   while it is; once closed, done when answered or met, dropped otherwise).
   `EpicProgress` counts an epic's items (`all` and by kind, each a
   `Tally`), and `Rollup` is what a part of the roadmap adds up to (its
-  areas, its epics by state, its items, `empty_open_epics`, and the open
+  areas, its epics by state, its items each once (an issue or a pull
+  request is in one epic only; a decision, question or expectation in
+  several of its epics counts once, by id), `empty_open_epics`, and the open
   decisions, questions and expectations in the way of any of its epics,
   each once, in filing order). The roadmap is never restricted, and an
   agent's device can read it and change nothing of it.
@@ -683,7 +691,8 @@ Rules that must not be broken:
   at most `MAX_EPIC_ITEM_REPORTS` a call, refused whole on any problem,
   `Denied` to an agent's device) notes what an app saw of the issues and
   pull requests in epics on the epic each is in, passes over one in no
-  epic, and never changes a state or a version. Sightings live in the
+  epic, and never changes a state or a version. Both reports keep what was
+  seen as seen no later than the register's own clock. Sightings live in the
   epic's own JSON record (`Join::seen`), so there is no table or migration
   for them. Each call adds ONE change
   (`ChangeEvent::Roadmap`), which names the epic when the call changed
@@ -1109,18 +1118,30 @@ call and merges the two registers.
   on GitHub: no command, and nothing in this feature, ever writes there.
   Its one log line holds counts and nothing from an issue. Watch the rate
   limit when touching it.
-- `items.rs`: where the issues and pull requests of open epics stand, run
+- `items.rs`: where the issues and pull requests of epics stand, run
   after `roadmap.rs` on each snapshot, under the same conditions. A pass
-  runs at most every `ITEMS_EVERY` (five minutes) and reads the open epics
-  from the register once. A pull request the snapshot holds is open with
-  its title: no query. Every other issue or pull request of an open epic
-  that is not known done or dropped is read in batched GraphQL queries
-  (`github/roadmap.rs`, `GitHubClient::epic_item_states`: an alias per
-  repository and per number, `decisions::BATCH` (50) a query, no
-  connection, so each query costs one point of the 5,000 an hour), at most
-  `MAX_ITEM_QUERIES` (four) a pass, each item at most every
-  `ITEM_READ_EVERY` (thirty minutes), and never again once seen done or
-  dropped. Only what differs from what the register holds is sent, with
+  runs at most every `ITEMS_EVERY` (five minutes) and reads the whole
+  roadmap from the register once (`show: All`: done and dropped epics
+  count in a category's progress, so their items are read too). A pull
+  request the snapshot holds is open with its title, as of the snapshot's
+  own time (`Snapshot::generated_at`), whatever the register holds of it,
+  so a reopened one is corrected: no query. Every other issue or pull
+  request of any epic that is not known done or dropped is read in batched
+  GraphQL queries (`github/roadmap.rs`, `GitHubClient::epic_item_states`:
+  an alias per repository and per number, `decisions::BATCH` (50) a query,
+  no connection, so each query costs one point of the 5,000 an hour), at
+  most `MAX_ITEM_QUERIES` (four) a pass, those of open epics first, each
+  item at most every `ITEM_READ_EVERY` (thirty minutes), and never again
+  once seen done or dropped. The items of a closed epic cost the same as
+  an open one's until each is settled. An item GitHub gave nothing for
+  `MISSES_BEFORE_BACKING_OFF` (three) times in a row (deleted, transferred,
+  joined as the other kind, or in a repository the viewer cannot read) is
+  read at most every `MISSING_ITEM_READ_EVERY` (a day) after, and stays
+  "Not read yet". An item counts as asked only once GitHub answered and
+  the register took its report; one in a failed query or a refused report
+  is asked again on the next pass. A reopened issue, and a reopened pull
+  request the snapshot does not hold, keep their done or dropped state.
+  Only what differs from what the register holds is sent, with
   `Hub::report_epic_items`, and each entry passes core's check first, so
   one odd answer never refuses a whole report. One GitHub reads as the
   other kind (an issue joined as a pull request) is left out. Its one log

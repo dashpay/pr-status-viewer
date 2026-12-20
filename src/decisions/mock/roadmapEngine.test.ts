@@ -32,7 +32,9 @@ import {
   joinAmong,
   joinItem,
   leaveItem,
+  noLaterThan,
   putCategory,
+  reportSighting,
   roadmapViewOf,
   seeIssue,
   seeItem,
@@ -454,6 +456,26 @@ describe("what an app saw on GitHub", () => {
     ]).map((p) => p.field);
     expect(fields).toEqual(["items[0].item.number", "items[1].state", "items[2].title", "items[3].closedAt", "items[4].item", "items[5]"]);
   });
+
+  it("should clean an item's title as core does: one line, no control, hidden or backtick character, cut", () => {
+    const report = (title: string) => ({ item: issue(7102), title, state: "open" as const, closedAt: null, observedAt: at(20) });
+    expect(reportSighting(report(" Hybrid signer ")).title).toBe("Hybrid signer");
+    expect(reportSighting(report("\u001b[31mHybrid\u200b `signer`\n\tfor keys\u0007")).title).toBe("[31mHybrid signer for keys");
+    expect([...reportSighting(report("é".repeat(310))).title]).toHaveLength(300);
+    expect(itemReportProblems([report("é".repeat(310))])).toEqual([]);
+    expect(itemReportProblems([report("\u001b\u0007\n")]).map((p) => p.field)).toEqual(["items[0].title"]);
+  });
+
+  it("should keep a sight from a clock that runs ahead as seen no later than now", () => {
+    const fast = sighting("Hybrid signer", "open", 19);
+    expect(noLaterThan({ ...fast, observedAt: new Date(Date.UTC(2027, 11, 19, 12)).toISOString() }, dec(19)).observedAt).toBe(at(19));
+    expect(noLaterThan(fast, dec(20))).toEqual(fast);
+    let e = join(epic(1), sam, pullRequest(6101)).epic;
+    e = seeItem(e, pullRequest(6101), noLaterThan({ ...fast, observedAt: at(400) }, dec(19))).epic;
+    const merged = seeItem(e, pullRequest(6101), sighting("Hybrid signer", "merged", 20));
+    expect(merged.changed).toBe(true);
+    expect(merged.epic.items[0].seen?.state).toBe("merged");
+  });
 });
 
 describe("areas and progress", () => {
@@ -664,6 +686,23 @@ describe("the roadmap's layout", () => {
     expect(view.uncategorizedRollup.epics).toEqual({ done: 0, open: 0, dropped: 0 });
     const core = roadmapViewOf(categories, epics, "open", world, dec(19), null, "core");
     expect(core.categories).toEqual([]);
+  });
+
+  it("should count a decision in two epics of one category once", () => {
+    const needsYou = mockData(dec(17)).decisions.find((d) => d.status.state === "needsYou")!;
+    const answered = {
+      ...needsYou,
+      id: "D-1",
+      links: [],
+      status: { state: "done" },
+      outcome: { answer: { kind: "other", text: "x" }, note: null, decidedBy: "sam", decidedAt: at(18) },
+    } as Decision;
+    const tie = (e: Epic) => join(e, sam, { kind: "decision", decision: "D-1" }).epic;
+    const epics = [tie(made(1, "Segwit", "pqai")), tie(made(2, "Addresses", "pqai"))];
+    const view = roadmapViewOf([put("pqai", "PQAI")], epics, "all", { decisions: [answered], questions: [], expectations: [] }, dec(19));
+    expect(view.categories[0].rollup.items).toEqual({ done: 1, open: 0, dropped: 0, unseen: 0 });
+    // Each epic still counts it as its own.
+    expect(view.categories[0].epics.map((v) => v.progress.all.done)).toEqual([1, 1]);
   });
 });
 

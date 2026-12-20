@@ -69,6 +69,7 @@ import {
   leaveItem,
   observedProblems,
   putCategory,
+  noLaterThan,
   reportSighting,
   roadmapViewOf,
   seeIssue,
@@ -683,8 +684,9 @@ export function createMockRoadmap(deps: MockRoadmapDeps): MockRoadmapApi {
       for (const report of issues) {
         const anchor: IssueRef = { repo: report.repo, number: report.number };
         const held = anchoredTo(epics, anchor, null);
+        // Kept as seen no later than now: the app's clock may run ahead.
         if (held) {
-          const seen = seeIssue(held, sight(report));
+          const seen = seeIssue(held, noLaterThan(sight(report), now()));
           if (seen.changed) {
             store(seen.epic);
             noted.push(held.id);
@@ -692,7 +694,7 @@ export function createMockRoadmap(deps: MockRoadmapDeps): MockRoadmapApi {
         } else if (!importedIssues.has(key(anchor))) {
           // Each issue makes its epic once. After that the epic is its own record.
           const id = `R-${Math.max(0, ...epics.map((epic) => epicNumber(epic.id))) + 1}`;
-          epics = [...epics, epicFromIssue(anchor, sight(report), id, now())];
+          epics = [...epics, epicFromIssue(anchor, noLaterThan(sight(report), now()), id, now())];
           created.push(id);
         }
         importedIssues.add(key(anchor));
@@ -712,7 +714,8 @@ export function createMockRoadmap(deps: MockRoadmapDeps): MockRoadmapApi {
         // An item in no epic (taken out since) is passed over.
         const holder = holderOf(epics, report.item, "");
         if (!holder) continue;
-        const seen = seeItem(holder, report.item, reportSighting(report));
+        // Kept as seen no later than now: the app's clock may run ahead.
+        const seen = seeItem(holder, report.item, noLaterThan(reportSighting(report), now()));
         if (seen.changed) {
           store(seen.epic);
           if (!noted.includes(holder.id)) noted.push(holder.id);

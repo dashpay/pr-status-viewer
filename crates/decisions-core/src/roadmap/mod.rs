@@ -305,6 +305,14 @@ impl Sighting {
         self.title == other.title && self.state == other.state && self.closed_at == other.closed_at
     }
 
+    /// The same sight, seen no later than `now`. The time is the app's own
+    /// clock: one that runs ahead would make every later sight look older
+    /// and so be ignored, so the register keeps the earlier of the two.
+    pub fn no_later_than(mut self, now: DateTime<Utc>) -> Self {
+        self.observed_at = self.observed_at.min(now);
+        self
+    }
+
     /// Everything wrong with what an app says it saw of `item`, with each
     /// field under `field`: a title of at most
     /// [`MAX_OBSERVED_TEXT_CHARS`], a state an issue or a pull request of
@@ -443,6 +451,13 @@ impl Observed {
             && self.milestone == other.milestone
             && self.sub_issues == other.sub_issues
             && self.url == other.url
+    }
+
+    /// The same sight, seen no later than `now`, for the reason
+    /// [`Sighting::no_later_than`] gives.
+    pub fn no_later_than(mut self, now: DateTime<Utc>) -> Self {
+        self.observed_at = self.observed_at.min(now);
+        self
     }
 
     /// Everything wrong with what an app says it saw, with each field

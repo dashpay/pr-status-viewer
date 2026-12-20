@@ -1713,12 +1713,20 @@ impl App {
         }
         let mut view = self.roadmap(args.show, args.area).await?;
         if let Some(name) = &args.category {
-            if !view
-                .categories
-                .iter()
-                .any(|held| &held.category.name == name)
-            {
-                let names: Vec<String> = view
+            let has = |view: &RoadmapView| {
+                view.categories
+                    .iter()
+                    .any(|held| &held.category.name == name)
+            };
+            // With an area the roadmap leaves out a category with no epic
+            // in it: whether the name exists is asked of the whole one.
+            let every = match args.area {
+                Some(_) if !has(&view) => Some(self.roadmap(args.show, None).await?),
+                _ => None,
+            };
+            let known = every.as_ref().unwrap_or(&view);
+            if !has(known) {
+                let names: Vec<String> = known
                     .categories
                     .iter()
                     .map(|held| held.category.name.to_string())

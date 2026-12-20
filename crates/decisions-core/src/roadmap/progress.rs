@@ -214,7 +214,9 @@ pub struct Rollup {
     pub areas: Vec<Area>,
     /// Its epics by state.
     pub epics: EpicTally,
-    /// The items of all its epics by state.
+    /// The items of all its epics by state, each once: an issue or a pull
+    /// request is in one epic only, and a decision, a question or an
+    /// expectation in several of them counts once.
     pub items: Tally,
     /// How many of its open epics have nothing in them yet.
     pub empty_open_epics: u32,
@@ -231,6 +233,10 @@ impl Rollup {
     /// What these epics add up to. `decisions`, `questions` and
     /// `expectations` are the register's, in the order they were filed:
     /// what is in the way is listed in that order.
+    ///
+    /// The items are each epic's issues and pull requests from its
+    /// progress, and each decision, question and expectation joined to
+    /// any of the epics once, by id, in the state the register gives it.
     pub fn of(
         parts: &[RollupPart<'_>],
         decisions: &[Decision],
@@ -242,10 +248,18 @@ impl Rollup {
         let mut decision_ids: HashSet<&DecisionId> = HashSet::new();
         let mut question_ids: HashSet<&QuestionId> = HashSet::new();
         let mut expectation_ids: HashSet<&ExpectationId> = HashSet::new();
+        let states = StateIndex::new(decisions, questions, expectations);
+        let mut shared: HashSet<&Item> = HashSet::new();
         for (epic, way, progress) in parts {
             areas.extend(epic.effective_areas().0);
             rollup.epics.add(epic.state.kind());
-            rollup.items.add_all(&progress.all);
+            rollup.items.add_all(&progress.issues);
+            rollup.items.add_all(&progress.pull_requests);
+            for join in &epic.items {
+                if !join.item.in_one_epic_only() && shared.insert(&join.item) {
+                    rollup.items.add(states.of(join).state);
+                }
+            }
             if epic.is_open() && epic.items.is_empty() {
                 rollup.empty_open_epics = rollup.empty_open_epics.saturating_add(1);
             }

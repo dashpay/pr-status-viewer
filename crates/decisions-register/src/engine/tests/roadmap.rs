@@ -1201,6 +1201,64 @@ fn should_note_what_an_app_saw_of_an_epics_items_and_count_how_far_it_got() {
 }
 
 #[test]
+fn a_sighting_from_a_fast_clock_does_not_pin_an_item() {
+    let register = team();
+    let sam = person("sam");
+    let id = create(&register, &sam, "epic-items-skew1", new_epic("Segwit"))
+        .epic
+        .id
+        .clone();
+    join(&register, &sam, &id, pull_request(6101));
+    let mut fast = item_seen(pull_request(6101), GithubState::Open, 19);
+    fast.observed_at = noon(2027, 12, 19);
+    report_items(&register, vec![fast], 19);
+    // Kept as seen when the register heard of it.
+    let held = read(&register, &id).epic.items[0].seen.clone().unwrap();
+    assert_eq!(held.observed_at, noon(2026, 12, 19));
+    report_items(
+        &register,
+        vec![item_seen(pull_request(6101), GithubState::Merged, 20)],
+        20,
+    );
+    assert_eq!(
+        read(&register, &id).epic.items[0]
+            .seen
+            .clone()
+            .unwrap()
+            .state,
+        GithubState::Merged
+    );
+}
+
+#[test]
+fn an_epic_issue_seen_from_a_fast_clock_does_not_pin_what_was_seen() {
+    let register = team();
+    // The import itself, from a clock a year ahead.
+    report(
+        &register,
+        vec![seen(7005, "Epic: keys", true, 3, noon(2027, 12, 17))],
+        noon(2026, 12, 17),
+    );
+    let made = read(&register, &rid(1)).epic.observed.unwrap();
+    assert_eq!(made.observed_at, noon(2026, 12, 17));
+    // Again from the fast clock, then from a right one.
+    report(
+        &register,
+        vec![seen(7005, "Epic: keys", true, 4, noon(2027, 12, 18))],
+        noon(2026, 12, 18),
+    );
+    let later = report(
+        &register,
+        vec![seen(7005, "Epic: keys", false, 8, noon(2026, 12, 19))],
+        noon(2026, 12, 19),
+    );
+    assert_eq!(later.changed, vec![rid(1)]);
+    let observed = read(&register, &rid(1)).epic.observed.unwrap();
+    assert!(!observed.open);
+    assert_eq!(observed.sub_issues, Some(SubIssues { total: 8, done: 8 }));
+}
+
+#[test]
 fn should_hold_the_areas_a_person_sets_and_filter_the_roadmap_by_area() {
     let register = team();
     let sam = person("sam");
