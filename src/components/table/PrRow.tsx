@@ -3,7 +3,9 @@
 // starts with a "Draft" tag and its title is quieter, so the live pull
 // requests stand out down the list. A PR stacked on the row above it (or on
 // a row further up, after its siblings) starts with a ↳ arrow and its title
-// block steps in, one step per level.
+// block steps in, one step per level. A PR into a branch other than its
+// repository's default is a little greyed out, and its second line says
+// "into <branch>" (lib/base.ts).
 
 import { memo, type CSSProperties } from "react";
 import type { CiState, PullRequest } from "../../types";
@@ -14,6 +16,7 @@ import { traitsOf } from "../../lib/traits";
 import { rowMarkerText } from "../../lib/run";
 import { rowNextStepWithCue } from "../../lib/selfReview";
 import { stackedLabel, stackedTitle, type StackPlace } from "../../lib/stack";
+import { offDefaultBase } from "../../lib/base";
 import { useApp } from "../../state/store";
 import { FindingBubbles } from "./FindingBubbles";
 import { PrDetail } from "./PrDetail";
@@ -95,6 +98,7 @@ function PrRowImpl({ pr, now, showRepo, expanded, focused, tabStop, stack, onTog
   if (focused) classes.push("focused");
   if (pr.isDraft) classes.push("draft");
   if (stack) classes.push("stacked");
+  if (offDefaultBase(pr) != null) classes.push("off-default");
 
   return (
     <>

@@ -140,6 +140,13 @@ shared branch, such as a release PR's head), or in a cycle. The UI
 its parent within the same rendered list, with a ↳ and one indent step per
 level; a parent outside that list leaves the child at its own place.
 
+Base branch: `PullRequest::default_branch` is the default branch of the
+repository the PR merges into (`baseRepository.defaultBranchRef` in
+`PrFields`; a plain object, so no extra query cost). A PR whose base is any
+other branch (feature, release, or the PR it is stacked on) is a little
+greyed out (`--quiet-row`, contents only, full again when open) and says
+"into <branch>" on its second line (`lib/base.ts`); unknown means not greyed.
+
 List filters, all in the UI and all remembered between runs: a drafts switch,
 a "created recently" switch (when on, only PRs created in the last 72 hours)
 and milestones (`lib/milestones.ts`), all as chips above the list, and

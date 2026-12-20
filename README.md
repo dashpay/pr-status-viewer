@@ -46,6 +46,11 @@ For each pull request it shows:
   than three pull requests target counts as shared, not a stack, and a
   stacked pull request whose parent is filtered out or in another group is
   listed on its own.
+- the base branch: a pull request into a branch other than its repository's
+  default (for dashpay/platform, v5.2-dev), such as a feature branch, a
+  release branch or the pull request it is stacked on, is a little greyed out
+  and its second line says "into <branch>". The detail's "Merges into" line
+  names the branch either way.
 
 The pull requests are grouped into three views: Mine (your own), Following
 (the ones you follow) and Needs me (the ones waiting on you to act), and

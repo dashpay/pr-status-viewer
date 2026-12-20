@@ -4,6 +4,7 @@
 
 import type { BotReview, HumanReview, HumanReviewState, PullRequest } from "../types";
 import { DRAFT_NOT_REVIEWED, NO_BOT_REVIEW, statusCell } from "./findings";
+import { intoText, offDefaultBase } from "./base";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -231,6 +232,9 @@ export function subLineParts(pr: PullRequest, now: number, opts: SubLineOptions)
   const parts: string[] = [];
   if (opts.showRepo) parts.push(pr.repo);
   parts.push(`#${pr.number}`);
+  // Early, so a narrow row still shows it: the row is dimmed for it.
+  const base = offDefaultBase(pr);
+  if (base) parts.push(intoText(base));
   parts.push(`+${pr.additions} −${pr.deletions}`);
   if (pr.milestone) parts.push(pr.milestone);
   if (!pr.isMine) parts.push(pr.author);

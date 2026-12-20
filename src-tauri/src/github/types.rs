@@ -72,6 +72,10 @@ pub struct GhPullRequest {
     /// never be the base of another PR in the project. False when GitHub
     /// did not say.
     pub head_from_fork: bool,
+    /// The default branch of the repository the PR merges into
+    /// (`baseRepository.defaultBranchRef`), e.g. "v5.2-dev". `None` when
+    /// GitHub did not say.
+    pub default_branch: Option<String>,
     pub review_decision: Option<ReviewDecision>,
     /// Latest opinionated review per reviewer. Includes the bot's.
     pub reviews: Vec<GhReview>,

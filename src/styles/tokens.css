@@ -18,6 +18,7 @@
   --focus-ring: color-mix(in srgb, var(--info) 60%, transparent);
   --radius: 10px;
   --radius-sm: 6px;
+  --quiet-row: 0.62;        /* opacity of a PR that merges into a branch other than the default */
   --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Cantarell", "Ubuntu", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "DejaVu Sans Mono", Menlo, monospace;
   --sidebar-width: 208px;

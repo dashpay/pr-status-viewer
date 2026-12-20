@@ -219,6 +219,12 @@ pub struct PullRequest {
     pub traits: Vec<PrTrait>,
     /// The branch the PR merges into.
     pub base_branch: String,
+    /// The default branch of the repository the PR merges into, e.g.
+    /// "v5.2-dev". A PR whose `base_branch` is another branch (a stacked PR,
+    /// a feature or release branch) shows quieter in the list. `None` when
+    /// GitHub did not say.
+    #[serde(default)]
+    pub default_branch: Option<String>,
     /// The number of the PR this one is stacked on: the PR in the same
     /// project, in this snapshot, whose head branch (not from a fork) is this
     /// PR's base branch. `None` when there is none, or when that branch is

@@ -18,6 +18,7 @@ import {
 import { LAST_ROUND_NOTE, findingCountsText, hasFindings, hasReviewed } from "../../lib/findings";
 import { commentsText, showMergeButton, sortT3Threads, t3StateText } from "../../lib/merge";
 import { TRAIT_NAME, traitLinks, traitsOf } from "../../lib/traits";
+import { mergesIntoText } from "../../lib/base";
 import { postedText, selfReviewButtonLabel, SELF_REVIEW_COMMAND } from "../../lib/selfReview";
 import { MergeDialog } from "./MergeDialog";
 import { SelfReviewDialog } from "./SelfReviewDialog";
@@ -53,6 +54,7 @@ export function PrDetail({ pr, now, id }: PrDetailProps) {
         {pr.lastReviewAt && <LastReviewFact at={pr.lastReviewAt} now={now} />}
         <Fact label="Comments">{commentsText(pr.unresolvedThreads)}</Fact>
         {traits.length > 0 && <TraitsFact traits={traits} />}
+        {pr.baseBranch && <Fact label="Merges into">{mergesIntoText(pr)}</Fact>}
         {pr.milestone && <Fact label="Milestone">{pr.milestone}</Fact>}
         {(pr.t3Threads.length > 0 || t3Available) && <T3Fact threads={pr.t3Threads} now={now} />}
       </dl>

@@ -11,6 +11,7 @@ fragment PrFields on PullRequest {
   headRefOid
   headRefName
   isCrossRepository
+  baseRepository { defaultBranchRef { name } }
   milestone { title }
   ...MergeFields
   reviewDecision

@@ -42,6 +42,8 @@
   overflow: hidden;
 }
 .pr-card.draft .pr-card__title-text { color: var(--dim); }
+/* Into a branch other than the default: a little greyed out, as on the desktop row. The meta line says "into <branch>". */
+.pr-card.off-default > * { opacity: var(--quiet-row); }
 .pr-card__draft {
   display: inline-block;
   margin-right: 6px;
