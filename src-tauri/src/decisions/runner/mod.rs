@@ -22,6 +22,12 @@
 //!   report; and, when "Group the roadmap on this computer" is on too,
 //!   takes a grouping run when one is due and starts ONE thread for it
 //!   (`grouping.rs`, with the brief in `grouping_brief.md`);
+//! - follows the thread of each run of a roadmap job it holds ("What's
+//!   left?" about an epic or a category) and hands its report in; and,
+//!   when "Answer “What's left?” on this computer" is on too, takes the
+//!   oldest run that waits for the person's computers and starts ONE
+//!   thread for it (`roadmap_runs.rs`, with the brief in
+//!   `whats_left_brief.md`);
 //! - follows the thread drafting a meeting and hands its drafts in; and,
 //!   when "Draft from meetings on this computer" is on too, starts ONE
 //!   thread for the oldest meeting that waits (`meetings.rs`, with the
@@ -59,6 +65,7 @@ mod meetings;
 mod permit;
 pub mod projects;
 mod questions;
+mod roadmap_runs;
 pub mod state;
 
 #[cfg(test)]
@@ -66,6 +73,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -77,6 +85,7 @@ use decisions_core::event::CommentKind;
 use decisions_core::ids::{ActionId, DecisionId, GroupingRunId, ThreadId};
 use decisions_core::limits::MAX_COMMENT_CHARS;
 use decisions_core::roadmap::GroupingInput;
+use decisions_core::roadmap::runs::RunInput;
 use serde_json::Value;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -193,6 +202,16 @@ pub struct Runner<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> {
     meeting_waits: Mutex<HashMap<String, String>>,
     /// Held while a drafting thread is being started or looked at.
     meetings_gate: tokio::sync::Mutex<()>,
+    /// What the thread of each roadmap run this computer holds was given,
+    /// by run id, to check its report against. In memory only: it holds
+    /// titles, and the state file holds none. After a restart the register
+    /// checks.
+    run_inputs: Mutex<HashMap<String, RunInput>>,
+    /// Held while roadmap runs are being taken or looked at.
+    runs_gate: tokio::sync::Mutex<()>,
+    /// Set when the person asked for a roadmap run on this computer: the
+    /// next pass looks for it at once.
+    runs_look_now: AtomicBool,
     /// The Google Meet client, once the app has given it one.
     google: Mutex<Option<Arc<dyn crate::google::GoogleMeet>>>,
     /// The team's Google OAuth client, as the team's service last handed
@@ -242,6 +261,9 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             meetings_file,
             meeting_waits: Mutex::new(HashMap::new()),
             meetings_gate: tokio::sync::Mutex::new(()),
+            run_inputs: Mutex::new(HashMap::new()),
+            runs_gate: tokio::sync::Mutex::new(()),
+            runs_look_now: AtomicBool::new(false),
             google: Mutex::new(None),
             team_google: Mutex::new(google::TeamGoogle::default()),
             team_google_gate: tokio::sync::Mutex::new(()),
@@ -269,6 +291,12 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
 
     fn grouping_input(&self) -> MutexGuard<'_, Option<(GroupingRunId, GroupingInput)>> {
         self.grouping_input
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn run_inputs(&self) -> MutexGuard<'_, HashMap<String, RunInput>> {
+        self.run_inputs
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -370,6 +398,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             self.read_google(&settings).await;
             self.start_drafting_when_due(&hub).await;
         }
+        // And for runs of roadmap jobs ("What's left?"): each run held is
+        // followed to its end, and a new one is taken only while the
+        // switch of its kind is on.
+        self.roadmap_runs(&hub, &settings).await;
     }
 
     /// Sends the person's question to the thread that graded `decision`,
@@ -484,6 +516,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> RunnerSide for R
 
     fn wake(&self) {
         self.wake.notify_one();
+    }
+
+    fn look_for_roadmap_runs(&self) {
+        self.look_for_runs_now();
     }
 
     fn ask_follow_up<'a>(

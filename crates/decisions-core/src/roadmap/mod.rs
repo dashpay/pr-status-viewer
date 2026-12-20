@@ -40,6 +40,7 @@ use crate::validate::{Problem, Problems};
 
 pub mod change;
 pub mod grouping;
+pub mod runs;
 pub mod slip;
 pub mod way;
 #[cfg(test)]

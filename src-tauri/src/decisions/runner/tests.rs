@@ -55,6 +55,7 @@ const DEFAULT_REF: &str = "origin/v5.1-dev";
 mod google;
 mod grouping;
 mod meetings;
+mod roadmap_runs;
 
 // ----------------------------------------------------------------------
 // The fakes.

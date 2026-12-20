@@ -33,6 +33,8 @@ pub const REACHES: &[&str] = &[
     port::ReadQuestion::NAME,
     port::ReadRoadmap::NAME,
     port::ReadEpic::NAME,
+    // The answers to "What's left?" a person asked for: reading only.
+    port::ListRoadmapRuns::NAME,
 ];
 
 /// Words no command and no MCP tool may have in its name: each names

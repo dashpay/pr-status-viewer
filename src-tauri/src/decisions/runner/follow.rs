@@ -1,9 +1,11 @@
 //! Following a thread the runner started for a report: how it is read once
 //! it has finished, and the one request to hand the report in again.
 //!
-//! Two kinds of thread are followed this way, and both through the code
-//! here: a grading thread (`grading.rs`) and the thread that groups the
-//! roadmap (`grouping.rs`). What differs between them is the report's
+//! Every thread started for a report is followed this way, through the
+//! code here: a grading thread (`grading.rs`), the thread that groups the
+//! roadmap (`grouping.rs`), the thread that drafts a meeting
+//! (`meetings.rs`) and the thread of a roadmap run such as "What's left?"
+//! (`roadmap_runs.rs`). What differs between them is the report's
 //! type, the check it has to pass and where it is handed in. Those stay
 //! with each.
 //!
@@ -45,8 +47,11 @@ pub(super) struct Watch<'a> {
     pub noun: &'static str,
     /// What the thread is for, for the log: ids only.
     pub what: String,
-    /// When the work was taken. It is given up [`GRADING_GIVE_UP`] later.
+    /// When the work was taken. It is given up `give_up` later.
     pub started_at: DateTime<Utc>,
+    /// How long the thread is given: [`GRADING_GIVE_UP`] for a grading,
+    /// a grouping, a draft and a "What's left?" run.
+    pub give_up: TimeDelta,
     /// When the thread was asked to hand its report in again, if it was.
     pub resubmission_asked_at: Option<DateTime<Utc>>,
 }
@@ -81,6 +86,16 @@ enum Asked {
 /// as the runner's clock counts.
 fn resubmission_wait() -> TimeDelta {
     TimeDelta::from_std(REQUEST_OUTPUT_TIMEOUT).unwrap_or(GRADING_GIVE_UP)
+}
+
+/// A whole number of hours, as a sentence says it: "two hours".
+fn hours_in_words(span: TimeDelta) -> String {
+    match span.num_hours() {
+        1 => "an hour".to_owned(),
+        2 => "two hours".to_owned(),
+        3 => "three hours".to_owned(),
+        hours => format!("{hours} hours"),
+    }
 }
 
 /// How the failure begins when a thread finished and no report could be
@@ -182,9 +197,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                         no_usable_report(noun)
                     ));
                 }
-                if now - watch.started_at >= GRADING_GIVE_UP {
+                if now - watch.started_at >= watch.give_up {
                     return Seen::Failed(format!(
-                        "The {noun} did not finish within two hours. Its thread is left as it is in T3 Code."
+                        "The {noun} did not finish within {}. Its thread is left as it is in T3 Code.",
+                        hours_in_words(watch.give_up)
                     ));
                 }
                 Seen::Running

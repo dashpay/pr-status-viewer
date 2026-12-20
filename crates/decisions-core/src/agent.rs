@@ -48,7 +48,12 @@ use AgentAccess::{Allowed, Denied, Limited};
 /// plan, and a token in a file is not a person on the team's list),
 /// taking a run of the roadmap's automatic grouping, handing one in and
 /// failing one (the thread that groups could reach a token in a file, and
-/// must never be able to hand in a grouping of its own), a person's own
+/// must never be able to hand in a grouping of its own), asking for a run
+/// of a roadmap job ("What's left?"), taking, handing in, failing and
+/// stopping one (each costs a model run on a person's own computer, and
+/// the thread that answers could reach a token in a file: it must never
+/// hand in an answer of its own; reading runs and their answers is open),
+/// a person's own
 /// Slack nudge settings, reading them or changing them (where a person is
 /// messaged is theirs, and a token in a file is not them), everything
 /// about meetings and their drafts (what was said in a meeting is its
@@ -123,6 +128,13 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::ClaimGrouping::NAME, Denied),
     (port::CompleteGrouping::NAME, Denied),
     (port::FailGrouping::NAME, Denied),
+    (port::AskRoadmapRun::NAME, Denied),
+    (port::ListRoadmapRuns::NAME, Allowed),
+    (port::ReadRoadmapRun::NAME, Allowed),
+    (port::ClaimRoadmapRun::NAME, Denied),
+    (port::CompleteRoadmapRun::NAME, Denied),
+    (port::FailRoadmapRun::NAME, Denied),
+    (port::StopRoadmapRun::NAME, Denied),
     (port::ReadNudgeSettings::NAME, Denied),
     (port::PutNudgeSettings::NAME, Denied),
     (port::ReadGoogleClient::NAME, Denied),
@@ -285,6 +297,8 @@ mod tests {
             | "readQuestion"
             | "readRoadmap"
             | "readEpic"
+            | "listRoadmapRuns"
+            | "readRoadmapRun"
             | "readFeed"
             | "health" => Allowed,
             "updateDecision" => Limited,
@@ -322,6 +336,11 @@ mod tests {
             | "claimGrouping"
             | "completeGrouping"
             | "failGrouping"
+            | "askRoadmapRun"
+            | "claimRoadmapRun"
+            | "completeRoadmapRun"
+            | "failRoadmapRun"
+            | "stopRoadmapRun"
             | "readNudgeSettings"
             | "putNudgeSettings" => Denied,
             // The Google client is for a person's own app: an agent reads

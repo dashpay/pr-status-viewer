@@ -119,6 +119,20 @@ pub const ROADMAP_GROUPING_COMPLETE: &str = "/api/v1/roadmap/grouping/{run}/comp
 /// Report that a grouping run failed (POST).
 pub const ROADMAP_GROUPING_FAIL: &str = "/api/v1/roadmap/grouping/{run}/fail";
 
+/// Runs of roadmap jobs, such as "What's left?": ask for one (POST), list
+/// them (GET).
+pub const ROADMAP_RUNS: &str = "/api/v1/roadmap/runs";
+/// One run: read it (GET).
+pub const ROADMAP_RUN: &str = "/api/v1/roadmap/runs/{run}";
+/// Take a run that waits, for the calling computer (POST).
+pub const ROADMAP_RUN_CLAIM: &str = "/api/v1/roadmap/runs/{run}/claim";
+/// Hand in the report a run's thread returned (POST).
+pub const ROADMAP_RUN_COMPLETE: &str = "/api/v1/roadmap/runs/{run}/complete";
+/// Report that a run failed (POST).
+pub const ROADMAP_RUN_FAIL: &str = "/api/v1/roadmap/runs/{run}/fail";
+/// Stop a run that waits or runs (POST).
+pub const ROADMAP_RUN_STOP: &str = "/api/v1/roadmap/runs/{run}/stop";
+
 /// The feed: the team's open and recently closed decisions, questions and
 /// expectations, for other tools (GET).
 pub const FEED: &str = "/api/v1/feed";

@@ -173,6 +173,42 @@ pub const GROUPING_BY_PERSON_EVERY_HOURS: i64 = 1;
 /// covers the two hours a thread is given and the one request to hand the
 /// report in again.
 pub const GROUPING_LEASE_SECONDS: i64 = 3 * 3_600;
+/// How long a computer holds a run of a roadmap job ("What's left?"). It
+/// is not renewed, so it covers the two hours a thread is given and the
+/// one request to hand the report in again.
+pub const ROADMAP_RUN_LEASE_SECONDS: i64 = 3 * 3_600;
+/// How long a roadmap run that was asked for waits for a computer of the
+/// person who asked. After that it is given up as failed.
+pub const ROADMAP_RUN_WAIT_HOURS: i64 = 24;
+/// Most epics the thread of one "What's left?" run is shown: the open
+/// epics of a category, the ones with the lowest numbers first.
+pub const MAX_RUN_EPICS: usize = 60;
+/// Most items of one epic the thread of a "What's left?" run is shown.
+pub const MAX_RUN_ITEMS: usize = 200;
+/// Longest title, or one-line text, of anything shown to the thread of a
+/// "What's left?" run. Longer ones are cut.
+pub const MAX_RUN_TITLE_CHARS: usize = 200;
+/// Longest summary of an epic or a category shown to the thread of a
+/// "What's left?" run.
+pub const MAX_RUN_SUMMARY_CHARS: usize = 600;
+/// Longest summary of one "What's left?" answer.
+pub const MAX_WHATS_LEFT_SUMMARY_CHARS: usize = 1_500;
+/// Most lines of what is done, and of what is left, in one "What's left?"
+/// answer.
+pub const MAX_WHATS_LEFT_LINES: usize = 100;
+/// Most lines of work found that is not on the list, in one "What's
+/// left?" answer.
+pub const MAX_WHATS_LEFT_NOT_LISTED: usize = 50;
+/// Longest line of a "What's left?" answer.
+pub const MAX_WHATS_LEFT_LINE_CHARS: usize = 300;
+/// Most references one line of a "What's left?" answer may name.
+pub const MAX_WHATS_LEFT_REFS: usize = 10;
+/// Most commits one "What's left?" answer may say it read at.
+pub const MAX_WHATS_LEFT_COMMITS: usize = 10;
+/// Most problems named when the report of a roadmap run is refused.
+pub const MAX_RUN_PROBLEMS: usize = 50;
+/// Most runs one list of roadmap runs holds.
+pub const MAX_RUNS_LISTED: usize = 200;
 /// Most devices one person can hold tokens for at a time, revoked ones
 /// not counted.
 pub const MAX_DEVICES_PER_PERSON: usize = 50;

@@ -41,6 +41,7 @@ import type { MockMeetingsApi } from "./meetings";
 import type { MockQuestionsApi } from "./questions";
 import type { MockNudges } from "./nudges";
 import type { MockRoadmapApi } from "./roadmap";
+import type { MockRunsApi } from "./roadmapRuns";
 
 export type MockDecisionsState = "signedOut" | "unreachable" | "empty" | "loading";
 
@@ -62,6 +63,8 @@ export interface MockDecisionsApi extends DecisionsApi, Pick<MockExpectationsApi
   roadmapMock(): Promise<MockRoadmapApi>;
   /** The meetings' own mock, for what a test does that no screen can: a change made in another window, the runner finishing a draft. */
   meetingsMock(): Promise<MockMeetingsApi>;
+  /** The mock of runs of roadmap jobs ("What's left?"), for what a test does that no screen can: a computer taking a run, answering it, failing it. */
+  roadmapRunsMock(): Promise<MockRunsApi>;
   /** Someone else moves on a question: its version goes up by one. `notify: false` holds back the change event. */
   simulateQuestionMove(id: string, notify?: boolean): void;
   /** Someone else makes this move on a question, as the service would record it. */
@@ -177,7 +180,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
   let seq = 100;
   let actionNo = 100;
   let eventNo = 1000;
-  let runner: RunnerSettings = { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false };
+  let runner: RunnerSettings = { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false };
   let connection: DecisionsConnection =
     state === "signedOut"
       ? { address: MOCK_ADDRESS, state: "signedOut", login: null, message: "The service did not accept this computer's token. Sign in again." }
@@ -485,6 +488,37 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       }),
     );
     return meetingsLoading;
+  };
+  // Runs of roadmap jobs ("What's left?"): the team's service only, on the
+  // roadmap's records and this mock's decisions, questions and
+  // expectations. Made on first use.
+  let runsLoading: Promise<MockRunsApi> | null = null;
+  const runsMock = (): Promise<MockRunsApi> => {
+    runsLoading ??= import("./roadmapRuns").then(({ createMockRoadmapRuns }) =>
+      createMockRoadmapRuns({
+        viewer: MOCK_VIEWER,
+        mode,
+        now,
+        wait,
+        guard: guardService,
+        runner: () => runner,
+        simulateRunner,
+        seeded: state !== "empty",
+        world: async () => {
+          const view = await (await roadmapMock()).roadmap({ show: "all" });
+          return {
+            categories: view.categories.map((entry) => entry.category),
+            epics: [...view.categories.flatMap((entry) => entry.epics), ...view.uncategorized].map((v) => v.epic),
+            decisions,
+            questions: (await (await questionsMock()).questions({ show: "all", limit: 200 })).items.map((v) => v.question),
+            expectations: (await (await expectationsMock()).expectations({ show: "all", limit: 200 })).items.map((v) => v.expectation),
+          };
+        },
+        nextSeq: () => ++seq,
+        emit,
+      }),
+    );
+    return runsLoading;
   };
   // The roadmap's module is fetched when the mock is made, not when the
   // Roadmap screen first asks, so the screen shows its rows without waiting
@@ -1011,6 +1045,11 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     },
     moveQuestionAs: async (who, id, movement) => (await questionsMock()).moveQuestionAs(who, id, movement),
     roadmapMock,
+    roadmapRunsMock: runsMock,
+    askRoadmapRun: async (request) => (await runsMock()).askRoadmapRun(request),
+    roadmapRuns: async (query) => (await runsMock()).roadmapRuns(query),
+    roadmapRun: async (id) => (await runsMock()).roadmapRun(id),
+    stopRoadmapRun: async (id) => (await runsMock()).stopRoadmapRun(id),
     roadmap: async (query) => (await roadmapMock()).roadmap(query),
     epic: async (id) => (await roadmapMock()).epic(id),
     createEpic: async (request) => (await roadmapMock()).createEpic(request),

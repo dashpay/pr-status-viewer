@@ -526,6 +526,12 @@ pub enum EpicCommand {
         #[arg(long)]
         limit: Option<u32>,
     },
+    /// Show the latest answer to "What's left?" about one epic: what is
+    /// done, what is left and work that is not listed
+    WhatsLeft {
+        /// The epic's id, such as R-3
+        id: EpicId,
+    },
 }
 
 /// `decide category ...`
@@ -533,6 +539,11 @@ pub enum EpicCommand {
 pub enum CategoryCommand {
     /// List the roadmap's categories, with how many epics each has
     List,
+    /// Show the latest answer to "What's left?" about one category
+    WhatsLeft {
+        /// The category's short name, such as pqai
+        name: CategoryName,
+    },
 }
 
 /// `decide team ...`
@@ -1037,7 +1048,9 @@ mod tests {
                 "epic list",
                 "epic read",
                 "epic find",
+                "epic whats-left",
                 "category list",
+                "category whats-left",
                 "team list",
                 "schema",
                 "example",
@@ -1058,8 +1071,9 @@ mod tests {
             if let (Some("expectation" | "question" | "epic" | "category" | "team"), Some(verb)) =
                 (words.next(), words.next())
             {
+                // "whats-left" reads the latest answer a person asked for.
                 assert!(
-                    ["list", "read", "trace", "find"].contains(&verb),
+                    ["list", "read", "trace", "find", "whats-left"].contains(&verb),
                     "`decide {name}` is not a read"
                 );
             }

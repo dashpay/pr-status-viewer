@@ -72,7 +72,7 @@ use super::follow::{
 };
 use super::projects::{ProjectSource, for_repo};
 use super::state::GroupingThread;
-use super::{ACTION_RETRY_AFTER, Runner, brief};
+use super::{ACTION_RETRY_AFTER, GRADING_GIVE_UP, Runner, brief};
 use crate::config;
 use crate::decisions::service::{api, refusal, sentence};
 use crate::decisions::source::{AppSide, HubBuilder};
@@ -155,6 +155,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             what: format!("grouping run {}", run.run),
             started_at: run.claimed_at,
             resubmission_asked_at: run.resubmission_asked_at,
+            give_up: GRADING_GIVE_UP,
         }
     }
 

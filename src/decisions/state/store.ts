@@ -91,7 +91,10 @@ import type {
   QuestionView,
   RecordOutcomeResponse,
   RoadmapView,
+  RoadmapRunId,
+  RunScope,
   RunnerSettings,
+  ScopeRuns,
   Standing,
   Team,
   Trace,
@@ -112,6 +115,21 @@ export const QUESTION_CHANGED_NOTICE = "This question changed while you had it o
 
 /** The one line shown where questions cannot be read because the team's service does not answer. */
 export const QUESTIONS_NEED_SERVICE = "Questions need the team's decisions service, which is not connected.";
+
+/** What a screen knows of the runs of one scope ("What's left?" about an epic or a category). */
+export interface RoadmapRunsState {
+  /** The latest run and the last answer, or null when nobody asked yet. */
+  runs: ScopeRuns | null;
+  loaded: boolean;
+  /** True when the team's service did not answer: runs live there only. */
+  unavailable: boolean;
+  error: string | null;
+}
+
+/** How runs of one scope are kept in `roadmapRuns`: `epic:R-3` or `category:pqai`. */
+export function runScopeKey(scope: RunScope): string {
+  return scope.kind === "epic" ? `epic:${scope.epic}` : `category:${scope.category}`;
+}
 
 /** What an epic's page says after a change lost to someone else's. */
 export const EPIC_CHANGED_NOTICE = "This epic changed while you had it open, so it now shows the latest version.";
@@ -297,6 +315,10 @@ export interface DecisionsState {
    * screen and an open epic's page read themselves again when it does.
    */
   roadmapChanges: number;
+  /** "What's left?" runs a screen shows, by `runScopeKey`. */
+  roadmapRuns: Record<string, RoadmapRunsState>;
+  /** Goes up with every `roadmapRun` change event, and when the connection changes. The screens that show runs read them again. */
+  roadmapRunChanges: number;
   /** The Meetings screen. */
   meetingList: MeetingListState;
   /** How many drafts of the viewer's meetings wait for them, for the sidebar. */
@@ -412,6 +434,14 @@ export interface DecisionsState {
   removeCategory(name: string): Promise<void>;
   /** "Group now": this computer takes a grouping run of the roadmap. Rejects with the one sentence that says why not. */
   groupRoadmapNow(): Promise<void>;
+  /** Reads the "What's left?" runs of one epic or category. Never rejects. */
+  loadRoadmapRuns(scope: RunScope): Promise<void>;
+  /** Reads the "What's left?" runs of every category, in one call, for the Roadmap screen. Never rejects. */
+  loadCategoryRuns(): Promise<void>;
+  /** "What's left?": asks for a run about an epic or a category. Rejects with the one sentence that says why not. */
+  askWhatsLeft(scope: RunScope): Promise<void>;
+  /** Stops a run that waits or runs. Rejects with the one sentence that says why not. */
+  stopRoadmapRun(scope: RunScope, id: RoadmapRunId): Promise<void>;
   /** Replaces what a draft proposes, at the version the page showed. On a version conflict it reads the meeting again. */
   editMeetingDraft(meeting: MeetingId, draft: MeetingDraftId, version: number, proposal: DraftProposal): Promise<MeetingView>;
   /** Files the record a draft proposes, as the viewer: the proposal as it stands (`filing` null) or as completed. On a version conflict it reads the meeting again. */
@@ -711,6 +741,10 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
     };
 
     let roadmapRun = 0;
+    /** The latest read of each scope's runs: an answer to an older one is dropped. */
+    const runsReads = new Map<string, number>();
+    let categoryRunsRead = 0;
+    let categoryRunsPending: Promise<void> | null = null;
     /** The latest read of each epic: an answer to an earlier one is dropped. */
     const epicRuns = new Map<EpicId, number>();
 
@@ -811,6 +845,7 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
           expectationChanges: get().expectationChanges + 1,
           questionChanges: get().questionChanges + 1,
           meetingChanges: get().meetingChanges + 1,
+          roadmapRunChanges: get().roadmapRunChanges + 1,
         });
         roadmapChanged();
         void get().reload();
@@ -818,6 +853,10 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       }
       if (change.subject === "roadmap") {
         roadmapChanged();
+        return;
+      }
+      if (change.subject === "roadmapRun") {
+        if (get().features.roadmap) set({ roadmapRunChanges: get().roadmapRunChanges + 1 });
         return;
       }
       if (change.subject === "meeting") {
@@ -906,6 +945,8 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       epicMissing: {},
       epicNotices: {},
       roadmapChanges: 0,
+      roadmapRuns: {},
+      roadmapRunChanges: 0,
       meetingList: NO_MEETINGS,
       meetingDrafts: 0,
       meetings: {},
@@ -1428,6 +1469,60 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         } finally {
           // Started or refused, what the roadmap says of the last run may be different now.
           refreshRoadmap();
+        }
+      },
+
+      async loadRoadmapRuns(scope) {
+        const key = runScopeKey(scope);
+        const run = (runsReads.get(key) ?? 0) + 1;
+        runsReads.set(key, run);
+        let next: RoadmapRunsState;
+        try {
+          const found = await api.roadmapRuns(scope.kind === "epic" ? { epic: scope.epic, kind: "whatsLeft" } : { category: scope.category, kind: "whatsLeft" });
+          next = { runs: found[0] ?? null, loaded: true, unavailable: false, error: null };
+        } catch (e) {
+          const away = needsTheService(e);
+          next = { runs: get().roadmapRuns[key]?.runs ?? null, loaded: true, unavailable: away, error: away ? null : toDecisionsError(e).message };
+        }
+        if (runsReads.get(key) === run) set({ roadmapRuns: { ...get().roadmapRuns, [key]: next } });
+      },
+      loadCategoryRuns() {
+        // Every heading asks at once: one read answers them all.
+        categoryRunsPending ??= (async () => {
+          const run = ++categoryRunsRead;
+          let found: ScopeRuns[];
+          try {
+            found = await api.roadmapRuns({ about: "category", kind: "whatsLeft" });
+          } catch {
+            // The headings show no state; a category's own dialog reads it again.
+            return;
+          }
+          if (run !== categoryRunsRead) return;
+          const next = { ...get().roadmapRuns };
+          for (const key of Object.keys(next)) if (key.startsWith("category:")) delete next[key];
+          for (const scope of found) next[runScopeKey(scope.scope)] = { runs: scope, loaded: true, unavailable: false, error: null };
+          set({ roadmapRuns: next });
+        })().finally(() => {
+          categoryRunsPending = null;
+        });
+        return categoryRunsPending;
+      },
+      async askWhatsLeft(scope) {
+        try {
+          await api.askRoadmapRun({ kind: "whatsLeft", scope });
+        } catch (e) {
+          throw toDecisionsError(e);
+        } finally {
+          await get().loadRoadmapRuns(scope);
+        }
+      },
+      async stopRoadmapRun(scope, id) {
+        try {
+          await api.stopRoadmapRun(id);
+        } catch (e) {
+          throw toDecisionsError(e);
+        } finally {
+          await get().loadRoadmapRuns(scope);
         }
       },
 

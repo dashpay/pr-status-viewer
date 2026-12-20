@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::event::{CommentKind, Event, EventKind};
 use crate::ids::{
     CommitSha, DecisionId, DraftId, EpicId, ExpectationId, Login, MeetingId, QuestionId, Repo,
+    RoadmapRunId,
 };
 use crate::link::{PullRequestObserved, PullRequestState};
 
@@ -135,6 +136,16 @@ pub enum ChangeEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         epic: Option<EpicId>,
     },
+    /// A run of a roadmap job ("What's left?") was asked for, taken,
+    /// answered, failed or stopped. Read the runs a screen shows again.
+    RoadmapRun {
+        /// The number of this change.
+        seq: u64,
+        /// When it happened.
+        at: DateTime<Utc>,
+        /// The run that changed.
+        run: RoadmapRunId,
+    },
     /// One of the owner's meetings changed: it was handed in, or a draft
     /// of it was edited, confirmed, discarded or expired. Sent only to the
     /// owner.
@@ -157,6 +168,7 @@ impl ChangeEvent {
             | ChangeEvent::Expectation { seq, .. }
             | ChangeEvent::Question { seq, .. }
             | ChangeEvent::Roadmap { seq, .. }
+            | ChangeEvent::RoadmapRun { seq, .. }
             | ChangeEvent::Meeting { seq, .. } => *seq,
         }
     }

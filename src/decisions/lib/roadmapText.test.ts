@@ -184,6 +184,7 @@ describe("words for the automatic grouping", () => {
     gradeNewDecisions: true,
     groupRoadmap: true,
     draftMeetings: false,
+    answerWhatsLeft: false,
     ...extra,
   });
 

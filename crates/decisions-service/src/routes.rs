@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use decisions_core::api::{ApiError, HealthResponse};
 use decisions_core::ids::{
     ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, GroupingRunId,
-    JobId, LinkId, Login, MeetingDraftId, MeetingId, OptionId, QuestionId, TeamName,
+    JobId, LinkId, Login, MeetingDraftId, MeetingId, OptionId, QuestionId, RoadmapRunId, TeamName,
 };
 use decisions_core::port::{self, Carries, Endpoint, Method};
 use decisions_register::{Caller, Register};
@@ -90,6 +90,7 @@ from_segment!(
     EpicId,
     CategoryName,
     GroupingRunId,
+    RoadmapRunId,
     MeetingId
 );
 
@@ -334,6 +335,13 @@ serve! {
     ClaimGrouping => |r, c, (), q, now| r.claim_grouping(c, q, now);
     CompleteGrouping => |r, c, id, q, now| r.complete_grouping(c, &id, q, now);
     FailGrouping => |r, c, id, q, now| r.fail_grouping(c, &id, q, now);
+    AskRoadmapRun [Filing] => |r, c, (), q, now| r.ask_roadmap_run(c, q, now);
+    ListRoadmapRuns => |r, c, (), q, now| r.list_roadmap_runs(c, q, now);
+    ReadRoadmapRun => |r, c, id, _, now| r.read_roadmap_run(c, &id, now);
+    ClaimRoadmapRun => |r, c, id, q, now| r.claim_roadmap_run(c, &id, q, now);
+    CompleteRoadmapRun => |r, c, id, q, now| r.complete_roadmap_run(c, &id, q, now);
+    FailRoadmapRun => |r, c, id, q, now| r.fail_roadmap_run(c, &id, q, now);
+    StopRoadmapRun => |r, c, id, _, now| r.stop_roadmap_run(c, &id, now);
 
     ReadNudgeSettings => |r, c, (), _, _now| r.read_nudge_settings(c);
     PutNudgeSettings => |r, c, (), q, now| r.put_nudge_settings(c, q, now);

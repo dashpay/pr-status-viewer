@@ -219,6 +219,13 @@ pub trait RunnerSide: Send + Sync + 'static {
     /// The person pressed "Group now": takes a grouping run of the
     /// roadmap at once and starts its one thread. `Err` says in one
     /// sentence why no thread runs.
+    /// The person asked for a run of a roadmap job ("What's left?") on
+    /// this computer: look for runs that wait at once, not within the
+    /// minute. Nothing else.
+    fn look_for_roadmap_runs(&self) {
+        self.wake();
+    }
+
     fn group_roadmap_now<'a>(&'a self, hub: &'a Hub) -> Boxed<'a, Result<(), ApiError>>;
     /// Keeps a meeting the person pasted on this computer until a thread
     /// has drafted it. Refused unless both switches are on.

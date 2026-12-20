@@ -30,6 +30,10 @@ use decisions_core::api::{
     UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
 use decisions_core::api::{
+    AskRoadmapRunRequest, AskRoadmapRunResponse, ListRoadmapRunsQuery, RoadmapRunResponse,
+    RoadmapRunsResponse,
+};
+use decisions_core::api::{
     CategoryResponse, CreateEpicRequest, CreateEpicResponse, EpicResponse, JoinEpicRequest,
     JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, RoadmapView,
     UpdateEpicRequest, UpdateEpicResponse,
@@ -42,7 +46,7 @@ use decisions_core::api::{NudgeSettingsView, PutNudgeSettingsRequest};
 use decisions_core::expectation::Trace;
 use decisions_core::ids::{
     CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login,
-    MeetingDraftId, MeetingId, OptionId, QuestionId, TeamName,
+    MeetingDraftId, MeetingId, OptionId, QuestionId, RoadmapRunId, TeamName,
 };
 use decisions_core::inbox::InboxDraft;
 use decisions_core::limits::MAX_PAGE_SIZE;
@@ -518,6 +522,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             grade_new_decisions: runner.grade_new_decisions,
             group_roadmap: runner.group_roadmap,
             draft_meetings: runner.draft_meetings,
+            answer_whats_left: runner.answer_whats_left,
         })
     }
 
@@ -556,6 +561,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
                 held.runner.grade_new_decisions = settings.grade_new_decisions;
                 held.runner.group_roadmap = settings.group_roadmap;
                 held.runner.draft_meetings = settings.draft_meetings;
+                held.runner.answer_whats_left = settings.answer_whats_left;
             })
             .map_err(app_error)?;
         if was_on != settings.enabled {
@@ -828,6 +834,42 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             .remove_category(&category)
             .await
             .map_err(api)
+    }
+
+    // ---- Runs of roadmap jobs ("What's left?"): the team's service only ----
+
+    /// Asks for a run about one epic or one category, for a computer of the
+    /// viewer's to run. On a desktop the runner here is told to look for
+    /// it at once; on a phone it waits for the person's computer.
+    pub async fn ask_roadmap_run(
+        &self,
+        request: AskRoadmapRunRequest,
+    ) -> Result<AskRoadmapRunResponse, ApiError> {
+        let asked = self
+            .hub()
+            .await?
+            .ask_roadmap_run(request)
+            .await
+            .map_err(api)?;
+        if let Some(runner) = self.runner().filter(|_| self.desktop) {
+            runner.look_for_roadmap_runs();
+        }
+        Ok(asked)
+    }
+
+    pub async fn roadmap_runs(
+        &self,
+        query: ListRoadmapRunsQuery,
+    ) -> Result<RoadmapRunsResponse, ApiError> {
+        self.hub().await?.roadmap_runs(query).await.map_err(api)
+    }
+
+    pub async fn roadmap_run(&self, id: RoadmapRunId) -> Result<RoadmapRunResponse, ApiError> {
+        self.hub().await?.roadmap_run(&id).await.map_err(api)
+    }
+
+    pub async fn stop_roadmap_run(&self, id: RoadmapRunId) -> Result<RoadmapRunResponse, ApiError> {
+        self.hub().await?.stop_roadmap_run(&id).await.map_err(api)
     }
 
     // ---- Slack nudges: the team's service only ----

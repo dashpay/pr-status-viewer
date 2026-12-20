@@ -20,7 +20,7 @@ use crate::expectation::Trace;
 use crate::feed::FeedPage;
 use crate::ids::{
     ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, GroupingRunId,
-    JobId, LinkId, Login, MeetingDraftId, MeetingId, OptionId, QuestionId, TeamName,
+    JobId, LinkId, Login, MeetingDraftId, MeetingId, OptionId, QuestionId, RoadmapRunId, TeamName,
 };
 use crate::inbox::InboxDraft;
 
@@ -130,6 +130,7 @@ path_arg!(
     EpicId,
     CategoryName,
     GroupingRunId,
+    RoadmapRunId,
     MeetingId,
     MeetingDraftId
 );
@@ -472,6 +473,32 @@ endpoints! {
     /// Reports that a grouping run failed.
     FailGrouping = "failGrouping": Post routes::ROADMAP_GROUPING_FAIL,
         (GroupingRunId) api::FailGroupingRequest => api::GroupingResponse;
+    /// Asks for a run of a roadmap job ("What's left?") about one epic or
+    /// one category, for a computer of the caller's to run. A run of the
+    /// same kind about the same scope that waits or runs is answered
+    /// instead of asking a second one.
+    AskRoadmapRun = "askRoadmapRun": Post routes::ROADMAP_RUNS,
+        (()) api::AskRoadmapRunRequest => api::AskRoadmapRunResponse;
+    /// Lists runs of roadmap jobs: the latest of each kind and scope, with
+    /// the last answer beside it.
+    ListRoadmapRuns = "listRoadmapRuns": Get routes::ROADMAP_RUNS,
+        (()) api::ListRoadmapRunsQuery => api::RoadmapRunsResponse;
+    /// Reads one run of a roadmap job.
+    ReadRoadmapRun = "readRoadmapRun": Get routes::ROADMAP_RUN,
+        (RoadmapRunId) Empty => api::RoadmapRunResponse;
+    /// Takes a run that waits, for the calling computer: only a computer
+    /// of the person it is for. Answers with what its thread is given.
+    ClaimRoadmapRun = "claimRoadmapRun": Post routes::ROADMAP_RUN_CLAIM,
+        (RoadmapRunId) api::ClaimRoadmapRunRequest => api::ClaimRoadmapRunResponse;
+    /// Hands in the report a run's thread returned.
+    CompleteRoadmapRun = "completeRoadmapRun": Post routes::ROADMAP_RUN_COMPLETE,
+        (RoadmapRunId) api::CompleteRoadmapRunRequest => api::RoadmapRunResponse;
+    /// Reports that a run failed.
+    FailRoadmapRun = "failRoadmapRun": Post routes::ROADMAP_RUN_FAIL,
+        (RoadmapRunId) api::FailRoadmapRunRequest => api::RoadmapRunResponse;
+    /// Stops a run that waits or runs. Only the person who asked for it.
+    StopRoadmapRun = "stopRoadmapRun": Post routes::ROADMAP_RUN_STOP,
+        (RoadmapRunId) Empty => api::RoadmapRunResponse;
 
     /// Reads the caller's own Slack nudge settings, whether the service
     /// sends nudges, and what it last set out to send them.
@@ -568,11 +595,12 @@ mod tests {
         DraftFilter, EpicFilter, ExpectationFilter, FindDecisionsQuery, ListActionsQuery,
         ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListEventsQuery,
         ListExpectationsQuery, ListJobsQuery, ListMeetingsQuery, ListOrder, ListQuestionsQuery,
-        MeetingFilter, QuestionFilter, ReadFeedQuery, ReadRoadmapQuery, StatusFilter, StreamQuery,
-        VersionQuery,
+        ListRoadmapRunsQuery, MeetingFilter, QuestionFilter, ReadFeedQuery, ReadRoadmapQuery,
+        ScopeKind, StatusFilter, StreamQuery, VersionQuery,
     };
     use crate::event::EventKind;
     use crate::feed::FeedKind;
+    use crate::roadmap::runs::RunKind;
     use crate::status::StatusKind;
     use crate::testing::{at, login, option_id, repo};
 
@@ -616,6 +644,17 @@ mod tests {
             "/api/v1/categories/pqai"
         );
         assert_eq!(ReportEpicIssues::path(&()), "/api/v1/epics/observed");
+        let run = RoadmapRunId::parse("run_4").unwrap();
+        assert_eq!(AskRoadmapRun::path(&()), "/api/v1/roadmap/runs");
+        assert_eq!(ReadRoadmapRun::path(&run), "/api/v1/roadmap/runs/run_4");
+        assert_eq!(
+            ClaimRoadmapRun::path(&run),
+            "/api/v1/roadmap/runs/run_4/claim"
+        );
+        assert_eq!(
+            StopRoadmapRun::path(&run),
+            "/api/v1/roadmap/runs/run_4/stop"
+        );
         assert_eq!(ReadNudgeSettings::path(&()), "/api/v1/me/nudges");
         assert_eq!(ReadGoogleClient::path(&()), "/api/v1/google-client");
         assert_eq!(ClaimGrouping::path(&()), "/api/v1/roadmap/grouping/claim");
@@ -663,7 +702,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 82);
+        assert_eq!(ENDPOINTS.len(), 89);
     }
 
     #[test]
@@ -846,6 +885,16 @@ mod tests {
                 limit: Some(20),
             },
         );
+        assert_flat(
+            "ListRoadmapRunsQuery",
+            &ListRoadmapRunsQuery {
+                epic: Some(EpicId::numbered(3)),
+                category: Some(CategoryName::parse("pqai").unwrap()),
+                about: Some(ScopeKind::Category),
+                kind: Some(RunKind::WhatsLeft),
+                waiting: true,
+            },
+        );
         assert_flat("StreamQuery", &StreamQuery { after: Some(41) });
         assert_flat("ListDevicesQuery", &ListDevicesQuery { all: Some(true) });
         assert_flat("Empty", &Empty {});
@@ -878,6 +927,7 @@ mod tests {
             "ReadRoadmapQuery",
             "ReadFeedQuery",
             "ListMeetingsQuery",
+            "ListRoadmapRunsQuery",
             "Empty",
         ];
         let query_calls = [
@@ -914,6 +964,8 @@ mod tests {
             request_of::<ReadGoogleClient>(),
             request_of::<ListMeetings>(),
             request_of::<ReadMeeting>(),
+            request_of::<ListRoadmapRuns>(),
+            request_of::<ReadRoadmapRun>(),
         ];
         for request in query_calls {
             assert!(covered.contains(&request), "{request} is not checked");

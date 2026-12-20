@@ -22,6 +22,7 @@ mod nudges;
 mod questions;
 mod roadmap;
 pub mod routes;
+mod runs;
 mod work;
 
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,11 @@ pub use roadmap::{
     EpicIssueReport, EpicResponse, EpicView, ItemCounts, JoinEpicRequest, JoinEpicResponse,
     LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, ReportEpicIssuesRequest,
     ReportEpicIssuesResponse, RoadmapView, RoadmapWorld, UpdateEpicRequest, UpdateEpicResponse,
+};
+pub use runs::{
+    AskRoadmapRunRequest, AskRoadmapRunResponse, ClaimRoadmapRunRequest, ClaimRoadmapRunResponse,
+    CompleteRoadmapRunRequest, FailRoadmapRunRequest, ListRoadmapRunsQuery, RoadmapRunResponse,
+    RoadmapRunView, RoadmapRunsResponse, ScopeKind, ScopeRuns,
 };
 pub use work::{
     ActionResponse, ActionsResponse, ClaimJobResponse, ClaimRequest, CompleteActionRequest,

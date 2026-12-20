@@ -13,13 +13,15 @@ use decisions_core::expectation::{Expectation, Team};
 use decisions_core::grading::Grading;
 use decisions_core::ids::{
     ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, EventId, ExpectationId,
-    GroupingRunId, IdempotencyKey, JobId, Login, MeetingId, QuestionId, Repo, TeamName, ThreadId,
+    GroupingRunId, IdempotencyKey, JobId, Login, MeetingId, QuestionId, Repo, RoadmapRunId,
+    TeamName, ThreadId,
 };
 use decisions_core::inbox::{DraftState, InboxDraft};
 use decisions_core::job::{GradingJob, JobState};
 use decisions_core::meeting::Meeting;
 use decisions_core::nudge::{NudgeRecord, NudgeSettings};
 use decisions_core::question::Question;
+use decisions_core::roadmap::runs::RoadmapRun;
 use decisions_core::roadmap::{Category, Epic, GroupingRun, IssueRef};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -94,6 +96,7 @@ pub(crate) enum Numbered {
     Epics,
     GroupingRuns,
     Meetings,
+    RoadmapRuns,
 }
 
 /// The number the next row of a table gets. Rows are never removed from
@@ -111,6 +114,7 @@ pub(crate) fn next_number(conn: &Connection, table: Numbered) -> Run<u64> {
         Numbered::Epics => "SELECT COALESCE(MAX(number), 0) + 1 FROM epics",
         Numbered::GroupingRuns => "SELECT COALESCE(MAX(number), 0) + 1 FROM grouping_runs",
         Numbered::Meetings => "SELECT COALESCE(MAX(number), 0) + 1 FROM meetings",
+        Numbered::RoadmapRuns => "SELECT COALESCE(MAX(number), 0) + 1 FROM roadmap_runs",
     };
     let next: i64 = conn.query_row(sql, [], |row| row.get(0))?;
     Ok(uint(next))
@@ -405,6 +409,8 @@ pub(crate) struct NewEvent<'a> {
     pub(crate) epic: Option<&'a EpicId>,
     /// The meeting a change is about.
     pub(crate) meeting: Option<&'a MeetingId>,
+    /// The run of a roadmap job a change is about.
+    pub(crate) roadmap_run: Option<&'a RoadmapRunId>,
     pub(crate) only_for: Option<&'a Login>,
     pub(crate) version: Option<u64>,
     pub(crate) change: Option<ChangeKind>,
@@ -431,9 +437,9 @@ pub(crate) fn insert_event(conn: &Connection, new: &NewEvent<'_>) -> Run<()> {
     conn.prepare_cached(
         "INSERT INTO events
              (seq, at, decision, draft, only_for, version, change, id, kind, who, thread,
-              summary, detail, expectation, question, roadmap, epic, meeting)
+              summary, detail, expectation, question, roadmap, epic, meeting, roadmap_run)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                 ?18)",
+                 ?18, ?19)",
     )?
     .execute(params![
         int(new.seq),
@@ -456,6 +462,7 @@ pub(crate) fn insert_event(conn: &Connection, new: &NewEvent<'_>) -> Run<()> {
         new.roadmap.then_some(1_i64),
         new.epic.map(EpicId::as_str),
         new.meeting.map(MeetingId::as_str),
+        new.roadmap_run.map(RoadmapRunId::as_str),
     ])?;
     Ok(())
 }
@@ -482,10 +489,11 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
         Option<i64>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
     let mut statement = conn.prepare_cached(
         "SELECT seq, at, decision, draft, only_for, version, change, expectation, question,
-                roadmap, epic, meeting
+                roadmap, epic, meeting, roadmap_run
          FROM events WHERE seq > ?1 ORDER BY seq LIMIT ?2",
     )?;
     let rows: Vec<Raw> = statement
@@ -503,6 +511,7 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
                 row.get(9)?,
                 row.get(10)?,
                 row.get(11)?,
+                row.get(12)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
@@ -521,12 +530,23 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
                 roadmap,
                 epic,
                 meeting,
+                roadmap_run,
             )| {
                 let seq = uint(seq);
                 let at = parse_ts(&at)?;
                 let only_for = only_for
                     .map(|login| parsed(Login::parse(&login)))
                     .transpose()?;
+                if let Some(run) = roadmap_run {
+                    return Ok(Change {
+                        event: ChangeEvent::RoadmapRun {
+                            seq,
+                            at,
+                            run: parsed(RoadmapRunId::parse(&run))?,
+                        },
+                        only_for,
+                    });
+                }
                 if let Some(meeting) = meeting {
                     return Ok(Change {
                         event: ChangeEvent::Meeting {
@@ -1251,6 +1271,56 @@ pub(crate) fn update_grouping_run(conn: &Connection, run: &GroupingRun) -> Run<(
     Ok(())
 }
 
+/// Every run of a roadmap job, in the order they were asked for.
+pub(crate) fn load_roadmap_runs(conn: &Connection) -> Run<Vec<RoadmapRun>> {
+    let mut statement = conn.prepare_cached("SELECT record FROM roadmap_runs ORDER BY number")?;
+    let records: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    records
+        .iter()
+        .map(|record| from_json(record, "a roadmap run"))
+        .collect()
+}
+
+/// The run of a roadmap job with this id, when there is one.
+pub(crate) fn roadmap_run(conn: &Connection, id: &RoadmapRunId) -> Run<Option<RoadmapRun>> {
+    let record: Option<String> = conn
+        .query_row(
+            "SELECT record FROM roadmap_runs WHERE id = ?1",
+            [id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    record
+        .map(|record| from_json(&record, "a roadmap run"))
+        .transpose()
+}
+
+pub(crate) fn insert_roadmap_run(conn: &Connection, number: u64, run: &RoadmapRun) -> Run<()> {
+    conn.execute(
+        "INSERT INTO roadmap_runs (number, id, kind, run_by, asked_at, record)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            int(number),
+            run.id.as_str(),
+            key_of(&run.kind)?,
+            run.run_by.as_str(),
+            ts(run.asked_at),
+            to_json(run)?
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn update_roadmap_run(conn: &Connection, run: &RoadmapRun) -> Run<()> {
+    conn.execute(
+        "UPDATE roadmap_runs SET record = ?2 WHERE id = ?1",
+        params![run.id.as_str(), to_json(run)?],
+    )?;
+    Ok(())
+}
+
 // -------------------------------------------------------------- idempotency
 
 /// What a filing key made the first time it was used.
@@ -1265,6 +1335,8 @@ pub(crate) enum Filed {
     Grouping(GroupingRunId),
     /// A meeting an app handed in.
     Meeting(MeetingId),
+    /// A run of a roadmap job a computer claimed.
+    RoadmapRun(RoadmapRunId),
 }
 
 pub(crate) fn filed_before(
@@ -1286,6 +1358,7 @@ pub(crate) fn filed_before(
         "epic" => Ok(Filed::Epic(parsed(EpicId::parse(&target))?)),
         "grouping" => Ok(Filed::Grouping(parsed(GroupingRunId::parse(&target))?)),
         "meeting" => Ok(Filed::Meeting(parsed(MeetingId::parse(&target))?)),
+        "roadmapRun" => Ok(Filed::RoadmapRun(parsed(RoadmapRunId::parse(&target))?)),
         _ => Ok(Filed::Draft(parsed(DraftId::parse(&target))?)),
     })
     .transpose()
@@ -1306,6 +1379,7 @@ pub(crate) fn remember_filing(
         Filed::Epic(id) => ("epic", id.as_str()),
         Filed::Grouping(id) => ("grouping", id.as_str()),
         Filed::Meeting(id) => ("meeting", id.as_str()),
+        Filed::RoadmapRun(id) => ("roadmapRun", id.as_str()),
     };
     conn.execute(
         "INSERT INTO idempotency (login, key, kind, target, created_at)

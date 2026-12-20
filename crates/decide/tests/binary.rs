@@ -357,7 +357,7 @@ fn should_serve_mcp_on_standard_input_and_output() {
         .collect();
     assert_eq!(answers.len(), 4);
     assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 22);
+    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 24);
     assert_eq!(answers[2]["result"]["structuredContent"]["id"], "L-1");
     assert_eq!(answers[2]["result"]["isError"], false);
     assert_eq!(

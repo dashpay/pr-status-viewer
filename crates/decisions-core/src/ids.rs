@@ -591,6 +591,16 @@ text_id!(
 exact_eq!(GroupingRunId);
 
 text_id!(
+    /// The id of one run of a roadmap job, such as "What's left?" asked of
+    /// an epic or a category. 1 to 64 letters, digits, `_` or `-`.
+    RoadmapRunId,
+    "roadmap run id",
+    "^[A-Za-z0-9_-]{1,64}$",
+    is_plain_token
+);
+exact_eq!(RoadmapRunId);
+
+text_id!(
     /// The id of a history event. 1 to 64 letters, digits, `_` or `-`.
     EventId,
     "event id",
