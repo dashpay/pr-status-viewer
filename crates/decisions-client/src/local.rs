@@ -156,6 +156,7 @@ pub const NOT_LOCAL: &[&str] = &[
     port::PutCategory::NAME,
     port::RemoveCategory::NAME,
     port::ReportEpicIssues::NAME,
+    port::ReportEpicItems::NAME,
     // The automatic grouping changes the team's roadmap, and its runs are
     // handed out by the team's service: one for the whole team.
     port::ClaimGrouping::NAME,

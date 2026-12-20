@@ -124,8 +124,14 @@ pub const MAX_EPIC_ISSUE_REPORTS: usize = 500;
 pub const MAX_OBSERVED_TEXT_CHARS: usize = 300;
 /// Most pull requests in one report of what an app saw.
 pub const MAX_PULL_REQUEST_REPORTS: usize = 500;
+/// Most issues and pull requests in one report of what an app saw of the
+/// things that belong to epics.
+pub const MAX_EPIC_ITEM_REPORTS: usize = 200;
 /// Most categories one report of the automatic grouping may make.
 pub const MAX_GROUPING_NEW_CATEGORIES: usize = 10;
+/// Most existing epics one report of the automatic grouping may set the
+/// areas of.
+pub const MAX_GROUPING_AREA_SETTINGS: usize = 100;
 /// Most epics one report of the automatic grouping may make.
 pub const MAX_GROUPING_NEW_EPICS: usize = 30;
 /// Most joins in one report of the automatic grouping.

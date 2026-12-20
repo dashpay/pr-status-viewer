@@ -1,5 +1,25 @@
 {
   "$defs": {
+    "Area": {
+      "description": "One of the three areas of the team's work. In JSON it is one word: `mobile`, `platform` or `core`.",
+      "oneOf": [
+        {
+          "const": "mobile",
+          "description": "The wallets on phones and the libraries they are built on.",
+          "type": "string"
+        },
+        {
+          "const": "platform",
+          "description": "Dash Platform: the chain, its SDKs and its tools.",
+          "type": "string"
+        },
+        {
+          "const": "core",
+          "description": "Dash Core: the node and the libraries close to it.",
+          "type": "string"
+        }
+      ]
+    },
     "CategoryName": {
       "description": "The short name of a roadmap category, such as `pqai`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen. The same form as a team's name.",
       "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
@@ -79,12 +99,52 @@
       "pattern": "^E-[1-9][0-9]*$",
       "type": "string"
     },
+    "GithubState": {
+      "description": "Where an issue or a pull request stands on GitHub, as an app saw it. In JSON it is one word, such as `merged`.",
+      "oneOf": [
+        {
+          "const": "open",
+          "description": "Open: an open issue, or an open pull request (a draft too).",
+          "type": "string"
+        },
+        {
+          "const": "completed",
+          "description": "An issue closed as completed. An issue closed with no reason given is completed, as GitHub closes one by default.",
+          "type": "string"
+        },
+        {
+          "const": "notPlanned",
+          "description": "An issue closed as not planned.",
+          "type": "string"
+        },
+        {
+          "const": "duplicate",
+          "description": "An issue closed as a duplicate of another.",
+          "type": "string"
+        },
+        {
+          "const": "merged",
+          "description": "A merged pull request.",
+          "type": "string"
+        },
+        {
+          "const": "closed",
+          "description": "A pull request closed without merging.",
+          "type": "string"
+        }
+      ]
+    },
     "Held": {
       "description": "Which fields of an epic a person has set by hand. The import and the automatic grouping never change a field that is held.",
       "properties": {
         "anchor": {
           "default": false,
           "description": "True once a person has set the GitHub issue that is the epic, or said that it has none.",
+          "type": "boolean"
+        },
+        "areas": {
+          "default": false,
+          "description": "True once a person has set the areas it is in, or said that it is in none (its area is then guessed from its project).",
           "type": "boolean"
         },
         "category": {
@@ -266,6 +326,17 @@
         "item": {
           "$ref": "#/$defs/Item",
           "description": "What belongs to the epic."
+        },
+        "seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sighting"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For an issue or a pull request: what an app last saw of it on GitHub. Left out until one has reported it, and always for a decision, a question or an expectation. Noting it does not raise the epic's version."
         }
       },
       "required": [
@@ -336,6 +407,38 @@
       "description": "A GitHub repository as `owner/name`, such as `dashpay/platform`. Equal without regard to letter case, as on GitHub.",
       "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$",
       "type": "string"
+    },
+    "Sighting": {
+      "description": "What an app last saw of an issue or a pull request that belongs to an epic. The register does not treat it as the truth, only as the last thing seen, so that a screen can show it where GitHub is not read.",
+      "properties": {
+        "closedAt": {
+          "description": "When it was merged or closed, while it is. `None` while it is open, and when GitHub gave no time.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observedAt": {
+          "description": "When this was first seen. A later report of the same thing does not move it.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/GithubState",
+          "description": "Where it stands on GitHub."
+        },
+        "title": {
+          "description": "Its title on GitHub.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "observedAt",
+        "state",
+        "title"
+      ],
+      "type": "object"
     },
     "Source": {
       "description": "Who made an epic, a category or a join, or made a change. In JSON it is an object tagged by `kind`, for example `{\"kind\":\"person\",\"login\":\"sam\"}` or `{\"kind\":\"import\"}`.",
@@ -425,6 +528,14 @@
         }
       ],
       "description": "The GitHub issue that IS this epic, when it has one. No two epics have the same anchor."
+    },
+    "areas": {
+      "default": [],
+      "description": "The areas it is in, each once, in the order of [`Area::ALL`]. Empty when none were set: its area is then guessed from its project ([`Epic::effective_areas`]).",
+      "items": {
+        "$ref": "#/$defs/Area"
+      },
+      "type": "array"
     },
     "category": {
       "anyOf": [

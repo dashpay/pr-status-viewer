@@ -46,10 +46,10 @@ use decisions_core::api::{
     PersonResponse, PlanResponse, PreviewPlanRequest, PutCategoryRequest, PutNudgeSettingsRequest,
     PutTeamRequest, QuestionResponse, QuestionView, ReadFeedQuery, ReadRoadmapQuery,
     RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest,
-    ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportPullRequestsRequest,
-    ReportPullRequestsResponse, ResumeRequest, RoadmapView, StatusFilter, TeamResponse,
-    TeamsResponse, UpdateDecisionRequest, UpdateEpicRequest, UpdateEpicResponse, VersionQuery,
-    WithdrawRequest,
+    ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportEpicItemsRequest,
+    ReportEpicItemsResponse, ReportPullRequestsRequest, ReportPullRequestsResponse, ResumeRequest,
+    RoadmapView, StatusFilter, TeamResponse, TeamsResponse, UpdateDecisionRequest,
+    UpdateEpicRequest, UpdateEpicResponse, VersionQuery, WithdrawRequest,
 };
 use decisions_core::decision::Visibility;
 use decisions_core::expectation::Trace;
@@ -1356,6 +1356,17 @@ impl Hub {
         request: ReportEpicIssuesRequest,
     ) -> Result<ReportEpicIssuesResponse, HubError> {
         self.team::<port::ReportEpicIssues>(&(), &request).await
+    }
+
+    /// Reports what the app saw on GitHub of the issues and pull requests
+    /// in epics, to the team's service only: their titles and where each
+    /// stands. Nothing of a decision is in it, and nothing waits in the
+    /// outbox.
+    pub async fn report_epic_items(
+        &self,
+        request: ReportEpicItemsRequest,
+    ) -> Result<ReportEpicItemsResponse, HubError> {
+        self.team::<port::ReportEpicItems>(&(), &request).await
     }
 
     /// Asks the team's service for a run of the roadmap's automatic

@@ -1,12 +1,15 @@
 // One epic of the roadmap: its title and where it stands; its category, its
-// project and who made it; its summary; its GitHub issue as a link, with
-// what an app last saw of it there. Then "Why it slipped" (`WhyItSlipped`):
-// the backend's slip, causes first. Then "In its way": the open decisions,
-// questions and expectations that hold it up, each as the row its own list
-// shows, opening its page. Then "What belongs to it", grouped by kind: an
-// issue or a pull request opens on GitHub, and only its reference is shown
-// (tasks stay on GitHub); a decision, a question or an expectation opens its
-// page. Each item says who joined it and can be taken out. Last, "Add
+// project, its areas (with "guessed from its project" when none were set),
+// how many of its items are done, and who made it; its summary; its GitHub
+// issue as a link, with what an app last saw of it there. Then "Why it
+// slipped" (`WhyItSlipped`): the backend's slip, causes first. Then "In its
+// way": the open decisions, questions and expectations that hold it up, each
+// as the row its own list shows, opening its page. Then "What belongs to it",
+// grouped by kind: an issue or a pull request opens on GitHub, with the title
+// an app last saw (tasks stay on GitHub); a decision, a question or an
+// expectation opens its page. Each item says where it stands as the backend
+// says it (Done with its day, Dropped, Open, Not read yet), who joined it,
+// and can be taken out. Last, "Add
 // something": one field for a reference, a link or an id.
 //
 // Nothing here decides a rule. What is in the epic's way is the backend's
@@ -17,11 +20,14 @@ import { lazy, Suspense, useEffect, useId, useState, type FormEvent } from "reac
 import type { WhyItSlippedProps } from "./WhyItSlipped";
 import { toDecisionsError } from "../api";
 import { useDecisions } from "../state/store";
-import type { EpicItem, EpicJoin, EpicView } from "../types";
+import type { EpicItem, EpicItemState, EpicJoin, EpicView } from "../types";
 import {
   ITEM_GROUPS,
   ITEM_INPUT_HINT,
+  doneText,
+  epicAreasText,
   issueText,
+  itemStateText,
   itemSentence,
   itemText,
   itemUrl,
@@ -177,6 +183,18 @@ function EpicBody({ view, ...opens }: { view: EpicView } & Opens) {
               <dd>{epic.project}</dd>
             </div>
           )}
+          {view.areas?.length > 0 && (
+            <div>
+              <dt>Areas</dt>
+              <dd>{epicAreasText(view)}</dd>
+            </div>
+          )}
+          {view.progress && doneText(view.progress.all) && (
+            <div>
+              <dt>Progress</dt>
+              <dd>{doneText(view.progress.all)}</dd>
+            </div>
+          )}
           <div>
             <dt>Made by</dt>
             <dd title={exactLocal(epic.createdAt) ?? undefined}>
@@ -311,6 +329,9 @@ function Belongs({ view, me, onOpenDecision, onOpenQuestion, onOpenExpectation }
       setBusy(null);
     }
   };
+  /** Where an item stands, as the backend says it, found by what it is. */
+  const stateOf = (item: EpicItem): EpicItemState | undefined =>
+    view.itemStates?.find((entry) => entry.item.kind === item.kind && itemText(entry.item).toLowerCase() === itemText(item).toLowerCase());
   const openItem = (item: EpicItem) => {
     if (item.kind === "decision") onOpenDecision(item.decision);
     else if (item.kind === "question") onOpenQuestion(item.question);
@@ -337,6 +358,7 @@ function Belongs({ view, me, onOpenDecision, onOpenQuestion, onOpenExpectation }
                 {joins.map((join) => {
                   const text = itemText(join.item);
                   const url = itemUrl(join.item);
+                  const standing = stateOf(join.item);
                   return (
                     <li key={text} className="rm-item">
                       {url ? (
@@ -347,6 +369,12 @@ function Belongs({ view, me, onOpenDecision, onOpenQuestion, onOpenExpectation }
                         <button type="button" className="dl-textlink mono" onClick={() => openItem(join.item)}>
                           {text}
                         </button>
+                      )}{" "}
+                      {join.seen && <span className="rm-item__title selectable">{join.seen.title}</span>}{" "}
+                      {standing && (
+                        <span className={`rm-item__state ${standing.state}`} title={standing.at ? (exactLocal(standing.at) ?? undefined) : undefined}>
+                          {itemStateText(standing.state, standing.at)}
+                        </span>
                       )}{" "}
                       <span className="dim rm-item__by">{joinedByText(join.by, me)}</span>{" "}
                       <button

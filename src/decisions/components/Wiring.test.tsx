@@ -245,7 +245,8 @@ describe("the app with decisions", () => {
     await user.keyboard("{Enter}");
     expect(app.getState().decisionScreen).toEqual({ kind: "roadmap" });
     act(() => app.getState().setPaletteOpen(true));
-    await user.type(screen.getByRole("combobox"), "new epic");
+    // The Roadmap's area drop-down is a combobox too: the palette's is the one to type in.
+    await user.type(screen.getByRole("combobox", { name: "Search pull requests and commands" }), "new epic");
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("dialog", { name: "New epic" })).toBeInTheDocument();
   });

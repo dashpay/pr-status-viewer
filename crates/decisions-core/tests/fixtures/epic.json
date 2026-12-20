@@ -4,6 +4,10 @@
   "summary": "Identity keys that stay safe against a quantum computer.",
   "category": "pqai",
   "project": "dashpay/platform",
+  "areas": [
+    "mobile",
+    "platform"
+  ],
   "anchor": {
     "repo": "dashpay/platform",
     "number": 7012
@@ -18,7 +22,13 @@
       "by": {
         "kind": "machine"
       },
-      "at": "2026-12-17T12:00:00Z"
+      "at": "2026-12-17T12:00:00Z",
+      "seen": {
+        "title": "Key rotation for identity keys",
+        "state": "completed",
+        "closedAt": "2026-12-19T12:00:00Z",
+        "observedAt": "2026-12-19T12:00:00Z"
+      }
     },
     {
       "item": {
@@ -29,7 +39,13 @@
       "by": {
         "kind": "machine"
       },
-      "at": "2026-12-17T12:00:00Z"
+      "at": "2026-12-17T12:00:00Z",
+      "seen": {
+        "title": "Hybrid signer for identity keys",
+        "state": "merged",
+        "closedAt": "2026-12-19T12:00:00Z",
+        "observedAt": "2026-12-19T12:00:00Z"
+      }
     },
     {
       "item": {
@@ -85,11 +101,12 @@
     "category": false,
     "state": true,
     "project": false,
-    "anchor": false
+    "anchor": false,
+    "areas": true
   },
   "observed": {
     "title": "Epic: post-quantum identity keys",
-    "open": true,
+    "open": false,
     "milestone": "v5.2",
     "subIssues": {
       "total": 8,

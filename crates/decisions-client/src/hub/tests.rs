@@ -485,11 +485,12 @@ async fn should_read_the_feed_from_the_teams_service_only() {
 #[tokio::test]
 async fn should_keep_the_roadmap_in_the_teams_service_only() {
     use decisions_core::api::{
-        CreateEpicRequest, EpicFilter, EpicIssueReport, JoinEpicRequest, LeaveEpicRequest,
-        PutCategoryRequest, ReadRoadmapQuery, ReportEpicIssuesRequest, UpdateEpicRequest,
+        CreateEpicRequest, EpicFilter, EpicIssueReport, EpicItemReport, JoinEpicRequest,
+        LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, ReportEpicIssuesRequest,
+        ReportEpicItemsRequest, UpdateEpicRequest,
     };
     use decisions_core::ids::CategoryName;
-    use decisions_core::roadmap::{EpicChange, Item, NewEpic, Source};
+    use decisions_core::roadmap::{Area, EpicChange, GithubState, Item, NewEpic, Source};
 
     let service = TestService::new(&["sam", "ana"]);
     let sam = hub_of(&service, "sam", DeviceKind::Person);
@@ -503,6 +504,7 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
             category: Some(pqai.clone()),
             project: None,
             anchor: None,
+            areas: Vec::new(),
         },
     };
     let seen = || ReportEpicIssuesRequest {
@@ -565,6 +567,25 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
         .await
         .unwrap();
     assert_eq!(joined.epic.counts.issues, 1);
+    // Ana's app reports what it saw of the issue on GitHub: noted on the
+    // epic, which stays at its version.
+    let seen_items = || ReportEpicItemsRequest {
+        items: vec![EpicItemReport {
+            item: Item::Issue {
+                repo: "dashpay/platform".parse().unwrap(),
+                number: 7100,
+            },
+            title: "Key rotation".to_owned(),
+            state: GithubState::Completed,
+            closed_at: None,
+            observed_at: chrono::Utc::now(),
+        }],
+    };
+    let noted = ana.report_epic_items(seen_items()).await.unwrap();
+    assert_eq!(noted.changed, vec![id.clone()]);
+    let after = sam.epic(&id).await.unwrap().epic;
+    assert_eq!(after.epic.version, 3);
+    assert_eq!(after.progress.all.done, 1);
     assert_eq!(
         joined.epic.epic.items[0].by,
         Source::Person {
@@ -588,11 +609,21 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
     let roadmap = sam
         .roadmap(ReadRoadmapQuery {
             show: Some(EpicFilter::All),
+            area: None,
         })
         .await
         .unwrap();
     assert_eq!(roadmap.categories[0].epics.len(), 1);
     assert_eq!(roadmap.uncategorized.len(), 1);
+    // The area travels in the query: no epic here is guessed Core.
+    let core = sam
+        .roadmap(ReadRoadmapQuery {
+            show: Some(EpicFilter::All),
+            area: Some(Area::Core),
+        })
+        .await
+        .unwrap();
+    assert!(core.categories.is_empty() && core.uncategorized.is_empty());
     sam.remove_category(&pqai).await.unwrap();
     assert!(
         sam.roadmap(ReadRoadmapQuery::default())
@@ -608,6 +639,7 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
         "putCategory",
         "createEpic",
         "reportEpicIssues",
+        "reportEpicItems",
         "updateEpic",
         "joinEpic",
         "leaveEpic",
@@ -633,6 +665,8 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
     assert_eq!(error.code, ErrorCode::NotAllowed);
     assert!(error.message.starts_with("An agent's token cannot"));
     let error = api(tool.report_epic_issues(seen()).await.unwrap_err());
+    assert!(error.message.starts_with("An agent's token cannot"));
+    let error = api(tool.report_epic_items(seen_items()).await.unwrap_err());
     assert!(error.message.starts_with("An agent's token cannot"));
     let error = api(tool.remove_category(&pqai).await.unwrap_err());
     assert!(error.message.starts_with("An agent's token cannot"));
@@ -668,6 +702,7 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
             categories_set: Vec::new(),
             left_alone: 0,
             notes: String::new(),
+            areas_set: Vec::new(),
         },
         thread: "thr_grouping".parse().unwrap(),
         model: "claude-fable-5-2".to_owned(),
@@ -722,6 +757,7 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
     unavailable(sam.epic(&id).await.unwrap_err());
     unavailable(sam.create_epic(making()).await.unwrap_err());
     unavailable(sam.report_epic_issues(seen()).await.unwrap_err());
+    unavailable(sam.report_epic_items(seen_items()).await.unwrap_err());
     assert_eq!(sam.outbox().count().await.unwrap(), 0);
     let alone = Hub::new(
         Service::NotSetUp,

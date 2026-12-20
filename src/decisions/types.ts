@@ -751,9 +751,11 @@ export type QuestionMoveKind = QuestionMove["move"];
 export type QuestionRole = "asker" | "asked";
 
 // ---------------------------------------------------------------------------
-// The roadmap (roadmap/mod.rs, change.rs, way.rs). Core's names, with `Epic`
-// or `Roadmap` in front where another record has a type of the same name
-// (`Source`, `Item`, `Join`, `Held`, `Observed`, `Skipped`, `StateKind`).
+// The roadmap (roadmap/mod.rs, area.rs, change.rs, way.rs, progress.rs).
+// Core's names, with `Epic` or `Roadmap` in front where another record has a
+// type or a field of the same name (`Source`, `Item`, `Join`, `Held`,
+// `Observed`, `Skipped`, `StateKind`, `Area`: a decision's `area` is a part
+// of a project).
 // ---------------------------------------------------------------------------
 
 /** Who made an epic, a category or a join: a person, the import of a GitHub epic issue, or the automatic grouping. */
@@ -773,11 +775,32 @@ export type EpicItem =
   | { kind: "question"; question: QuestionId }
   | { kind: "expectation"; expectation: ExpectationId };
 
+/** One of the three areas of the team's work. `ROADMAP_AREA_LABEL` has the words. */
+export type RoadmapArea = "mobile" | "platform" | "core";
+
+/** Every area, in the order they are listed (core's `Area::ALL`). */
+export const ROADMAP_AREAS: readonly RoadmapArea[] = ["mobile", "platform", "core"];
+
+/** Where an issue or a pull request stands on GitHub, as an app saw it. */
+export type GithubState = "open" | "completed" | "notPlanned" | "duplicate" | "merged" | "closed";
+
+/** What an app last saw of an issue or a pull request that belongs to an epic. Not the truth, only the last thing seen. */
+export interface Sighting {
+  title: string;
+  state: GithubState;
+  /** When it was merged or closed, while it is and GitHub said. */
+  closedAt: string | null;
+  /** When this was first seen. */
+  observedAt: string;
+}
+
 /** One item that belongs to an epic, with who joined it and when. */
 export interface EpicJoin {
   item: EpicItem;
   by: RoadmapSource;
   at: string;
+  /** For an issue or a pull request: what an app last saw of it. Left out until one reported it, and for the register's own records. */
+  seen?: Sighting;
 }
 
 /** Tagged by `state`. */
@@ -795,6 +818,8 @@ export interface EpicHeld {
   project: boolean;
   /** The GitHub issue that is the epic. */
   anchor: boolean;
+  /** The areas it is in (or that it is in none, so they are guessed). */
+  areas: boolean;
 }
 
 /** Which fields of a category a person has set by hand. The automatic grouping never changes a held field. */
@@ -838,6 +863,8 @@ export interface Epic {
   summary: string | null;
   category: CategoryName | null;
   project: Repo | null;
+  /** The areas set for it, each once, in the order of `ROADMAP_AREAS`. Empty when none: a screen then shows the one guessed from its project (`EpicView.areas`). */
+  areas: RoadmapArea[];
   /** The GitHub issue that IS this epic, when it has one. */
   anchor: IssueRef | null;
   /** What belongs to it, in the order it was joined. */
@@ -860,6 +887,7 @@ export interface NewEpic {
   category?: CategoryName | null;
   project?: Repo | null;
   anchor?: IssueRef | null;
+  areas?: RoadmapArea[];
 }
 
 /** One field of an epic set to a new value: `{"field":"category","value":"pqai"}`. */
@@ -869,7 +897,8 @@ export type EpicChange =
   | { field: "category"; value: CategoryName | null }
   | { field: "project"; value: Repo | null }
   | { field: "anchor"; value: IssueRef | null }
-  | { field: "state"; value: EpicStateKind };
+  | { field: "state"; value: EpicStateKind }
+  | { field: "areas"; value: RoadmapArea[] };
 
 /** A part of an epic that a change is about. */
 export type EpicField = EpicChange["field"] | "items";
@@ -1543,6 +1572,54 @@ export interface ItemCounts {
   pullRequests: number;
 }
 
+/** Where one thing that belongs to an epic stands (core's `ItemState`). `ITEM_STATE_LABEL` has the words. */
+export type ItemState = "open" | "done" | "dropped" | "unseen";
+
+/** How many things are in each state. */
+export interface Tally {
+  done: number;
+  open: number;
+  dropped: number;
+  /** Not seen yet: an issue or a pull request no app has reported. */
+  unseen: number;
+}
+
+/** How far an epic has got: its items by state, all kinds together and by kind. */
+export interface EpicProgress {
+  all: Tally;
+  issues: Tally;
+  pullRequests: Tally;
+  decisions: Tally;
+  questions: Tally;
+  expectations: Tally;
+}
+
+/** Where one item of an epic stands, and when it was done or dropped. */
+export interface EpicItemState {
+  item: EpicItem;
+  state: ItemState;
+  at: string | null;
+}
+
+/** How many epics are in each state. */
+export interface EpicTally {
+  done: number;
+  open: number;
+  dropped: number;
+}
+
+/** What a category (or "no category") adds up to, counting every one of its epics whatever the list shows. */
+export interface Rollup {
+  /** Every area of its epics, set or guessed, in the order of `ROADMAP_AREAS`. */
+  areas: RoadmapArea[];
+  epics: EpicTally;
+  items: Tally;
+  /** How many of its open epics have nothing in them yet. */
+  emptyOpenEpics: number;
+  /** The open decisions, questions and expectations in the way of any of its epics, each once, in filing order. */
+  inTheWay: InTheWay;
+}
+
 /** An epic with what is worked out about it. */
 export interface EpicView {
   epic: Epic;
@@ -1551,6 +1628,14 @@ export interface EpicView {
   /** How many of the expectations in its way are late or at risk today. */
   lateExpectations: number;
   counts: ItemCounts;
+  /** The areas a screen shows: the ones set, or the one guessed from its project. */
+  areas: RoadmapArea[];
+  /** True when `areas` was guessed from its project. */
+  areasGuessed: boolean;
+  /** Its items by state. */
+  progress: EpicProgress;
+  /** Where each item stands, in the order joined. Only in an answer about this one epic, like `slip`. */
+  itemStates?: EpicItemState[];
   /** Why it slipped. Only in an answer about this one epic; a list leaves it out, and so does an older register. */
   slip?: EpicSlip;
 }
@@ -1559,12 +1644,16 @@ export interface CategoryView {
   category: Category;
   /** Open ones first, then by title. */
   epics: EpicView[];
+  /** What every epic of the category adds up to (only those in the area asked for). */
+  rollup: Rollup;
 }
 
 /** Every category in the order of their titles, then the epics in none. */
 export interface RoadmapView {
   categories: CategoryView[];
   uncategorized: EpicView[];
+  /** What every epic in no category adds up to (only those in the area asked for). */
+  uncategorizedRollup: Rollup;
   /** The latest run of the automatic grouping. Null when the roadmap was never grouped automatically. */
   lastGrouping: LastGrouping | null;
 }
@@ -1593,6 +1682,8 @@ export interface GroupingSkipCounts {
   unknownProject: number;
   /** Another rule refused it, such as an epic that is full. */
   refused: number;
+  /** The epic has its areas already, or a person set them by hand. */
+  areasSet: number;
 }
 
 /** One of the reasons a step was skipped. */
@@ -1606,6 +1697,8 @@ export interface GroupingOutcome {
   joined: number;
   /** How many existing epics it put in a category. */
   categoriesSet: number;
+  /** How many existing epics it gave their areas. */
+  areasSet: number;
   /** How many candidates the thread said it chose to join to nothing. */
   leftAlone: number;
   skipped: GroupingSkipCounts;
@@ -1667,6 +1760,8 @@ export interface GroupingInput {
     summary: string | null;
     category: CategoryName | null;
     project: Repo | null;
+    /** The areas set for it; only an epic with none may be given some. */
+    areas: RoadmapArea[];
     state: EpicStateKind;
     items: number;
     examples: string[];
@@ -1703,6 +1798,8 @@ export interface GroupingReport {
   newEpics: { key: string; title: string; summary: string; category: string; project: string }[];
   joins: GroupingJoinEntry[];
   categoriesSet: { epic: string; category: string }[];
+  /** Existing epics with no areas given some: words `mobile`, `platform`, `core`. */
+  areasSet: { epic: string; areas: string[] }[];
   leftAlone: number;
   notes: string;
 }
@@ -1710,9 +1807,20 @@ export interface GroupingReport {
 /** `open`: still open. `closed`: done or dropped. */
 export type EpicFilter = "open" | "closed" | "all";
 
-/** Sent as a query string. Open epics when `show` is not given. */
+/** Sent as a query string. Open epics when `show` is not given; every area when `area` is not. */
 export interface ReadRoadmapQuery {
   show?: EpicFilter | null;
+  /** Only the epics in this area, set or guessed. */
+  area?: RoadmapArea | null;
+}
+
+/** What an app saw of one issue or pull request of an epic on GitHub (core's `EpicItemReport`). Only the mock takes one. */
+export interface EpicItemReport {
+  item: EpicItem;
+  title: string;
+  state: GithubState;
+  closedAt: string | null;
+  observedAt: string;
 }
 
 export interface CreateEpicRequest {

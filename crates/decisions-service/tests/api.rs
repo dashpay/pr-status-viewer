@@ -1120,6 +1120,40 @@ async fn should_carry_the_roadmap_from_an_imported_issue_to_a_done_epic_over_htt
         joined.epic.in_the_way.decisions,
         vec![filed.decision.decision.id.clone()]
     );
+    // Sam's app reports what it saw of that issue on GitHub: noted, and
+    // the epic's version stays. An agent's token cannot report.
+    let items = serde_json::json!({
+        "items": [{
+            "item": issue,
+            "title": "Key rotation",
+            "state": "completed",
+            "closedAt": "2026-12-18T12:00:00Z",
+            "observedAt": "2026-12-18T12:00:00Z"
+        }]
+    });
+    let reply = post("/api/v1/epics/observed/items")
+        .bearer(&tool)
+        .json(&items)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    let noted: decisions_core::api::ReportEpicItemsResponse = post("/api/v1/epics/observed/items")
+        .bearer(&sam)
+        .json(&items)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(noted.changed.len(), 1);
+    let after: EpicResponse = get("/api/v1/epics/R-1").bearer(&ana).send(app).await.json();
+    assert_eq!(after.epic.epic.version, 3);
+    assert_eq!(after.epic.progress.issues.done, 1);
+    // The roadmap can be read for one area.
+    let core: RoadmapView = get("/api/v1/roadmap?show=all&area=core")
+        .bearer(&ana)
+        .send(app)
+        .await
+        .json();
+    assert!(core.categories.is_empty() && core.uncategorized.is_empty());
     let reply = post("/api/v1/epics/R-2/items")
         .bearer(&tool)
         .json(&serde_json::json!({"version": 1, "item": issue}))

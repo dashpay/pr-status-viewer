@@ -71,9 +71,10 @@ pub use questions::{
 };
 pub use roadmap::{
     CategoryResponse, CategoryView, CreateEpicRequest, CreateEpicResponse, EpicFilter,
-    EpicIssueReport, EpicResponse, EpicView, ItemCounts, JoinEpicRequest, JoinEpicResponse,
-    LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, ReportEpicIssuesRequest,
-    ReportEpicIssuesResponse, RoadmapView, RoadmapWorld, UpdateEpicRequest, UpdateEpicResponse,
+    EpicIssueReport, EpicItemReport, EpicResponse, EpicView, ItemCounts, JoinEpicRequest,
+    JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery,
+    ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportEpicItemsRequest,
+    ReportEpicItemsResponse, RoadmapView, RoadmapWorld, UpdateEpicRequest, UpdateEpicResponse,
 };
 pub use work::{
     ActionResponse, ActionsResponse, ClaimJobResponse, ClaimRequest, CompleteActionRequest,

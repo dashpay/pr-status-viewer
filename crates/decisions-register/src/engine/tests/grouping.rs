@@ -82,6 +82,7 @@ pub(crate) fn empty_report() -> GroupingReport {
         categories_set: Vec::new(),
         left_alone: 0,
         notes: String::new(),
+        areas_set: Vec::new(),
     }
 }
 
@@ -508,6 +509,7 @@ fn should_apply_a_report_as_the_machine_and_only_add() {
         }],
         left_alone: 3,
         notes: " Three backup issues made one epic. ".to_owned(),
+        areas_set: Vec::new(),
     };
     let finished = start + TimeDelta::minutes(12);
     let done = complete(&register, &sam, &claimed.run, report, finished);
@@ -518,6 +520,7 @@ fn should_apply_a_report_as_the_machine_and_only_add() {
         categories_set: 1,
         left_alone: 3,
         skipped: SkipCounts::default(),
+        areas_set: 0,
     };
     assert_eq!(
         done.grouping.state,
@@ -658,6 +661,7 @@ fn should_never_touch_what_a_person_holds_or_took_out_and_never_move_an_item() {
         }],
         left_alone: 2,
         notes: String::new(),
+        areas_set: Vec::new(),
     };
     let done = complete(
         &register,
@@ -681,6 +685,7 @@ fn should_never_touch_what_a_person_holds_or_took_out_and_never_move_an_item() {
             unknown_category: 1,
             unknown_project: 0,
             refused: 0,
+            areas_set: 0,
         }
     );
     assert_eq!(outcome.joined, 2);
@@ -949,6 +954,7 @@ fn should_make_an_epic_with_the_project_a_report_names_and_no_issue() {
                 category: None,
                 project: project.map(repo),
                 anchor: None,
+                areas: Vec::new(),
             },
             rid(number),
             Source::Machine,

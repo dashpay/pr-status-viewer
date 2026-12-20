@@ -3,7 +3,9 @@
 // category", and "Edit" on a category's heading).
 //
 // An epic's form holds its title, its summary, its category (one the register
-// has), its project and its GitHub issue; editing adds where it stands. Only
+// has), its project and its GitHub issue; editing adds where it stands and
+// its areas (Mobile, Platform, Core, as checkboxes: none checked means the
+// area is guessed from its project, and what the person sets is held). Only
 // what changed is sent, at the version the page shows. Every problem the
 // backend returns is shown next to the field it names (`problems[].field`);
 // the rest are listed above the buttons. A new epic's key is made once per
@@ -15,14 +17,16 @@ import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } f
 import { Dialog } from "../../components/ui/Dialog";
 import { toDecisionsError } from "../api";
 import { EPIC_CHANGED_NOTICE, useDecisions } from "../state/store";
-import type { Category, EpicChange, EpicStateKind, EpicView, IssueRef, NewEpic, Problem } from "../types";
-import { categoryNameFrom, EPIC_STATE_LABEL, EPIC_STATES, issueText, parseIssueInput } from "../lib/roadmapText";
+import type { Category, EpicChange, EpicStateKind, EpicView, IssueRef, NewEpic, Problem, RoadmapArea } from "../types";
+import { ROADMAP_AREAS } from "../types";
+import { AREAS_HINT, categoryNameFrom, EPIC_STATE_LABEL, EPIC_STATES, issueText, parseIssueInput, ROADMAP_AREA_LABEL } from "../lib/roadmapText";
 import { useOpenEpic } from "../useNav";
 import { ROADMAP } from "../nav";
 import { newIdempotencyKey } from "./NewDecisionDialog";
 import "./ActionDialogs.css";
 import "./OptionFields.css";
 import "./NewDecisionDialog.css";
+import "./EpicDialogs.css";
 
 /** What a form shows of a failure: the problems by field, and one line for anything else. */
 function useFailure() {
@@ -248,8 +252,20 @@ export function NewEpicDialog({ category, onClose }: { category?: string; onClos
   );
 }
 
-/** The changes between an epic and what the form now holds: only the fields that differ. */
-export function epicChanges(view: EpicView, draft: EpicDraft, state: EpicStateKind, project: string | null, anchor: IssueRef | null): EpicChange[] {
+/** The areas a form holds, each once, in the order they are listed. */
+function inOrder(areas: readonly RoadmapArea[]): RoadmapArea[] {
+  return ROADMAP_AREAS.filter((area) => areas.includes(area));
+}
+
+/** The changes between an epic and what the form now holds: only the fields that differ. `areas` is left alone when not given. */
+export function epicChanges(
+  view: EpicView,
+  draft: EpicDraft,
+  state: EpicStateKind,
+  project: string | null,
+  anchor: IssueRef | null,
+  areas?: readonly RoadmapArea[],
+): EpicChange[] {
   const epic = view.epic;
   const changes: EpicChange[] = [];
   if (draft.title.trim() !== epic.title) changes.push({ field: "title", value: draft.title.trim() });
@@ -262,10 +278,39 @@ export function epicChanges(view: EpicView, draft: EpicDraft, state: EpicStateKi
   const after = anchor ? issueText(anchor).toLowerCase() : "";
   if (before !== after) changes.push({ field: "anchor", value: anchor });
   if (state !== epic.state.state) changes.push({ field: "state", value: state });
+  if (areas) {
+    const chosen = inOrder(areas);
+    if (chosen.join(",") !== inOrder(epic.areas ?? []).join(",")) changes.push({ field: "areas", value: chosen });
+  }
   return changes;
 }
 
-/** "Edit" on an epic's page: its title, summary, category, project, state and GitHub issue. */
+/** The three areas as checkboxes. None checked: the area is guessed from the epic's project. */
+function AreaChecks({ base, areas, onChange, problem }: { base: string; areas: RoadmapArea[]; onChange(areas: RoadmapArea[]): void; problem?: string }) {
+  return (
+    <fieldset className="dl-field rm-areas" aria-describedby={`${base}-areas-hint`}>
+      <legend className="dialog-label">Areas</legend>
+      <div className="rm-areas__list">
+        {ROADMAP_AREAS.map((area) => (
+          <label key={area} className="dl-check">
+            <input
+              type="checkbox"
+              checked={areas.includes(area)}
+              onChange={(event) => onChange(inOrder(event.target.checked ? [...areas, area] : areas.filter((held) => held !== area)))}
+            />
+            {ROADMAP_AREA_LABEL[area]}
+          </label>
+        ))}
+      </div>
+      <span className="dl-field__hint dim" id={`${base}-areas-hint`}>
+        {AREAS_HINT}
+      </span>
+      {problem && <span className="dialog-error">{problem}</span>}
+    </fieldset>
+  );
+}
+
+/** "Edit" on an epic's page: its title, summary, category, project, state, GitHub issue and areas. */
 export function EpicEditDialog({ view, onClose }: { view: EpicView; onClose(): void }) {
   const updateEpic = useDecisions((s) => s.updateEpic);
   const categories = useCategories();
@@ -278,6 +323,7 @@ export function EpicEditDialog({ view, onClose }: { view: EpicView; onClose(): v
     issue: epic.anchor ? issueText(epic.anchor) : "",
   });
   const [state, setState] = useState<EpicStateKind>(epic.state.state);
+  const [areas, setAreas] = useState<RoadmapArea[]>(inOrder(epic.areas ?? []));
   const [busy, setBusy] = useState(false);
   const failure = useFailure();
   const base = useId();
@@ -288,7 +334,7 @@ export function EpicEditDialog({ view, onClose }: { view: EpicView; onClose(): v
     const read = readDraft(draft);
     failure.set(read.problems);
     if (read.problems.length) return;
-    const changes = epicChanges(view, draft, state, read.project, read.anchor);
+    const changes = epicChanges(view, draft, state, read.project, read.anchor, areas);
     if (changes.length === 0) {
       onClose();
       return;
@@ -322,7 +368,11 @@ export function EpicEditDialog({ view, onClose }: { view: EpicView; onClose(): v
               ))}
             </select>
           </Field>
-          <Problems error={failure.error} problems={failure.problems.filter((p) => !KNOWN.test(p.field) && !p.field.startsWith("state"))} />
+          <AreaChecks base={base} areas={areas} onChange={setAreas} problem={failure.of("areas")} />
+          <Problems
+            error={failure.error}
+            problems={failure.problems.filter((p) => !KNOWN.test(p.field) && !p.field.startsWith("state") && !p.field.startsWith("areas"))}
+          />
         </div>
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose}>

@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../../crates/decisions-core/tests/fixtures/epic.json";
 import { DecisionsError } from "../api";
-import type { Category, Decision, Epic, EpicItem, EpicObserved, Expectation, Question, RoadmapSource } from "../types";
+import type { Category, Decision, Epic, EpicItem, EpicObserved, Expectation, GithubState, Question, RoadmapSource, Sighting } from "../types";
 import { mockData } from "./data";
 import { applyMove, fromFiling } from "./expectationEngine";
 import { applyQuestionMove, questionFromFiling } from "./questionEngine";
@@ -20,17 +20,24 @@ import {
   describeItem,
   epicFromIssue,
   epicFromNew,
+  areaOfProject,
+  effectiveAreas,
   epicViewOf,
   hasItem,
   holderOf,
   inTheWay,
   isCategoryName,
+  itemReportProblems,
+  itemStatesOf,
   joinAmong,
   joinItem,
   leaveItem,
+  noLaterThan,
   putCategory,
+  reportSighting,
   roadmapViewOf,
   seeIssue,
+  seeItem,
 } from "./roadmapEngine";
 
 /** Noon UTC on a day of December 2026. */
@@ -53,6 +60,14 @@ const seen = (number: number, title: string, open: boolean, extra: Partial<EpicO
   url: `https://github.com/${REPO}/issues/${number}`,
   observedAt: at(17),
   ...extra,
+});
+
+/** What an app saw of an issue or a pull request, as core's testing `sighting` makes it: closed at noon on the 19th when closed. */
+const sighting = (title: string, state: GithubState, day: number): Sighting => ({
+  title,
+  state,
+  closedAt: state === "open" ? null : at(19),
+  observedAt: at(day),
 });
 
 /** `R-<number>`, made by sam at noon on 2026-12-17. */
@@ -83,14 +98,14 @@ describe("making an epic", () => {
   it("should start open at version 1, with the title held when a person makes it", () => {
     const made = epic(3);
     expect(made).toMatchObject({ id: "R-3", title: "Segwit", state: { state: "open" }, madeBy: sam, version: 1, items: [], leftOut: [], observed: null });
-    expect(made.held).toEqual({ title: true, summary: false, category: false, state: false, project: false, anchor: false });
+    expect(made.held).toEqual({ title: true, summary: false, category: false, state: false, project: false, anchor: false, areas: false });
   });
 
   it("should hold the summary and the category a person gave, and nothing for the machine", () => {
     const fresh = { title: "  Segwit ", summary: " Smaller signatures on chain.\n", category: "pqai", project: REPO, anchor: { repo: REPO, number: 7005 } };
     const byHand = epicFromNew(fresh, "R-1", sam, dec(17));
     expect(byHand).toMatchObject({ title: "Segwit", summary: "Smaller signatures on chain." });
-    expect(byHand.held).toEqual({ title: true, summary: true, category: true, state: false, project: true, anchor: true });
+    expect(byHand.held).toEqual({ title: true, summary: true, category: true, state: false, project: true, anchor: true, areas: false });
     expect(epicFromNew(fresh, "R-2", machine, dec(17)).held).toEqual({
       title: false,
       summary: false,
@@ -98,6 +113,7 @@ describe("making an epic", () => {
       state: false,
       project: false,
       anchor: false,
+      areas: false,
     });
     expect(epicFromNew({ title: "Segwit", summary: "  " }, "R-3", sam, dec(17))).toMatchObject({ summary: null, held: { summary: false } });
   });
@@ -116,7 +132,7 @@ describe("making an epic", () => {
   it("should make the epic of an issue an app saw, done when the issue is closed", () => {
     const made = imported(4, 7005);
     expect(made).toMatchObject({ title: "Epic: post-quantum identity keys", madeBy: theImport, project: REPO, anchor: { repo: REPO, number: 7005 }, version: 1 });
-    expect(made.held).toEqual({ title: false, summary: false, category: false, state: false, project: false, anchor: false });
+    expect(made.held).toEqual({ title: false, summary: false, category: false, state: false, project: false, anchor: false, areas: false });
     expect(made.observed?.milestone).toBe("v5.2");
     const closed = epicFromIssue({ repo: REPO, number: 7006 }, seen(7006, "Epic: withdrawals", false), "R-5", dec(18));
     expect(closed.state).toEqual({ state: "done", at: at(18) });
@@ -178,7 +194,7 @@ describe("changing an epic", () => {
   it("should make each change a person asks for, in one version, and hold what can be held", () => {
     let e = change(imported(1, 7005), sam, 18, [{ field: "title", value: "  Post-quantum keys " }]).epic;
     expect(e).toMatchObject({ title: "Post-quantum keys", version: 2, updatedAt: at(18) });
-    expect(e.held).toEqual({ title: true, summary: false, category: false, state: false, project: false, anchor: false });
+    expect(e.held).toEqual({ title: true, summary: false, category: false, state: false, project: false, anchor: false, areas: false });
     e = change(e, sam, 18, [
       { field: "summary", value: " Identity keys that survive. " },
       { field: "category", value: "pqai" },
@@ -190,7 +206,7 @@ describe("changing an epic", () => {
     expect(e.anchor).toEqual({ repo: REPO, number: 7010 });
     // What was seen was seen of the old issue.
     expect(e.observed).toBeNull();
-    expect(e.held).toEqual({ title: true, summary: true, category: true, state: true, project: true, anchor: true });
+    expect(e.held).toEqual({ title: true, summary: true, category: true, state: true, project: true, anchor: true, areas: false });
     e = change(e, sam, 19, [
       { field: "state", value: "open" },
       { field: "summary", value: "  " },
@@ -375,28 +391,148 @@ describe("what belongs to an epic", () => {
 describe("what an app saw on GitHub", () => {
   it("should note it without raising the version, and keep the time the same sight was first seen", () => {
     const e = imported(1, 7005);
-    const again = seeIssue(e, seen(7005, "Epic: post-quantum identity keys", true, { observedAt: at(20) }), dec(20));
+    const again = seeIssue(e, seen(7005, "Epic: post-quantum identity keys", true, { observedAt: at(20) }));
     expect(again).toEqual({ epic: e, changed: false });
     const progress = seen(7005, "Epic: PQ keys", true, { subIssues: { total: 8, done: 5 }, observedAt: at(21) });
-    const noted = seeIssue(e, progress, dec(21));
+    const noted = seeIssue(e, progress);
     expect(noted.changed).toBe(true);
     // The epic's own title stays: once made, it is its own record.
     expect(noted.epic).toMatchObject({ title: "Epic: post-quantum identity keys", version: 1, updatedAt: at(17), observed: progress });
     // An older sight is ignored.
-    expect(seeIssue(noted.epic, seen(7005, "Old", true, { observedAt: at(18) }), dec(22)).changed).toBe(false);
+    expect(seeIssue(noted.epic, seen(7005, "Old", true, { observedAt: at(18) })).changed).toBe(false);
   });
 
-  it("should mark an epic done when its issue closes, unless a person holds the state", () => {
+  it("should keep an epic open when its issue closes on GitHub: only a person closes one", () => {
     const closed = (day: number) => seen(7005, "Epic: post-quantum identity keys", false, { observedAt: at(day) });
-    const done = seeIssue(imported(1, 7005), closed(20), dec(20));
-    expect(done.epic).toMatchObject({ state: { state: "done", at: at(20) }, version: 2 });
-    expect(seeIssue(done.epic, closed(21), dec(21)).changed).toBe(false);
-    const held = change(imported(2, 7005), sam, 18, [{ field: "state", value: "open" }]).epic;
-    const kept = seeIssue(held, closed(20), dec(20));
-    expect(kept.changed).toBe(true);
-    expect(kept.epic).toMatchObject({ state: { state: "open" }, version: 2, observed: { open: false } });
-    const dropped = change(imported(3, 7005), machine, 18, [{ field: "state", value: "dropped" }]).epic;
-    expect(seeIssue(dropped, closed(20), dec(20)).epic.state.state).toBe("dropped");
+    const noted = seeIssue(imported(1, 7005), closed(20));
+    expect(noted.changed).toBe(true);
+    expect(noted.epic).toMatchObject({ state: { state: "open" }, version: 1, observed: { open: false } });
+    expect(seeIssue(noted.epic, closed(21)).changed).toBe(false);
+  });
+
+  it("should note what an app saw of an item, never raising the version or closing the epic", () => {
+    let e = imported(1, 7005);
+    for (const item of [issue(7100), pullRequest(6101)]) e = join(e, machine, item, 17).epic;
+    const open = sighting("Hybrid signer", "open", 18);
+    const first = seeItem(e, pullRequest(6101), open);
+    expect(first.changed).toBe(true);
+    expect(first.epic.items[1].seen).toEqual(open);
+    expect(first.epic.version).toBe(e.version);
+    expect(seeItem(first.epic, pullRequest(6101), { ...open, observedAt: at(20) }).changed).toBe(false);
+    const merged = sighting("Hybrid signer", "merged", 21);
+    const later = seeItem(first.epic, pullRequest(6101), merged).epic;
+    expect(seeItem(later, pullRequest(6101), open).changed).toBe(false);
+    const all = seeItem(later, issue(7100), sighting("Signer", "completed", 21)).epic;
+    expect(all.state).toEqual({ state: "open" });
+    expect(seeItem(all, issue(9999), open).changed).toBe(false);
+    expect(seeItem(all, { kind: "decision", decision: "D-5" }, open).changed).toBe(false);
+  });
+
+  it("should carry what was seen of an item when a person moves it", () => {
+    let epics = [imported(1, 7005), imported(2, 7006)];
+    epics = joinAmong(epics, "R-1", pullRequest(6101), sam, 1, false, dec(18)).epics;
+    const merged = sighting("Hybrid signer", "merged", 19);
+    epics = [seeItem(epics[0], pullRequest(6101), merged).epic, epics[1]];
+    epics = joinAmong(epics, "R-2", pullRequest(6101), sam, 1, true, dec(20)).epics;
+    expect(epics[1].items[0].seen).toEqual(merged);
+  });
+
+  it("should name every problem of a report of items", () => {
+    const report = (item: EpicItem, state: GithubState) => ({
+      item,
+      title: " Hybrid signer ",
+      state,
+      closedAt: state === "open" ? null : at(19),
+      observedAt: at(20),
+    });
+    expect(itemReportProblems([report(issue(7100), "notPlanned"), report(pullRequest(6101), "merged")])).toEqual([]);
+    const fields = itemReportProblems([
+      report(issue(0), "open"),
+      report(issue(7100), "merged"),
+      { ...report(issue(7101), "open"), title: " " },
+      { ...report(pullRequest(6102), "open"), closedAt: at(19) },
+      report({ kind: "decision", decision: "D-5" }, "open"),
+      report(issue(7100), "completed"),
+    ]).map((p) => p.field);
+    expect(fields).toEqual(["items[0].item.number", "items[1].state", "items[2].title", "items[3].closedAt", "items[4].item", "items[5]"]);
+  });
+
+  it("should clean an item's title as core does: one line, no control, hidden or backtick character, cut", () => {
+    const report = (title: string) => ({ item: issue(7102), title, state: "open" as const, closedAt: null, observedAt: at(20) });
+    expect(reportSighting(report(" Hybrid signer ")).title).toBe("Hybrid signer");
+    expect(reportSighting(report("\u001b[31mHybrid\u200b `signer`\n\tfor keys\u0007")).title).toBe("[31mHybrid signer for keys");
+    expect([...reportSighting(report("é".repeat(310))).title]).toHaveLength(300);
+    expect(itemReportProblems([report("é".repeat(310))])).toEqual([]);
+    expect(itemReportProblems([report("\u001b\u0007\n")]).map((p) => p.field)).toEqual(["items[0].title"]);
+  });
+
+  it("should keep a sight from a clock that runs ahead as seen no later than now", () => {
+    const fast = sighting("Hybrid signer", "open", 19);
+    expect(noLaterThan({ ...fast, observedAt: new Date(Date.UTC(2027, 11, 19, 12)).toISOString() }, dec(19)).observedAt).toBe(at(19));
+    expect(noLaterThan(fast, dec(20))).toEqual(fast);
+    let e = join(epic(1), sam, pullRequest(6101)).epic;
+    e = seeItem(e, pullRequest(6101), noLaterThan({ ...fast, observedAt: at(400) }, dec(19))).epic;
+    const merged = seeItem(e, pullRequest(6101), sighting("Hybrid signer", "merged", 20));
+    expect(merged.changed).toBe(true);
+    expect(merged.epic.items[0].seen?.state).toBe("merged");
+  });
+});
+
+describe("areas and progress", () => {
+  it("should guess the area of a project from core's one table", () => {
+    expect(areaOfProject("dashpay/dash")).toBe("core");
+    expect(areaOfProject("DashPay/Rust-DashCore")).toBe("core");
+    expect(areaOfProject("dashpay/dashwallet-ios")).toBe("mobile");
+    expect(areaOfProject("dashpay/dash-wallet")).toBe("mobile");
+    expect(areaOfProject("dashpay/dashj")).toBe("mobile");
+    expect(areaOfProject("dashpay/platform")).toBe("platform");
+    expect(areaOfProject(null)).toBe("platform");
+    const set = change(epic(1), sam, 18, [{ field: "areas", value: ["core", "mobile", "core"] }]).epic;
+    expect(set.areas).toEqual(["mobile", "core"]);
+    expect(set.held.areas).toBe(true);
+    expect(effectiveAreas(set)).toEqual({ areas: ["mobile", "core"], guessed: false });
+    expect(effectiveAreas(epic(2))).toEqual({ areas: ["platform"], guessed: true });
+    // The machine may set them while nobody holds them, and holds nothing.
+    const byMachine = change(epic(3), machine, 18, [{ field: "areas", value: ["platform"] }]);
+    expect(byMachine.epic.held.areas).toBe(false);
+    expect(change(set, machine, 19, [{ field: "areas", value: ["platform"] }]).skipped).toEqual([
+      { field: "areas", reason: "A person set the areas by hand, so it is not changed automatically." },
+    ]);
+  });
+
+  it("should say where each item stands and count them, by GitHub and by the register", () => {
+    let e = epic(1);
+    for (const item of [issue(1), issue(2), issue(3), pullRequest(4), pullRequest(5), pullRequest(6)]) e = join(e, sam, item).epic;
+    for (const item of [
+      { kind: "decision", decision: "D-1" },
+      { kind: "decision", decision: "D-2" },
+      { kind: "decision", decision: "D-3" },
+      { kind: "decision", decision: "D-9" },
+    ] as EpicItem[]) {
+      e = join(e, sam, item).epic;
+    }
+    e = seeItem(e, issue(1), sighting("Done", "completed", 19)).epic;
+    e = seeItem(e, issue(2), sighting("Not planned", "notPlanned", 19)).epic;
+    e = seeItem(e, pullRequest(4), sighting("Merged", "merged", 19)).epic;
+    e = seeItem(e, pullRequest(5), sighting("Closed", "closed", 19)).epic;
+    e = seeItem(e, pullRequest(6), sighting("Open", "open", 19)).epic;
+    const needsYou = mockData(dec(17)).decisions.find((d) => d.status.state === "needsYou")!;
+    const waiting = (id: string, _anchor: null): Decision => ({ ...needsYou, id, links: [] });
+    const decisions = [
+      { ...waiting("D-1", null), status: { state: "done" }, outcome: { answer: { kind: "other", text: "x" }, note: null, decidedBy: "sam", decidedAt: at(19) } },
+      waiting("D-2", null),
+      { ...waiting("D-3", null), status: { state: "withdrawn" } },
+    ] as Decision[];
+    const world = { decisions, questions: [], expectations: [] };
+    const states = itemStatesOf(e, world);
+    expect(states.map((s) => s.state)).toEqual(["done", "dropped", "unseen", "done", "dropped", "open", "done", "open", "dropped", "unseen"]);
+    expect(states[0].at).toBe(at(19));
+    expect(states[6].at).toBe(at(19));
+    const view = epicViewOf(e, world, dec(20));
+    expect(view.progress.all).toEqual({ done: 3, open: 2, dropped: 3, unseen: 2 });
+    expect(view.progress.pullRequests).toEqual({ done: 1, open: 1, dropped: 1, unseen: 0 });
+    expect(view.areas).toEqual(["platform"]);
+    expect(view.areasGuessed).toBe(true);
   });
 });
 
@@ -519,6 +655,11 @@ describe("the roadmap's layout", () => {
       made(7, "Orphan", "gone"),
     ];
     const all = roadmapViewOf(categories, epics, "all", world, dec(19));
+    // Each part adds up every epic, whatever the list shows.
+    const pqai = roadmapViewOf(categories, epics, "open", world, dec(19)).categories[1];
+    expect(pqai.rollup.epics).toEqual({ done: 1, open: 2, dropped: 0 });
+    expect(pqai.rollup.emptyOpenEpics).toBe(2);
+    expect(pqai.rollup.areas).toEqual(["platform"]);
     expect(all.categories.map((c) => c.category.name)).toEqual(["core", "pqai", "wallet"]);
     expect(all.categories[0].epics).toEqual([]);
     expect(titles(all.categories[1].epics)).toEqual(["segwit", "Voting keys", "Addresses"]);
@@ -531,6 +672,38 @@ describe("the roadmap's layout", () => {
     // Every category is listed, with or without epics.
     expect(closed.categories).toHaveLength(3);
   });
+
+  it("should list only the epics in an area, and only the categories that have one", () => {
+    const categories = [put("wallet", "Wallet"), put("pqai", "PQAI")];
+    const mobile = change(made(1, "Wallet keys", "pqai"), sam, 18, [{ field: "areas", value: ["mobile"] }]).epic;
+    const guessed = change(made(2, "Backups", "wallet"), sam, 18, [{ field: "project", value: "dashpay/dash-wallet" }]).epic;
+    const epics = [mobile, guessed, made(3, "Segwit", "pqai"), made(4, "Loose", null)];
+    const view = roadmapViewOf(categories, epics, "open", world, dec(19), null, "mobile");
+    expect(view.categories.map((c) => c.category.name)).toEqual(["pqai", "wallet"]);
+    expect(titles(view.categories[0].epics)).toEqual(["Wallet keys"]);
+    expect(view.categories[0].rollup.epics.open).toBe(1);
+    expect(view.uncategorized).toEqual([]);
+    expect(view.uncategorizedRollup.epics).toEqual({ done: 0, open: 0, dropped: 0 });
+    const core = roadmapViewOf(categories, epics, "open", world, dec(19), null, "core");
+    expect(core.categories).toEqual([]);
+  });
+
+  it("should count a decision in two epics of one category once", () => {
+    const needsYou = mockData(dec(17)).decisions.find((d) => d.status.state === "needsYou")!;
+    const answered = {
+      ...needsYou,
+      id: "D-1",
+      links: [],
+      status: { state: "done" },
+      outcome: { answer: { kind: "other", text: "x" }, note: null, decidedBy: "sam", decidedAt: at(18) },
+    } as Decision;
+    const tie = (e: Epic) => join(e, sam, { kind: "decision", decision: "D-1" }).epic;
+    const epics = [tie(made(1, "Segwit", "pqai")), tie(made(2, "Addresses", "pqai"))];
+    const view = roadmapViewOf([put("pqai", "PQAI")], epics, "all", { decisions: [answered], questions: [], expectations: [] }, dec(19));
+    expect(view.categories[0].rollup.items).toEqual({ done: 1, open: 0, dropped: 0, unseen: 0 });
+    // Each epic still counts it as its own.
+    expect(view.categories[0].epics.map((v) => v.progress.all.done)).toEqual([1, 1]);
+  });
 });
 
 describe("core's fixture", () => {
@@ -539,11 +712,15 @@ describe("core's fixture", () => {
     const first = change(e, machine, 17, [
       { field: "category", value: "pqai" },
       { field: "summary", value: "Identity keys that stay safe against a quantum computer." },
+      { field: "areas", value: ["platform"] },
     ]);
     expect(first.skipped).toEqual([]);
     e = first.epic;
     for (const item of [issue(7100), issue(7101), pullRequest(6101)]) e = join(e, machine, item, 17).epic;
-    e = change(e, sam, 18, [{ field: "title", value: "Post-quantum identity keys" }]).epic;
+    e = change(e, sam, 18, [
+      { field: "title", value: "Post-quantum identity keys" },
+      { field: "areas", value: ["platform", "mobile"] },
+    ]).epic;
     for (const item of [
       { kind: "decision", decision: "D-15" },
       { kind: "question", question: "Q-3" },
@@ -555,7 +732,11 @@ describe("core's fixture", () => {
     // The machine comes back: what Sam set by hand stays.
     expect(change(e, machine, 19, [{ field: "title", value: "PQ keys" }]).skipped).toHaveLength(1);
     expect(join(e, machine, issue(7101), 19).skipped).not.toBeNull();
-    e = seeIssue(e, seen(7012, "Epic: post-quantum identity keys", true, { subIssues: { total: 8, done: 6 }, observedAt: at(19) }), dec(19)).epic;
+    e = seeItem(e, pullRequest(6101), sighting("Hybrid signer for identity keys", "merged", 19)).epic;
+    e = seeItem(e, issue(7100), sighting("Key rotation for identity keys", "completed", 19)).epic;
+    e = seeIssue(e, seen(7012, "Epic: post-quantum identity keys", false, { subIssues: { total: 8, done: 6 }, observedAt: at(19) })).epic;
+    // Seen closed on GitHub: still open. Only Sam closes it.
+    expect(e.state).toEqual({ state: "open" });
     e = change(e, sam, 20, [{ field: "state", value: "done" }]).epic;
 
     // Core writes whole seconds without a fraction; a JavaScript date writes `.000`.
@@ -564,6 +745,7 @@ describe("core's fixture", () => {
     // Field for field, in core's order.
     expect(Object.keys(e)).toEqual(Object.keys(fixture));
     expect(Object.keys(e.items[0])).toEqual(Object.keys(fixture.items[0]));
+    expect(Object.keys(e.items[0].seen!)).toEqual(Object.keys(fixture.items[0].seen!));
     expect(Object.keys(e.held)).toEqual(Object.keys(fixture.held));
     expect(Object.keys(e.observed!)).toEqual(Object.keys(fixture.observed));
   });

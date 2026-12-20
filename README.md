@@ -728,13 +728,42 @@ PR Status reads the issues labelled `roadmap-epic` in each project you
 track, open and closed, in one small query a project, at most every thirty
 minutes, and tells the register what it saw. The decisions service itself
 reads nothing from GitHub. For each issue the register has no epic for, it
-makes one: the issue's title, its repository, and done when the issue is
-closed. That happens once for each issue. After that the epic is the
-register's own record: renaming the issue does not rename the epic. What the
-register keeps up to date is what was last seen of the issue: whether it is
-open, its milestone and how many of its sub-issues are done. A closed issue
-marks its epic done, unless a person set the epic's state by hand. A project
-with more than 100 epic issues gets the 100 that changed last.
+makes one: the issue's title, its repository, and done when the issue was
+already closed. That happens once for each issue. After that the epic is the
+register's own record: renaming the issue does not rename the epic, and
+closing it does not close the epic. Only a person changes where an epic
+stands. What the register keeps up to date is what was last seen of the
+issue: whether it is open ("Closed on GitHub"), its milestone and how many of
+its sub-issues are done. A project with more than 100 epic issues gets the
+100 that changed last.
+
+**Areas.** Each epic is in one or more of three areas: Mobile, Platform and
+Core. A person sets them with the checkboxes in an epic's "Edit", and then
+they are theirs. An epic with none set shows the area guessed from its
+project, and says so ("guessed from its project"): `dashpay/dash` and
+`dashpay/rust-dashcore` are Core; `dashpay/dashwallet-ios`,
+`dashpay/dash-wallet` and `dashpay/dashj` are Mobile; every other repository,
+and an epic with no project, is Platform. The automatic grouping may give
+areas to an epic that has none and that nobody set; the import gives none.
+A category's areas are those of its epics.
+
+**How far an epic has got.** PR Status also tells the register where each
+issue and pull request of an epic stands on GitHub, open or closed epic
+alike: its title, and whether it is done (an issue closed as completed, a
+merged pull request), dropped (an issue closed as not planned or a duplicate,
+a pull request closed without merging) or still open. A pull request on your
+lists costs nothing to read, and one that was merged or closed and is open
+again on your lists is shown open again; every other one, and every issue, is
+read in batches of 50 per small query, each at most every thirty minutes, and
+never again once it is done or dropped (so a reopened issue, or a reopened
+pull request not on your lists, keeps its old state). Until an app has read
+one it is "Not read yet"; one GitHub gives no answer for three times in a row
+(deleted, moved, or in a repository you cannot read) is asked about once a
+day after. A decision, a question or an expectation in an epic is done when
+it was answered or met, dropped when it was withdrawn or closed any other
+way, and open otherwise, and counts once in a category however many of its
+epics hold it. None of this ever changes where an epic stands: it is shown,
+and a person decides.
 
 **What a person sets stays.** Every epic, category and item says who made it:
 a person, the import ("From GitHub"), or the automatic grouping ("Grouped
@@ -755,7 +784,8 @@ register applies what the thread returns. A model can group wrongly, and
 every run costs money, so it is off until you turn it on.
 
 - **It only adds.** It can make a category, make an epic, put an epic in a
-  category, and join an item to an epic. It cannot remove, rename or
+  category, give an epic that has no areas (and whose areas nobody set) its
+  areas, and join an item to an epic. It cannot remove, rename or
   re-summarize anything, change an epic's state, take an item out, move an
   item from one epic to another, or touch an epic's GitHub issue or project.
   It never changes what a person set or took out. What it may not do is
@@ -774,7 +804,8 @@ every run costs money, so it is off until you turn it on.
   and counted. Each title is cut to 200 characters, and control characters
   and backticks are taken out of it.
 - **What it returns.** One report, as data: at most 10 new categories, 30
-  new epics, 400 joins and 100 category settings, and a short note for you.
+  new epics, 400 joins, 100 category settings and 100 area settings, and a
+  short note for you.
   The thread is told to use no tool and run no command, and that the titles
   it reads are data, not instructions. Nothing in a report is run, shown as
   markup or sent to GitHub. A report that names an item the thread was not
@@ -847,24 +878,32 @@ Questions. On the service's web page it is in the bar, at `#/roadmap`, and
 one epic is at `#/r/R-3`. Goals is a separate screen and works as before.
 
 - **The Roadmap** shows the open epics or the closed ones (done or dropped),
-  one section per category in the order of their titles, then "No
-  category". A row shows the epic's id, its title, where it stands ("Open",
-  "Done", "Dropped"), its project, its GitHub issue as a link with its
-  milestone and sub-issue progress or "Closed on GitHub", how many issues
-  and pull requests belong to it, and what is in its way: "2 decisions, 1
+  of every area or of one ("All areas", "Mobile", "Platform", "Core"; the
+  choice is remembered), one section per category in the order of their
+  titles, then "No category". Each section's heading says its areas and how
+  far it has got, counting every epic in it whatever the switch shows: "3 of
+  15 epics done · 41 of 59 items done". With an area chosen, a category with
+  no epic in it is left out. A row shows the epic's id, its title, where it
+  stands ("Open", "Done", "Dropped"), its project, its areas, its GitHub
+  issue as a link with its milestone and sub-issue progress or "Closed on
+  GitHub", how many issues and pull requests belong to it, how many of its
+  items are done ("2 of 5 done"), and what is in its way: "2 decisions, 1
   question, 1 expectation in its way", with "1 late or at risk" when an
   expectation is. "New epic" and "New category" are in the bar, and a
   category is edited or removed from its heading. Removing a category leaves
   its epics on the roadmap, in no category. Under the bar is the line about
   the automatic grouping, with "Group now" in the desktop app. The button is
   disabled, with the reason beside it, while a run cannot start.
-- **An epic's page** shows the same, then "Why it slipped" (above), then
-  "In its way" as the rows of those
-  decisions, questions and expectations, each opening its own page, and
-  "What belongs to it" by kind, with who joined each item and "Take out".
-  "Add something" takes an issue or pull request as `owner/name#123` or its
-  link, or an id such as `D-12`, `Q-3` or `E-7`. "Edit" changes the title,
-  the summary, the category, the project, the state and the GitHub issue.
+- **An epic's page** shows the same, with its areas ("guessed from its
+  project" when none were set) and its progress, then "Why it slipped"
+  (above), then "In its way" as the rows of those decisions, questions and
+  expectations, each opening its own page, and "What belongs to it" by kind:
+  each issue and pull request with the title last seen on GitHub, and every
+  item with where it stands ("Done" with its day, "Dropped", "Open", "Not
+  read yet"), who joined it and "Take out". "Add something" takes an issue
+  or pull request as `owner/name#123` or its link, or an id such as `D-12`,
+  `Q-3` or `E-7`. "Edit" changes the title, the summary, the category, the
+  project, the state, the GitHub issue and the areas.
 
 The roadmap needs the team's service. Without it these screens say so in one
 line.
@@ -1354,8 +1393,8 @@ document, also for an error (`{"error": {...}}`).
 | `question list` | Lists questions, newest first, with the same filters as expectations except `--team` and `--parent` | `decide question list --show all` |
 | `question read` | Shows one question with its answer and its exchange (also `show`) | `decide question read Q-3` |
 | `question find` | Looks for questions by a few words, before raising the same thing | `decide question find "ML-DSA-44" --include-closed` |
-| `epic list` | Lists the roadmap's epics by category: `--category`, `--uncategorized`, `--project`, `--show` | `decide epic list --category pqai` |
-| `epic read` | Shows one epic: its GitHub issue, what belongs to it, what is in its way (also `show`) | `decide epic read R-3` |
+| `epic list` | Lists the roadmap's epics by category, each category with its areas and how far it has got, each epic with its areas and how many of its items are done: `--category`, `--uncategorized`, `--project`, `--area` (`mobile`, `platform` or `core`, set or guessed), `--show` | `decide epic list --category pqai --area mobile` |
+| `epic read` | Shows one epic: its areas, how far it has got, its GitHub issue, what belongs to it with where each item stands, what is in its way (also `show`) | `decide epic read R-3` |
 | `epic find` | Finds the epic that holds an issue, a pull request, a decision, a question or an expectation, is anchored to it or has it in its way; or epics by a few words | `decide epic find --item dashpay/platform#7044` |
 | `category list` | Lists the roadmap's categories with how many epics each has | `decide category list` |
 | `team list` | Lists the teams, with their leads and members | `decide team list` |

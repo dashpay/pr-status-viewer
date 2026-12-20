@@ -1,7 +1,7 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { ROADMAP_NEEDS_SERVICE } from "../state/store";
+import { ROADMAP_AREA_KEY, ROADMAP_NEEDS_SERVICE } from "../state/store";
 import { PHONE, renderDecisions } from "../testUtils";
 import { DecisionsDialogs } from "./DecisionsDialogs";
 import { Roadmap } from "./Roadmap";
@@ -59,6 +59,62 @@ describe("the Roadmap", () => {
     expect(keys).toHaveTextContent("2 issues, 2 pull requests");
     // An epic with nothing joined says nothing of it.
     expect(row("R-8")).not.toHaveTextContent("issue");
+  });
+
+  it("should give each row its areas and how many of its items are done", async () => {
+    await open();
+    expect(row("R-1")).toHaveTextContent("Mobile, Platform");
+    expect(row("R-1")).toHaveTextContent("2 of 5 done");
+    // Guessed from its project, and nothing joined: no count.
+    expect(row("R-8")).toHaveTextContent("Platform");
+    expect(row("R-8")).not.toHaveTextContent("done");
+  });
+
+  it("should show each category's areas and how far it has got, counting the epics the list leaves out", async () => {
+    await open();
+    expect(section(/^PQAI/).querySelector(".rm-cat__progress")).toHaveTextContent("Mobile, Platform · 0 of 2 epics done · 3 of 8 items done");
+    // The done epic of Wallets is counted while only the open one is listed.
+    expect(section(/^Wallets/).querySelector(".rm-cat__progress")).toHaveTextContent("Mobile, Platform, Core · 1 of 2 epics done · 0 of 3 items done");
+    expect(section(/^No category/).querySelector(".rm-cat__progress")).toHaveTextContent("Platform · 0 of 1 epic done");
+  });
+
+  it("should show only the epics of the area chosen, leave out a category with none, and remember the choice", async () => {
+    localStorage.removeItem(ROADMAP_AREA_KEY);
+    try {
+      const { user, api } = await open();
+      const area = screen.getByRole("combobox", { name: "Area" });
+      expect(area).toHaveValue("");
+      expect(within(area).getAllByRole("option").map((o) => o.textContent)).toEqual(["All areas", "Mobile", "Platform", "Core"]);
+      await user.selectOptions(area, "Mobile");
+      await waitFor(() =>
+        expect(sections()).toEqual([
+          ["PQAI 1 epic", ["R-1"]],
+          ["Wallets 1 epic", ["R-6"]],
+        ]),
+      );
+      // The rollup counts only the epics in the area.
+      expect(section(/^PQAI/).querySelector(".rm-cat__progress")).toHaveTextContent("0 of 1 epic done");
+      expect(localStorage.getItem(ROADMAP_AREA_KEY)).toBe("mobile");
+      // The backend filters: the area travels in the query.
+      expect((await api.roadmap({ show: "open", area: "mobile" })).categories).toHaveLength(2);
+
+      // Opened again, it shows the same area.
+      cleanup();
+      await open();
+      expect(screen.getByRole("combobox", { name: "Area" })).toHaveValue("mobile");
+      expect(sections().map(([name]) => name)).toEqual(["PQAI 1 epic", "Wallets 1 epic"]);
+
+      // Core: only a done epic, so its category is listed and says it has no open one.
+      await userEvent.setup().selectOptions(screen.getByRole("combobox", { name: "Area" }), "Core");
+      await waitFor(() => expect(sections()).toEqual([["Wallets 0 epics", []]]));
+      expect(section(/^Wallets/)).toHaveTextContent("No open epic in this category.");
+
+      await userEvent.setup().selectOptions(screen.getByRole("combobox", { name: "Area" }), "All areas");
+      await waitFor(() => expect(sections()).toHaveLength(4));
+      expect(localStorage.getItem(ROADMAP_AREA_KEY)).toBeNull();
+    } finally {
+      localStorage.removeItem(ROADMAP_AREA_KEY);
+    }
   });
 
   it("should say what is in an epic's way in plain words, with how many are late or at risk, and nothing when nothing is", async () => {
@@ -279,7 +335,7 @@ describe("the Roadmap", () => {
     await waitFor(() => expect(grouping()).toHaveTextContent("Grouping now…"));
     const notes = '<img src=x onerror="alert(1)"> [a link](https://example.org) <b>bold</b>';
     await act(async () => {
-      await (await api.roadmapMock()).finishGrouping({ newCategories: [], newEpics: [], joins: [], categoriesSet: [], leftAlone: 9, notes });
+      await (await api.roadmapMock()).finishGrouping({ newCategories: [], newEpics: [], joins: [], categoriesSet: [], areasSet: [], leftAlone: 9, notes });
     });
     await waitFor(() => expect(grouping()).toHaveTextContent("0 epics made, 0 items joined, 9 left alone, 0 skipped"));
     const shown = grouping().querySelector(".rm-grouping__notes")!;
@@ -393,6 +449,7 @@ describe("the Roadmap", () => {
           { epic: "rotation", item: "dashpay/platform#6170" },
         ],
         categoriesSet: [],
+        areasSet: [],
         leftAlone: 6,
         notes: "",
       });

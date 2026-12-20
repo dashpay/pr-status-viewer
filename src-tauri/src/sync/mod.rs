@@ -33,7 +33,7 @@ use tokio::time::Instant;
 use crate::error::{AppError, AppResult};
 use crate::feed::FeedSnapshot;
 use crate::github::decisions::{GhIssueTitle, GhPrObserved, GhRef};
-use crate::github::roadmap::{GhCandidates, GhEpicIssues};
+use crate::github::roadmap::{GhCandidates, GhEpicIssues, GhItemState};
 use crate::github::types::{GhAccountKind, GhPrAuthor, GhProject};
 use crate::merge::{self, MergeInput, PostedSelfReview, ProjectInput};
 use crate::model::{
@@ -1232,6 +1232,22 @@ where
         self.decisions_read_allowed()?;
         let client = self.client().await.map_err(|e| self.absorb(e))?;
         client.epic_issues(repo).await.map_err(|e| self.absorb(e))
+    }
+
+    /// Where the issues and pull requests that belong to epics stand, in
+    /// ONE small query of at most `github::decisions::BATCH`. Read-only.
+    /// Like the other reads the Decisions area makes by itself, it is not
+    /// made while GitHub's rate limit is in force.
+    pub async fn epic_item_states(&self, items: &[GhRef]) -> AppResult<Vec<GhItemState>> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.decisions_read_allowed()?;
+        let client = self.client().await.map_err(|e| self.absorb(e))?;
+        client
+            .epic_item_states(items)
+            .await
+            .map_err(|e| self.absorb(e))
     }
 
     /// The open issues and open pull requests of `repo`, for the roadmap's

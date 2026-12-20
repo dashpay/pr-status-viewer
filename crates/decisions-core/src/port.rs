@@ -461,6 +461,11 @@ endpoints! {
     /// epic is anchored to gets one.
     ReportEpicIssues = "reportEpicIssues": Post routes::EPICS_OBSERVED,
         (()) api::ReportEpicIssuesRequest => api::ReportEpicIssuesResponse;
+    /// Reports what an app saw on GitHub of the issues and pull requests
+    /// that belong to epics: their titles, and whether each is open,
+    /// done or dropped. Noted on each epic; no state or version changes.
+    ReportEpicItems = "reportEpicItems": Post routes::EPIC_ITEMS_OBSERVED,
+        (()) api::ReportEpicItemsRequest => api::ReportEpicItemsResponse;
     /// Asks to run the automatic grouping of the roadmap on the calling
     /// computer. Answers with the run and what its thread is given.
     ClaimGrouping = "claimGrouping": Post routes::ROADMAP_GROUPING_CLAIM,
@@ -616,6 +621,7 @@ mod tests {
             "/api/v1/categories/pqai"
         );
         assert_eq!(ReportEpicIssues::path(&()), "/api/v1/epics/observed");
+        assert_eq!(ReportEpicItems::path(&()), "/api/v1/epics/observed/items");
         assert_eq!(ReadNudgeSettings::path(&()), "/api/v1/me/nudges");
         assert_eq!(ReadGoogleClient::path(&()), "/api/v1/google-client");
         assert_eq!(ClaimGrouping::path(&()), "/api/v1/roadmap/grouping/claim");
@@ -663,7 +669,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 82);
+        assert_eq!(ENDPOINTS.len(), 83);
     }
 
     #[test]
@@ -826,6 +832,7 @@ mod tests {
             "ReadRoadmapQuery",
             &ReadRoadmapQuery {
                 show: Some(EpicFilter::Closed),
+                area: Some(crate::roadmap::Area::Core),
             },
         );
         assert_flat(

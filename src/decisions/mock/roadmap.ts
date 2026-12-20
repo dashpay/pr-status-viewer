@@ -11,7 +11,10 @@
 // and still show what was last seen of it; one was made by the automatic
 // grouping ("Segwit", in PQAI); one was made by the viewer by hand; one is
 // done. Between them they hold an item of every kind, and the decisions,
-// questions and expectations in their way are the mock's own.
+// questions and expectations in their way are the mock's own. Some have
+// areas a person set and the rest are guessed from their project; an app has
+// reported where some of their issues and pull requests stand, and not
+// others, so the progress lines show every state.
 //
 // The automatic grouping is here too. "Segwit" was made by a finished
 // grouping run, and the data holds that run as the register would store it
@@ -31,6 +34,7 @@ import type {
   EpicChange,
   EpicId,
   EpicItem,
+  EpicItemReport,
   EpicObserved,
   EpicView,
   Expectation,
@@ -45,6 +49,7 @@ import type {
   Problem,
   Question,
   RoadmapSource,
+  Sighting,
 } from "../types";
 import { invalid } from "./expectationEngine";
 import {
@@ -55,15 +60,20 @@ import {
   epicFromIssue,
   epicFromNew,
   epicNumber,
+  holderOf,
   isCategoryName,
+  itemReportProblems,
   joinAmong,
   joinItem,
   lastGroupingOf,
   leaveItem,
   observedProblems,
   putCategory,
+  noLaterThan,
+  reportSighting,
   roadmapViewOf,
   seeIssue,
+  seeItem,
   MAX_EPIC_ISSUE_REPORTS,
   type RoadmapWorld,
 } from "./roadmapEngine";
@@ -130,6 +140,7 @@ export const MOCK_SEEDED_REPORT: GroupingReport = {
   ],
   joins: [`${REPO}#7130`, `${REPO}#7131`, `${REPO}#6140`].map((item) => ({ epic: "segwit", item })),
   categoriesSet: [],
+  areasSet: [],
   leftAlone: 2,
   notes: "Three items about Segwit made one new epic. The flaky test and the contributing guide fit no epic.",
 };
@@ -159,8 +170,20 @@ function seededRun(categories: readonly Category[], epicsThen: readonly Epic[], 
         epicsMade: [segwit],
         joined: 3,
         categoriesSet: 0,
+        areasSet: 0,
         leftAlone: MOCK_SEEDED_REPORT.leftAlone,
-        skipped: { held: 0, takenOut: 0, inAnotherEpic: 0, alreadyThere: 0, closedEpic: 0, joinedTwice: 0, unknownCategory: 0, unknownProject: 0, refused: 0 },
+        skipped: {
+          held: 0,
+          takenOut: 0,
+          inAnotherEpic: 0,
+          alreadyThere: 0,
+          closedEpic: 0,
+          joinedTwice: 0,
+          unknownCategory: 0,
+          unknownProject: 0,
+          refused: 0,
+          areasSet: 0,
+        },
       },
       notes: MOCK_SEEDED_REPORT.notes,
       finishedAt: at(finished),
@@ -176,6 +199,7 @@ function seededRun(categories: readonly Category[], epicsThen: readonly Epic[], 
         summary: epic.summary,
         category: epic.category,
         project: epic.project,
+        areas: epic.areas ?? [],
         state: epic.state.state,
         items: epic.items.length,
         examples: [],
@@ -205,6 +229,9 @@ export function mockGroupingReport(input: GroupingInput, ids: { backups: EpicId;
   // A new epic only when three candidates clearly belong together.
   const makeRotation = rotation.every((ref) => offered.has(ref));
   if (makeRotation) join("key-rotation", ...rotation);
+  // The token rules are Platform work, when nobody gave that epic areas yet.
+  const tokens = input.epics.find((epic) => epic.id === ids.tokens);
+  const areasSet = tokens && tokens.areas.length === 0 ? [{ epic: ids.tokens, areas: ["platform"] }] : [];
   return {
     newCategories: [],
     newEpics: makeRotation
@@ -220,6 +247,7 @@ export function mockGroupingReport(input: GroupingInput, ids: { backups: EpicId;
       : [],
     joins,
     categoriesSet: [],
+    areasSet,
     leftAlone: input.candidates.length - joins.length,
     notes: makeRotation
       ? "Three items about rotating identity keys made one new epic. The flaky test and the contributing guide fit no epic."
@@ -274,6 +302,11 @@ export function mockRoadmapData(now: number, viewer: Login): MockRoadmapData {
   const join = (id: EpicId, by: RoadmapSource, when: number, ...items: EpicItem[]) => {
     for (const item of items) epics[at(id)] = joinItem(epics[at(id)], item, by, epics[at(id)].version, when).epic;
   };
+  /** What an app saw of an issue or a pull request of an epic. */
+  const sighted = (id: EpicId, item: EpicItem, title: string, state: Sighting["state"], when: number) => {
+    const closedAt = state === "open" ? null : new Date(when - 2 * HOUR).toISOString();
+    epics[at(id)] = seeItem(epics[at(id)], item, { title, state, closedAt, observedAt: new Date(when).toISOString() }).epic;
+  };
 
   // Imported, then put in PQAI by the viewer. D-12, a question and an
   // expectation name its GitHub issue, and D-15 was joined by hand: all four
@@ -285,14 +318,19 @@ export function mockRoadmapData(now: number, viewer: Login): MockRoadmapData {
   ]);
   join(keys, MACHINE, ago(8), issue(7101), issue(7102), pullRequest(6101));
   join(keys, me, ago(7), { kind: "decision", decision: "D-15" }, pullRequest(6034));
+  change(keys, me, ago(7), [{ field: "areas", value: ["platform", "mobile"] }]);
+  sighted(keys, pullRequest(6101), "feat(identity): hybrid signer for identity keys", "merged", ago(2));
+  sighted(keys, issue(7101), "Identity keys: key type registry", "completed", ago(2));
+  sighted(keys, issue(7102), "Identity keys: wallet migration", "open", ago(1));
 
   // Imported. D-14 blocks its GitHub issue.
   const service = imported(7017, "Epic: the decisions service", ago(10), { milestone: "v5.2", subIssues: { total: 5, done: 4 } });
   change(service, other, ago(9), [{ field: "category", value: "core-platform" }]);
   join(service, MACHINE, ago(8), issue(7110));
+  sighted(service, issue(7110), "Decisions service: deploy on EC2", "completed", ago(3));
 
-  // Imported. Its issue was closed on GitHub since, but the viewer said it
-  // stays open, so the import leaves the state alone.
+  // Imported. Its issue was closed on GitHub since: that is noted, and the
+  // epic stays open until a person closes it.
   const proofs = imported(7016, "Epic: proofs for every query", ago(10), { milestone: "v5.1", subIssues: { total: 6, done: 6 } });
   change(proofs, me, ago(6), [
     { field: "category", value: "core-platform" },
@@ -301,12 +339,14 @@ export function mockRoadmapData(now: number, viewer: Login): MockRoadmapData {
   epics[at(proofs)] = seeIssue(
     epics[at(proofs)],
     seen(7016, "Epic: proofs for every query", ago(1), { open: false, milestone: "v5.1", subIssues: { total: 6, done: 6 } }),
-    ago(1),
   ).epic;
 
   // Imported from an issue that was already closed: done.
   const withdrawals = imported(7008, "Epic: shielded withdrawals", ago(10), { open: false, milestone: "v5.0", subIssues: { total: 4, done: 4 } });
-  change(withdrawals, other, ago(9), [{ field: "category", value: "wallets" }]);
+  change(withdrawals, other, ago(9), [
+    { field: "category", value: "wallets" },
+    { field: "areas", value: ["platform", "core"] },
+  ]);
 
   // Made by the automatic grouping, which also put it in PQAI and joined
   // what belongs to it: one finished run on a teammate's computer.
@@ -321,6 +361,8 @@ export function mockRoadmapData(now: number, viewer: Login): MockRoadmapData {
     ),
   );
   join(segwit, MACHINE, ago(4), issue(7130), issue(7131), pullRequest(6140));
+  sighted(segwit, pullRequest(6140), "feat(segwit): witness serialization", "merged", ago(1));
+  sighted(segwit, issue(7131), "Segwit: fee rules for witness data", "notPlanned", ago(1));
   const groupingRuns: GroupingRun[] = [seededRun(categories, before, segwit, ago(4))];
 
   // Made by the viewer by hand, with no GitHub issue. A question and an
@@ -335,6 +377,7 @@ export function mockRoadmapData(now: number, viewer: Login): MockRoadmapData {
     ),
   );
   join(backups, me, ago(3), { kind: "question", question: "Q-1" }, { kind: "expectation", expectation: "E-4" }, issue(7150));
+  change(backups, me, ago(3), [{ field: "areas", value: ["mobile"] }]);
 
   // Two more imports: one in a category with a milestone, one in none.
   const tokens = imported(7011, "Epic: token distribution rules", ago(10), { milestone: "v6.0" });
@@ -379,6 +422,8 @@ export type MockRoadmapApi = Pick<
   simulateEpicEdit(id: EpicId, notify?: boolean): void;
   /** An app reports the epic issues it saw on GitHub: core's `reportEpicIssues`. */
   reportEpicIssues(issues: MockEpicIssueReport[]): Promise<{ created: EpicId[]; changed: EpicId[] }>;
+  /** An app reports where the issues and pull requests of epics stand on GitHub: core's `reportEpicItems`. */
+  reportEpicItems(items: EpicItemReport[]): Promise<{ changed: EpicId[] }>;
   /** The automatic grouping joins an item: skipped when a person took it out. */
   joinAsMachine(id: EpicId, item: EpicItem): Promise<{ epic: EpicView; skipped: string | null }>;
   /**
@@ -520,7 +565,7 @@ export function createMockRoadmap(deps: MockRoadmapDeps): MockRoadmapApi {
     async roadmap(query) {
       await wait();
       guard();
-      return roadmapViewOf(categories, epics, query.show ?? "open", await world(), now(), lastGrouping());
+      return roadmapViewOf(categories, epics, query.show ?? "open", await world(), now(), lastGrouping(), query.area ?? null);
     },
 
     async epic(id) {
@@ -639,8 +684,9 @@ export function createMockRoadmap(deps: MockRoadmapDeps): MockRoadmapApi {
       for (const report of issues) {
         const anchor: IssueRef = { repo: report.repo, number: report.number };
         const held = anchoredTo(epics, anchor, null);
+        // Kept as seen no later than now: the app's clock may run ahead.
         if (held) {
-          const seen = seeIssue(held, sight(report), now());
+          const seen = seeIssue(held, noLaterThan(sight(report), now()));
           if (seen.changed) {
             store(seen.epic);
             noted.push(held.id);
@@ -648,7 +694,7 @@ export function createMockRoadmap(deps: MockRoadmapDeps): MockRoadmapApi {
         } else if (!importedIssues.has(key(anchor))) {
           // Each issue makes its epic once. After that the epic is its own record.
           const id = `R-${Math.max(0, ...epics.map((epic) => epicNumber(epic.id))) + 1}`;
-          epics = [...epics, epicFromIssue(anchor, sight(report), id, now())];
+          epics = [...epics, epicFromIssue(anchor, noLaterThan(sight(report), now()), id, now())];
           created.push(id);
         }
         importedIssues.add(key(anchor));
@@ -656,6 +702,28 @@ export function createMockRoadmap(deps: MockRoadmapDeps): MockRoadmapApi {
       // Announced only when something a screen shows changed.
       if (created.length || noted.length) changed();
       return { created, changed: noted };
+    },
+
+    async reportEpicItems(items) {
+      await wait();
+      guard();
+      const problems = itemReportProblems(items);
+      if (problems.length) throw invalid(problems);
+      const noted: EpicId[] = [];
+      for (const report of items) {
+        // An item in no epic (taken out since) is passed over.
+        const holder = holderOf(epics, report.item, "");
+        if (!holder) continue;
+        // Kept as seen no later than now: the app's clock may run ahead.
+        const seen = seeItem(holder, report.item, noLaterThan(reportSighting(report), now()));
+        if (seen.changed) {
+          store(seen.epic);
+          if (!noted.includes(holder.id)) noted.push(holder.id);
+        }
+      }
+      // Announced only when something a screen shows changed.
+      if (noted.length) changed();
+      return { changed: noted };
     },
 
     async joinAsMachine(id, item) {
@@ -707,7 +775,7 @@ export const MOCK_EPICS = {
   keys: "R-1",
   /** Imported, with one decision in its way. */
   service: "R-2",
-  /** Imported; closed on GitHub, kept open by the viewer. */
+  /** Imported; closed on GitHub, and still open: only a person closes an epic. */
   proofs: "R-3",
   /** Imported from a closed issue: done. */
   withdrawals: "R-4",
