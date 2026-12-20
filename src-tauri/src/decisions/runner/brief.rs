@@ -1164,7 +1164,8 @@ mod whats_left_tests {
                 "inTheWay": []
             }],
             "leftOutCount": 0,
-            "previous": null
+            "previous": null,
+            "shortened": null
         }))
         .unwrap()
     }

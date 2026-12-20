@@ -28,6 +28,34 @@ async function loaded(options: Parameters<typeof createMockDecisionsApi>[0] = {}
   return { api, store, stop };
 }
 
+describe("the categories' \"What's left?\" runs", () => {
+  it("should read them once more when a run changes while a read is out", async () => {
+    const { api, store } = await loaded();
+    const real = api.roadmapRuns.bind(api);
+    const reads: (() => void)[] = [];
+    const roadmapRuns = vi.spyOn(api, "roadmapRuns").mockImplementation(async (query) => {
+      // Held until the test lets it go; then answered as the service is now.
+      await new Promise<void>((go) => reads.push(go));
+      return real(query);
+    });
+    const first = store.getState().loadCategoryRuns();
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    // Every heading asks again at once: still one read.
+    void store.getState().loadCategoryRuns();
+    expect(roadmapRuns).toHaveBeenCalledTimes(1);
+    // A run is asked for while the read is out, and its change arrives.
+    await api.askRoadmapRun({ kind: "whatsLeft", scope: { kind: "category", category: "pqai" } });
+    store.setState({ roadmapRunChanges: store.getState().roadmapRunChanges + 1 });
+    void store.getState().loadCategoryRuns();
+    reads[0]();
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    reads[1]();
+    await first;
+    expect(roadmapRuns).toHaveBeenCalledTimes(2);
+    expect(store.getState().roadmapRuns["category:pqai"].runs?.latest.state.state).toBe("asked");
+  });
+});
+
 describe("the decisions store", () => {
   it("should load who the viewer is, Needs me, the open decisions, the inbox and the runner", async () => {
     const { store } = await loaded();

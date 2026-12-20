@@ -273,6 +273,7 @@ impl From<RunError> for ApiError {
             RunError::ClosedEpic(_)
             | RunError::NoOpenEpic(_)
             | RunError::NoProject(_)
+            | RunError::NoProjectInCategory(_)
             | RunError::Running { .. }
             | RunError::Finished => Self::new(ErrorCode::InvalidTransition, message),
             RunError::NotYours { .. }

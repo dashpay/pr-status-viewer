@@ -12,8 +12,9 @@ use decisions_core::roadmap::runs::{
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::decisions::runner::roadmap_runs::{RUNS_ASK_EVERY, switch_off};
+use crate::decisions::runner::roadmap_runs::{RUNS_ASK_EVERY, RUNS_CHECK_EVERY, switch_off};
 use crate::decisions::runner::state::RoadmapRunThread;
+use crate::decisions::testing::settle;
 
 /// The viewer's desktop with both switches on.
 fn bench() -> Bench {
@@ -278,7 +279,7 @@ async fn should_send_nothing_more_for_a_run_the_person_stopped() {
 }
 
 #[tokio::test]
-async fn should_fail_a_run_whose_repository_has_no_project_here_and_start_nothing() {
+async fn should_leave_a_run_whose_repository_has_no_project_here_for_another_computer() {
     let bench = bench();
     *bench.projects.projects.lock().unwrap() = Some(vec![T3Project {
         root: PathBuf::from("/src/dash"),
@@ -288,16 +289,63 @@ async fn should_fail_a_run_whose_repository_has_no_project_here_and_start_nothin
     let asked = ask(&bench, &id).await;
     bench.runner.pass().await;
     assert!(bench.t3.starts().is_empty());
-    let failed = run(&bench, &asked.id).await;
-    assert!(
-        failure(&failed).ends_with(
-            "has no T3 Code project that is a clone of dashpay/platform, so the thread could not be started there."
-        ),
-        "{}",
-        failure(&failed)
-    );
+    assert_eq!(calls(&bench, "claimRoadmapRun"), 0);
+    assert_eq!(run(&bench, &asked.id).await.state, RunState::Asked);
     assert!(held(&bench).is_empty());
+    assert!(bench.state_file().roadmap_runs.claim.is_none());
     assert_eq!(bench.state_file().starts_on(bench.runner.clock.today()), 0);
+    // Nor when the clone gives no default branch to start from.
+    *bench.projects.projects.lock().unwrap() = Some(vec![T3Project {
+        root: PathBuf::from(PROJECT_ROOT),
+        repo: Some(PLATFORM.to_owned()),
+    }]);
+    *bench.projects.default_ref.lock().unwrap() = None;
+    bench.pass_time(RUNS_ASK_EVERY);
+    bench.runner.pass().await;
+    assert_eq!(calls(&bench, "claimRoadmapRun"), 0);
+    assert_eq!(run(&bench, &asked.id).await.state, RunState::Asked);
+}
+
+#[tokio::test]
+async fn a_computer_without_the_project_leaves_waiting_runs_for_another() {
+    let bench = bench();
+    let mut asked = Vec::new();
+    for (n, title) in ["Keys", "Wallet"].iter().enumerate() {
+        let id = bench
+            .world
+            .area
+            .create_epic(CreateEpicRequest {
+                key: decisions_client::fixtures::key(&format!("epic-review-{n}")),
+                epic: NewEpic {
+                    title: (*title).to_owned(),
+                    summary: None,
+                    category: None,
+                    project: Some(repo()),
+                    anchor: None,
+                },
+            })
+            .await
+            .unwrap()
+            .epic
+            .epic
+            .id;
+        asked.push(ask(&bench, &id).await);
+    }
+    *bench.projects.projects.lock().unwrap() = Some(vec![T3Project {
+        root: PathBuf::from("/src/dash"),
+        repo: Some("dashpay/dash".to_owned()),
+    }]);
+    bench.runner.pass().await;
+    let mut failed = 0;
+    for v in &asked {
+        if run(&bench, &v.id).await.state.kind() == RunStateKind::Failed {
+            failed += 1;
+        }
+    }
+    assert_eq!(
+        failed, 0,
+        "{failed} runs another computer could answer were failed here"
+    );
 }
 
 #[tokio::test]
@@ -338,11 +386,11 @@ async fn should_fail_a_run_found_without_a_thread_after_a_restart() {
     let gate = bench.t3.hold_starts();
     let runner = Arc::clone(&bench.runner);
     let pass = tokio::spawn(async move { runner.pass().await });
-    for _ in 0..1000 {
-        if !bench.t3.starts().is_empty() {
-            break;
-        }
-        tokio::task::yield_now().await;
+    // The pass reaches T3 Code after its calls to the register, which take
+    // longer while many tests run at once: wait for it by the clock.
+    let waited = std::time::Instant::now();
+    while bench.t3.starts().is_empty() && waited.elapsed() < Duration::from_secs(10) {
+        tokio::time::sleep(Duration::from_millis(2)).await;
     }
     assert!(held(&bench)[0].starting);
     pass.abort();
@@ -380,4 +428,156 @@ async fn should_fail_rather_than_ask_again_when_the_switch_was_turned_off() {
         failure(&failed)
     );
     assert!(held(&bench).is_empty());
+}
+
+#[tokio::test]
+async fn a_stopped_run_does_not_keep_this_computer_from_the_next_one() {
+    let bench = bench();
+    let id = epic(&bench).await;
+    let first = ask(&bench, &id).await;
+    bench.runner.pass().await;
+    bench
+        .world
+        .area
+        .stop_roadmap_run(first.id.clone())
+        .await
+        .unwrap();
+    let second = ask(&bench, &id).await;
+    bench.pass_time(RUNS_ASK_EVERY * 2);
+    bench.runner.pass().await;
+    assert_eq!(
+        run(&bench, &second.id).await.state.kind(),
+        RunStateKind::Running
+    );
+}
+
+#[tokio::test]
+async fn should_read_a_held_run_back_every_few_minutes_and_drop_it_once_it_was_stopped() {
+    let bench = bench();
+    let id = epic(&bench).await;
+    let asked = ask(&bench, &id).await;
+    bench.runner.pass().await;
+    assert_eq!(held(&bench).len(), 1);
+    settle().await;
+    bench.runner.pass().await;
+    // While its thread works and nothing changes, it is not read back on
+    // every pass...
+    bench.world.service.forget_seen();
+    bench.runner.pass().await;
+    bench.pass_time(RUNS_ASK_EVERY);
+    bench.runner.pass().await;
+    assert_eq!(calls(&bench, "readRoadmapRun"), 0);
+    // ...but every few minutes.
+    bench.pass_time(RUNS_CHECK_EVERY);
+    bench.runner.pass().await;
+    assert_eq!(calls(&bench, "readRoadmapRun"), 1);
+    assert_eq!(held(&bench).len(), 1);
+    // Stopped from elsewhere: the change the register announces makes the
+    // next pass read it back at once, and drop it.
+    bench
+        .world
+        .area
+        .stop_roadmap_run(asked.id.clone())
+        .await
+        .unwrap();
+    settle().await;
+    bench.runner.pass().await;
+    assert!(held(&bench).is_empty());
+    assert_eq!(calls(&bench, "readRoadmapRun"), 2);
+    // What its thread hands in afterwards is not handed in.
+    bench.t3.set(
+        "thr_1",
+        ThreadState::Finished {
+            output: Some(serde_json::to_value(report()).unwrap()),
+        },
+    );
+    bench.runner.pass().await;
+    assert_eq!(calls(&bench, "completeRoadmapRun"), 0);
+    assert_eq!(
+        run(&bench, &asked.id).await.state.kind(),
+        RunStateKind::Stopped
+    );
+}
+
+#[tokio::test]
+async fn should_settle_a_claim_with_no_answer_before_claiming_another() {
+    let bench = bench();
+    let first = ask(&bench, &epic(&bench).await).await;
+    let other = bench
+        .world
+        .area
+        .create_epic(CreateEpicRequest {
+            key: decisions_client::fixtures::key("epic-wallet"),
+            epic: NewEpic {
+                title: "Wallet".to_owned(),
+                summary: None,
+                category: None,
+                project: Some(repo()),
+                anchor: None,
+            },
+        })
+        .await
+        .unwrap()
+        .epic
+        .epic
+        .id;
+    let second = ask(&bench, &other).await;
+    // The claim of the first goes through and its answer is lost.
+    bench.world.service.lose_answers_of(&["claimRoadmapRun"]);
+    bench.runner.pass().await;
+    bench.world.service.lose_answers_of(&[]);
+    let key = bench.state_file().roadmap_runs.claim.unwrap();
+    assert_eq!(key.run, first.id);
+    // Asked again, the register cannot answer right now: the key is kept
+    // and nothing else is claimed.
+    bench.world.service.set_busy(&["claimRoadmapRun"]);
+    bench.pass_time(RUNS_ASK_EVERY);
+    bench.runner.pass().await;
+    assert_eq!(bench.state_file().roadmap_runs.claim, Some(key));
+    assert_eq!(run(&bench, &second.id).await.state, RunState::Asked);
+    // Then it answers: the first is this computer's, with its thread.
+    bench.world.service.set_busy(&[]);
+    bench.pass_time(RUNS_ASK_EVERY);
+    bench.runner.pass().await;
+    assert!(bench.state_file().roadmap_runs.claim.is_none());
+    let state = held(&bench);
+    assert_eq!(state.len(), 1);
+    assert_eq!(state[0].run, first.id);
+    assert_eq!(bench.t3.starts().len(), 1);
+    assert_eq!(run(&bench, &second.id).await.state, RunState::Asked);
+}
+
+#[tokio::test]
+async fn should_follow_a_claim_answered_again_from_when_the_register_gave_it() {
+    let bench = bench();
+    let asked = ask(&bench, &epic(&bench).await).await;
+    bench.world.service.lose_answers_of(&["claimRoadmapRun"]);
+    bench.runner.pass().await;
+    bench.world.service.lose_answers_of(&[]);
+    bench.pass_time(RUNS_ASK_EVERY * 2);
+    bench.runner.pass().await;
+    let taken = run(&bench, &asked.id).await;
+    assert_eq!(taken.state, RunState::Running);
+    assert_eq!(held(&bench)[0].claimed_at, taken.started_at.unwrap());
+}
+
+#[tokio::test]
+async fn should_start_no_thread_when_too_little_of_the_hold_is_left() {
+    let bench = bench();
+    let asked = ask(&bench, &epic(&bench).await).await;
+    bench.world.service.lose_answers_of(&["claimRoadmapRun"]);
+    bench.runner.pass().await;
+    bench.world.service.lose_answers_of(&[]);
+    // The claim is answered again an hour and a half into its hold of
+    // three hours: the thread would get less than its two.
+    bench.pass_time(TimeDelta::minutes(90));
+    bench.runner.pass().await;
+    assert!(bench.t3.starts().is_empty());
+    assert_eq!(bench.state_file().starts_on(bench.runner.clock.today()), 0);
+    assert!(held(&bench).is_empty());
+    let failed = run(&bench, &asked.id).await;
+    assert_eq!(
+        failure(&failed),
+        "This computer's claim was answered with less than two hours of its hold left, too little for the thread, so none was started."
+    );
 }

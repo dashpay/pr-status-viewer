@@ -299,11 +299,16 @@ pub enum RunError {
     /// The category holds no open epic.
     #[error("the category {0} has no open epic to ask about")]
     NoOpenEpic(CategoryName),
-    /// No repository can be named for the thread to read.
+    /// The epic has no project: no repository can be named for the
+    /// thread to read.
     #[error(
         "{0} is about no repository, so there is nothing for the thread to read. Set the project of the epic first"
     )]
     NoProject(String),
+    /// None of the category's open epics has a project: no repository can
+    /// be named for the thread to read.
+    #[error("none of the open epics of {0} has a project. Set the project of an epic first")]
+    NoProjectInCategory(CategoryName),
     /// The run is for another person's computers.
     #[error("this run is for a computer of {run_by}'s, not of {caller}'s")]
     NotYours {
@@ -426,16 +431,19 @@ impl RoadmapRun {
     }
 
     /// True while the run waits for a computer, or a computer holds it,
-    /// at `now`. A second run of the same kind about the same scope is
-    /// not asked for while one is open.
+    /// at `now`. The person who asked it does not get a second run of the
+    /// same kind about the same scope while it is open; another person
+    /// does.
     pub fn is_open_at(&self, now: DateTime<Utc>) -> bool {
         self.state_at(now).0.kind().is_open()
     }
 
     /// Gives up a run that waited too long, or whose computer's hold ran
-    /// out: it failed. Answers true when the run is different now. Called
-    /// before a store writes anything about the run, so that a late
-    /// report from a computer that went away is refused.
+    /// out: it failed. Answers true when the run is different now. A store
+    /// calls it before it writes anything about the run (asking, a claim,
+    /// a report, a failure, a stop), and stores the run given up instead:
+    /// so a report that comes after the hold ran out is refused, and a run
+    /// shown as failed stays failed.
     pub fn give_up_if_expired(&mut self, now: DateTime<Utc>) -> bool {
         if !self.state.kind().is_open() {
             return false;
@@ -514,9 +522,10 @@ impl RoadmapRun {
         self.ended_at = Some(now);
     }
 
-    /// Only the computer that holds a run in flight reports on it. It may
-    /// do so after its hold ran out, as long as nothing has given the run
-    /// up since: the work was done, and refusing it would only waste it.
+    /// Only the computer that holds a run in flight reports on it. This
+    /// looks at the run as stored: a store gives up a run whose hold ran
+    /// out first ([`RoadmapRun::give_up_if_expired`]), so a report that
+    /// comes after that is refused, as the run shows as failed by then.
     pub fn check_holder(&self, device: &DeviceId) -> Result<(), RunError> {
         if !matches!(self.state, RunState::Running) {
             return Err(RunError::Finished);
@@ -665,21 +674,24 @@ fn model_problem(model: &str) -> Option<Problem> {
     }
 }
 
-/// The open run of `kind` about `scope` among `runs` at `now`, when there
-/// is one: a second one is not asked for while it waits or runs.
+/// The open run of `kind` about `scope` that `by` asked for, among `runs`
+/// at `now`, when there is one: they do not get a second one while it
+/// waits or runs. Another person's open run is not theirs, and does not
+/// stop them from asking: each run is answered by its asker's computers.
 pub fn open_run<'a>(
     runs: &'a [RoadmapRun],
     kind: RunKind,
     scope: &RunScope,
+    by: &Login,
     now: DateTime<Utc>,
 ) -> Option<&'a RoadmapRun> {
-    runs.iter()
-        .rev()
-        .find(|run| run.kind == kind && &run.scope == scope && run.is_open_at(now))
+    runs.iter().rev().find(|run| {
+        run.kind == kind && &run.scope == scope && &run.asked_by == by && run.is_open_at(now)
+    })
 }
 
 /// The run that answered last of `kind` about `scope` among `runs`, which
-/// are in the order they were asked for.
+/// are in the order they were asked for, whoever asked it.
 pub fn last_answer<'a>(
     runs: &'a [RoadmapRun],
     kind: RunKind,
@@ -873,8 +885,8 @@ mod tests {
             .unwrap();
         let later = december(20) + TimeDelta::hours(4);
         assert!(!run.is_open_at(later));
-        // Its computer may still report until something gives it up.
-        assert_eq!(run.check_holder(&device("mac")), Ok(()));
+        // A store gives it up before it takes a report, which is then
+        // refused.
         assert!(run.give_up_if_expired(later));
         assert_eq!(
             run.state,
@@ -956,16 +968,19 @@ mod tests {
         );
         let runs = vec![first.clone(), second.clone(), other];
         let now = december(20) + TimeDelta::hours(1);
+        let sam = login("sam");
         assert_eq!(
-            open_run(&runs, RunKind::WhatsLeft, &epic_scope(), now).map(|run| &run.id),
+            open_run(&runs, RunKind::WhatsLeft, &epic_scope(), &sam, now).map(|run| &run.id),
             Some(&second.id)
         );
+        // Sam's open run is Sam's: Ana has none, and may ask her own.
+        assert!(open_run(&runs, RunKind::WhatsLeft, &epic_scope(), &login("ana"), now).is_none());
         assert_eq!(
             last_answer(&runs, RunKind::WhatsLeft, &epic_scope()).map(|run| &run.id),
             Some(&first.id)
         );
         // A day later the second has waited too long and is not open.
-        assert!(open_run(&runs, RunKind::WhatsLeft, &epic_scope(), december(22)).is_none());
+        assert!(open_run(&runs, RunKind::WhatsLeft, &epic_scope(), &sam, december(22)).is_none());
     }
 
     #[test]

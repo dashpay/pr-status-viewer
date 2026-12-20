@@ -150,7 +150,22 @@ describe("the rules", () => {
     const held = taken();
     expect(held.claim?.expiresAt).toBe("2026-12-20T15:01:00Z");
     expect(giveUpIfExpired(held, dec(20, 1) + 4 * HOUR).state).toEqual({ state: "failed", error: RUN_HOLD_RAN_OUT });
-    expect(openRun([held], "whatsLeft", held.scope, dec(20, 5))).toBe(held);
+    expect(openRun([held], "whatsLeft", held.scope, "sam", dec(20, 5))).toBe(held);
+  });
+
+  it("should keep one open run per scope and asker, and show each person their own", () => {
+    const scope = { kind: "epic", epic: "R-1" } as const;
+    const sams = askRun("run_1", "whatsLeft", scope, "Epic 1", REPO, "sam", dec(20));
+    const anas = askRun("run_2", "whatsLeft", scope, "Epic 1", REPO, "ana", dec(20, 1));
+    const runs = [sams, anas];
+    expect(openRun(runs, "whatsLeft", scope, "Sam", dec(20, 2))).toBe(sams);
+    expect(openRun(runs, "whatsLeft", scope, "ana", dec(20, 2))).toBe(anas);
+    expect(openRun(runs, "whatsLeft", scope, "kim", dec(20, 2))).toBeNull();
+    const latest = (who: string) => scopeRunsList(runs, {}, who, dec(20, 2))[0].latest.id;
+    expect(latest("sam")).toBe("run_1");
+    expect(latest("ana")).toBe("run_2");
+    expect(latest("kim")).toBe("run_2");
+    expect(scopeRunsList(runs, { waiting: true }, "sam", dec(20, 2)).map((s) => s.latest.id)).toEqual(["run_1"]);
   });
 
   it("should let only the asker stop a run, and take nothing after", () => {

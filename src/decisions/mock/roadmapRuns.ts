@@ -33,6 +33,7 @@ import {
   lastAnswer,
   openRun,
   runViewOf,
+  sameLogin,
   scopeRunsList,
   scopeTarget,
   stopRun,
@@ -75,6 +76,8 @@ export interface MockRunsApi {
   answerRun(id: string, report?: WhatsLeftReport): Promise<RoadmapRunView>;
   /** It fails with this sentence: core's `failRoadmapRun`. */
   failTheRun(id: string, error: string): Promise<RoadmapRunView>;
+  /** Another person asks, for their own computers: core's `askRoadmapRun` as `who`. */
+  askAs(who: Login, request: AskRoadmapRunRequest): Promise<AskRoadmapRunResponse>;
 }
 
 const fail = (code: DecisionsError["code"], message: string) => new DecisionsError({ code, message });
@@ -157,8 +160,19 @@ export function createMockRoadmapRuns(deps: MockRunsDeps): MockRunsApi {
     return runViewOf(taken, now());
   };
 
+  /** The run, given up first when it waited or ran too long, as core's store does before anything is written. */
+  const current = (id: string): RoadmapRun => {
+    const held = find(id);
+    const run = giveUpIfExpired(held, now());
+    if (run !== held) {
+      put(run);
+      changed(id);
+    }
+    return run;
+  };
+
   const answer = (id: string, report?: WhatsLeftReport): RoadmapRunView => {
-    const run = find(id);
+    const run = current(id);
     if (!run.input) throw fail("invalid_transition", "This run is already over.");
     const { kind: _, ...input } = run.input;
     const kept = acceptReport(run, MOCK_RUN_DEVICE, report ?? mockWhatsLeftReport(input), MOCK_RUN_MODEL);
@@ -185,21 +199,27 @@ export function createMockRoadmapRuns(deps: MockRunsDeps): MockRunsApi {
     }, MOCK_TAKE_MS);
   };
 
+  /** Core's `ask_roadmap_run` as `by`: their own open run of the scope, or a new one. */
+  const ask = async (by: Login, request: AskRoadmapRunRequest): Promise<AskRoadmapRunResponse> => {
+    await seed();
+    const open = openRun(runs, request.kind, request.scope, by, now());
+    if (open) return { run: runViewOf(open, now()), already: true };
+    runs = runs.map((run) => (run.kind === request.kind ? giveUpIfExpired(run, now()) : run));
+    const target = scopeTarget(await deps.world(), request.scope);
+    const run = askRun(`run_${++number}`, request.kind, request.scope, target.title, target.repo, by, now());
+    runs = [...runs, run];
+    changed(run.id);
+    if (sameLogin(by, viewer)) simulate(run.id);
+    return { run: runViewOf(run, now()), already: false };
+  };
+
   return {
     async askRoadmapRun(request) {
       await wait();
       guard();
-      await seed();
-      const open = openRun(runs, request.kind, request.scope, now());
-      if (open) return { run: runViewOf(open, now()), already: true };
-      runs = runs.map((run) => (run.kind === request.kind ? giveUpIfExpired(run, now()) : run));
-      const target = scopeTarget(await deps.world(), request.scope);
-      const run = askRun(`run_${++number}`, request.kind, request.scope, target.title, target.repo, viewer, now());
-      runs = [...runs, run];
-      changed(run.id);
-      simulate(run.id);
-      return { run: runViewOf(run, now()), already: false };
+      return ask(viewer, request);
     },
+    askAs: ask,
     async roadmapRuns(query) {
       await wait();
       guard();
@@ -227,7 +247,7 @@ export function createMockRoadmapRuns(deps: MockRunsDeps): MockRunsApi {
       return answer(id, report);
     },
     async failTheRun(id, error) {
-      const failed = failRun(find(id), MOCK_RUN_DEVICE, error, null, now());
+      const failed = failRun(current(id), MOCK_RUN_DEVICE, error, null, now());
       put(failed);
       changed(id);
       return runViewOf(failed, now());

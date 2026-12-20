@@ -12,7 +12,7 @@ use decisions_client::{
 };
 use decisions_core::Action;
 use decisions_core::api::{ApiError, DeviceToken, Empty, MeResponse};
-use decisions_core::ids::{ActionId, DecisionId, ThreadId};
+use decisions_core::ids::{ActionId, DecisionId, RoadmapRunId, ThreadId};
 use decisions_core::port;
 use tauri::{AppHandle, Emitter};
 
@@ -216,16 +216,19 @@ pub trait RunnerSide: Send + Sync + 'static {
         hub: &'a Hub,
         request: &'a PrepareQuestionRequest,
     ) -> Boxed<'a, Result<ThreadId, ApiError>>;
-    /// The person pressed "Group now": takes a grouping run of the
-    /// roadmap at once and starts its one thread. `Err` says in one
-    /// sentence why no thread runs.
     /// The person asked for a run of a roadmap job ("What's left?") on
     /// this computer: look for runs that wait at once, not within the
     /// minute. Nothing else.
     fn look_for_roadmap_runs(&self) {
         self.wake();
     }
-
+    /// The register announced a change of the run of a roadmap job `run`:
+    /// a run held here is read back on the next pass, to drop it once it
+    /// no longer runs. Nothing else; the runner is woken beside it.
+    fn roadmap_run_changed(&self, _run: &RoadmapRunId) {}
+    /// The person pressed "Group now": takes a grouping run of the
+    /// roadmap at once and starts its one thread. `Err` says in one
+    /// sentence why no thread runs.
     fn group_roadmap_now<'a>(&'a self, hub: &'a Hub) -> Boxed<'a, Result<(), ApiError>>;
     /// Keeps a meeting the person pasted on this computer until a thread
     /// has drafted it. Refused unless both switches are on.

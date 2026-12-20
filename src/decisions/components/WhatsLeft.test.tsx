@@ -75,6 +75,21 @@ describe("What's left on an epic's page", () => {
     expect(app.getState().decisionScreen).toMatchObject({ kind: "decision" });
   });
 
+  it("should let the viewer ask their own when another person's run waits", async () => {
+    const { user, api } = await open("R-5");
+    const part = await section();
+    const runs = await api.roadmapRunsMock();
+    await act(async () => {
+      await runs.askAs("ana", { kind: "whatsLeft", scope: { kind: "epic", epic: "R-5" } });
+    });
+    // Ana's run waits for her computer; it is hers to stop, not the viewer's.
+    expect(await within(part).findByText("Waiting for ana's computer…")).toBeInTheDocument();
+    expect(within(part).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    await user.click(within(part).getByRole("button", { name: "Ask again" }));
+    expect(await within(part).findByText(`Waiting for ${MOCK_VIEWER}'s computer…`)).toBeInTheDocument();
+    expect(within(part).getByRole("button", { name: "Stop" })).toBeInTheDocument();
+  });
+
   it("should stop a run that waits and offer to ask again", async () => {
     const { user } = await open("R-5");
     const part = await section();
@@ -150,12 +165,22 @@ describe("What's left on the Roadmap", () => {
     expect(within(dialog).getByRole("button", { name: "Ask again" })).toBeInTheDocument();
   });
 
-  it("should ask from a heading with no answer, and say why when it cannot", async () => {
+  it("should ask from a heading with no answer, and say why at once when it cannot", async () => {
     const { user } = await roadmap();
     await user.click(await screen.findByRole("button", { name: "What's left? in the category Wallets" }));
     const dialog = await screen.findByRole("dialog", { name: "What's left in Wallets" });
-    // Wallets has one open epic, about no repository: the register says so.
-    await user.click(await within(dialog).findByRole("button", { name: "What's left?" }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("No open epic of wallets is about no repository");
+    // Wallets has one open epic, about no repository: the register says so,
+    // and the one click that opened the dialog shows it.
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("None of the open epics of wallets has a project. Set the project of an epic first.");
+  });
+
+  it("should ask from a heading with no answer and show the run waiting", async () => {
+    const { user } = await roadmap();
+    await user.click(await screen.findByRole("button", { name: "What's left? in the category Core platform" }));
+    const dialog = await screen.findByRole("dialog", { name: "What's left in Core platform" });
+    expect(await within(dialog).findByText(`Waiting for ${MOCK_VIEWER}'s computer…`)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    // The heading says so too.
+    expect(await screen.findByRole("button", { name: "What's left in the category Core platform, waiting" })).toBeInTheDocument();
   });
 });

@@ -8,15 +8,19 @@
 //
 // On an epic's page it is a section of its own (`WhatsLeft`). On the
 // Roadmap, each category's heading has one button (`CategoryWhatsLeft`):
-// "What's left?" asks and opens the category's answer in a dialog (a sheet on
-// a phone); once there is a run, the button only opens it.
+// "What's left?" opens the category's answer in a dialog (a sheet on a phone),
+// which asks as it opens when nothing was asked yet; once there is a run, the
+// button only opens it.
+//
+// A run is its asker's: their own run that waits or runs shows with Stop, and
+// another person's shows where it stands with a button to ask one's own.
 //
 // The UI decides nothing here: which run is the latest, whether it waits,
 // and what an answer says are the backend's. Every text is plain text, never
 // markup. A chunk of its own (`WhatsLeftLazy.tsx`), which keeps the web
 // page's main chunk under 500 kB.
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "../../components/ui/Dialog";
 import { exactLocal } from "../../lib/format";
 import { useNow } from "../../lib/useNow";
@@ -42,6 +46,8 @@ export interface WhatsLeftProps {
   scope: RunScope;
   /** True for an epic that is done or dropped: nothing can be asked about it. */
   closed?: boolean;
+  /** Asks once as it opens, and shows the refusal when there is one (a category's heading). */
+  askOnOpen?: boolean;
 }
 
 /** The answer of the latest run, or of the run that answered last. */
@@ -67,14 +73,22 @@ function useRuns(scope: RunScope) {
 }
 
 /** Everything about the runs of one scope: the button, where the latest stands, and the latest answer. */
-export function WhatsLeftBody({ scope, closed = false }: WhatsLeftProps) {
+export function WhatsLeftBody({ scope, closed = false, askOnOpen = false }: WhatsLeftProps) {
   const state = useRuns(scope);
   const ask = useDecisions((s) => s.askWhatsLeft);
   const stop = useDecisions((s) => s.stopRoadmapRun);
   const me = useDecisions((s) => s.me?.login ?? null);
   const now = useNow();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(askOnOpen);
   const [error, setError] = useState<string | null>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!askOnOpen || asked.current) return;
+    asked.current = true;
+    ask(scope)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false));
+  }, [askOnOpen, ask, scope]);
 
   if (state?.unavailable) {
     return (
@@ -85,8 +99,9 @@ export function WhatsLeftBody({ scope, closed = false }: WhatsLeftProps) {
   }
   const latest = state?.runs?.latest;
   const found = answerOf(latest, state?.runs?.answer);
-  const open = latest?.state.state === "asked" || latest?.state.state === "running";
   const mine = latest != null && me != null && latest.askedBy.toLowerCase() === me.toLowerCase();
+  // Another person's run that waits or runs is theirs: the viewer may ask their own.
+  const open = mine && (latest?.state.state === "asked" || latest?.state.state === "running");
 
   const act = async (step: () => Promise<void>) => {
     if (busy) return;
@@ -117,7 +132,7 @@ export function WhatsLeftBody({ scope, closed = false }: WhatsLeftProps) {
         <div className="wl-status" role="status">
           <span className={`pill wl-state ${latest.state.state}`}>{RUN_STATE_LABEL[latest.state.state]}</span>
           <span className="wl-status__text selectable">{runStatusLine(latest, now)}</span>
-          {open && mine && (
+          {open && (
             <button type="button" className="btn ghost wl-stop" disabled={busy} onClick={() => void act(() => stop(scope, latest.id))}>
               Stop
             </button>
@@ -129,7 +144,7 @@ export function WhatsLeftBody({ scope, closed = false }: WhatsLeftProps) {
           <button type="button" className="btn" disabled={busy} onClick={() => void act(() => ask(scope))}>
             {busy ? "Asking…" : latest ? ASK_AGAIN : ASK_WHATS_LEFT}
           </button>
-          {!latest && <span className="dim wl-hint">A computer of yours that answers “What's left?” reads the code and GitHub, and the answer shows here.</span>}
+          {(!latest || !mine) && <span className="dim wl-hint">A computer of yours that answers “What's left?” reads the code and GitHub, and the answer shows here.</span>}
         </div>
       )}
       {error && (
@@ -159,7 +174,6 @@ export function WhatsLeft(props: WhatsLeftProps) {
 export function CategoryWhatsLeft({ category, title }: { category: string; title: string }) {
   const scope: RunScope = { kind: "category", category };
   const state = useDecisions((s) => s.roadmapRuns[runScopeKey(scope)]);
-  const ask = useDecisions((s) => s.askWhatsLeft);
   const loadAll = useDecisions((s) => s.loadCategoryRuns);
   const changes = useDecisions((s) => s.roadmapRunChanges);
   const [showing, setShowing] = useState(false);
@@ -169,10 +183,11 @@ export function CategoryWhatsLeft({ category, title }: { category: string; title
   const latest = state?.runs?.latest;
   const asked = latest != null;
   const label = asked ? "What's left" : ASK_WHATS_LEFT;
+  const [askOnOpen, setAskOnOpen] = useState(false);
   const onClick = () => {
+    // Nothing asked yet: the dialog asks as it opens, and shows the refusal if there is one.
+    setAskOnOpen(!asked);
     setShowing(true);
-    // The dialog shows the refusal, if there is one.
-    if (!asked) void ask(scope).catch(() => undefined);
   };
   return (
     <>
@@ -189,7 +204,7 @@ export function CategoryWhatsLeft({ category, title }: { category: string; title
       {showing && (
         <Dialog title={`What's left in ${title}`} description="What a computer found done and left in the category's open epics, and work that is not listed." onClose={() => setShowing(false)}>
           <div className="dialog-body">
-            <WhatsLeftBody scope={scope} />
+            <WhatsLeftBody scope={scope} askOnOpen={askOnOpen} />
           </div>
           <div className="dialog-actions">
             <button type="button" className="btn" onClick={() => setShowing(false)}>

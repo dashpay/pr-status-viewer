@@ -31,12 +31,22 @@
 //! When a run is taken. On a pass, with both switches on and no run of
 //! that kind held here, at most once a minute (and at once after the
 //! person asked on this computer): one read of the runs that wait for this
-//! person's computers, then, for the oldest, the day's allowance of
-//! started threads, T3 Code's project of the run's repository, the claim,
-//! and ONE start. A run whose repository has no T3 Code project here is
-//! failed at once with a sentence that says so. A claim carries a key
-//! written to the state file before it is sent, so a claim whose answer
-//! was lost is made again with it.
+//! person's computers, then, for the oldest this computer can answer, the
+//! day's allowance of started threads, T3 Code's project of the run's
+//! repository and the default branch of its clone, the claim, and ONE
+//! start. A run whose repository has no T3 Code project here, or whose
+//! clone gives no default branch, is not claimed: it waits for another
+//! computer of the person's, and the next run is looked at. A claim
+//! carries a key written to the state file before it is sent, so a claim
+//! whose answer was lost is made again with it; until it has its answer,
+//! that claim is the only one made, so its key is never replaced.
+//!
+//! A run held here is read back from the register every few minutes
+//! ([`RUNS_CHECK_EVERY`]), at once when the register announces a change
+//! of it, and before a run of its kind that waits is passed over: once the
+//! register says it no longer runs (the person stopped it, it was given
+//! up, or it ended elsewhere), it is dropped here and this computer is
+//! free for the next one.
 //!
 //! A run is never left hanging, and never gets two threads: it is noted
 //! in the state file before its thread is started, and that the thread is
@@ -62,14 +72,15 @@ use decisions_core::api::{
     ListRoadmapRunsQuery, RoadmapRunView,
 };
 use decisions_core::grading::GraderTier;
-use decisions_core::ids::{IdempotencyKey, RoadmapRunId, ThreadId};
+use decisions_core::ids::{IdempotencyKey, Repo, RoadmapRunId, ThreadId};
 use decisions_core::roadmap::runs::{
     RunInput, RunKind, RunReport, RunStateKind, WhatsLeftReport, run_lease,
 };
 use serde_json::Value;
 
 use super::follow::{
-    Seen, Watch, asked_before_a_restart, could_not_ask, gave_none, not_a_report_plain,
+    Seen, Watch, asked_before_a_restart, could_not_ask, gave_none, hours_in_words,
+    not_a_report_plain,
 };
 use super::projects::{ProjectSource, for_repo};
 use super::state::{PendingRunClaim, RoadmapRunThread};
@@ -78,11 +89,16 @@ use crate::config;
 use crate::decisions::service::{refusal, sentence};
 use crate::decisions::source::{AppSide, HubBuilder};
 use crate::model::RunnerConfig;
+use crate::t3::T3Project;
 use crate::t3::actions::{StartRequest, T3Actions};
 
 /// This computer does not ask the register for the runs that wait for it
 /// more often than this, unless the person just asked on this computer.
 pub const RUNS_ASK_EVERY: TimeDelta = TimeDelta::minutes(1);
+
+/// A run held here whose thread is at work is read back from the register
+/// at least this often, to drop it once it no longer runs there.
+pub const RUNS_CHECK_EVERY: TimeDelta = TimeDelta::minutes(5);
 
 /// What is particular to one kind of run.
 pub(crate) struct Kind {
@@ -212,8 +228,37 @@ fn refused_report(noun: &str, refused: &ApiError) -> String {
 struct Waiting {
     run: RoadmapRunId,
     kind: RunKind,
+    /// The repository its thread would run in, as the list of runs that
+    /// wait said. `None` for a claim sent before with no answer: its
+    /// answer says.
+    repo: Option<Repo>,
     /// The key of a claim sent before with no answer, to send again.
     key: Option<IdempotencyKey>,
+}
+
+/// The T3 Code project of `repo` among `projects` and the branch its
+/// thread starts from, the default branch of that clone. `Err` is why a
+/// thread for a run in `repo` cannot be started on `computer`, as one
+/// plain sentence.
+async fn place_for<P: ProjectSource>(
+    source: &P,
+    projects: &[T3Project],
+    repo: &Repo,
+    computer: Option<&str>,
+) -> Result<(T3Project, String), String> {
+    let Some(project) = for_repo(projects, repo.as_str()) else {
+        return Err(format!(
+            "{} has no T3 Code project that is a clone of {repo}, so the thread could not be started there.",
+            sentence_start(computer)
+        ));
+    };
+    let Some(base) = source.default_ref(&project.root).await else {
+        return Err(format!(
+            "The default branch could not be read from the clone of {repo} at {}, so the thread has nothing to start from.",
+            project.root.display()
+        ));
+    };
+    Ok((project.clone(), base))
 }
 
 impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, P> {
@@ -246,6 +291,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
     fn forget_run(&self, run: &RoadmapRunThread) {
         self.forget_resubmission(run.run.as_str());
         self.run_inputs().remove(run.run.as_str());
+        self.run_reads().remove(run.run.as_str());
         self.change(|state| {
             state.roadmap_runs.held.retain(|held| held.run != run.run);
         });
@@ -294,7 +340,12 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         };
         let watch = Self::run_watch(run, thread);
         match self.look(&watch, now).await {
-            Seen::Running | Seen::Waiting => false,
+            // Its thread is at work: the register says whether the run
+            // still runs, every few minutes and after a change of it.
+            Seen::Running | Seen::Waiting => {
+                self.ended_in_the_register(hub, run, now, RUNS_CHECK_EVERY)
+                    .await
+            }
             Seen::Failed(why) => self.fail_run(hub, run, why).await,
             Seen::HandedIn(Err(failure)) => {
                 self.fail_run(hub, run, gave_none(noun, &failure)).await
@@ -328,6 +379,89 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 self.ask_the_run_thread_again(hub, run, &watch, now).await
             }
         }
+    }
+
+    /// A change of `run` was announced: the next look at it reads it from
+    /// the register, whenever it was read last.
+    pub(super) fn roadmap_run_changed(&self, run: &RoadmapRunId) {
+        self.run_reads().remove(run.as_str());
+    }
+
+    /// True when the register, read again, says that `run` no longer
+    /// runs: the person stopped it, it was given up, or it ended
+    /// elsewhere. Then nothing more is done for it here, and what its
+    /// thread hands in is dropped. It is read only when it was not read
+    /// within `every`, or a change of it was announced since. A register
+    /// that cannot say leaves the run as it is.
+    async fn ended_in_the_register(
+        &self,
+        hub: &Hub,
+        run: &RoadmapRunThread,
+        now: DateTime<Utc>,
+        every: TimeDelta,
+    ) -> bool {
+        let due = self
+            .run_reads()
+            .get(run.run.as_str())
+            .is_none_or(|at| now - *at >= every);
+        if !due {
+            return false;
+        }
+        let read = match hub.roadmap_run(&run.run).await {
+            Ok(read) => read.run,
+            Err(error) => {
+                log::debug!(
+                    "decisions runner: roadmap run {} could not be read back: {error}",
+                    run.run
+                );
+                return false;
+            }
+        };
+        self.run_reads().insert(run.run.as_str().to_owned(), now);
+        let state = read.state.kind();
+        if state == RunStateKind::Running {
+            return false;
+        }
+        log::info!(
+            "decisions runner: roadmap run {} is {} in the register; it is dropped here, and nothing its thread hands in is used",
+            run.run,
+            state.label()
+        );
+        true
+    }
+
+    /// Before a run of `kind` that waits is passed over because this
+    /// computer holds one of that kind: each held run of that kind whose
+    /// thread is at work is read back (unless it was within the minute),
+    /// and dropped when it no longer runs. True when none of that kind is
+    /// held any more.
+    async fn drop_ended_runs(&self, hub: &Hub, kind: RunKind, now: DateTime<Utc>) -> bool {
+        let held: Vec<RoadmapRunThread> = self
+            .state()
+            .roadmap_runs
+            .held
+            .iter()
+            .filter(|held| held.kind == kind && held.thread.is_some() && held.failing.is_none())
+            .cloned()
+            .collect();
+        for run in &held {
+            if self
+                .ended_in_the_register(hub, run, now, RUNS_ASK_EVERY)
+                .await
+            {
+                self.forget_run(run);
+            }
+        }
+        !self.holds(kind)
+    }
+
+    /// True while this computer holds a run of `kind`.
+    fn holds(&self, kind: RunKind) -> bool {
+        self.state()
+            .roadmap_runs
+            .held
+            .iter()
+            .any(|held| held.kind == kind)
     }
 
     /// True unless the report can be seen here not to fit what the thread
@@ -505,8 +639,12 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
 
     /// Asks the register for the runs that wait for this person's
     /// computers, at most once a minute unless the person just asked here,
-    /// and takes the oldest of each kind whose switch is on and that holds
-    /// none here. A claim whose answer was lost is made again first.
+    /// and takes the oldest this computer can answer of each kind whose
+    /// switch is on and that holds none here.
+    ///
+    /// A claim whose answer was lost is made again first, and alone: while
+    /// it has no answer it may have gone through, so no other claim is
+    /// made, and its key is never replaced, until it has one.
     async fn take_waiting_runs(&self, hub: &Hub, settings: &RunnerConfig) {
         let now = self.clock.now();
         let pending = self.state().roadmap_runs.claim.clone();
@@ -522,22 +660,24 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             return;
         }
         self.change(|state| state.roadmap_runs.asked_at = Some(now));
-        let holds = |kind: RunKind| {
-            self.state()
-                .roadmap_runs
-                .held
-                .iter()
-                .any(|held| held.kind == kind)
-        };
 
-        let mut waiting: Vec<Waiting> = Vec::new();
         if let Some(pending) = pending {
-            waiting.push(Waiting {
+            let waiting = Waiting {
                 run: pending.run.clone(),
                 kind: pending.kind,
+                repo: None,
                 key: Some(pending.key),
-            });
+            };
+            if let Err(not) = self.take_run(hub, waiting).await {
+                log::info!(
+                    "decisions runner: the claim of roadmap run {} was not settled ({})",
+                    pending.run,
+                    not.why.code
+                );
+            }
+            return;
         }
+
         let listed = match hub
             .roadmap_runs(ListRoadmapRunsQuery {
                 waiting: true,
@@ -548,40 +688,74 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             Ok(listed) => listed.scopes,
             Err(error) => {
                 log::debug!("decisions runner: the runs that wait could not be read: {error}");
-                if waiting.is_empty() {
-                    return;
-                }
-                Vec::new()
+                return;
             }
         };
         for scope in listed {
             let run = scope.latest;
-            if waiting.iter().any(|held| held.run == run.id) {
+            if !switch_on(run.kind, settings) {
                 continue;
             }
-            waiting.push(Waiting {
-                run: run.id,
+            if self.holds(run.kind) && !self.drop_ended_runs(hub, run.kind, now).await {
+                continue;
+            }
+            let waiting = Waiting {
+                run: run.id.clone(),
                 kind: run.kind,
+                repo: Some(run.repo),
                 key: None,
-            });
-        }
-        for entry in waiting {
-            if !switch_on(entry.kind, settings) || holds(entry.kind) {
+            };
+            let Err(not) = self.take_run(hub, waiting).await else {
                 continue;
-            }
-            if let Err(why) = self.take_run(hub, entry).await {
-                log::info!("decisions runner: no roadmap run was taken ({})", why.code);
+            };
+            log::info!(
+                "decisions runner: roadmap run {} was not taken ({})",
+                run.id,
+                not.why.code
+            );
+            // A claim with no answer is settled before anything else is
+            // claimed. And when nothing can be taken here now (a switch,
+            // the day's allowance, T3 Code), or a run was taken and got no
+            // thread, the pass looks no further.
+            if !not.only_this || self.state().roadmap_runs.claim.is_some() {
+                break;
             }
         }
     }
 
-    /// Takes one run and starts its thread. `Err` is why no thread runs,
-    /// as one plain sentence.
-    async fn take_run(&self, hub: &Hub, waiting: Waiting) -> Result<ThreadId, ApiError> {
+    /// T3 Code's projects on this computer. `Err` is why none can be
+    /// read, as one plain sentence.
+    async fn t3_projects(&self) -> Result<Vec<T3Project>, ApiError> {
+        match self.projects.projects().await {
+            Ok(Some(projects)) => Ok(projects),
+            Ok(None) => Err(refusal(
+                ErrorCode::Unavailable,
+                "T3 Code is not installed on this computer, so no thread can be started here.",
+            )),
+            Err(error) => Err(refusal(
+                ErrorCode::Unavailable,
+                format!(
+                    "T3 Code's projects could not be read: {}",
+                    sentence(&error.to_string())
+                ),
+            )),
+        }
+    }
+
+    /// Takes one run and starts its thread. `Err` is why no thread runs.
+    ///
+    /// A new claim is made only when a thread could start for the run
+    /// here: both switches, the day's allowance, T3 Code, and a project of
+    /// the run's repository whose clone gives its default branch.
+    /// Otherwise nothing is claimed, and the run waits for tomorrow or for
+    /// another computer of the person's. A run this computer holds and
+    /// cannot start a thread for (a claim made again, or something that
+    /// changed after the claim) is failed with the sentence that says why.
+    async fn take_run(&self, hub: &Hub, waiting: Waiting) -> Result<ThreadId, NotTaken> {
         let settings = self.settings();
         let kind = kind_of(waiting.kind);
         if let Some(off) = switch_off(waiting.kind, &settings) {
-            return Err(refusal(ErrorCode::NotAllowed, off));
+            return Err(NotTaken::here(refusal(ErrorCode::NotAllowed, off)));
         }
         // The day's allowance, as for every other started thread. The run
         // is not taken while it is used up: it waits for tomorrow, or for
@@ -589,37 +763,36 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         let cap = config::starts_per_day(&settings);
         let today = self.clock.today();
         if self.state().starts_on(today) >= cap {
-            return Err(refusal(
+            return Err(NotTaken::here(refusal(
                 ErrorCode::RateLimited,
                 format!("Today's limit of {cap} started threads is reached."),
-            ));
+            )));
         }
-        let projects = match self.projects.projects().await {
-            Ok(Some(projects)) => projects,
-            Ok(None) => {
-                return Err(refusal(
-                    ErrorCode::Unavailable,
-                    "T3 Code is not installed on this computer, so no thread can be started here.",
-                ));
-            }
-            Err(error) => {
-                return Err(refusal(
-                    ErrorCode::Unavailable,
-                    format!(
-                        "T3 Code's projects could not be read: {}",
-                        sentence(&error.to_string())
-                    ),
-                ));
-            }
-        };
+        let projects = self.t3_projects().await.map_err(NotTaken::here)?;
         let schema = schema_file(waiting.kind, &self.cache_dir)
-            .map_err(|why| refusal(ErrorCode::Unavailable, why))?;
+            .map_err(|why| NotTaken::here(refusal(ErrorCode::Unavailable, why)))?;
+        // Where its thread would run, for a run not claimed yet: one this
+        // computer cannot answer is left for another.
+        let place = match &waiting.repo {
+            Some(repo) => match place_for(&self.projects, &projects, repo, None).await {
+                Ok(place) => Some(place),
+                Err(why) => {
+                    log::info!(
+                        "decisions runner: roadmap run {} is left for another computer: this one cannot start its thread",
+                        waiting.run
+                    );
+                    return Err(NotTaken::this_one(refusal(ErrorCode::NotFound, why)));
+                }
+            },
+            None => None,
+        };
 
         // The key of the claim, noted before the register is asked.
         let key = match waiting.key.clone() {
             Some(key) => key,
             None => {
-                let key = new_claim_key().map_err(|why| refusal(ErrorCode::Unavailable, why))?;
+                let key = new_claim_key()
+                    .map_err(|why| NotTaken::here(refusal(ErrorCode::Unavailable, why)))?;
                 let pending = PendingRunClaim {
                     run: waiting.run.clone(),
                     kind: waiting.kind,
@@ -642,16 +815,17 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                     waiting.run,
                     refused.code
                 );
-                return Err(refused);
+                return Err(NotTaken::this_one(refused));
             }
             Err(other) => {
                 log::info!(
                     "decisions runner: the claim of roadmap run {} got no answer; it is asked again with the same key",
                     waiting.run
                 );
-                return Err(other.into_api_error());
+                return Err(NotTaken::here(other.into_api_error()));
             }
         };
+        let now = self.clock.now();
         let (provider, model) = config::grader(&settings, kind.tier);
         let run = RoadmapRunThread {
             run: claimed.run.id.clone(),
@@ -659,43 +833,65 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             thread: None,
             starting: false,
             model: model.clone(),
-            claimed_at: self.clock.now(),
+            // When the register gave it: a claim answered again late is
+            // given up no later than its first answer would have been.
+            claimed_at: claimed.run.started_at.unwrap_or(now),
             resubmission_asked_at: None,
             failing: None,
         };
         // Noted before anything is started for it. The claim has its
-        // answer, so its key is done with.
+        // answer, so its key is done with. It was read just now.
         self.change(|state| {
             state.roadmap_runs.held.push(run.clone());
             state.roadmap_runs.claim = None;
         });
+        self.run_reads().insert(run.run.as_str().to_owned(), now);
         log::info!(
             "decisions runner: took roadmap run {} ({:?})",
             run.run,
             waiting.kind
         );
+        let failed = |why: String| NotTaken::here(refusal(ErrorCode::Unavailable, why));
+        // Too little of the hold is left for the thread's time: the
+        // register would give the run up while its thread still works.
+        // Failed now, before a thread is started or a start is used.
+        if claimed.lease_until - now < kind.give_up {
+            let why = format!(
+                "This computer's claim was answered with less than {} of its hold left, too little for the thread, so none was started.",
+                hours_in_words(kind.give_up)
+            );
+            log::info!(
+                "decisions runner: roadmap run {} is failed: its claim was answered too late in its hold",
+                run.run
+            );
+            self.end_run_failed(hub, &run, why.clone()).await;
+            return Err(failed(why));
+        }
         let repo = claimed.run.repo.clone();
-        let Some(project) = for_repo(&projects, repo.as_str()) else {
-            let why = format!(
-                "{} has no T3 Code project that is a clone of {repo}, so the thread could not be started there.",
-                sentence_start(claimed.run.computer.as_deref())
-            );
-            self.end_run_failed(hub, &run, why.clone()).await;
-            return Err(refusal(ErrorCode::Unavailable, why));
+        let place = match place {
+            Some(place) if waiting.repo.as_ref() == Some(&repo) => Ok(place),
+            _ => {
+                place_for(
+                    &self.projects,
+                    &projects,
+                    &repo,
+                    claimed.run.computer.as_deref(),
+                )
+                .await
+            }
         };
-        let Some(base) = self.projects.default_ref(&project.root).await else {
-            let why = format!(
-                "The default branch could not be read from the clone of {repo} at {}, so the thread has nothing to start from.",
-                project.root.display()
-            );
-            self.end_run_failed(hub, &run, why.clone()).await;
-            return Err(refusal(ErrorCode::Unavailable, why));
+        let (project, base) = match place {
+            Ok(place) => place,
+            Err(why) => {
+                self.end_run_failed(hub, &run, why.clone()).await;
+                return Err(failed(why));
+            }
         };
         let message = match render(&claimed.input, &base) {
             Ok(message) => message,
             Err(why) => {
                 self.end_run_failed(hub, &run, why.clone()).await;
-                return Err(refusal(ErrorCode::Unavailable, why));
+                return Err(failed(why));
             }
         };
         self.run_inputs()
@@ -716,7 +912,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
         if let Some(off) = switch_off(waiting.kind, &self.settings()) {
             let why = format!("A switch was turned off before the thread started. {off}");
             self.end_run_failed(hub, &run, why.clone()).await;
-            return Err(refusal(ErrorCode::NotAllowed, why));
+            return Err(NotTaken::here(refusal(ErrorCode::NotAllowed, why)));
         }
         // The proof that the first switch is on, made right before the
         // call from the settings as they are now, and used at once.
@@ -724,7 +920,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             let why =
                 "\"This computer carries out decisions\" was turned off before the thread started.";
             self.end_run_failed(hub, &run, why.to_owned()).await;
-            return Err(refusal(ErrorCode::NotAllowed, why));
+            return Err(NotTaken::here(refusal(ErrorCode::NotAllowed, why)));
         };
         // A place in the day's allowance is taken, and that the thread is
         // being started is noted, in one step before T3 Code is asked.
@@ -747,7 +943,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 "Today's limit of {cap} started threads was reached before the thread started."
             );
             self.end_run_failed(hub, &run, why.clone()).await;
-            return Err(refusal(ErrorCode::RateLimited, why));
+            return Err(NotTaken::here(refusal(ErrorCode::RateLimited, why)));
         }
         match self.t3.start_thread(&permit, request).await {
             Ok(started) => match ThreadId::parse(&started) {
@@ -772,7 +968,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 Err(_) => {
                     let why = "T3 Code started a thread for the run but gave it an id that cannot be kept. Look in T3 Code. Nothing that thread returns is used.";
                     self.end_run_failed(hub, &run, why.to_owned()).await;
-                    Err(refusal(ErrorCode::Unavailable, why))
+                    Err(failed(why.to_owned()))
                 }
             },
             Err(failure) => {
@@ -800,8 +996,37 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
                 );
                 self.end_run_failed(hub, &run, failure.message.clone())
                     .await;
-                Err(refusal(ErrorCode::Unavailable, failure.message))
+                Err(failed(failure.message))
             }
+        }
+    }
+}
+
+/// Why [`Runner::take_run`] started no thread.
+struct NotTaken {
+    /// Why, as one plain sentence.
+    why: ApiError,
+    /// True when only this run could not be taken: this computer cannot
+    /// answer it, or the register gave it to no one here. Another run that
+    /// waits may be taken in the same pass.
+    only_this: bool,
+}
+
+impl NotTaken {
+    /// Nothing more is taken in this pass: a switch, the day's allowance,
+    /// T3 Code, a claim with no answer, or a run that was taken and got no
+    /// thread.
+    fn here(why: ApiError) -> Self {
+        Self {
+            why,
+            only_this: false,
+        }
+    }
+
+    fn this_one(why: ApiError) -> Self {
+        Self {
+            why,
+            only_this: true,
         }
     }
 }

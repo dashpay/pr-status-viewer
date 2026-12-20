@@ -16,11 +16,13 @@ use crate::roadmap::runs::{
 };
 
 /// Asks for a run about one epic or one category, for a computer of the
-/// caller's to run. While a run of the same kind about the same scope
-/// waits or runs, the answer is that run, and no second one is asked
-/// for. Refused with one plain sentence when the epic or the category is
-/// not there, when the epic is closed, when the category has no open
-/// epic, and when no repository can be named for the thread to read.
+/// caller's to run. While a run of the same kind about the same scope that
+/// the caller asked for waits or runs, the answer is that run, and no
+/// second one is asked for. Another person's open run is no reason not to
+/// ask: it is answered by their computers, and this one by the caller's.
+/// Refused with one plain sentence when the epic or the category is not
+/// there, when the epic is closed, when the category has no open epic, and
+/// when no repository can be named for the thread to read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AskRoadmapRunRequest {
@@ -36,8 +38,9 @@ pub struct AskRoadmapRunRequest {
 pub struct AskRoadmapRunResponse {
     /// The run.
     pub run: RoadmapRunView,
-    /// True when a run of the same kind about the same scope was waiting
-    /// or running already, and this is that one.
+    /// True when a run of the same kind about the same scope that the
+    /// caller asked for was waiting or running already, and this is that
+    /// one.
     pub already: bool,
 }
 
@@ -168,8 +171,8 @@ impl RoadmapRunView {
     }
 }
 
-/// The runs of one kind about one scope, as a screen shows them: the
-/// latest, and the latest answer when the latest has none.
+/// The runs of one kind about one scope, as a screen shows them to one
+/// person: the latest, and the latest answer when the latest has none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScopeRuns {
@@ -177,19 +180,25 @@ pub struct ScopeRuns {
     pub kind: RunKind,
     /// What they are about.
     pub scope: RunScope,
-    /// The run asked for last.
+    /// The caller's own run while it waits or runs; otherwise the run
+    /// asked for last, by anyone.
     pub latest: RoadmapRunView,
-    /// The run that answered last, when it is not `latest`: an answer is
-    /// shown while a new run waits, runs, or after one failed.
+    /// The run that answered last, whoever asked it, when it is not
+    /// `latest`: an answer is shown while a new run waits, runs, or after
+    /// one failed.
     pub answer: Option<RoadmapRunView>,
 }
 
 impl ScopeRuns {
-    /// The scopes of `runs` (every run, in the order they were asked for)
-    /// that `query` asks about, as `caller` sees them at `now`: the scope
-    /// asked about last first, or, for `waiting`, only the scopes whose
-    /// latest run waits for a computer of `caller`'s, oldest first. At
-    /// most [`MAX_RUNS_LISTED`].
+    /// The scopes of `runs` (in the order they were asked for) that
+    /// `query` asks about, as `caller` sees them at `now`: the scope asked
+    /// about last first, or, for `waiting`, only the scopes whose latest
+    /// run waits for a computer of `caller`'s, oldest first. At most
+    /// [`MAX_RUNS_LISTED`].
+    ///
+    /// `runs` need not be every run: for each kind and scope, the run
+    /// asked for last, the caller's last run that is open as stored, and
+    /// the run that answered last are enough (what the register reads).
     pub fn list(
         runs: &[RoadmapRun],
         query: &ListRoadmapRunsQuery,
@@ -197,14 +206,20 @@ impl ScopeRuns {
         now: DateTime<Utc>,
     ) -> Vec<ScopeRuns> {
         // The latest run of each kind and scope, in the order of their
-        // latest runs.
+        // latest runs: the caller's own while it is open, else the one
+        // asked for last.
         let mut latest: Vec<&RoadmapRun> = Vec::new();
         for run in runs.iter().filter(|run| query.matches(run)) {
             match latest
                 .iter_mut()
                 .find(|held| held.kind == run.kind && held.scope == run.scope)
             {
-                Some(held) => *held = run,
+                Some(held) => {
+                    let callers_open = &held.asked_by == caller && held.is_open_at(now);
+                    if !callers_open || &run.asked_by == caller {
+                        *held = run;
+                    }
+                }
                 None => latest.push(run),
             }
         }
@@ -443,6 +458,57 @@ mod tests {
         assert!(ScopeRuns::list(&runs, &waiting, &login("ana"), now).is_empty());
         // A day on, they have waited too long.
         assert!(ScopeRuns::list(&runs, &waiting, &login("sam"), december(21)).is_empty());
+    }
+
+    #[test]
+    fn should_show_each_person_their_own_open_run_of_a_scope() {
+        let first = answered(1, epic(3), december(18));
+        let mut sams = asked(2, epic(3));
+        sams.asked_at = december(19);
+        let mut anas = asked(3, epic(3));
+        anas.asked_by = login("ana");
+        anas.run_by = login("ana");
+        anas.asked_at = december(19) + TimeDelta::hours(1);
+        let runs = vec![first.clone(), sams.clone(), anas.clone()];
+        let now = december(19) + TimeDelta::hours(2);
+        let latest = |who: &str| {
+            let listed = ScopeRuns::list(&runs, &ListRoadmapRunsQuery::default(), &login(who), now);
+            assert_eq!(listed.len(), 1);
+            (
+                listed[0].latest.id.to_string(),
+                listed[0].answer.as_ref().map(|run| run.id.to_string()),
+            )
+        };
+        // Each sees their own waiting run, with the answer anyone got.
+        assert_eq!(
+            latest("sam"),
+            ("run_2".to_owned(), Some("run_1".to_owned()))
+        );
+        assert_eq!(
+            latest("ana"),
+            ("run_3".to_owned(), Some("run_1".to_owned()))
+        );
+        // Someone with no run of their own sees the one asked for last.
+        assert_eq!(latest("kim").0, "run_3");
+        // And each computer waits only for its own person's.
+        let waiting = ListRoadmapRunsQuery {
+            waiting: true,
+            ..ListRoadmapRunsQuery::default()
+        };
+        let sam: Vec<String> = ScopeRuns::list(&runs, &waiting, &login("sam"), now)
+            .iter()
+            .map(|scope| scope.latest.id.to_string())
+            .collect();
+        assert_eq!(sam, vec!["run_2"]);
+        // Once Sam's has waited too long, Sam sees the one asked for last.
+        let later = december(20) + TimeDelta::minutes(30);
+        let listed = ScopeRuns::list(
+            &runs,
+            &ListRoadmapRunsQuery::default(),
+            &login("sam"),
+            later,
+        );
+        assert_eq!(listed[0].latest.id.as_str(), "run_3");
     }
 
     #[test]

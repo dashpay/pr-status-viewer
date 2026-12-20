@@ -5,7 +5,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use decisions_core::action::{Action, ActionState};
 use decisions_core::api::{
     ChangeEvent, ChangeKind, Device, DeviceKind, EpicImport, GradingRecord, ListEventsQuery,
-    LogEntry, Person,
+    ListRoadmapRunsQuery, LogEntry, Person, ScopeKind,
 };
 use decisions_core::decision::{Actor, Decision};
 use decisions_core::event::Event;
@@ -21,7 +21,7 @@ use decisions_core::job::{GradingJob, JobState};
 use decisions_core::meeting::Meeting;
 use decisions_core::nudge::{NudgeRecord, NudgeSettings};
 use decisions_core::question::Question;
-use decisions_core::roadmap::runs::RoadmapRun;
+use decisions_core::roadmap::runs::{RoadmapRun, RunKind, RunScope};
 use decisions_core::roadmap::{Category, Epic, GroupingRun, IssueRef};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -1271,52 +1271,196 @@ pub(crate) fn update_grouping_run(conn: &Connection, run: &GroupingRun) -> Run<(
     Ok(())
 }
 
-/// Every run of a roadmap job, in the order they were asked for.
+/// How a run's scope is kept in its row: `epic:R-3` or `category:pqai`.
+fn scope_key(scope: &RunScope) -> String {
+    match scope {
+        RunScope::Epic { epic } => format!("epic:{epic}"),
+        RunScope::Category { category } => format!("category:{category}"),
+    }
+}
+
+/// A run read from its row: `record` with `input`, when that was read.
+fn run_of(record: &str, input: Option<&str>) -> Run<RoadmapRun> {
+    let mut run: RoadmapRun = from_json(record, "a roadmap run")?;
+    if let Some(input) = input {
+        run.input = Some(from_json(input, "what a roadmap run's thread was given")?);
+    }
+    Ok(run)
+}
+
+/// The record of a run as its row keeps it: without what its thread was
+/// given, which has a column of its own.
+fn run_record(run: &RoadmapRun) -> Run<String> {
+    let mut value = serde_json::to_value(run).map_err(|error| Fail::Corrupt(error.to_string()))?;
+    if let Some(fields) = value.as_object_mut() {
+        fields.remove("input");
+    }
+    to_json(&value)
+}
+
+fn runs_of(records: Vec<String>) -> Run<Vec<RoadmapRun>> {
+    records.iter().map(|record| run_of(record, None)).collect()
+}
+
+/// Every run of a roadmap job with what its thread was given, in the
+/// order they were asked for: for the export.
 pub(crate) fn load_roadmap_runs(conn: &Connection) -> Run<Vec<RoadmapRun>> {
-    let mut statement = conn.prepare_cached("SELECT record FROM roadmap_runs ORDER BY number")?;
-    let records: Vec<String> = statement
-        .query_map([], |row| row.get(0))?
+    let mut statement =
+        conn.prepare_cached("SELECT record, input FROM roadmap_runs ORDER BY number")?;
+    let rows: Vec<(String, Option<String>)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    records
-        .iter()
-        .map(|record| from_json(record, "a roadmap run"))
+    rows.iter()
+        .map(|(record, input)| run_of(record, input.as_deref()))
         .collect()
 }
 
-/// The run of a roadmap job with this id, when there is one.
-pub(crate) fn roadmap_run(conn: &Connection, id: &RoadmapRunId) -> Run<Option<RoadmapRun>> {
+/// The runs of `kind` about `scope` that wait or run as stored, whoever
+/// asked them, in the order they were asked for, without what their
+/// threads were given: what asking looks at.
+pub(crate) fn open_roadmap_runs(
+    conn: &Connection,
+    kind: RunKind,
+    scope: &RunScope,
+) -> Run<Vec<RoadmapRun>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT record FROM roadmap_runs
+         WHERE kind = ?1 AND scope = ?2 AND state IN ('asked', 'running')
+         ORDER BY number",
+    )?;
+    let records: Vec<String> = statement
+        .query_map(params![key_of(&kind)?, scope_key(scope)], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    runs_of(records)
+}
+
+/// The run of `kind` about `scope` that answered last, whoever asked it,
+/// without what its thread was given.
+pub(crate) fn last_roadmap_answer(
+    conn: &Connection,
+    kind: RunKind,
+    scope: &RunScope,
+) -> Run<Option<RoadmapRun>> {
     let record: Option<String> = conn
-        .query_row(
-            "SELECT record FROM roadmap_runs WHERE id = ?1",
-            [id.as_str()],
+        .prepare_cached(
+            "SELECT record FROM roadmap_runs
+             WHERE kind = ?1 AND scope = ?2 AND state = 'done'
+             ORDER BY ended_at DESC, number DESC LIMIT 1",
+        )?
+        .query_row(params![key_of(&kind)?, scope_key(scope)], |row| row.get(0))
+        .optional()?;
+    record.map(|record| run_of(&record, None)).transpose()
+}
+
+/// What a list of runs needs, for `caller`, without what any thread was
+/// given, in the order they were asked for. For each kind and scope
+/// `query` asks about: the run asked for last, `caller`'s last run that
+/// waits or runs as stored, and the run that answered last. With
+/// `waiting`, only the scopes where `caller`'s computers have a run that
+/// waits as stored. Core's `ScopeRuns::list` picks from these.
+pub(crate) fn listed_roadmap_runs(
+    conn: &Connection,
+    query: &ListRoadmapRunsQuery,
+    caller: &Login,
+) -> Run<Vec<RoadmapRun>> {
+    let scope = match (&query.epic, &query.category) {
+        (Some(epic), _) => Some(scope_key(&RunScope::Epic { epic: epic.clone() })),
+        (None, Some(category)) => Some(scope_key(&RunScope::Category {
+            category: category.clone(),
+        })),
+        (None, None) => None,
+    };
+    let about = query.about.map(|about| match about {
+        ScopeKind::Epic => "epic:%",
+        ScopeKind::Category => "category:%",
+    });
+    let kind = query.kind.as_ref().map(key_of).transpose()?;
+    let mut statement = conn.prepare_cached(
+        "WITH chosen AS (
+             SELECT number, kind, scope, run_by, state, ended_at FROM roadmap_runs
+             WHERE (?2 IS NULL OR kind = ?2)
+               AND (?3 IS NULL OR scope = ?3)
+               AND (?4 IS NULL OR scope LIKE ?4)
+               AND (?5 = 0 OR (kind, scope) IN (
+                   SELECT kind, scope FROM roadmap_runs WHERE run_by = ?1 AND state = 'asked'))
+         )
+         SELECT record FROM roadmap_runs WHERE number IN (
+             SELECT MAX(number) FROM chosen GROUP BY kind, scope
+             UNION
+             SELECT MAX(number) FROM chosen
+             WHERE run_by = ?1 AND state IN ('asked', 'running') GROUP BY kind, scope
+             UNION
+             SELECT number FROM (
+                 SELECT number, ROW_NUMBER() OVER (
+                     PARTITION BY kind, scope ORDER BY ended_at DESC, number DESC
+                 ) AS place
+                 FROM chosen WHERE state = 'done'
+             ) WHERE place = 1
+         )
+         ORDER BY number",
+    )?;
+    let records: Vec<String> = statement
+        .query_map(
+            params![caller.as_str(), kind, scope, about, query.waiting],
             |row| row.get(0),
+        )?
+        .collect::<Result<_, _>>()?;
+    runs_of(records)
+}
+
+/// The run of a roadmap job with this id, with what its thread was given,
+/// when there is one.
+pub(crate) fn roadmap_run(conn: &Connection, id: &RoadmapRunId) -> Run<Option<RoadmapRun>> {
+    let row: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT record, input FROM roadmap_runs WHERE id = ?1",
+            [id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    record
-        .map(|record| from_json(&record, "a roadmap run"))
+    row.map(|(record, input)| run_of(&record, input.as_deref()))
         .transpose()
+}
+
+fn run_input(run: &RoadmapRun) -> Run<Option<String>> {
+    run.input.as_ref().map(to_json).transpose()
 }
 
 pub(crate) fn insert_roadmap_run(conn: &Connection, number: u64, run: &RoadmapRun) -> Run<()> {
     conn.execute(
-        "INSERT INTO roadmap_runs (number, id, kind, run_by, asked_at, record)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO roadmap_runs
+             (number, id, kind, scope, run_by, state, asked_at, ended_at, record, input)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             int(number),
             run.id.as_str(),
             key_of(&run.kind)?,
+            scope_key(&run.scope),
             run.run_by.as_str(),
+            key_of(&run.state.kind())?,
             ts(run.asked_at),
-            to_json(run)?
+            run.ended_at.map(ts),
+            run_record(run)?,
+            run_input(run)?
         ],
     )?;
     Ok(())
 }
 
+/// Writes a run back. What its thread was given is written once: a run
+/// read without it keeps the one stored.
 pub(crate) fn update_roadmap_run(conn: &Connection, run: &RoadmapRun) -> Run<()> {
     conn.execute(
-        "UPDATE roadmap_runs SET record = ?2 WHERE id = ?1",
-        params![run.id.as_str(), to_json(run)?],
+        "UPDATE roadmap_runs
+         SET state = ?2, ended_at = ?3, record = ?4, input = COALESCE(?5, input)
+         WHERE id = ?1",
+        params![
+            run.id.as_str(),
+            key_of(&run.state.kind())?,
+            run.ended_at.map(ts),
+            run_record(run)?,
+            run_input(run)?
+        ],
     )?;
     Ok(())
 }

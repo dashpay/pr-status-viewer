@@ -745,6 +745,8 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
     const runsReads = new Map<string, number>();
     let categoryRunsRead = 0;
     let categoryRunsPending: Promise<void> | null = null;
+    /** `roadmapRunChanges` when the categories' runs were last asked for: a change after it reads them again. */
+    let categoryRunsAt = -1;
     /** The latest read of each epic: an answer to an earlier one is dropped. */
     const epicRuns = new Map<EpicId, number>();
 
@@ -1487,9 +1489,12 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         if (runsReads.get(key) === run) set({ roadmapRuns: { ...get().roadmapRuns, [key]: next } });
       },
       loadCategoryRuns() {
-        // Every heading asks at once: one read answers them all.
-        categoryRunsPending ??= (async () => {
+        // Every heading asks at once: one read answers them all. A run that
+        // changes while it is out is read once more after it, so no heading
+        // stays on what it was before.
+        const readOnce = async () => {
           const run = ++categoryRunsRead;
+          categoryRunsAt = get().roadmapRunChanges;
           let found: ScopeRuns[];
           try {
             found = await api.roadmapRuns({ about: "category", kind: "whatsLeft" });
@@ -1502,6 +1507,10 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
           for (const key of Object.keys(next)) if (key.startsWith("category:")) delete next[key];
           for (const scope of found) next[runScopeKey(scope.scope)] = { runs: scope, loaded: true, unavailable: false, error: null };
           set({ roadmapRuns: next });
+        };
+        categoryRunsPending ??= (async () => {
+          do await readOnce();
+          while (get().roadmapRunChanges !== categoryRunsAt);
         })().finally(() => {
           categoryRunsPending = null;
         });

@@ -82,7 +82,7 @@ use decisions_client::Hub;
 use decisions_core::Action;
 use decisions_core::api::{AddCommentRequest, ApiError, ErrorCode};
 use decisions_core::event::CommentKind;
-use decisions_core::ids::{ActionId, DecisionId, GroupingRunId, ThreadId};
+use decisions_core::ids::{ActionId, DecisionId, GroupingRunId, RoadmapRunId, ThreadId};
 use decisions_core::limits::MAX_COMMENT_CHARS;
 use decisions_core::roadmap::GroupingInput;
 use decisions_core::roadmap::runs::RunInput;
@@ -207,6 +207,11 @@ pub struct Runner<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> {
     /// titles, and the state file holds none. After a restart the register
     /// checks.
     run_inputs: Mutex<HashMap<String, RunInput>>,
+    /// When each roadmap run this computer holds was last read from the
+    /// register, by run id, by this computer's clock. In memory only: after
+    /// a restart each is read at once. A change of a run announced by the
+    /// register removes its entry, so it is read on the next pass.
+    run_reads: Mutex<HashMap<String, DateTime<Utc>>>,
     /// Held while roadmap runs are being taken or looked at.
     runs_gate: tokio::sync::Mutex<()>,
     /// Set when the person asked for a roadmap run on this computer: the
@@ -262,6 +267,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             meeting_waits: Mutex::new(HashMap::new()),
             meetings_gate: tokio::sync::Mutex::new(()),
             run_inputs: Mutex::new(HashMap::new()),
+            run_reads: Mutex::new(HashMap::new()),
             runs_gate: tokio::sync::Mutex::new(()),
             runs_look_now: AtomicBool::new(false),
             google: Mutex::new(None),
@@ -297,6 +303,12 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
 
     fn run_inputs(&self) -> MutexGuard<'_, HashMap<String, RunInput>> {
         self.run_inputs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn run_reads(&self) -> MutexGuard<'_, HashMap<String, DateTime<Utc>>> {
+        self.run_reads
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -520,6 +532,10 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> RunnerSide for R
 
     fn look_for_roadmap_runs(&self) {
         self.look_for_runs_now();
+    }
+
+    fn roadmap_run_changed(&self, run: &RoadmapRunId) {
+        Runner::roadmap_run_changed(self, run);
     }
 
     fn ask_follow_up<'a>(

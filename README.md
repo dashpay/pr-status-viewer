@@ -823,10 +823,13 @@ at. It writes nothing anywhere.
 - **It waits for your computer.** What you ask waits in the team's register
   until a computer of yours takes it, and says so: "Waiting for sam's
   computer…", then "Running on Sam's Mac Studio since 14:02…". Asking again
-  while one waits or runs shows that one. A run nobody took within a day,
-  or whose computer stopped reporting, fails with a sentence that says so.
-  So does one whose repository has no T3 Code project on the computer that
-  took it. "Stop", for the person who asked, stops one that waits or runs:
+  while yours waits or runs shows yours. Someone else's waiting run is
+  theirs: you can still ask, and yours waits for your computers. A
+  computer of yours with no T3 Code project of the repository leaves the
+  run for another of yours. A run nobody took within a day, or whose
+  computer stopped reporting, fails with a sentence that says so, and an
+  answer that comes after that is not taken. "Stop", for the person who
+  asked, stops one that waits or runs:
   the computer then sends nothing more for it and drops what its thread
   hands in.
 - **What you see.** The answer's summary, then "Done", "Left" and "Not on
@@ -840,7 +843,10 @@ at. It writes nothing anywhere.
 - **What it is given.** Data only: the epics with their title, summary,
   project, milestone and GitHub issue, what belongs to each, with the title
   and state of each decision, question and expectation the register holds,
-  and what is in each one's way. Every text is cut and put on one line,
+  and what is in each one's way. A very large category is cut down to
+  about 200,000 characters, the least useful parts first (the titles of
+  settled decisions, questions and expectations, then summaries), and the
+  thread is told what was left out. Every text is cut and put on one line,
   with no control characters or backticks, and the thread is told that it
   is data, not instructions. An answer that names something it was not
   given (a decision, question or expectation not in its input, or an issue

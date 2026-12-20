@@ -191,6 +191,10 @@ pub const MAX_RUN_TITLE_CHARS: usize = 200;
 /// Longest summary of an epic or a category shown to the thread of a
 /// "What's left?" run.
 pub const MAX_RUN_SUMMARY_CHARS: usize = 600;
+/// Longest input of one "What's left?" run, as compact JSON. Anything
+/// longer is cut down, the least useful parts first, and the input says
+/// what was left out.
+pub const MAX_RUN_INPUT_CHARS: usize = 200_000;
 /// Longest summary of one "What's left?" answer.
 pub const MAX_WHATS_LEFT_SUMMARY_CHARS: usize = 1_500;
 /// Most lines of what is done, and of what is left, in one "What's left?"

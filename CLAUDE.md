@@ -513,23 +513,32 @@ owns:
   `fail_unclaimable` (the register fails a run whose scope is gone when a
   computer comes for it), `stop` (the asker only, while it waits or
   runs), and `give_up_if_expired` (`ROADMAP_RUN_WAIT_HOURS` waiting, or
-  the lease run out: `state_at` shows it before a store writes it).
-  `open_run` is the rule that a second run of a kind about a scope is not
-  asked for while one waits or runs; `last_answer` the run that answered
-  last. `whats_left.rs` is the one kind: `scope_target` (the epic's
+  the lease run out: `state_at` shows it before a store writes it, and a
+  store calls it before it writes anything about the run, so a report
+  that comes after the hold ran out is refused). `open_run` is the rule
+  of one open run per kind, scope and asker: asking again returns the
+  asker's own run while it waits or runs, and another person's open run
+  does not stop anyone from asking; `last_answer` the run that answered
+  last, whoever asked it. `whats_left.rs` is the one kind: `scope_target` (the epic's
   project, or the repository most of a category's open epics are about;
   refused for a scope that is not there, a closed epic, a category with no
   open epic, and no repository), `build_input` (`WhatsLeftInput`, from the
   register's own records, every text through the grouping's
-  `clean_text`, with the previous answer), `WhatsLeftReport` (held to the
+  `clean_text`, with the previous answer, and at most
+  `MAX_RUN_INPUT_CHARS` of compact JSON: a longer one leaves out the
+  titles of settled items, then the epics' summaries, the other titles,
+  the previous answer, the last epics and the last things of the first,
+  and says so in `Shortened`), `WhatsLeftReport` (held to the
   "What's left" schema, whose doc comments are that agent's instructions)
   and its check, which makes the whole report unusable on any problem (a
   decision, question or expectation not in the input, an issue or a pull
   request in a repository the input does not name, a bad login, epic,
-  commit, or a limit), and `WhatsLeftAnswer`, what is kept. An answer
+  a commit id that is not the full 40 hexadecimal digits, or a limit),
+  and `WhatsLeftAnswer`, what is kept. An answer
   changes no record. `api/runs.rs` is the calls and `RoadmapRunView`,
-  `ScopeRuns::list` (the latest run of each kind and scope with the last
-  answer beside it; `waiting` for what waits for the caller's computers).
+  `ScopeRuns::list` (for each kind and scope, the caller's own run while
+  it waits or runs, else the run asked for last, with the last answer of
+  anyone beside it; `waiting` for what waits for the caller's computers).
   Never restricted, never graded, the team's register only; an agent's
   device reads runs and does nothing else with them (`AGENT_ACCESS`). The
   limits are in `limits.rs` (`MAX_RUN_*`, `MAX_WHATS_LEFT_*`,
@@ -714,16 +723,24 @@ Rules that must not be broken:
   and in the export, as are the imported issues (`epic_imports`).
 - **Runs of roadmap jobs are the team register's only, and core's.**
   `engine/runs.rs` is seven calls: `ask_roadmap_run` (core's
-  `scope_target` and `open_run`; asking again while one waits or runs
-  answers with it), `list_roadmap_runs` and `read_roadmap_run` (anyone
-  signed in, an agent's device too), `claim_roadmap_run` (a key
-  remembered with the filing keys, `Filed::RoadmapRun`; the input is
-  built at the claim with core's `build_input`, and a scope that is gone
-  fails the run, kept, and refuses the claim), `complete_roadmap_run` and
-  `fail_roadmap_run` (the holder only) and `stop_roadmap_run` (the asker
-  only). Each adds a change that names the run (`ChangeEvent::RoadmapRun`,
-  the `roadmap_run` column of `events`). Runs are in the `roadmap_runs`
-  table and in the export.
+  `scope_target` and `open_run`; the caller asking again while their own
+  run waits or runs gets that run), `list_roadmap_runs` and
+  `read_roadmap_run` (anyone signed in, an agent's device too),
+  `claim_roadmap_run` (a key remembered with the filing keys,
+  `Filed::RoadmapRun`; the input is built at the claim with core's
+  `build_input`, and a scope that is gone fails the run, kept, and refuses
+  the claim), `complete_roadmap_run` and `fail_roadmap_run` (the holder
+  only, while the hold lasts) and `stop_roadmap_run` (the asker only).
+  Each gives up a run that waited or ran too long first. Each adds a
+  change that names the run (`ChangeEvent::RoadmapRun`, the `roadmap_run`
+  column of `events`). Runs are in the `roadmap_runs` table and in the
+  export: the record without the input, which has a column of its own and
+  is read only for a claim, a report and the export, and the columns the
+  reads filter by in SQL (`kind`, `scope` as `epic:R-3` or
+  `category:pqai`, `run_by`, the stored `state`, `ended_at`). Asking reads
+  the scope's open runs; a list reads, per kind and scope, only the run
+  asked for last, the caller's open one and the one that answered last
+  (`rows::listed_roadmap_runs`).
 - **Nudges are the team register's only**, as expectations are.
   `engine/nudges.rs` refuses every nudge call on a local register. A
   person reads and changes only their own settings (`readNudgeSettings`,
@@ -1273,10 +1290,17 @@ call and merges the two registers.
   an arm to each. On a pass, with no run of that kind held here, at most
   once a minute (`RUNS_ASK_EVERY`) or at once after the person asked on
   this computer: one read of the runs that wait for the person's
-  computers (`waiting`), then for the oldest: the day's cap (a run is not
-  taken while it is used up), T3 Code's projects, the claim with a key
-  noted in the state file first (`RoadmapRunsNote::claim`), the run noted
-  (`RoadmapRunThread`), and ONE `start_thread`: the grader's provider and
+  computers (`waiting`), then for the oldest this computer can answer:
+  the day's cap (a run is not taken while it is used up), T3 Code's
+  project of the run's repository and its clone's default branch (a run
+  this computer cannot answer is not claimed: it waits for another
+  computer of the person's, and the next is looked at), the claim with a
+  key noted in the state file first (`RoadmapRunsNote::claim`; while a
+  claim has no answer it is the only one made, so its key is never
+  replaced), the run noted (`RoadmapRunThread`, `claimed_at` the
+  register's `started_at`; no thread is started when less than the
+  thread's give-up time is left of the hold, and the run is failed), and
+  ONE `start_thread`: the grader's provider and
   STANDARD model, effort `high`, the "What's left" schema as output
   schema, a new worktree of the repository's default branch in its T3
   project, the title `What's left: R-3` (ids only), and the brief in
@@ -1285,10 +1309,14 @@ call and merges the two registers.
   worktree, `git log` and GitHub through `gh` (issue, pull request and
   search views of the input's repositories), and forbids every write, any
   other network call, `decide`, `t3` and sub-agents; a test holds its
-  rules. A run whose repository has no T3 project here is failed at once,
-  with no thread. That the thread is being started is noted before T3
-  Code is asked; one found after a restart with no thread is failed. The
-  thread is followed through `follow.rs` and given up after two hours.
+  rules. That the thread is being started is noted before T3 Code is
+  asked; one found after a restart with no thread is failed. The thread
+  is followed through `follow.rs` and given up after two hours. While it
+  works the run is read back from the register every
+  `RUNS_CHECK_EVERY`, at once after a `roadmapRun` change of it
+  (`RunnerSide::roadmap_run_changed`), and before a waiting run of its
+  kind is passed over: once it no longer runs there (stopped, given up,
+  ended elsewhere) it is dropped, and this computer is free.
   Before asking it again the run is read: one the person stopped is asked
   nothing and dropped, and a report the register refuses because the run
   is over is dropped too. No `send_message` is ever made for a run. The
@@ -1342,14 +1370,17 @@ Rules that must not be broken:
   `roadmapRuns` (by `runScopeKey`: `epic:R-3`, `category:pqai`),
   `roadmapRunChanges` (up on a `roadmapRun` change event and on a
   connection change), `loadRoadmapRuns`, `loadCategoryRuns` (one read for
-  every heading), `askWhatsLeft`, `stopRoadmapRun`. The screens are
+  every heading, and one more after it when a run changed while it was
+  out), `askWhatsLeft`, `stopRoadmapRun`. The screens are
   `components/WhatsLeft.tsx` (the section on an epic's page, between "Why
   it slipped" and "In its way", and the button on each category's heading,
-  which opens the category's answer in a dialog, a sheet on a phone), a
+  which opens the category's answer in a dialog, a sheet on a phone, that
+  asks as it opens when nothing was asked yet and shows the refusal), a
   chunk of its own put in by `WhatsLeftLazy.tsx` with one line each in
   `EpicPage.tsx` and `Roadmap.tsx`. They show the backend's
   `RoadmapRunView` as sent: which run is the latest and where it stands
-  are never worked out in the UI. Every text is plain text. Words are in
+  are never worked out in the UI. Another person's run that waits or
+  runs shows where it stands with "Ask again", and no Stop. Every text is plain text. Words are in
   `lib/whatsLeftText.ts` (imported only by that chunk); a test reads core's
   `RunStateKind::label`, `NextAction::label` and `RunKind::label`. The
   mock's rules are `mock/roadmapRunEngine.ts`, a port of core's `runs/`;

@@ -59,7 +59,7 @@ const MAX_FAILURE_CHARS = 2000;
 const HOUR = 3_600_000;
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.000Z$/, "Z");
 const ms = (text: string) => Date.parse(text);
-const sameLogin = (a: Login, b: Login) => a.toLowerCase() === b.toLowerCase();
+export const sameLogin = (a: Login, b: Login) => a.toLowerCase() === b.toLowerCase();
 const sameRepo = (a: Repo, b: Repo) => a.toLowerCase() === b.toLowerCase();
 const fail = (code: DecisionsError["code"], message: string, problems: Problem[] = []) =>
   new DecisionsError({ code, message, problems });
@@ -147,7 +147,7 @@ export function claimRun(run: RoadmapRun, caller: Login, device: string, compute
   return { ...run, claim, state: { state: "running" }, input };
 }
 
-/** Core's `check_holder`. */
+/** Core's `check_holder`: on the run as stored, which a store gives up first when its hold ran out (`giveUpIfExpired`). */
 export function checkHolder(run: RoadmapRun, device: string): void {
   if (run.state.state !== "running" || !run.claim) throw fail("invalid_transition", "This run is already over.");
   if (run.claim.device !== device) throw fail("not_allowed", `${run.claim.computer} holds this run, not the computer that is reporting.`);
@@ -187,9 +187,9 @@ export function stopRun(run: RoadmapRun, by: Login, now: number): RoadmapRun {
   return { ...run, state: { state: "stopped", by }, endedAt: iso(now) };
 }
 
-/** Core's `open_run`. */
-export function openRun(runs: readonly RoadmapRun[], kind: RunKind, scope: RunScope, now: number): RoadmapRun | null {
-  return [...runs].reverse().find((r) => r.kind === kind && sameScope(r.scope, scope) && isOpenAt(r, now)) ?? null;
+/** Core's `open_run`: the open run `by` asked for. Another person's open run is not theirs. */
+export function openRun(runs: readonly RoadmapRun[], kind: RunKind, scope: RunScope, by: Login, now: number): RoadmapRun | null {
+  return [...runs].reverse().find((r) => r.kind === kind && sameScope(r.scope, scope) && sameLogin(r.askedBy, by) && isOpenAt(r, now)) ?? null;
 }
 
 /** Core's `last_answer`. */
@@ -234,13 +234,16 @@ function matches(query: ListRoadmapRunsQuery, run: RoadmapRun): boolean {
   return scope && (query.kind == null || query.kind === run.kind) && (query.about == null || query.about === run.scope.kind);
 }
 
-/** Core's `ScopeRuns::list`. */
+/** Core's `ScopeRuns::list`: for each scope, the caller's own run while it is open, else the run asked for last. */
 export function scopeRunsList(runs: readonly RoadmapRun[], query: ListRoadmapRunsQuery, caller: Login, now: number): ScopeRuns[] {
   const latest: RoadmapRun[] = [];
   for (const run of runs.filter((r) => matches(query, r))) {
     const at = latest.findIndex((held) => held.kind === run.kind && sameScope(held.scope, run.scope));
-    if (at >= 0) latest[at] = run;
-    else latest.push(run);
+    if (at < 0) latest.push(run);
+    else {
+      const callersOpen = sameLogin(latest[at].askedBy, caller) && isOpenAt(latest[at], now);
+      if (!callersOpen || sameLogin(run.askedBy, caller)) latest[at] = run;
+    }
   }
   latest.sort((a, b) => ms(a.askedAt) - ms(b.askedAt));
   let scopes = latest
@@ -311,10 +314,7 @@ export function scopeTarget(world: RunWorld, scope: RunScope): { title: string; 
   const most = Math.max(0, ...tally.map(([, n]) => n));
   const repo = tally.find(([, n]) => n === most && most > 0)?.[0];
   if (!repo) {
-    throw fail(
-      "invalid_transition",
-      `No open epic of ${scope.category} is about no repository, so there is nothing for the thread to read. Set the project of the epic first.`,
-    );
+    throw fail("invalid_transition", `None of the open epics of ${scope.category} has a project. Set the project of an epic first.`);
   }
   return { title: cleanText(held.title, MAX_RUN_TITLE_CHARS), repo };
 }
@@ -424,6 +424,8 @@ export function buildInput(world: RunWorld, scope: RunScope, repository: Repo, p
       answered && answered.state.state === "done"
         ? { answeredAt: answered.endedAt!, answer: withoutKind(answered.state.answer) }
         : null,
+    // Core cuts an input longer than its `MAX_RUN_INPUT_CHARS` down; the mock's are far shorter.
+    shortened: null,
   };
 }
 
@@ -441,7 +443,8 @@ const EXPECTATION_ID = /^E-[1-9][0-9]*$/;
 const EPIC_ID = /^R-[1-9][0-9]*$/;
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
-const SHA = /^[0-9A-Fa-f]{7,64}$/;
+/** Core's `FULL_COMMIT_ID_DIGITS`: a report names full commit ids. */
+const SHA = /^[0-9A-Fa-f]{40}$/;
 const shown = (text: string) => cleanText(text, 40);
 const chars = (text: string) => [...text].length;
 
@@ -546,7 +549,7 @@ export function readReport(report: WhatsLeftReport, input: WhatsLeftInput): { an
       if (!repo) add(`${field}.repository`, `${repoText} is not one of the input's repositories.`);
     }
     const sha = commit.sha.trim();
-    if (!SHA.test(sha)) add(`${field}.sha`, `"${shown(commit.sha)}" is not a commit id.`);
+    if (!SHA.test(sha)) add(`${field}.sha`, `"${shown(commit.sha)}" is not a full commit id: write the 40 hexadecimal digits \`git rev-parse HEAD\` prints.`);
     else if (repo) commits.push({ repo: repoText, sha });
   });
   return { answer: { summary, done, left, notListed, commits }, problems: problems.slice(0, MAX_RUN_PROBLEMS) };

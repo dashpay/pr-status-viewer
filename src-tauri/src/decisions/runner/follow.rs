@@ -89,7 +89,7 @@ fn resubmission_wait() -> TimeDelta {
 }
 
 /// A whole number of hours, as a sentence says it: "two hours".
-fn hours_in_words(span: TimeDelta) -> String {
+pub(super) fn hours_in_words(span: TimeDelta) -> String {
     match span.num_hours() {
         1 => "an hour".to_owned(),
         2 => "two hours".to_owned(),

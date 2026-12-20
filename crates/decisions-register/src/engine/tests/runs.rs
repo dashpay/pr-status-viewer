@@ -19,6 +19,7 @@ use pretty_assertions::assert_eq;
 
 use super::refused;
 use super::roadmap::{category, create, issue, join, new_epic, noon, put_category, rid};
+use crate::rows;
 use crate::testing::*;
 use crate::{Caller, Register};
 
@@ -125,7 +126,7 @@ fn mine(register: &Register, who: &Caller, now: DateTime<Utc>) -> Vec<String> {
 }
 
 #[test]
-fn should_ask_once_per_scope_while_a_run_waits_and_for_the_askers_computers_only() {
+fn should_ask_once_per_scope_and_asker_while_a_run_waits_and_for_the_askers_computers_only() {
     let (register, _) = roadmap_with_an_epic();
     let changes = register.subscribe();
     let asked = register
@@ -143,13 +144,26 @@ fn should_ask_once_per_scope_while_a_run_waits_and_for_the_askers_computers_only
         ChangeEvent::RoadmapRun { run: named, .. } => assert_eq!(named, run.id),
         other => panic!("{other:?}"),
     }
-    // Asked again, from the web page or another person: the same run.
+    // Asked again by Sam, from the web page or a phone: the same run.
     let again = register
-        .ask_roadmap_run(&person("ana"), asking(epic_scope()), when(5))
+        .ask_roadmap_run(&mac("sam"), asking(epic_scope()), when(5))
         .unwrap();
     assert!(again.already);
     assert_eq!(again.run.id, run.id);
     assert!(changes.try_recv().is_err());
+    // Sam's waiting run does not stop Ana: she gets her own, for her
+    // computers, and asking again gets her that one.
+    let anas = register
+        .ask_roadmap_run(&person("ana"), asking(epic_scope()), when(5))
+        .unwrap();
+    assert!(!anas.already);
+    assert_eq!(anas.run.id.as_str(), "run_2");
+    assert_eq!(anas.run.run_by, login("ana"));
+    let anas_again = register
+        .ask_roadmap_run(&person("ana"), asking(epic_scope()), when(6))
+        .unwrap();
+    assert!(anas_again.already);
+    assert_eq!(anas_again.run.id, anas.run.id);
     // The category is a scope of its own.
     let pqai = ask(
         &register,
@@ -159,14 +173,40 @@ fn should_ask_once_per_scope_while_a_run_waits_and_for_the_askers_computers_only
         },
         when(6),
     );
-    assert_eq!(pqai.id.as_str(), "run_2");
+    assert_eq!(pqai.id.as_str(), "run_3");
     assert_eq!(pqai.title, "PQAI");
-    // What waits for Sam's computers; Ana's have nothing.
+    // What waits for each person's computers: their own runs only.
     assert_eq!(
         mine(&register, &mac("sam"), when(7)),
-        vec!["run_1", "run_2"]
+        vec!["run_1", "run_3"]
     );
-    assert!(mine(&register, &mac("ana"), when(7)).is_empty());
+    assert_eq!(mine(&register, &mac("ana"), when(7)), vec!["run_2"]);
+    assert!(mine(&register, &mac("bob"), when(7)).is_empty());
+    refused(
+        register.claim_roadmap_run(&mac("sam"), &anas.run.id, claiming("anas"), when(7)),
+        ErrorCode::NotAllowed,
+    );
+    // Each sees their own run of the epic; Bob, who has none, the one
+    // asked for last.
+    let latest = |who: &Caller| -> String {
+        register
+            .list_roadmap_runs(
+                who,
+                ListRoadmapRunsQuery {
+                    epic: Some(rid(1)),
+                    ..ListRoadmapRunsQuery::default()
+                },
+                when(7),
+            )
+            .unwrap()
+            .scopes[0]
+            .latest
+            .id
+            .to_string()
+    };
+    assert_eq!(latest(&person("sam")), "run_1");
+    assert_eq!(latest(&person("ana")), "run_2");
+    assert_eq!(latest(&person("bob")), "run_2");
     let categories = register
         .list_roadmap_runs(
             &person("ana"),
@@ -182,6 +222,128 @@ fn should_ask_once_per_scope_while_a_run_waits_and_for_the_askers_computers_only
         .read_roadmap_run(&person("ana"), &run.id, when(7))
         .unwrap();
     assert_eq!(read.run, run);
+}
+
+#[test]
+fn should_give_the_scope_the_latest_answer_of_anyone() {
+    let (register, _) = roadmap_with_an_epic();
+    let sams = ask(&register, &person("sam"), epic_scope(), when(0));
+    claim(&register, &mac("sam"), &sams.id, "sam", when(1));
+    let anas = ask(&register, &person("ana"), epic_scope(), when(2));
+    claim(&register, &mac("ana"), &anas.id, "ana", when(3));
+    register
+        .complete_roadmap_run(&mac("ana"), &anas.id, handing_in(report()), when(10))
+        .unwrap();
+    register
+        .complete_roadmap_run(&mac("sam"), &sams.id, handing_in(report()), when(20))
+        .unwrap();
+    // Bob asks: the latest answer is Sam's, answered last, whoever asked
+    // last; and his own run is given it to start from.
+    let bobs = ask(&register, &person("bob"), epic_scope(), when(30));
+    let listed = register
+        .list_roadmap_runs(&person("bob"), ListRoadmapRunsQuery::default(), when(31))
+        .unwrap();
+    assert_eq!(listed.scopes[0].latest.id, bobs.id);
+    assert_eq!(listed.scopes[0].answer.as_ref().unwrap().id, sams.id);
+    let taken = claim(&register, &mac("bob"), &bobs.id, "bob", when(32));
+    let RunInput::WhatsLeft(input) = &taken.input;
+    assert_eq!(input.previous.as_ref().unwrap().answered_at, when(20));
+}
+
+#[test]
+fn should_read_only_the_runs_a_list_needs_and_none_with_its_input() {
+    let (register, _) = roadmap_with_an_epic();
+    // Three runs of R-1 one after the other, and one of the category.
+    for minutes in [0, 30, 60] {
+        let run = ask(&register, &person("sam"), epic_scope(), when(minutes));
+        claim(
+            &register,
+            &mac("sam"),
+            &run.id,
+            &format!("r{minutes}"),
+            when(minutes + 1),
+        );
+        register
+            .complete_roadmap_run(
+                &mac("sam"),
+                &run.id,
+                handing_in(report()),
+                when(minutes + 2),
+            )
+            .unwrap();
+    }
+    let pqai = RunScope::Category {
+        category: category("pqai"),
+    };
+    ask(&register, &person("ana"), pqai.clone(), when(70));
+    let waiting = ask(&register, &person("sam"), epic_scope(), when(80));
+    let read = |query: ListRoadmapRunsQuery, who: &str| -> Vec<(String, bool)> {
+        register
+            .plain_read(|conn| rows::listed_roadmap_runs(conn, &query, &login(who)))
+            .unwrap()
+            .into_iter()
+            .map(|run| (run.id.to_string(), run.input.is_some()))
+            .collect()
+    };
+    // For R-1: Sam's waiting run, which is also the latest, and the run
+    // that answered last; for the category, Ana's run. None with input.
+    assert_eq!(
+        read(ListRoadmapRunsQuery::default(), "sam"),
+        vec![
+            ("run_3".to_owned(), false),
+            ("run_4".to_owned(), false),
+            ("run_5".to_owned(), false),
+        ]
+    );
+    assert_eq!(
+        read(
+            ListRoadmapRunsQuery {
+                about: Some(ScopeKind::Category),
+                ..ListRoadmapRunsQuery::default()
+            },
+            "sam"
+        ),
+        vec![("run_4".to_owned(), false)]
+    );
+    // What waits for Ana's computers: her scope only.
+    let waits = ListRoadmapRunsQuery {
+        waiting: true,
+        ..ListRoadmapRunsQuery::default()
+    };
+    assert_eq!(
+        read(waits.clone(), "ana"),
+        vec![("run_4".to_owned(), false)]
+    );
+    assert_eq!(
+        read(waits, "sam"),
+        vec![("run_3".to_owned(), false), (waiting.id.to_string(), false)]
+    );
+    // Asking reads the runs of the scope that are open as stored.
+    let open = register
+        .plain_read(|conn| rows::open_roadmap_runs(conn, RunKind::WhatsLeft, &epic_scope()))
+        .unwrap();
+    assert_eq!(
+        open.iter()
+            .map(|run| run.id.to_string())
+            .collect::<Vec<_>>(),
+        vec![waiting.id.to_string()]
+    );
+    // One run read by its id comes with its input, once it has one.
+    let one = register
+        .plain_read(|conn| rows::roadmap_run(conn, &RoadmapRunId::parse("run_3").unwrap()))
+        .unwrap()
+        .unwrap();
+    assert!(one.input.is_some());
+    // The list as a screen shows it is the same as before.
+    let listed = register
+        .list_roadmap_runs(&person("sam"), ListRoadmapRunsQuery::default(), when(81))
+        .unwrap();
+    assert_eq!(listed.scopes.len(), 2);
+    assert_eq!(listed.scopes[0].latest.id, waiting.id);
+    assert_eq!(
+        listed.scopes[0].answer.as_ref().unwrap().id.as_str(),
+        "run_3"
+    );
 }
 
 #[test]
@@ -474,6 +636,49 @@ fn should_give_up_a_run_nobody_took_and_one_whose_computer_went_away() {
         register.complete_roadmap_run(&mac("sam"), &next.id, handing_in(report()), later),
         ErrorCode::InvalidTransition,
     );
+}
+
+#[test]
+fn should_refuse_a_report_or_a_failure_once_the_hold_ran_out() {
+    let (register, _) = roadmap_with_an_epic();
+    let run = ask(&register, &person("sam"), epic_scope(), when(0));
+    claim(&register, &mac("sam"), &run.id, "one", when(1));
+    let late = when(1) + TimeDelta::hours(3);
+    // Shown as failed once the hold ran out...
+    let shown = register
+        .read_roadmap_run(&person("sam"), &run.id, late)
+        .unwrap()
+        .run;
+    assert_eq!(
+        shown.state,
+        RunState::Failed {
+            error: RUN_HOLD_RAN_OUT.to_owned()
+        }
+    );
+    // ...and it stays so: a report that comes after is refused, and so is
+    // a failure with another sentence.
+    refused(
+        register.complete_roadmap_run(&mac("sam"), &run.id, handing_in(report()), late),
+        ErrorCode::InvalidTransition,
+    );
+    refused(
+        register.fail_roadmap_run(
+            &mac("sam"),
+            &run.id,
+            FailRoadmapRunRequest {
+                error: "The thread failed.".to_owned(),
+                thread: None,
+            },
+            late,
+        ),
+        ErrorCode::InvalidTransition,
+    );
+    let kept = register
+        .read_roadmap_run(&person("sam"), &run.id, late + TimeDelta::hours(1))
+        .unwrap()
+        .run;
+    assert_eq!(kept.state, shown.state);
+    assert_eq!(kept.ended_at, Some(when(1) + TimeDelta::hours(3)));
 }
 
 #[test]

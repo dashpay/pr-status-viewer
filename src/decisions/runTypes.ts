@@ -171,6 +171,18 @@ export interface WhatsLeftInput {
   epics: WhatsLeftEpic[];
   leftOutCount: number;
   previous: { answeredAt: string; answer: WhatsLeftAnswer } | null;
+  /** What was left out to keep the input within its size, or null when nothing was. */
+  shortened: Shortened | null;
+}
+
+/** Core's `Shortened`: what an input that was too long left out, the least useful first. */
+export interface Shortened {
+  settledTitles: number;
+  summaries: number;
+  openTitles: number;
+  previousAnswer: boolean;
+  epics: number;
+  items: number;
 }
 
 export type RunInput = { kind: "whatsLeft" } & WhatsLeftInput;

@@ -26,8 +26,8 @@ use crate::ids::{
     CategoryName, CommitSha, DecisionId, EpicId, ExpectationId, Login, QuestionId, Repo,
 };
 use crate::limits::{
-    MAX_RUN_EPICS, MAX_RUN_ITEMS, MAX_RUN_PROBLEMS, MAX_RUN_SUMMARY_CHARS, MAX_RUN_TITLE_CHARS,
-    MAX_WHATS_LEFT_COMMITS, MAX_WHATS_LEFT_LINE_CHARS, MAX_WHATS_LEFT_LINES,
+    MAX_RUN_EPICS, MAX_RUN_INPUT_CHARS, MAX_RUN_ITEMS, MAX_RUN_PROBLEMS, MAX_RUN_SUMMARY_CHARS,
+    MAX_RUN_TITLE_CHARS, MAX_WHATS_LEFT_COMMITS, MAX_WHATS_LEFT_LINE_CHARS, MAX_WHATS_LEFT_LINES,
     MAX_WHATS_LEFT_NOT_LISTED, MAX_WHATS_LEFT_REFS, MAX_WHATS_LEFT_SUMMARY_CHARS,
 };
 use crate::question::Question;
@@ -121,6 +121,33 @@ pub struct WhatsLeftInput {
     pub left_out_count: u32,
     /// The last finished answer about the same scope, when there is one.
     pub previous: Option<PreviousAnswer>,
+    /// What was left out to keep the input within [`MAX_RUN_INPUT_CHARS`],
+    /// when anything was.
+    #[serde(default)]
+    pub shortened: Option<Shortened>,
+}
+
+/// What was left out of an input that was too long, in the order it was
+/// left out: the least useful first. Each step is taken only when the
+/// input is still too long after the ones before it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Shortened {
+    /// Titles of decisions, questions and expectations that are settled:
+    /// decided, answered, met, or closed some other way.
+    pub settled_titles: u32,
+    /// Summaries of epics.
+    pub summaries: u32,
+    /// Titles of decisions, questions and expectations that are open.
+    pub open_titles: u32,
+    /// True when the previous answer was left out.
+    pub previous_answer: bool,
+    /// Epics, the last ones first, with what belongs to them. The first
+    /// is always kept.
+    pub epics: u32,
+    /// Things that belong to the first epic, or are in its way, the last
+    /// ones first.
+    pub items: u32,
 }
 
 /// The records an input is built from.
@@ -198,7 +225,7 @@ pub fn scope_target(world: &RunWorld<'_>, scope: &RunScope) -> Result<(String, R
                 .into_iter()
                 .find(|(_, seen)| *seen == most && most > 0)
                 .map(|(repo, _)| repo)
-                .ok_or_else(|| RunError::NoProject(format!("No open epic of {category}")))?;
+                .ok_or_else(|| RunError::NoProjectInCategory(category.clone()))?;
             Ok((clean_text(&held.title, MAX_RUN_TITLE_CHARS), repo))
         }
     }
@@ -262,6 +289,116 @@ fn item_of(world: &RunWorld<'_>, item: &Item) -> WhatsLeftItem {
     }
 }
 
+/// True for a decision, question or expectation that is settled: no
+/// longer open. Its title is the first thing an input too long leaves out.
+fn is_settled(world: &RunWorld<'_>, item: &Item) -> bool {
+    match item {
+        Item::Issue { .. } | Item::PullRequest { .. } => false,
+        Item::Decision { decision } => world
+            .decisions
+            .iter()
+            .any(|held| &held.id == decision && !held.is_open()),
+        Item::Question { question } => world
+            .questions
+            .iter()
+            .any(|held| &held.id == question && !held.is_open()),
+        Item::Expectation { expectation } => world
+            .expectations
+            .iter()
+            .any(|held| &held.id == expectation && !held.is_open()),
+    }
+}
+
+/// How long `input` is, as compact JSON, in characters.
+fn input_chars(input: &WhatsLeftInput) -> usize {
+    serde_json::to_string(input).map_or(0, |json| json.chars().count())
+}
+
+fn json_chars<T: Serialize>(value: &T) -> usize {
+    serde_json::to_string(value).map_or(0, |json| json.chars().count())
+}
+
+/// Cuts `input` down to at most `max` characters of compact JSON, the
+/// least useful parts first, and says in it what was left out
+/// ([`Shortened`]). `settled` says, for each item of each epic, whether
+/// it is settled. An input within `max` is left as it is.
+fn fit_input(input: &mut WhatsLeftInput, settled: &[Vec<bool>], max: usize) {
+    if input_chars(input) <= max {
+        return;
+    }
+    let mut cut = Shortened::default();
+    let fits = |input: &mut WhatsLeftInput, cut: Shortened| {
+        input.shortened = Some(cut);
+        input_chars(input) <= max
+    };
+    for (epic, flags) in input.epics.iter_mut().zip(settled) {
+        for (item, settled) in epic.items.iter_mut().zip(flags) {
+            if *settled && item.title.take().is_some() {
+                cut.settled_titles += 1;
+            }
+        }
+    }
+    if fits(input, cut) {
+        return;
+    }
+    for epic in &mut input.epics {
+        if epic.summary.take().is_some() {
+            cut.summaries += 1;
+        }
+    }
+    if fits(input, cut) {
+        return;
+    }
+    for epic in &mut input.epics {
+        for item in epic.items.iter_mut().chain(epic.in_the_way.iter_mut()) {
+            if item.title.take().is_some() {
+                cut.open_titles += 1;
+            }
+        }
+    }
+    if fits(input, cut) {
+        return;
+    }
+    cut.previous_answer = input.previous.take().is_some();
+    if fits(input, cut) {
+        return;
+    }
+    // Whole epics, the last first, then what belongs to the first: each
+    // one's own length is taken off, and the whole is measured again at
+    // the end, as the counts it says grow.
+    let mut length = input_chars(input);
+    while length > max && input.epics.len() > 1 {
+        if let Some(epic) = input.epics.pop() {
+            length = length.saturating_sub(json_chars(&epic) + 1);
+            cut.epics += 1;
+        }
+    }
+    if let Some(first) = input.epics.first_mut() {
+        while length > max {
+            let dropped = match first.in_the_way.pop() {
+                Some(item) => Some(item),
+                None => first.items.pop(),
+            };
+            let Some(item) = dropped else { break };
+            length = length.saturating_sub(json_chars(&item) + 1);
+            cut.items += 1;
+        }
+    }
+    while !fits(input, cut) {
+        let Some(first) = input.epics.first_mut() else {
+            break;
+        };
+        let dropped = match first.in_the_way.pop() {
+            Some(item) => Some(item),
+            None => first.items.pop(),
+        };
+        if dropped.is_none() {
+            break;
+        }
+        cut.items += 1;
+    }
+}
+
 fn remember(repositories: &mut Vec<Repo>, repo: &Repo) {
     if !repositories.contains(repo) {
         repositories.push(repo.clone());
@@ -279,6 +416,12 @@ fn remember(repositories: &mut Vec<Repo>, repo: &Repo) {
 /// decision, question and expectation, and the open ones in its way.
 /// Refused with a plain reason when the scope is gone: an epic that is
 /// not there, or a category that was removed or holds no open epic.
+///
+/// The whole is kept within [`MAX_RUN_INPUT_CHARS`] of compact JSON: an
+/// input longer than that leaves out, as far as it has to and in this
+/// order, the titles of settled decisions, questions and expectations,
+/// the epics' summaries, the other titles, the previous answer, the last
+/// epics, and the last things of the first; and says so in `shortened`.
 pub fn build_input(
     world: &RunWorld<'_>,
     scope: &RunScope,
@@ -323,6 +466,7 @@ pub fn build_input(
 
     let mut repositories = vec![repository.clone()];
     let mut epics = Vec::with_capacity(chosen.len());
+    let mut settled = Vec::with_capacity(chosen.len());
     for epic in chosen {
         if let Some(project) = &epic.project {
             remember(&mut repositories, project);
@@ -331,6 +475,13 @@ pub fn build_input(
             remember(&mut repositories, &anchor.repo);
         }
         left_out += epic.items.len().saturating_sub(MAX_RUN_ITEMS);
+        settled.push(
+            epic.items
+                .iter()
+                .take(MAX_RUN_ITEMS)
+                .map(|join| is_settled(world, &join.item))
+                .collect::<Vec<bool>>(),
+        );
         let items: Vec<WhatsLeftItem> = epic
             .items
             .iter()
@@ -381,7 +532,7 @@ pub fn build_input(
         }),
         _ => None,
     });
-    Ok(WhatsLeftInput {
+    let mut input = WhatsLeftInput {
         scope: scope.clone(),
         title,
         summary,
@@ -390,7 +541,10 @@ pub fn build_input(
         epics,
         left_out_count: count(left_out),
         previous,
-    })
+        shortened: None,
+    };
+    fit_input(&mut input, &settled, MAX_RUN_INPUT_CHARS);
+    Ok(input)
 }
 
 // ---------------------------------------------------------------------
@@ -631,6 +785,10 @@ pub struct WhatsLeftAnswer {
     /// The commits the thread read the code at.
     pub commits: Vec<ReadCommit>,
 }
+
+/// How many hexadecimal digits a commit id in a report has: the full id,
+/// as `git rev-parse HEAD` prints it.
+pub const FULL_COMMIT_ID_DIGITS: usize = 40;
 
 /// The start of a text a report gave, for a sentence about it.
 fn shown(text: &str) -> String {
@@ -889,12 +1047,17 @@ impl WhatsLeftReport {
                         None
                     }
                 };
+                // The full id, as the brief and the schema ask: a short one
+                // may name another commit later.
                 let sha = match CommitSha::parse(commit.sha.trim()) {
-                    Ok(sha) => Some(sha),
-                    Err(_) => {
+                    Ok(sha) if sha.as_str().len() == FULL_COMMIT_ID_DIGITS => Some(sha),
+                    _ => {
                         problems.add(
                             format!("{field}.sha"),
-                            format!("\"{}\" is not a commit id.", shown(&commit.sha)),
+                            format!(
+                                "\"{}\" is not a full commit id: write the {FULL_COMMIT_ID_DIGITS} hexadecimal digits `git rev-parse HEAD` prints.",
+                                shown(&commit.sha)
+                            ),
                         );
                         None
                     }
@@ -999,6 +1162,7 @@ pub(crate) mod testing {
             }],
             left_out_count: 0,
             previous: None,
+            shortened: None,
         }
     }
 
@@ -1221,15 +1385,20 @@ mod tests {
             held
         }];
         let w = world(&categories, &unplaced, &[], &[], &[]);
-        assert!(matches!(
-            scope_target(
-                &w,
-                &RunScope::Category {
-                    category: category("pqai")
-                }
-            ),
-            Err(RunError::NoProject(_))
-        ));
+        let refused = scope_target(
+            &w,
+            &RunScope::Category {
+                category: category("pqai"),
+            },
+        );
+        assert_eq!(
+            refused,
+            Err(RunError::NoProjectInCategory(category("pqai")))
+        );
+        assert_eq!(
+            crate::api::ApiError::from(refused.unwrap_err()).message,
+            "None of the open epics of pqai has a project. Set the project of an epic first."
+        );
     }
 
     #[test]
@@ -1340,7 +1509,7 @@ mod tests {
             not_listed: Vec::new(),
             commits: vec![CommitEntry {
                 repository: "dashpay/platform".to_owned(),
-                sha: "abcdef0".to_owned(),
+                sha: "abcdef0123456789abcdef0123456789abcdef01".to_owned(),
             }],
         };
         let answer = before
@@ -1366,6 +1535,186 @@ mod tests {
                 .previous,
             None
         );
+    }
+
+    /// The category `pqai` with `count` open epics of dashpay/platform,
+    /// each with a long summary and `items` issues.
+    fn crowded(count: u64, items: u64) -> (Vec<Category>, Vec<Epic>) {
+        let categories = vec![put("pqai", "PQAI")];
+        let epics = (1..=count)
+            .map(|number| {
+                let mut held = with_project(epic(number, "sam"), "dashpay/platform", Some("pqai"));
+                let version = held.version;
+                held.apply(
+                    vec![EpicChange::Summary(Some("s".repeat(MAX_RUN_SUMMARY_CHARS)))],
+                    &person("sam"),
+                    version,
+                    december(18),
+                )
+                .unwrap();
+                for n in 0..items {
+                    held = joined(held, issue(10_000 + n));
+                }
+                held
+            })
+            .collect();
+        (categories, epics)
+    }
+
+    #[test]
+    fn should_keep_a_category_with_many_big_epics_within_the_size_of_an_input() {
+        let (categories, epics) = crowded(MAX_RUN_EPICS as u64, MAX_RUN_ITEMS as u64);
+        let w = world(&categories, &epics, &[], &[], &[]);
+        let scope = RunScope::Category {
+            category: category("pqai"),
+        };
+        let built = build_input(&w, &scope, &repo("dashpay/platform"), None).unwrap();
+        assert!(input_chars(&built) <= MAX_RUN_INPUT_CHARS);
+        let cut = built.shortened.unwrap();
+        // Every summary went before any epic did, and what is left is the
+        // epics with the lowest numbers, each whole.
+        assert_eq!(cut.summaries, MAX_RUN_EPICS as u32);
+        assert!(cut.epics > 0);
+        assert_eq!(built.epics.len() + cut.epics as usize, MAX_RUN_EPICS);
+        assert_eq!(built.epics[0].id, id(1));
+        assert_eq!(cut.items, 0);
+        assert!(
+            built
+                .epics
+                .iter()
+                .all(|epic| epic.items.len() == MAX_RUN_ITEMS)
+        );
+        // It says so in what the thread reads.
+        let json = serde_json::to_value(&built).unwrap();
+        assert_eq!(json["shortened"]["summaries"], MAX_RUN_EPICS);
+        // A small input is left whole, and says nothing was left out.
+        let (categories, epics) = crowded(2, 3);
+        let w = world(&categories, &epics, &[], &[], &[]);
+        let small = build_input(&w, &scope, &repo("dashpay/platform"), None).unwrap();
+        assert_eq!(small.shortened, None);
+        assert_eq!(
+            serde_json::to_value(&small).unwrap()["shortened"],
+            serde_json::Value::Null
+        );
+    }
+
+    #[test]
+    fn should_leave_out_the_least_useful_parts_of_an_input_first() {
+        let categories = [put("pqai", "PQAI")];
+        let mut first = with_project(epic(1, "sam"), "dashpay/platform", Some("pqai"));
+        let version = first.version;
+        first
+            .apply(
+                vec![EpicChange::Summary(Some("s".repeat(MAX_RUN_SUMMARY_CHARS)))],
+                &person("sam"),
+                version,
+                december(18),
+            )
+            .unwrap();
+        let first = joined(first, issue(7100));
+        let first = joined(
+            first,
+            Item::Decision {
+                decision: DecisionId::service(12),
+            },
+        );
+        let first = joined(
+            first,
+            Item::Decision {
+                decision: DecisionId::service(13),
+            },
+        );
+        let second = with_project(epic(2, "sam"), "dashpay/platform", Some("pqai"));
+        let second = joined(second, issue(7200));
+        let epics = [first, second];
+        // D-12 is decided; D-13 still waits. Both with long questions.
+        let mut decided = waiting(12, None);
+        decided.question = "d".repeat(MAX_RUN_TITLE_CHARS);
+        decided.status = crate::status::Status::Decided;
+        let mut open = waiting(13, None);
+        open.question = "o".repeat(MAX_RUN_TITLE_CHARS);
+        let decisions = [decided, open];
+        let w = world(&categories, &epics, &decisions, &[], &[]);
+        let scope = RunScope::Category {
+            category: category("pqai"),
+        };
+        // An answer from before, to start from.
+        let mut before = asked(1, scope.clone());
+        let given = build_input(&w, &scope, &repo("dashpay/platform"), None).unwrap();
+        before
+            .claim(
+                &login("sam"),
+                &device("mac"),
+                "Mac",
+                super::super::RunInput::WhatsLeft(given),
+                december(20),
+            )
+            .unwrap();
+        let answer = before
+            .accept(
+                &device("mac"),
+                &super::super::RunReport::WhatsLeft(WhatsLeftReport {
+                    summary: "p".repeat(MAX_WHATS_LEFT_SUMMARY_CHARS),
+                    done: Vec::new(),
+                    left: Vec::new(),
+                    not_listed: Vec::new(),
+                    commits: vec![CommitEntry {
+                        repository: "dashpay/platform".to_owned(),
+                        sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+                    }],
+                }),
+                "m",
+            )
+            .unwrap();
+        before
+            .finish(&device("mac"), answer, thread("t"), "m", december(20))
+            .unwrap();
+        let whole = build_input(&w, &scope, &repo("dashpay/platform"), Some(&before)).unwrap();
+        assert_eq!(whole.shortened, None);
+        let settled = vec![vec![false, true, false], vec![false]];
+        // Each time one character less than the step before left: one
+        // step more is taken, and the ones after it are not.
+        let mut steps = Vec::new();
+        let mut max = input_chars(&whole);
+        for _ in 0..6 {
+            let mut cut = whole.clone();
+            fit_input(&mut cut, &settled, max - 1);
+            assert!(input_chars(&cut) < max);
+            max = input_chars(&cut);
+            steps.push(cut);
+        }
+        let said: Vec<Shortened> = steps.iter().map(|cut| cut.shortened.unwrap()).collect();
+        let step =
+            |settled_titles, summaries, open_titles, previous_answer, epics, items| Shortened {
+                settled_titles,
+                summaries,
+                open_titles,
+                previous_answer,
+                epics,
+                items,
+            };
+        // D-13 is open: its title is among the items and in the way.
+        assert_eq!(
+            said,
+            vec![
+                step(1, 0, 0, false, 0, 0),
+                step(1, 1, 0, false, 0, 0),
+                step(1, 1, 2, false, 0, 0),
+                step(1, 1, 2, true, 0, 0),
+                step(1, 1, 2, true, 1, 0),
+                step(1, 1, 2, true, 1, 1),
+            ]
+        );
+        // The settled title went first; the open one stayed until its step.
+        let first_step = &steps[0].epics[0];
+        assert_eq!(first_step.items[1].title, None);
+        assert!(first_step.items[2].title.is_some());
+        assert!(first_step.summary.is_some());
+        assert!(steps[0].previous.is_some());
+        assert_eq!(steps[4].epics.len(), 1);
+        // The last thing of the first epic went: D-13, in its way.
+        assert!(steps[5].epics[0].in_the_way.is_empty());
+        assert_eq!(steps[5].epics[0].items.len(), 3);
     }
 
     #[test]
@@ -1432,6 +1781,17 @@ mod tests {
             all[1].message.contains("D-99 was not in the input"),
             "{}",
             all[1].message
+        );
+        // A short commit id, which the brief does not ask for, is refused.
+        let mut short = report();
+        short.commits[0].sha = "0123456".to_owned();
+        let refused = short.problems(&input());
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused[0].field, "commits[0].sha");
+        assert!(
+            refused[0].message.contains("not a full commit id"),
+            "{}",
+            refused[0].message
         );
         assert!(
             all[3]
