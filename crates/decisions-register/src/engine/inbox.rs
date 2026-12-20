@@ -83,6 +83,12 @@ impl Register {
                         "This key has already handed in a meeting. Use a new key for a draft.",
                     ));
                 }
+                Some(Filed::RoadmapRun(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already claimed a roadmap run. Use a new key for a draft.",
+                    ));
+                }
                 None => {}
             }
             let mut problems = draft_problems(&request.filing, &request.quote);

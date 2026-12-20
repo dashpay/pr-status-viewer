@@ -30,7 +30,7 @@ use serde_json::Value;
 use super::follow::{Seen, Watch, asked_before_a_restart, could_not_ask, gave_none, not_a_report};
 use super::projects::{ProjectSource, for_repo};
 use super::state::GradingRun;
-use super::{GRADING_RETRY_AFTER, MAX_ATTEMPTS, RENEW_WHEN_LEFT, Runner, brief};
+use super::{GRADING_GIVE_UP, GRADING_RETRY_AFTER, MAX_ATTEMPTS, RENEW_WHEN_LEFT, Runner, brief};
 use crate::config;
 use crate::decisions::source::{AppSide, HubBuilder};
 use crate::t3::actions::{StartRequest, T3Actions};
@@ -52,6 +52,7 @@ fn watch_of(run: &GradingRun) -> Watch<'_> {
         what: format!("grading job {} of {}", run.job, run.decision),
         started_at: run.started_at,
         resubmission_asked_at: run.resubmission_asked_at,
+        give_up: GRADING_GIVE_UP,
     }
 }
 

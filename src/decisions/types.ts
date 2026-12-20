@@ -1341,7 +1341,9 @@ export type ChangeEvent =
   /** The roadmap changed: an epic, a category, what belongs to an epic, or a run of the automatic grouping. `epic` is set when the change was to that one epic only. Read the roadmap again. */
   | { subject: "roadmap"; seq: number; at: string; epic?: EpicId }
   /** One of the viewer's meetings was handed in, or a draft of it was edited, confirmed, discarded or expired. Sent only to its owner. */
-  | { subject: "meeting"; seq: number; at: string; meeting: MeetingId };
+  | { subject: "meeting"; seq: number; at: string; meeting: MeetingId }
+  /** A run of a roadmap job ("What's left?") was asked for, taken, answered, failed or stopped. Read the runs a screen shows again. */
+  | { subject: "roadmapRun"; seq: number; at: string; run: RoadmapRunId };
 
 export type ChangeKind =
   | "filed"
@@ -2165,6 +2167,8 @@ export interface RunnerSettings {
   groupRoadmap: boolean;
   /** "Draft from meetings on this computer". Off by default, and it does nothing while `enabled` is off. */
   draftMeetings: boolean;
+  /** "Answer “What's left?” on this computer". Off by default, and it does nothing while `enabled` is off. */
+  answerWhatsLeft: boolean;
 }
 
 /** Defined by the UI. Body of `decisions_bring_in_meeting`: pasted meeting text, kept on this computer until the runner drafts it. */
@@ -2242,3 +2246,7 @@ export interface GoogleMeetStatus {
  * alike), or a change of the connection.
  */
 export type DecisionsChange = ChangeEvent | { subject: "connection"; connection: DecisionsConnection };
+
+// Runs of roadmap jobs ("What's left?"): core's `roadmap/runs/` and `api/runs.rs`.
+export * from "./runTypes";
+import type { RoadmapRunId } from "./runTypes";

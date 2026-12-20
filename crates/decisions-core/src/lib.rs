@@ -89,7 +89,7 @@ pub use grading::{
 pub use ids::{
     ActionId, CardId, CategoryName, CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId,
     ExpectationId, GroupingRunId, IdempotencyKey, JobId, LinkId, Login, MeetingDraftId, MeetingId,
-    OptionId, QuestionId, Repo, SlackUserId, StoreKind, TeamName, ThreadId,
+    OptionId, QuestionId, Repo, RoadmapRunId, SlackUserId, StoreKind, TeamName, ThreadId,
 };
 pub use importance::{Frees, Register};
 pub use inbox::InboxDraft;

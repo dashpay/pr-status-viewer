@@ -38,6 +38,14 @@ import type {
   PutCategoryRequest,
   ReadRoadmapQuery,
   RoadmapView,
+  AskRoadmapRunRequest,
+  AskRoadmapRunResponse,
+  ListRoadmapRunsQuery,
+  RoadmapRunId,
+  RoadmapRunResponse,
+  RoadmapRunView,
+  RoadmapRunsResponse,
+  ScopeRuns,
   UpdateEpicRequest,
   UpdateEpicResponse,
   NudgeSettingsView,
@@ -219,6 +227,10 @@ export interface TauriContract {
   decisions_put_category: { args: { category: CategoryName; request: PutCategoryRequest }; result: CategoryResponse };
   decisions_remove_category: { args: { category: CategoryName }; result: Empty };
   decisions_group_roadmap_now: { args: Empty; result: Empty };
+  decisions_ask_roadmap_run: { args: { request: AskRoadmapRunRequest }; result: AskRoadmapRunResponse };
+  decisions_roadmap_runs: { args: { query: ListRoadmapRunsQuery }; result: RoadmapRunsResponse };
+  decisions_roadmap_run: { args: { id: RoadmapRunId }; result: RoadmapRunResponse };
+  decisions_stop_roadmap_run: { args: { id: RoadmapRunId }; result: RoadmapRunResponse };
   decisions_nudge_settings: { args: Empty; result: NudgeSettingsView };
   decisions_put_nudge_settings: { args: { request: PutNudgeSettingsRequest }; result: NudgeSettingsView };
   decisions_meetings: { args: { query: ListMeetingsQuery }; result: Page<MeetingView> };
@@ -570,6 +582,30 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
     errors: ["not_allowed", "rate_limited", "invalid_transition", "unauthorized", "unavailable"],
     definedBy: "ui",
   },
+  decisions_ask_roadmap_run: {
+    method: "askRoadmapRun",
+    when: "\"What's left?\" (and \"Ask again\") on an epic's page and on a category's heading, in the app, on a phone and on the web page. Core's `askRoadmapRun`: the run waits in the team's register for a computer of the viewer's, where the runner takes it while \"Answer “What's left?” on this computer\" is on. A run of the same kind about the same scope that waits or runs is answered instead (`already`). On a desktop the runner is told to look at once. `not_found` for an epic or a category that is not there; `invalid_transition` with core's sentence for a closed epic, a category with no open epic, or one about no repository; `rate_limited` by the service's filing limit.",
+    errors: [...TEAM_WRITE, "invalid_transition"],
+    definedBy: "core",
+  },
+  decisions_roadmap_runs: {
+    method: "roadmapRuns",
+    when: "An epic's page (`epic`) and the Roadmap screen (`about: \"category\"`), and again after a `roadmapRun` change event. Core's `listRoadmapRuns`: the latest run of each kind and scope, with the last answer beside it when the latest has none.",
+    errors: TEAM_READ,
+    definedBy: "core",
+  },
+  decisions_roadmap_run: {
+    method: "roadmapRun",
+    when: "Reading one run again. Core's `readRoadmapRun`.",
+    errors: TEAM_READ,
+    definedBy: "core",
+  },
+  decisions_stop_roadmap_run: {
+    method: "stopRoadmapRun",
+    when: "\"Stop\" beside a run that waits or runs, for the person who asked for it. Core's `stopRoadmapRun`. Its computer then sends nothing more for it and drops what its thread hands in.",
+    errors: [...TEAM_WRITE, "invalid_transition"],
+    definedBy: "core",
+  },
   decisions_nudge_settings: {
     method: "nudgeSettings",
     when: "Settings, \"Slack nudges\": the viewer's own settings, whether the team's service sends nudges at all (`delivery`), and the nudges it last set out to send them. Core's `readNudgeSettings`. The team's service only; an agent's token is refused.",
@@ -692,7 +728,7 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_set_runner_settings: {
     method: "setRunnerSettings",
-    when: "Desktop only, Settings: the switch (off by default), the daily cap on new threads (1 to 50), \"Run the gradings asked for on this computer\", \"Group the roadmap on this computer\" and \"Draft from meetings on this computer\" (both off by default). Only with `enabled` may the app run `t3 thread send` and `t3 thread start`.",
+    when: "Desktop only, Settings: the switch (off by default), the daily cap on new threads (1 to 50), \"Run the gradings asked for on this computer\", \"Group the roadmap on this computer\", \"Draft from meetings on this computer\" and \"Answer “What's left?” on this computer\" (the last three off by default). Only with `enabled` may the app run `t3 thread send` and `t3 thread start`.",
     errors: LOCAL,
     definedBy: "ui",
   },
@@ -814,6 +850,13 @@ export interface DecisionsApi {
   removeCategory(category: CategoryName): Promise<void>;
   /** "Group now": this computer takes a grouping run of the roadmap and starts its one thread. Rejects with one sentence when it cannot. */
   groupRoadmapNow(): Promise<void>;
+  /** "What's left?": asks for a run about an epic or a category, for a computer of the viewer's. Answers with the run that waits or runs. */
+  askRoadmapRun(request: AskRoadmapRunRequest): Promise<AskRoadmapRunResponse>;
+  /** The latest run of each kind and scope the query asks about, with the last answer beside it. */
+  roadmapRuns(query: ListRoadmapRunsQuery): Promise<ScopeRuns[]>;
+  roadmapRun(id: RoadmapRunId): Promise<RoadmapRunView>;
+  /** Stops a run that waits or runs. Only the person who asked for it. */
+  stopRoadmapRun(id: RoadmapRunId): Promise<RoadmapRunView>;
   /** The viewer's own Slack nudge settings, from the team's service. */
   nudgeSettings(): Promise<NudgeSettingsView>;
   /** Changes the viewer's own Slack nudge settings, at the version they read. */
@@ -1023,6 +1066,10 @@ export function createTauriDecisionsApi(): DecisionsApi {
     groupRoadmapNow: async () => {
       await call("decisions_group_roadmap_now", {});
     },
+    askRoadmapRun: (request) => call("decisions_ask_roadmap_run", { request }),
+    roadmapRuns: async (query) => (await call("decisions_roadmap_runs", { query })).scopes,
+    roadmapRun: async (id) => (await call("decisions_roadmap_run", { id })).run,
+    stopRoadmapRun: async (id) => (await call("decisions_stop_roadmap_run", { id })).run,
     nudgeSettings: () => call("decisions_nudge_settings", {}),
     putNudgeSettings: (request) => call("decisions_put_nudge_settings", { request }),
     meetings: (query) => call("decisions_meetings", { query }),
@@ -1115,6 +1162,12 @@ export const ROUTES = {
   ROADMAP_GROUPING_CLAIM: "/api/v1/roadmap/grouping/claim",
   ROADMAP_GROUPING_COMPLETE: "/api/v1/roadmap/grouping/{run}/complete",
   ROADMAP_GROUPING_FAIL: "/api/v1/roadmap/grouping/{run}/fail",
+  ROADMAP_RUNS: "/api/v1/roadmap/runs",
+  ROADMAP_RUN: "/api/v1/roadmap/runs/{run}",
+  ROADMAP_RUN_CLAIM: "/api/v1/roadmap/runs/{run}/claim",
+  ROADMAP_RUN_COMPLETE: "/api/v1/roadmap/runs/{run}/complete",
+  ROADMAP_RUN_FAIL: "/api/v1/roadmap/runs/{run}/fail",
+  ROADMAP_RUN_STOP: "/api/v1/roadmap/runs/{run}/stop",
   FEED: "/api/v1/feed",
   MY_NUDGES: "/api/v1/me/nudges",
   GOOGLE_CLIENT: "/api/v1/google-client",
@@ -1358,6 +1411,12 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
     },
     // The page never starts a thread, and never hands in a grouping.
     groupRoadmapNow: () => notOnTheWeb("Grouping the roadmap"),
+    // Asking from the page is fine: the run waits for the person's own
+    // computer. The page never takes one or hands an answer in.
+    askRoadmapRun: (body) => post(ROUTES.ROADMAP_RUNS, body),
+    roadmapRuns: async (query) => (await get<RoadmapRunsResponse>(ROUTES.ROADMAP_RUNS, query)).scopes,
+    roadmapRun: async (id) => (await get<RoadmapRunResponse>(fillRoute(ROUTES.ROADMAP_RUN, id))).run,
+    stopRoadmapRun: async (id) => (await post<RoadmapRunResponse>(fillRoute(ROUTES.ROADMAP_RUN_STOP, id), {})).run,
     nudgeSettings: () => get(ROUTES.MY_NUDGES),
     putNudgeSettings: (body) => request("PUT", ROUTES.MY_NUDGES, body),
     meetings: (query) => get(ROUTES.MEETINGS, query),

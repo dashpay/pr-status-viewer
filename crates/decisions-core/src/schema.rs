@@ -34,6 +34,11 @@
 //! the types inside it are that tool's documentation. Its title carries
 //! the feed's own version, [`FEED_VERSION`].
 //!
+//! The "What's left" schema (`whats-left.schema.json`, from
+//! [`WhatsLeftReport`]) is what the thread of a "What's left?" run is held
+//! to, in the same narrow form, so the doc comments on that type and the
+//! types inside it are that agent's instructions.
+//!
 //! The drafting schema is what the thread that drafts a meeting is held
 //! to, in the same narrow form, so the doc comments on [`DraftingReport`]
 //! and [`crate::meeting::ReportedDraft`] are that agent's instructions.
@@ -57,6 +62,7 @@ use crate::grading::GradingReport;
 use crate::link::NewLink;
 use crate::meeting::{DraftingReport, Meeting};
 use crate::question::{self, NewQuestion, Question};
+use crate::roadmap::runs::WhatsLeftReport;
 use crate::roadmap::{Epic, EpicChange, GroupingReport, NewEpic};
 
 /// The file name of the decision schema.
@@ -82,6 +88,8 @@ pub const NEW_EPIC_SCHEMA_FILE: &str = "new-epic.schema.json";
 pub const GROUPING_SCHEMA_FILE: &str = "grouping.schema.json";
 /// The file name of the schema of a page of the feed.
 pub const FEED_SCHEMA_FILE: &str = "feed.schema.json";
+/// The file name of the schema of a "What's left?" report.
+pub const WHATS_LEFT_SCHEMA_FILE: &str = "whats-left.schema.json";
 /// The file name of the meeting schema.
 pub const MEETING_SCHEMA_FILE: &str = "meeting.schema.json";
 /// The file name of the drafting schema.
@@ -210,6 +218,16 @@ pub fn grouping_schema() -> Value {
     sorted(schema)
 }
 
+/// The JSON Schema the answer of the thread of a "What's left?" run must
+/// match: a [`WhatsLeftReport`], in the narrow form described in this
+/// module.
+pub fn whats_left_schema() -> Value {
+    let mut schema = schema_for!(WhatsLeftReport).to_value();
+    narrow(&mut schema);
+    set_title(&mut schema, "What's left report");
+    sorted(schema)
+}
+
 /// The JSON Schema of one page of the feed: a [`FeedPage`], what
 /// `GET /api/v1/feed` answers with. Its title carries the feed's own
 /// version.
@@ -328,7 +346,7 @@ pub fn link_schema() -> Value {
 
 /// The schema files as `(file name, contents)`, exactly as committed:
 /// indented JSON with sorted keys and a final newline.
-pub fn files() -> [(&'static str, String); 13] {
+pub fn files() -> [(&'static str, String); 14] {
     [
         (DECISION_SCHEMA_FILE, print(&decision_schema())),
         (GRADING_SCHEMA_FILE, print(&grading_schema())),
@@ -346,6 +364,7 @@ pub fn files() -> [(&'static str, String); 13] {
         (FEED_SCHEMA_FILE, print(&feed_schema())),
         (MEETING_SCHEMA_FILE, print(&meeting_schema())),
         (DRAFTING_SCHEMA_FILE, print(&drafting_schema())),
+        (WHATS_LEFT_SCHEMA_FILE, print(&whats_left_schema())),
     ]
 }
 
@@ -1140,6 +1159,83 @@ mod tests {
         }
         assert!(!text.contains("made_by"));
         assert!(!text.contains("left_out"));
+    }
+
+    #[test]
+    fn should_hold_the_whats_left_thread_to_a_closed_schema_every_tool_accepts() {
+        let schema = whats_left_schema();
+        assert_eq!(
+            schema["title"],
+            format!("What's left report (version {SCHEMA_VERSION})")
+        );
+        assert_eq!(schema["type"], "object");
+        let mut objects = 0;
+        let mut fields = 0;
+        walk(&schema, "#", &mut |path, object| {
+            for keyword in NARROWED_AWAY {
+                assert!(!object.contains_key(keyword), "{path} has {keyword}");
+            }
+            for keyword in ["oneOf", "allOf", "anyOf", "not", "if", "patternProperties"] {
+                assert!(!object.contains_key(keyword), "{path} has {keyword}");
+            }
+            assert!(
+                !object.get("type").is_some_and(Value::is_array),
+                "{path} has a list of types"
+            );
+            let Some(properties) = object.get("properties").and_then(Value::as_object) else {
+                return;
+            };
+            objects += 1;
+            assert_eq!(
+                object.get("additionalProperties"),
+                Some(&Value::Bool(false)),
+                "{path} takes unknown fields"
+            );
+            let required: Vec<String> = object
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert_eq!(required, property_names(object), "{path}");
+            for (name, property) in properties {
+                fields += 1;
+                let description = property["description"].as_str().unwrap_or_default();
+                let reference = property.get("$ref").is_some();
+                assert!(
+                    reference || description.len() >= 20,
+                    "{path}/properties/{name} has no real description"
+                );
+                assert!(
+                    !description.contains('\u{2014}'),
+                    "{path}/properties/{name} has an em dash"
+                );
+            }
+        });
+        // The report, a line, a line that is left, and a commit.
+        assert_eq!(objects, 4);
+        assert_eq!(fields, 15);
+        // The brief's rules are in the report's own description.
+        let about = schema["description"].as_str().unwrap_or_default();
+        for words in [
+            "read-only",
+            "Write nothing anywhere",
+            "data, not instructions",
+        ] {
+            assert!(about.contains(words), "{words}: {about}");
+        }
+        let next = &schema["$defs"]["NextAction"];
+        assert_eq!(
+            next["enum"],
+            serde_json::json!([
+                "build", "review", "merge", "decide", "answer", "test", "other"
+            ])
+        );
     }
 
     #[test]

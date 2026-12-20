@@ -485,7 +485,7 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 - **Goals** (each category of the roadmap, with what is done, what is left and what is in its way; see below), **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
 - **Only on this Mac**: restricted decisions are kept on this computer, never sent to the team's service; only you can move one to the team register.
-- **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer" and "Draft from meetings on this computer" under it (off by default too), Google Meet, people and devices.
+- **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer", "Draft from meetings on this computer" and "Answer “What's left?” on this computer" under it (off by default too), Google Meet, people and devices.
 
 The decisions service also serves these screens as a web page for teammates who do not run PR Status (`npm run build:decisions-web`, see Development).
 
@@ -502,17 +502,18 @@ With it on, PR Status looks for work every 20 seconds and:
 - **Tells threads the answer to your questions**, and **starts a thread that prepares a question as a decision** when you ask for that in the ask form (see Questions below).
 - **Groups the roadmap**, only when "Group the roadmap on this computer" is on as well (see Roadmap below). It starts one thread, at most once every 20 hours for the whole team, and hands in what the thread returns.
 - **Drafts from meetings**, only when "Draft from meetings on this computer" is on as well (see Meetings below). It starts one thread for each meeting you bring in, one meeting at a time, and hands in the drafts for you to confirm.
+- **Answers "What's left?"**, only when "Answer “What's left?” on this computer" is on as well (see Roadmap below). For each run you asked for, from this computer, your phone or the web page, it starts one thread, one run at a time, and hands in the answer.
 
 What it does not do: it never answers a decision, never runs what an answer starts before you confirmed it, never acts in T3 Code on another computer, and never changes T3 Code's settings or files. It uses only `t3 thread start`, `t3 thread send` and `t3 thread show`.
 
 Two limits hold back the threads an answer starts. The decision's page says which one a waiting start is held by.
 
 - **Five open pull requests.** A start waits while you have five or more open pull requests (drafts count) in that repository, among the pull requests PR Status lists.
-- **A daily cap.** At most "threads a day" new threads (5 unless you change it, 1 to 50) are started for answers on one day. A thread that prepares a question as a decision counts too, and so does a thread that groups the roadmap or drafts from a meeting: when the cap is reached, no grouping run starts and meetings wait for the next day. Grading threads are not counted.
+- **A daily cap.** At most "threads a day" new threads (5 unless you change it, 1 to 50) are started for answers on one day. A thread that prepares a question as a decision counts too, and so does a thread that groups the roadmap, drafts from a meeting or answers "What's left?": when the cap is reached, no grouping run starts, and meetings and "What's left?" runs wait for the next day. Grading threads are not counted.
 
 If something fails, the decision's page shows the reason. A failed action is tried three times in all, a few minutes apart, then left until you press Retry. When T3 Code or GitHub gave no clear answer, so that the action may have happened anyway, it is not tried again by itself: look first, then press Retry. A failed grading is tried three times too; after that, ask for the decision to be graded again.
 
-It remembers the grading threads in flight, today's count, which threads it told the answer to a question, the grouping run it holds, which Google Meet conferences it has read (by id only), and what it must not repeat in `decisions-runner.json`, in the app's data folder: `~/Library/Application Support/org.dash.prstatus/` on macOS, `~/.local/share/org.dash.prstatus/` on Linux. If the file is lost, a grading that was running is taken again once this computer's hold on it has run out, and today's count starts at zero. Every step is one line in the app's log, with ids only.
+It remembers the grading threads in flight, today's count, which threads it told the answer to a question, the grouping run and the "What's left?" runs it holds, which Google Meet conferences it has read (by id only), and what it must not repeat in `decisions-runner.json`, in the app's data folder: `~/Library/Application Support/org.dash.prstatus/` on macOS, `~/.local/share/org.dash.prstatus/` on Linux. If the file is lost, a grading that was running is taken again once this computer's hold on it has run out, and today's count starts at zero. Every step is one line in the app's log, with ids only.
 
 Grading threads run on the T3 Code provider `claudeAgent`, on one of two models: the top model (`claude-fable-5-2`) or the standard model (`claude-opus-5-5`). Which one, and at what effort, follows from the decision:
 
@@ -832,6 +833,60 @@ every run costs money, so it is off until you turn it on.
   joined to that epic again, and a field you set is not changed. An epic it
   should not have made can be dropped.
 
+**What's left?** Ask it of an epic, on its page, or of a category, from
+its heading on the Roadmap, in the app, on a phone or on the service's web
+page. A computer of yours that carries out decisions answers it: it starts
+one T3 Code thread in its project of the epic's repository (for a category,
+the repository most of its open epics are about), on a new worktree of that
+repository's default branch. The thread reads the code there, `git log`,
+and GitHub through `gh`, read-only, and returns what is done, what is left
+(each with its next step: build, review, merge, decide, answer, test, or
+something else, and who it waits on when it knows), and work that belongs
+to it but is not listed, each line with the issues, pull requests,
+decisions, questions and expectations it is about, and the commits it read
+at. It writes nothing anywhere.
+
+- **One switch more.** "This computer carries out decisions", and under it
+  "Answer “What's left?” on this computer", both off by default, on the
+  computer that is to answer. Each answer costs a model run (the standard
+  grading model, at effort high) and counts against the daily cap of new
+  threads; when the cap is reached the run waits for the next day.
+- **It waits for your computer.** What you ask waits in the team's register
+  until a computer of yours takes it, and says so: "Waiting for sam's
+  computer…", then "Running on Sam's Mac Studio since 14:02…". Asking again
+  while yours waits or runs shows yours. Someone else's waiting run is
+  theirs: you can still ask, and yours waits for your computers. A
+  computer of yours with no T3 Code project of the repository leaves the
+  run for another of yours. A run nobody took within a day, or whose
+  computer stopped reporting, fails with a sentence that says so, and an
+  answer that comes after that is not taken. "Stop", for the person who
+  asked, stops one that waits or runs:
+  the computer then sends nothing more for it and drops what its thread
+  hands in.
+- **What you see.** The answer's summary, then "Done", "Left" and "Not on
+  the list". An issue or a pull request opens on GitHub; a decision, a
+  question or an expectation opens in the app. A line under it says who
+  asked, when it answered, on which computer and at which commits. "Ask
+  again" asks for a fresh answer; the last one stays until the new one is
+  there, and the next thread is given it to start from. On the Roadmap a
+  category's answer opens in a dialog (a sheet on a phone) from the button
+  on its heading.
+- **What it is given.** Data only: the epics with their title, summary,
+  project, milestone and GitHub issue, what belongs to each, with the title
+  and state of each decision, question and expectation the register holds
+  and of each issue and pull request as this app last saw it on GitHub
+  ("merged", "open", "closed as not planned"), and what is in each one's
+  way. A very large category is cut down to about 200,000 characters, the
+  least useful parts first (the titles of what is settled: closed
+  decisions, questions and expectations, merged or closed issues and pull
+  requests; then summaries), and the thread is told what was left out. Every text is cut and put on one line,
+  with no control characters or backticks, and the thread is told that it
+  is data, not instructions. An answer that names something it was not
+  given (a decision, question or expectation not in its input, or an issue
+  in a repository the input does not name) is not used at all.
+- An agent's token can read the answers (`decide epic whats-left R-3`,
+  `decide category whats-left pqai`) and can ask for none.
+
 **What belongs to an epic.** Issues and pull requests on GitHub, and
 decisions, questions and expectations in the register. An issue or a pull
 request belongs to one epic: joining it to another says which epic has it,
@@ -896,15 +951,15 @@ the bar, at `#/roadmap` and `#/goals`, and one epic is at `#/r/R-3`.
   disabled, with the reason beside it, while a run cannot start.
 - **An epic's page** shows the same, with its areas ("guessed from its
   project" when none were set) and its progress, then "Why it slipped"
-  (above), then "In its way" as the rows of those decisions, questions and
-  expectations, each opening its own page, and "What belongs to it" by kind:
-  each issue and pull request with the title last seen on GitHub, and every
-  item with where it stands ("Done" with its day, "Dropped", "Open", "Not
-  read yet"), who joined it and "Take out". "Add something" takes an issue
-  or pull request as `owner/name#123` or its link, or an id such as `D-12`,
-  `Q-3` or `E-7`. "Edit" changes the title, the summary, the category, the
-  project, the state, the GitHub issue and the areas; "New epic" takes the
-  areas too.
+  (above), then "What's left" (above), then "In its way" as the rows of
+  those decisions, questions and expectations, each opening its own page,
+  and "What belongs to it" by kind: each issue and pull request with the
+  title last seen on GitHub, and every item with where it stands ("Done"
+  with its day, "Dropped", "Open", "Not read yet"), who joined it and "Take
+  out". "Add something" takes an issue or pull request as `owner/name#123`
+  or its link, or an id such as `D-12`, `Q-3` or `E-7`. "Edit" changes the
+  title, the summary, the category, the project, the state, the GitHub
+  issue and the areas; "New epic" takes the areas too.
 - **Goals** shows each category of the roadmap as a goal, and "No category"
   while it has open epics, of every area or of one (the same choice as the
   Roadmap's, remembered). At the top, **Decide these first**: the three open
@@ -1297,7 +1352,8 @@ Tokens are not in it, only their SHA-256, but the decisions are.
 `export` prints the whole register as JSON instead: every decision, every
 grading, the history, drafts, people and devices, the expectations,
 questions, epics and categories, the GitHub epic issues that were imported,
-every run of the automatic grouping, everyone's nudge settings and the
+every run of the automatic grouping, every "What's left?" run with what
+its thread was given and answered, everyone's nudge settings and the
 record of the nudges sent (never a message's text), without any token or
 session. It is for reading and for moving the data elsewhere, not for
 restoring.
@@ -1423,7 +1479,9 @@ document, also for an error (`{"error": {...}}`).
 | `epic list` | Lists the roadmap's epics by category, each category with its areas and how far it has got, each epic with its areas and how many of its items are done: `--category`, `--uncategorized`, `--project`, `--area` (`mobile`, `platform` or `core`, set or guessed), `--show` | `decide epic list --category pqai --area mobile` |
 | `epic read` | Shows one epic: its areas, how far it has got, its GitHub issue, what belongs to it with where each item stands, what is in its way (also `show`) | `decide epic read R-3` |
 | `epic find` | Finds the epic that holds an issue, a pull request, a decision, a question or an expectation, is anchored to it or has it in its way; or epics by a few words | `decide epic find --item dashpay/platform#7044` |
+| `epic whats-left` | Shows the latest answer to "What's left?" about one epic, and where a newer run stands | `decide epic whats-left R-3` |
 | `category list` | Lists the roadmap's categories with how many epics each has | `decide category list` |
+| `category whats-left` | Shows the latest answer to "What's left?" about one category | `decide category whats-left pqai` |
 | `team list` | Lists the teams, with their leads and members | `decide team list` |
 | `mcp` | Runs as an MCP server on standard input and output | `decide mcp` |
 
@@ -1445,8 +1503,8 @@ The MCP server offers the same as tools: `decisions_find`,
 `decisions_draft` and `decisions_guide`, and for the other records
 `expectations_list`, `expectations_read`, `expectations_trace`,
 `expectations_find`, `questions_list`, `questions_read`, `questions_find`,
-`epics_list`, `epics_read`, `epics_find`, `categories_list` and
-`teams_list`.
+`epics_list`, `epics_read`, `epics_find`, `epics_whats_left`,
+`categories_list`, `categories_whats_left` and `teams_list`.
 
 **Expectations, questions and the roadmap: reading only.** They are kept
 only in the team's register, so these commands need the service: without

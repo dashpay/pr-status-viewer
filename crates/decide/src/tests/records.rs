@@ -262,6 +262,8 @@ pub(super) async fn read_everything(world: &World) {
         vec!["epic", "find", "segwit"],
         vec!["epic", "find", "--item", "dashpay/platform#7044"],
         vec!["category", "list"],
+        vec!["epic", "whats-left", "R-1"],
+        vec!["category", "whats-left", "pqai"],
         vec!["team", "list"],
     ] {
         world.ok(&args).await;
@@ -278,6 +280,8 @@ pub(super) async fn read_everything(world: &World) {
         ("epics_read", json!({"id": "R-2"})),
         ("epics_find", json!({"item": "E-1"})),
         ("categories_list", json!({})),
+        ("epics_whats_left", json!({"id": "R-1"})),
+        ("categories_whats_left", json!({"name": "pqai"})),
         ("teams_list", json!({})),
     ] {
         mcp::call_tool(&world.app, name, arguments)
@@ -958,6 +962,16 @@ async fn should_read_through_mcp_as_through_the_command_line() {
             vec!["epic", "find", "segwit"],
         ),
         ("categories_list", json!({}), vec!["category", "list"]),
+        (
+            "epics_whats_left",
+            json!({"id": "R-1"}),
+            vec!["epic", "whats-left", "R-1"],
+        ),
+        (
+            "categories_whats_left",
+            json!({"name": "pqai"}),
+            vec!["category", "whats-left", "pqai"],
+        ),
         ("teams_list", json!(null), vec!["team", "list"]),
     ] {
         let by_tool = mcp::call_tool(&world.app, name, arguments.clone())
@@ -1210,4 +1224,118 @@ fn should_take_a_search_as_the_command_line_gives_it() {
     ] {
         assert!(crate::cli::Cli::try_parse_from(&args).is_err(), "{args:?}");
     }
+}
+
+#[tokio::test]
+async fn should_show_the_latest_answer_to_whats_left_and_never_ask_for_one() {
+    use decisions_core::api::{
+        AskRoadmapRunRequest, ClaimRoadmapRunRequest, CompleteRoadmapRunRequest,
+    };
+    use decisions_core::roadmap::runs::whats_left::{CommitEntry, ReportLeftLine, ReportLine};
+    use decisions_core::roadmap::runs::{
+        NextAction, RunKind, RunReport, RunScope, WhatsLeftReport,
+    };
+
+    let world = world();
+    seed(&world).await;
+    let none = world.ok(&["epic", "whats-left", "R-1"]).await;
+    assert!(
+        none.text
+            .starts_with("Nobody has asked \"What's left?\" about epic R-1 yet."),
+        "{}",
+        none.text
+    );
+
+    // Sam asks in the app, and his Mac answers.
+    let sam = person(&world, "sam");
+    let asked = sam
+        .call::<port::AskRoadmapRun>(
+            &(),
+            &AskRoadmapRunRequest {
+                kind: RunKind::WhatsLeft,
+                scope: RunScope::Epic {
+                    epic: EpicId::numbered(1),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let waiting = world.ok(&["epic", "whats-left", "R-1"]).await;
+    assert!(
+        waiting
+            .text
+            .contains("There is no answer about epic R-1 yet.")
+    );
+    assert!(
+        waiting.text.contains("waits for a computer of sam's"),
+        "{}",
+        waiting.text
+    );
+    sam.call::<port::ClaimRoadmapRun>(
+        &asked.run.id,
+        &ClaimRoadmapRunRequest {
+            key: "whats-left-decide-1".parse().unwrap(),
+        },
+    )
+    .await
+    .unwrap();
+    sam.call::<port::CompleteRoadmapRun>(
+        &asked.run.id,
+        &CompleteRoadmapRunRequest {
+            report: RunReport::WhatsLeft(WhatsLeftReport {
+                summary: "The keys are half done.\nThe wallet is left.".to_owned(),
+                done: vec![ReportLine {
+                    epic: "R-1".to_owned(),
+                    text: "Key types merged.".to_owned(),
+                    refs: vec!["dashpay/platform#7044".to_owned()],
+                }],
+                left: vec![ReportLeftLine {
+                    epic: "R-1".to_owned(),
+                    text: "Answer the mobile team's question.".to_owned(),
+                    next: NextAction::Answer,
+                    waits_on: "ana".to_owned(),
+                    refs: vec!["Q-2".to_owned()],
+                }],
+                not_listed: Vec::new(),
+                commits: vec![CommitEntry {
+                    repository: "dashpay/platform".to_owned(),
+                    sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+                }],
+            }),
+            thread: ThreadId::parse("thr_left").unwrap(),
+            model: "claude-opus-5-5".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let shown = world.ok(&["epic", "whats-left", "R-1"]).await;
+    let text: Vec<&str> = shown.text.lines().collect();
+    assert_eq!(text[0], "What's left in R-1: Post-quantum identity keys");
+    assert!(
+        text[1].starts_with("Asked by sam, answered "),
+        "{}",
+        text[1]
+    );
+    assert!(
+        text[1].ends_with("on sam's Mac, read at dashpay/platform@0123456789ab."),
+        "{}",
+        text[1]
+    );
+    assert!(
+        shown
+            .text
+            .contains("Done:\n  - [R-1] Key types merged. (dashpay/platform#7044)")
+    );
+    assert!(shown.text.contains(
+        "Left:\n  - [R-1] Answer the mobile team's question. Next: answer. Waits on ana. (Q-2)"
+    ));
+    assert!(shown.text.contains("Not on the list: nothing."));
+    assert_eq!(shown.json["answer"]["id"], asked.run.id.as_str());
+    // The same through MCP.
+    let by_tool = mcp::call_tool(&world.app, "epics_whats_left", json!({"id": "R-1"}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(by_tool, shown);
 }

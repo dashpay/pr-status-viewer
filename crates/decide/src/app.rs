@@ -17,8 +17,9 @@ use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddOptionRequest, DecisionView, DeviceKind, DeviceToken,
     EditOptionRequest, Empty, EpicFilter, EpicView, ErrorCode, ExpectationFilter,
     FileDecisionRequest, FileDraftRequest, FindDecisionsQuery, ListDecisionsQuery,
-    ListExpectationsQuery, ListOrder, ListQuestionsQuery, Page, QuestionFilter, ReadRoadmapQuery,
-    RegradeRequest, RoadmapView, StatusFilter, UpdateDecisionRequest, VersionQuery,
+    ListExpectationsQuery, ListOrder, ListQuestionsQuery, ListRoadmapRunsQuery, Page,
+    QuestionFilter, ReadRoadmapQuery, RegradeRequest, RoadmapView, StatusFilter,
+    UpdateDecisionRequest, VersionQuery,
 };
 use decisions_core::decision::{DecisionOption, OptionSource, Visibility};
 use decisions_core::edit::FieldChange;
@@ -31,6 +32,7 @@ use decisions_core::ids::{
 use decisions_core::limits::{DEFAULT_FIND_LIMIT, MAX_PAGE_SIZE};
 use decisions_core::link::{Direction, LinkTarget, NewLink, WorkBrief};
 use decisions_core::port;
+use decisions_core::roadmap::runs::{RunKind, RunScope};
 use decisions_core::roadmap::{Area, Epic, Item};
 use decisions_core::schema;
 use serde_json::{Map, Value, json};
@@ -546,6 +548,9 @@ impl App {
             Command::Category {
                 action: CategoryCommand::List,
             } => self.categories().await,
+            Command::Category {
+                action: CategoryCommand::WhatsLeft { name },
+            } => self.whats_left(RunScope::Category { category: name }).await,
             Command::Team {
                 action: TeamCommand::List,
             } => self.teams().await,
@@ -1492,6 +1497,7 @@ impl App {
                 .await
             }
             EpicCommand::Read { id } => self.epic(&id).await,
+            EpicCommand::WhatsLeft { id } => self.whats_left(RunScope::Epic { epic: id }).await,
             EpicCommand::Find {
                 text,
                 item,
@@ -1868,6 +1874,48 @@ impl App {
                 "reasons": reasons,
                 "includeClosed": include_closed,
             }),
+        ))
+    }
+
+    /// `decide epic whats-left` and `decide category whats-left`: the
+    /// latest answer to "What's left?" about one epic or one category, and
+    /// where the latest run stands when it is not that one. Read only: a
+    /// person asks for a run, in the app or on the web page.
+    pub async fn whats_left(&self, scope: RunScope) -> Outcome {
+        let hub = self.hub().await?;
+        let mut query = ListRoadmapRunsQuery {
+            kind: Some(RunKind::WhatsLeft),
+            ..ListRoadmapRunsQuery::default()
+        };
+        match &scope {
+            RunScope::Epic { epic } => query.epic = Some(epic.clone()),
+            RunScope::Category { category } => query.category = Some(category.clone()),
+        }
+        let found = hub
+            .roadmap_runs(query)
+            .await
+            .map_err(team_only)?
+            .scopes
+            .into_iter()
+            .find(|held| held.scope == scope);
+        let (latest, answer) = match &found {
+            Some(held) => {
+                let answer = match held.answer.as_ref() {
+                    Some(answer) => Some(answer),
+                    None => held
+                        .latest
+                        .state
+                        .kind()
+                        .eq(&decisions_core::roadmap::runs::RunStateKind::Done)
+                        .then_some(&held.latest),
+                };
+                (Some(&held.latest), answer)
+            }
+            None => (None, None),
+        };
+        Ok(Output::new(
+            render::whats_left(&scope, latest, answer),
+            json!({ "scope": scope, "latest": latest, "answer": answer }),
         ))
     }
 

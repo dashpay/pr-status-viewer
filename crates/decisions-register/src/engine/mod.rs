@@ -20,6 +20,7 @@ mod meetings;
 mod nudges;
 mod questions;
 mod roadmap;
+mod runs;
 #[cfg(test)]
 mod tests;
 mod work;
@@ -41,7 +42,7 @@ use decisions_core::filing::NewDecision;
 use decisions_core::grading::Grading;
 use decisions_core::ids::{
     CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId, IdError, JobId, Login, MeetingId,
-    Repo, StoreKind,
+    Repo, RoadmapRunId, StoreKind,
 };
 use decisions_core::importance::Register as Index;
 use decisions_core::job::{GradingJob, JobState};
@@ -463,6 +464,7 @@ impl<'c> Ctx<'c> {
                 roadmap: false,
                 epic: None,
                 meeting: None,
+                roadmap_run: None,
                 only_for: None,
                 version: Some(version),
                 change: Some(change),
@@ -498,6 +500,7 @@ impl<'c> Ctx<'c> {
                 roadmap: false,
                 epic: None,
                 meeting: None,
+                roadmap_run: None,
                 only_for: None,
                 version: Some(version),
                 change: Some(change),
@@ -532,6 +535,7 @@ impl<'c> Ctx<'c> {
                 roadmap: false,
                 epic: None,
                 meeting: None,
+                roadmap_run: None,
                 only_for: Some(owner),
                 version: None,
                 change: None,
@@ -564,6 +568,7 @@ impl<'c> Ctx<'c> {
                 roadmap: false,
                 epic: None,
                 meeting: None,
+                roadmap_run: None,
                 only_for: None,
                 version: Some(expectation.version),
                 change: None,
@@ -598,6 +603,7 @@ impl<'c> Ctx<'c> {
                 roadmap: false,
                 epic: None,
                 meeting: None,
+                roadmap_run: None,
                 only_for: None,
                 version: Some(question.version),
                 change: None,
@@ -649,6 +655,7 @@ impl<'c> Ctx<'c> {
                 roadmap: true,
                 epic,
                 meeting: None,
+                roadmap_run: None,
                 only_for: None,
                 version: None,
                 change: None,
@@ -660,6 +667,41 @@ impl<'c> Ctx<'c> {
                 seq,
                 at: self.now,
                 epic: epic.cloned(),
+            },
+            only_for: None,
+        });
+        Ok(())
+    }
+
+    /// Announces that a run of a roadmap job was asked for, taken,
+    /// answered, failed or stopped. Everyone may be told: a run is the
+    /// team's, as the roadmap is.
+    pub(crate) fn notify_roadmap_run(&mut self, run: &RoadmapRunId) -> Run<()> {
+        let seq = self.next_seq()?;
+        rows::insert_event(
+            self.conn,
+            &NewEvent {
+                seq,
+                at: self.now,
+                decision: None,
+                draft: None,
+                expectation: None,
+                question: None,
+                roadmap: false,
+                epic: None,
+                meeting: None,
+                roadmap_run: Some(run),
+                only_for: None,
+                version: None,
+                change: None,
+                event: None,
+            },
+        )?;
+        self.changes.push(Change {
+            event: ChangeEvent::RoadmapRun {
+                seq,
+                at: self.now,
+                run: run.clone(),
             },
             only_for: None,
         });
@@ -682,6 +724,7 @@ impl<'c> Ctx<'c> {
                 roadmap: false,
                 epic: None,
                 meeting: Some(meeting),
+                roadmap_run: None,
                 only_for: Some(owner),
                 version: None,
                 change: None,

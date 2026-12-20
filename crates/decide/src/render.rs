@@ -3,7 +3,7 @@
 
 use chrono::{DateTime, Utc};
 use decisions_client::Unavailable;
-use decisions_core::api::{DecisionView, EpicView, ExpectationView, QuestionView};
+use decisions_core::api::{DecisionView, EpicView, ExpectationView, QuestionView, RoadmapRunView};
 use decisions_core::decision::{DecisionOption, OptionEffort, Visibility};
 use decisions_core::expectation::{
     About, Cause, Step as ExpectationStep, StepKind as ExpectationStepKind, Team, Trace,
@@ -11,6 +11,9 @@ use decisions_core::expectation::{
 use decisions_core::ids::Login;
 use decisions_core::link::{Direction, Effect, Link};
 use decisions_core::question::{Step as QuestionStep, StepKind as QuestionStepKind};
+use decisions_core::roadmap::runs::{
+    AnswerLine, AnswerRef, LeftLine, RunAnswer, RunScope, RunState, RunStateKind,
+};
 use decisions_core::roadmap::{Area, Category, Epic, Item, ItemState, Rollup, Tally};
 use decisions_core::status::{DeferUntil, Status};
 
@@ -824,6 +827,161 @@ pub fn epic(view: &EpicView) -> String {
         ));
     }
     lines.push(format!("Version {}.", held.version));
+    lines.join("\n")
+}
+
+/// One thing a line of a "What's left?" answer is about, as it is written
+/// on the command line.
+fn answer_ref(reference: &AnswerRef) -> String {
+    match reference {
+        AnswerRef::Issue { repo, number }
+        | AnswerRef::PullRequest { repo, number }
+        | AnswerRef::Github { repo, number } => format!("{repo}#{number}"),
+        AnswerRef::Decision { decision } => decision.to_string(),
+        AnswerRef::Question { question } => question.to_string(),
+        AnswerRef::Expectation { expectation } => expectation.to_string(),
+    }
+}
+
+fn answer_line(
+    epic: Option<&decisions_core::ids::EpicId>,
+    text: &str,
+    refs: &[AnswerRef],
+    extra: &str,
+) -> String {
+    let mut line = String::from("  - ");
+    if let Some(epic) = epic {
+        line.push_str(&format!("[{epic}] "));
+    }
+    line.push_str(&flat(text));
+    line.push_str(extra);
+    if !refs.is_empty() {
+        let named: Vec<String> = refs.iter().map(answer_ref).collect();
+        line.push_str(&format!(" ({})", named.join(", ")));
+    }
+    line
+}
+
+fn done_lines(lines: &[AnswerLine]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| answer_line(line.epic.as_ref(), &line.text, &line.refs, ""))
+        .collect()
+}
+
+fn left_lines(lines: &[LeftLine]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| {
+            let mut extra = format!(" Next: {}.", line.next.label().to_lowercase());
+            if let Some(login) = &line.waits_on {
+                extra.push_str(&format!(" Waits on {login}."));
+            }
+            answer_line(line.epic.as_ref(), &line.text, &line.refs, &extra)
+        })
+        .collect()
+}
+
+/// Where a run that is not the answer stands, in one line.
+fn run_status(run: &RoadmapRunView) -> String {
+    match &run.state {
+        RunState::Asked => format!(
+            "{} asked again on {}; it waits for a computer of {}'s.",
+            run.asked_by,
+            day_and_time(run.asked_at),
+            run.run_by
+        ),
+        RunState::Running => format!(
+            "{} asked again; it runs on {} since {}.",
+            run.asked_by,
+            run.computer.as_deref().unwrap_or("a computer"),
+            day_and_time(run.started_at.unwrap_or(run.asked_at))
+        ),
+        RunState::Failed { error } => format!(
+            "The run asked on {} failed: {}",
+            day_and_time(run.asked_at),
+            flat(error)
+        ),
+        RunState::Stopped { by } => format!(
+            "The run asked on {} was stopped by {by}.",
+            day_and_time(run.asked_at)
+        ),
+        RunState::Done { .. } => String::new(),
+    }
+}
+
+fn day_and_time(at: DateTime<Utc>) -> String {
+    at.format("%Y-%m-%d %H:%M UTC").to_string()
+}
+
+/// The latest answer to "What's left?" about `scope`, and where the latest
+/// run stands when it is not that one. Plain text: every line of the
+/// answer is one line.
+pub fn whats_left(
+    scope: &RunScope,
+    latest: Option<&RoadmapRunView>,
+    answer: Option<&RoadmapRunView>,
+) -> String {
+    let mut lines = Vec::new();
+    let Some(latest) = latest else {
+        return format!(
+            "Nobody has asked \"What's left?\" about {scope} yet. A person asks for it in the app or on the web page."
+        );
+    };
+    match answer {
+        Some(run) => {
+            let RunState::Done {
+                answer: RunAnswer::WhatsLeft(answer),
+            } = &run.state
+            else {
+                return format!("There is no answer about {scope} yet.");
+            };
+            lines.push(format!(
+                "What's left in {}: {}",
+                match scope {
+                    RunScope::Epic { epic } => epic.to_string(),
+                    RunScope::Category { category } => category.to_string(),
+                },
+                flat(&run.title)
+            ));
+            let commits: Vec<String> = answer
+                .commits
+                .iter()
+                .map(|commit| {
+                    let sha = commit.sha.as_str();
+                    format!("{}@{}", commit.repo, &sha[..sha.len().min(12)])
+                })
+                .collect();
+            lines.push(format!(
+                "Asked by {}, answered {} on {}, read at {}.",
+                run.asked_by,
+                run.ended_at
+                    .map_or_else(|| "at an unknown time".to_owned(), day_and_time),
+                run.computer.as_deref().unwrap_or("a computer"),
+                commits.join(", ")
+            ));
+            lines.push(String::new());
+            lines.extend(answer.summary.lines().map(flat));
+            for (title, list) in [
+                ("Done", done_lines(&answer.done)),
+                ("Left", left_lines(&answer.left)),
+                ("Not on the list", done_lines(&answer.not_listed)),
+            ] {
+                lines.push(String::new());
+                if list.is_empty() {
+                    lines.push(format!("{title}: nothing."));
+                } else {
+                    lines.push(format!("{title}:"));
+                    lines.extend(list);
+                }
+            }
+        }
+        None => lines.push(format!("There is no answer about {scope} yet.")),
+    }
+    if latest.state.kind() != RunStateKind::Done {
+        lines.push(String::new());
+        lines.push(run_status(latest));
+    }
     lines.join("\n")
 }
 

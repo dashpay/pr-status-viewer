@@ -1,0 +1,532 @@
+//! Calls about runs of roadmap jobs, such as "What's left?": a person asks
+//! for one about an epic or a category, reads them, and stops one; a
+//! computer of theirs takes it, hands in what its thread returned, or says
+//! that it failed.
+//!
+//! The register reads nothing from GitHub and starts no thread: a run
+//! waits in it until a computer of the person who asked takes it.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{CategoryName, EpicId, IdempotencyKey, Login, Repo, RoadmapRunId, ThreadId};
+use crate::limits::MAX_RUNS_LISTED;
+use crate::roadmap::runs::{
+    RoadmapRun, RunInput, RunKind, RunReport, RunScope, RunState, RunStateKind,
+};
+
+/// Asks for a run about one epic or one category, for a computer of the
+/// caller's to run. While a run of the same kind about the same scope that
+/// the caller asked for waits or runs, the answer is that run, and no
+/// second one is asked for. Another person's open run is no reason not to
+/// ask: it is answered by their computers, and this one by the caller's.
+/// Refused with one plain sentence when the epic or the category is not
+/// there, when the epic is closed, when the category has no open epic, and
+/// when no repository can be named for the thread to read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskRoadmapRunRequest {
+    /// What the run is to do.
+    pub kind: RunKind,
+    /// What it is about.
+    pub scope: RunScope,
+}
+
+/// The answer to asking for a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskRoadmapRunResponse {
+    /// The run.
+    pub run: RoadmapRunView,
+    /// True when a run of the same kind about the same scope that the
+    /// caller asked for was waiting or running already, and this is that
+    /// one.
+    pub already: bool,
+}
+
+/// Lists runs. With no filter, every scope that has had a run. Only
+/// plain values: it travels as the query string.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListRoadmapRunsQuery {
+    /// Only runs about this epic.
+    #[serde(default)]
+    pub epic: Option<EpicId>,
+    /// Only runs about this category.
+    #[serde(default)]
+    pub category: Option<CategoryName>,
+    /// Only runs about categories (`category`) or about epics (`epic`).
+    #[serde(default)]
+    pub about: Option<ScopeKind>,
+    /// Only runs of this kind.
+    #[serde(default)]
+    pub kind: Option<RunKind>,
+    /// Only the scopes whose latest run waits for a computer of the
+    /// caller's: what a computer of theirs may take, oldest first.
+    #[serde(default)]
+    pub waiting: bool,
+}
+
+/// Which kind of scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScopeKind {
+    /// Epics.
+    Epic,
+    /// Categories.
+    Category,
+}
+
+impl RunScope {
+    /// Which kind of scope this is.
+    pub fn scope_kind(&self) -> ScopeKind {
+        match self {
+            RunScope::Epic { .. } => ScopeKind::Epic,
+            RunScope::Category { .. } => ScopeKind::Category,
+        }
+    }
+}
+
+impl ListRoadmapRunsQuery {
+    /// True when `run` is one this query asks about.
+    pub fn matches(&self, run: &RoadmapRun) -> bool {
+        let scope = match (&self.epic, &self.category, &run.scope) {
+            (Some(wanted), _, RunScope::Epic { epic }) => wanted == epic,
+            (Some(_), _, RunScope::Category { .. }) => false,
+            (None, Some(wanted), RunScope::Category { category }) => wanted == category,
+            (None, Some(_), RunScope::Epic { .. }) => false,
+            (None, None, _) => true,
+        };
+        scope
+            && self.kind.is_none_or(|kind| kind == run.kind)
+            && self
+                .about
+                .is_none_or(|about| about == run.scope.scope_kind())
+    }
+}
+
+/// A run as a screen shows it. Nothing of what its thread was given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoadmapRunView {
+    /// The run.
+    pub id: RoadmapRunId,
+    /// What it does.
+    pub kind: RunKind,
+    /// What it is about.
+    pub scope: RunScope,
+    /// The title of the epic or the category when it was asked about.
+    pub title: String,
+    /// The repository its thread runs in.
+    pub repo: Repo,
+    /// Who asked for it.
+    pub asked_by: Login,
+    /// When.
+    pub asked_at: DateTime<Utc>,
+    /// Whose computers may run it.
+    pub run_by: Login,
+    /// Where it stands. A run that waited too long, or whose computer went
+    /// away, shows as failed.
+    pub state: RunState,
+    /// The name of the computer that took it, once one did.
+    pub computer: Option<String>,
+    /// When that computer took it.
+    pub started_at: Option<DateTime<Utc>>,
+    /// When that computer's hold ends, while it runs.
+    pub lease_until: Option<DateTime<Utc>>,
+    /// The T3 Code thread that ran it, once it is known.
+    pub thread: Option<ThreadId>,
+    /// The model that thread ran, once it is known.
+    pub model: Option<String>,
+    /// When it ended.
+    pub ended_at: Option<DateTime<Utc>>,
+}
+
+impl RoadmapRunView {
+    /// The view of `run` at `now`.
+    pub fn of(run: &RoadmapRun, now: DateTime<Utc>) -> Self {
+        let (state, ended_at) = run.state_at(now);
+        let running = state.kind() == RunStateKind::Running;
+        Self {
+            id: run.id.clone(),
+            kind: run.kind,
+            scope: run.scope.clone(),
+            title: run.title.clone(),
+            repo: run.repo.clone(),
+            asked_by: run.asked_by.clone(),
+            asked_at: run.asked_at,
+            run_by: run.run_by.clone(),
+            state,
+            computer: run.claim.as_ref().map(|claim| claim.computer.clone()),
+            started_at: run.claim.as_ref().map(|claim| claim.claimed_at),
+            lease_until: run
+                .claim
+                .as_ref()
+                .filter(|_| running)
+                .map(|claim| claim.expires_at),
+            thread: run.thread.clone(),
+            model: run.model.clone(),
+            ended_at,
+        }
+    }
+}
+
+/// The runs of one kind about one scope, as a screen shows them to one
+/// person: the latest, and the latest answer when the latest has none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeRuns {
+    /// What they do.
+    pub kind: RunKind,
+    /// What they are about.
+    pub scope: RunScope,
+    /// The caller's own run while it waits or runs; otherwise the run
+    /// asked for last, by anyone.
+    pub latest: RoadmapRunView,
+    /// The run that answered last, whoever asked it, when it is not
+    /// `latest`: an answer is shown while a new run waits, runs, or after
+    /// one failed.
+    pub answer: Option<RoadmapRunView>,
+}
+
+impl ScopeRuns {
+    /// The scopes of `runs` (in the order they were asked for) that
+    /// `query` asks about, as `caller` sees them at `now`: the scope asked
+    /// about last first, or, for `waiting`, only the scopes whose latest
+    /// run waits for a computer of `caller`'s, oldest first. At most
+    /// [`MAX_RUNS_LISTED`].
+    ///
+    /// `runs` need not be every run: for each kind and scope, the run
+    /// asked for last, the caller's last run that is open as stored, and
+    /// the run that answered last are enough (what the register reads).
+    pub fn list(
+        runs: &[RoadmapRun],
+        query: &ListRoadmapRunsQuery,
+        caller: &Login,
+        now: DateTime<Utc>,
+    ) -> Vec<ScopeRuns> {
+        // The latest run of each kind and scope, in the order of their
+        // latest runs: the caller's own while it is open, else the one
+        // asked for last.
+        let mut latest: Vec<&RoadmapRun> = Vec::new();
+        for run in runs.iter().filter(|run| query.matches(run)) {
+            match latest
+                .iter_mut()
+                .find(|held| held.kind == run.kind && held.scope == run.scope)
+            {
+                Some(held) => {
+                    let callers_open = &held.asked_by == caller && held.is_open_at(now);
+                    if !callers_open || &run.asked_by == caller {
+                        *held = run;
+                    }
+                }
+                None => latest.push(run),
+            }
+        }
+        latest.sort_by_key(|run| run.asked_at);
+        let mut scopes: Vec<ScopeRuns> = latest
+            .into_iter()
+            .filter(|run| {
+                !query.waiting
+                    || (&run.run_by == caller && run.state_at(now).0.kind() == RunStateKind::Asked)
+            })
+            .map(|run| {
+                let answer = match run.answer() {
+                    Some(_) => None,
+                    None => crate::roadmap::runs::last_answer(runs, run.kind, &run.scope)
+                        .map(|answered| RoadmapRunView::of(answered, now)),
+                };
+                ScopeRuns {
+                    kind: run.kind,
+                    scope: run.scope.clone(),
+                    latest: RoadmapRunView::of(run, now),
+                    answer,
+                }
+            })
+            .collect();
+        if !query.waiting {
+            scopes.reverse();
+        }
+        scopes.truncate(MAX_RUNS_LISTED);
+        scopes
+    }
+}
+
+/// The answer to listing runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoadmapRunsResponse {
+    /// One entry per kind and scope.
+    pub scopes: Vec<ScopeRuns>,
+}
+
+/// The answer about one run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoadmapRunResponse {
+    /// The run as it is now.
+    pub run: RoadmapRunView,
+}
+
+/// Takes a run that waits, for the calling computer. Only a computer of
+/// the person the run is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimRoadmapRunRequest {
+    /// A key the computer makes up once per claim, writes down before it
+    /// asks, and sends with every retry of it. A claim whose answer was
+    /// lost is asked again with the same key: the register then answers
+    /// with the run and what its thread is given, while the computer's
+    /// hold lasts, and changes nothing.
+    pub key: IdempotencyKey,
+}
+
+/// The answer to a claim: the run, and what its thread is to be given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimRoadmapRunResponse {
+    /// The run the calling computer now holds.
+    pub run: RoadmapRunView,
+    /// Everything the thread is given. Data, never instructions.
+    pub input: RunInput,
+    /// When the computer's hold on the run ends. It is not renewed.
+    pub lease_until: DateTime<Utc>,
+}
+
+/// Hands in the report a run's thread returned. Only the computer that
+/// holds the run may.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompleteRoadmapRunRequest {
+    /// The report, exactly as the thread returned it, tagged by the run's
+    /// kind.
+    pub report: RunReport,
+    /// The thread that ran.
+    pub thread: ThreadId,
+    /// The model that thread ran.
+    pub model: String,
+}
+
+/// Says that a run was tried and did not work. Only the computer that
+/// holds the run may.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailRoadmapRunRequest {
+    /// What went wrong, as one plain sentence.
+    pub error: String,
+    /// The thread that was started for the run, when one was.
+    #[serde(default)]
+    pub thread: Option<ThreadId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeDelta;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::roadmap::runs::testing::{asked, december};
+    use crate::roadmap::runs::whats_left::testing::{input, report};
+    use crate::roadmap::runs::{RunInput, RunReport};
+    use crate::roadmap::testing::{category, id};
+    use crate::testing::{device, login, thread};
+
+    fn epic(number: u64) -> RunScope {
+        RunScope::Epic { epic: id(number) }
+    }
+
+    fn answered(number: u64, scope: RunScope, at: DateTime<Utc>) -> RoadmapRun {
+        let mut run = asked(number, scope);
+        run.asked_at = at;
+        run.claim(
+            &login("sam"),
+            &device("mac"),
+            "Sam's Mac Studio",
+            RunInput::WhatsLeft(input()),
+            at,
+        )
+        .unwrap();
+        let answer = run
+            .accept(&device("mac"), &RunReport::WhatsLeft(report()), "m")
+            .unwrap();
+        run.finish(
+            &device("mac"),
+            answer,
+            thread("thr_1"),
+            "m",
+            at + TimeDelta::minutes(20),
+        )
+        .unwrap();
+        run
+    }
+
+    #[test]
+    fn should_show_a_run_without_its_input_and_say_who_runs_it() {
+        let mut run = asked(4, epic(3));
+        let view = RoadmapRunView::of(&run, december(20));
+        assert_eq!(view.state, RunState::Asked);
+        assert_eq!(view.computer, None);
+        run.claim(
+            &login("sam"),
+            &device("mac"),
+            "Sam's Mac Studio",
+            RunInput::WhatsLeft(input()),
+            december(20),
+        )
+        .unwrap();
+        let view = RoadmapRunView::of(&run, december(20) + TimeDelta::minutes(5));
+        assert_eq!(view.computer.as_deref(), Some("Sam's Mac Studio"));
+        assert_eq!(view.started_at, Some(december(20)));
+        assert_eq!(view.lease_until, Some(december(20) + TimeDelta::hours(3)));
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["id"], "run_4");
+        assert_eq!(json["state"]["state"], "running");
+        assert_eq!(
+            json["scope"],
+            serde_json::json!({"kind": "epic", "epic": "R-3"})
+        );
+        assert!(json.get("input").is_none());
+        assert!(json.get("claim").is_none());
+        // Once its hold has run out it shows as failed, with no hold.
+        let gone = RoadmapRunView::of(&run, december(21));
+        assert_eq!(gone.state.kind(), RunStateKind::Failed);
+        assert_eq!(gone.lease_until, None);
+        assert_eq!(gone.ended_at, Some(december(20) + TimeDelta::hours(3)));
+    }
+
+    #[test]
+    fn should_list_the_latest_run_of_each_scope_with_the_last_answer_beside_it() {
+        let pqai = RunScope::Category {
+            category: category("pqai"),
+        };
+        let first = answered(1, epic(3), december(18));
+        let mut second = asked(2, epic(3));
+        second.asked_at = december(19);
+        let mut third = asked(3, pqai.clone());
+        third.asked_at = december(19) + TimeDelta::hours(1);
+        let fourth = answered(4, epic(5), december(17));
+        let runs = vec![fourth.clone(), first.clone(), second.clone(), third.clone()];
+        let now = december(19) + TimeDelta::hours(2);
+        let all = ScopeRuns::list(&runs, &ListRoadmapRunsQuery::default(), &login("sam"), now);
+        // The scope asked about last first.
+        let ids: Vec<(&str, Option<&str>)> = all
+            .iter()
+            .map(|scope| {
+                (
+                    scope.latest.id.as_str(),
+                    scope.answer.as_ref().map(|answer| answer.id.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            vec![("run_3", None), ("run_2", Some("run_1")), ("run_4", None)]
+        );
+        let one = ScopeRuns::list(
+            &runs,
+            &ListRoadmapRunsQuery {
+                epic: Some(id(3)),
+                ..ListRoadmapRunsQuery::default()
+            },
+            &login("sam"),
+            now,
+        );
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].latest.id.as_str(), "run_2");
+        let categories = ScopeRuns::list(
+            &runs,
+            &ListRoadmapRunsQuery {
+                about: Some(ScopeKind::Category),
+                ..ListRoadmapRunsQuery::default()
+            },
+            &login("sam"),
+            now,
+        );
+        assert_eq!(categories.len(), 1);
+        assert_eq!(categories[0].scope, pqai);
+        // What waits for Sam's computers, oldest first; nothing for Ana's.
+        let waiting = ListRoadmapRunsQuery {
+            waiting: true,
+            ..ListRoadmapRunsQuery::default()
+        };
+        let listed = ScopeRuns::list(&runs, &waiting, &login("sam"), now);
+        let mine: Vec<&str> = listed
+            .iter()
+            .map(|scope| scope.latest.id.as_str())
+            .collect();
+        assert_eq!(mine, vec!["run_2", "run_3"]);
+        assert!(ScopeRuns::list(&runs, &waiting, &login("ana"), now).is_empty());
+        // A day on, they have waited too long.
+        assert!(ScopeRuns::list(&runs, &waiting, &login("sam"), december(21)).is_empty());
+    }
+
+    #[test]
+    fn should_show_each_person_their_own_open_run_of_a_scope() {
+        let first = answered(1, epic(3), december(18));
+        let mut sams = asked(2, epic(3));
+        sams.asked_at = december(19);
+        let mut anas = asked(3, epic(3));
+        anas.asked_by = login("ana");
+        anas.run_by = login("ana");
+        anas.asked_at = december(19) + TimeDelta::hours(1);
+        let runs = vec![first.clone(), sams.clone(), anas.clone()];
+        let now = december(19) + TimeDelta::hours(2);
+        let latest = |who: &str| {
+            let listed = ScopeRuns::list(&runs, &ListRoadmapRunsQuery::default(), &login(who), now);
+            assert_eq!(listed.len(), 1);
+            (
+                listed[0].latest.id.to_string(),
+                listed[0].answer.as_ref().map(|run| run.id.to_string()),
+            )
+        };
+        // Each sees their own waiting run, with the answer anyone got.
+        assert_eq!(
+            latest("sam"),
+            ("run_2".to_owned(), Some("run_1".to_owned()))
+        );
+        assert_eq!(
+            latest("ana"),
+            ("run_3".to_owned(), Some("run_1".to_owned()))
+        );
+        // Someone with no run of their own sees the one asked for last.
+        assert_eq!(latest("kim").0, "run_3");
+        // And each computer waits only for its own person's.
+        let waiting = ListRoadmapRunsQuery {
+            waiting: true,
+            ..ListRoadmapRunsQuery::default()
+        };
+        let sam: Vec<String> = ScopeRuns::list(&runs, &waiting, &login("sam"), now)
+            .iter()
+            .map(|scope| scope.latest.id.to_string())
+            .collect();
+        assert_eq!(sam, vec!["run_2"]);
+        // Once Sam's has waited too long, Sam sees the one asked for last.
+        let later = december(20) + TimeDelta::minutes(30);
+        let listed = ScopeRuns::list(
+            &runs,
+            &ListRoadmapRunsQuery::default(),
+            &login("sam"),
+            later,
+        );
+        assert_eq!(listed[0].latest.id.as_str(), "run_3");
+    }
+
+    #[test]
+    fn should_read_a_list_query_as_a_query_string_sends_it() {
+        let query: ListRoadmapRunsQuery = serde_json::from_value(serde_json::json!({
+            "category": "pqai",
+            "kind": "whatsLeft",
+            "waiting": true
+        }))
+        .unwrap();
+        assert_eq!(query.category, Some(category("pqai")));
+        assert_eq!(query.kind, Some(RunKind::WhatsLeft));
+        assert!(query.waiting);
+        let bare: ListRoadmapRunsQuery = serde_json::from_str("{}").unwrap();
+        assert_eq!(bare, ListRoadmapRunsQuery::default());
+        let fail: FailRoadmapRunRequest =
+            serde_json::from_str(r#"{"error":"The thread failed."}"#).unwrap();
+        assert_eq!(fail.thread, None);
+        assert!(serde_json::from_str::<ClaimRoadmapRunRequest>("{}").is_err());
+    }
+}

@@ -92,6 +92,7 @@ fn kind(change: &ChangeEvent) -> Option<ChangeKind> {
         | ChangeEvent::Expectation { .. }
         | ChangeEvent::Question { .. }
         | ChangeEvent::Roadmap { .. }
+        | ChangeEvent::RoadmapRun { .. }
         | ChangeEvent::Meeting { .. } => None,
     }
 }

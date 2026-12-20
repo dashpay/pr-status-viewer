@@ -17,6 +17,7 @@ use decisions_core::ids::{
 };
 use decisions_core::link::{Direction, NewLink};
 use decisions_core::roadmap::Area;
+use decisions_core::roadmap::runs::RunScope;
 use decisions_core::schema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -505,9 +506,27 @@ pub fn tools() -> Vec<Tool> {
             ),
         },
         Tool {
+            name: "epics_whats_left",
+            description: "Read the latest answer to \"What's left?\" about one epic, which a person asked for: a summary, what is done, what is left with its next step and who it waits on, and work found that is not listed, each with the issues, pull requests, decisions, questions and expectations it is about. Read only: you cannot ask for one.",
+            input_schema: arguments(
+                vec![("id", text("The epic's id, such as R-3."))],
+                &["id"],
+                vec![],
+            ),
+        },
+        Tool {
             name: "categories_list",
             description: "List the roadmap's categories, with how many open and closed epics each has. Read only.",
             input_schema: arguments(vec![], &[], vec![]),
+        },
+        Tool {
+            name: "categories_whats_left",
+            description: "Read the latest answer to \"What's left?\" about one category of the roadmap, which a person asked for, as epics_whats_left gives it for an epic. Read only: you cannot ask for one.",
+            input_schema: arguments(
+                vec![("name", text("The category's short name, such as pqai."))],
+                &["name"],
+                vec![],
+            ),
         },
         Tool {
             name: "teams_list",
@@ -515,6 +534,12 @@ pub fn tools() -> Vec<Tool> {
             input_schema: arguments(vec![], &[], vec![]),
         },
     ]
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CategoryNameArgs {
+    name: CategoryName,
 }
 
 #[derive(Debug, Deserialize)]
@@ -889,8 +914,21 @@ pub async fn call_tool(app: &App, name: &str, arguments: Value) -> Option<Outcom
             },
             Err(failure) => Err(failure),
         },
+        "epics_whats_left" => match read_arguments::<EpicIdArgs>(name, arguments) {
+            Ok(args) => app.whats_left(RunScope::Epic { epic: args.id }).await,
+            Err(failure) => Err(failure),
+        },
         "categories_list" => match read_arguments::<NoArgs>(name, arguments) {
             Ok(NoArgs {}) => app.categories().await,
+            Err(failure) => Err(failure),
+        },
+        "categories_whats_left" => match read_arguments::<CategoryNameArgs>(name, arguments) {
+            Ok(args) => {
+                app.whats_left(RunScope::Category {
+                    category: args.name,
+                })
+                .await
+            }
             Err(failure) => Err(failure),
         },
         "teams_list" => match read_arguments::<NoArgs>(name, arguments) {
@@ -1017,7 +1055,7 @@ pub async fn handle(app: &App, line: &str) -> Option<Value> {
                         "title": "Decisions register",
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. Call decisions_guide once before the first filing. The expectations_, questions_, epics_, categories_ and teams_ tools only read: use epics_find with `item` to see which epic your work belongs to.",
+                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. Call decisions_guide once before the first filing. The expectations_, questions_, epics_, categories_ and teams_ tools only read: use epics_find with `item` to see which epic your work belongs to, and epics_whats_left for what a person last learned is left of it.",
                 }),
             )
         }

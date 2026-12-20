@@ -28,6 +28,34 @@ async function loaded(options: Parameters<typeof createMockDecisionsApi>[0] = {}
   return { api, store, stop };
 }
 
+describe("the categories' \"What's left?\" runs", () => {
+  it("should read them once more when a run changes while a read is out", async () => {
+    const { api, store } = await loaded();
+    const real = api.roadmapRuns.bind(api);
+    const reads: (() => void)[] = [];
+    const roadmapRuns = vi.spyOn(api, "roadmapRuns").mockImplementation(async (query) => {
+      // Held until the test lets it go; then answered as the service is now.
+      await new Promise<void>((go) => reads.push(go));
+      return real(query);
+    });
+    const first = store.getState().loadCategoryRuns();
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    // Every heading asks again at once: still one read.
+    void store.getState().loadCategoryRuns();
+    expect(roadmapRuns).toHaveBeenCalledTimes(1);
+    // A run is asked for while the read is out, and its change arrives.
+    await api.askRoadmapRun({ kind: "whatsLeft", scope: { kind: "category", category: "pqai" } });
+    store.setState({ roadmapRunChanges: store.getState().roadmapRunChanges + 1 });
+    void store.getState().loadCategoryRuns();
+    reads[0]();
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    reads[1]();
+    await first;
+    expect(roadmapRuns).toHaveBeenCalledTimes(2);
+    expect(store.getState().roadmapRuns["category:pqai"].runs?.latest.state.state).toBe("asked");
+  });
+});
+
 describe("the decisions store", () => {
   it("should load who the viewer is, Needs me, the open decisions, the inbox and the runner", async () => {
     const { store } = await loaded();
@@ -38,7 +66,7 @@ describe("the decisions store", () => {
     expect(s.needsMe.map((v) => v.decision.id)[0]).toBe("D-15");
     expect(s.open.every((v) => ["draft", "grading", "needsYou", "deferred"].includes(v.decision.status.state))).toBe(true);
     expect(s.inbox).toHaveLength(3);
-    expect(s.runner).toEqual({ enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false });
+    expect(s.runner).toEqual({ enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false });
   });
 
   it("should read a decision again when the backend says it changed, and the inbox on an inbox change", async () => {
@@ -90,7 +118,7 @@ describe("the decisions store", () => {
       throw new DecisionsError({ code: "invalid_input", message: "No." });
     };
     const before = store.getState().runner;
-    await expect(store.getState().setRunner({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(store.getState().setRunner({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false })).rejects.toMatchObject({ code: "invalid_input" });
     expect(store.getState().runner).toEqual(before);
   });
 

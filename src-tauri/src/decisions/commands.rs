@@ -32,6 +32,10 @@ use decisions_core::api::{
     VersionQuery, WithdrawRequest,
 };
 use decisions_core::api::{
+    AskRoadmapRunRequest, AskRoadmapRunResponse, ListRoadmapRunsQuery, RoadmapRunResponse,
+    RoadmapRunsResponse,
+};
+use decisions_core::api::{
     CategoryResponse, CreateEpicRequest, CreateEpicResponse, EpicResponse, JoinEpicRequest,
     JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, RoadmapView,
     UpdateEpicRequest, UpdateEpicResponse,
@@ -44,7 +48,7 @@ use decisions_core::api::{NudgeSettingsView, PutNudgeSettingsRequest};
 use decisions_core::expectation::Trace;
 use decisions_core::ids::{
     CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login,
-    MeetingDraftId, MeetingId, OptionId, QuestionId, TeamName,
+    MeetingDraftId, MeetingId, OptionId, QuestionId, RoadmapRunId, TeamName,
 };
 use decisions_core::inbox::InboxDraft;
 use tauri::State;
@@ -127,6 +131,10 @@ pub const COMMANDS: &[&str] = &[
     "decisions_put_category",
     "decisions_remove_category",
     "decisions_group_roadmap_now",
+    "decisions_ask_roadmap_run",
+    "decisions_roadmap_runs",
+    "decisions_roadmap_run",
+    "decisions_stop_roadmap_run",
     "decisions_nudge_settings",
     "decisions_put_nudge_settings",
     "decisions_connection",
@@ -604,6 +612,38 @@ pub async fn decisions_remove_category(
 #[tauri::command]
 pub async fn decisions_group_roadmap_now(area: Area<'_>) -> Result<Empty, ApiError> {
     area.group_roadmap_now().await
+}
+
+#[tauri::command]
+pub async fn decisions_ask_roadmap_run(
+    area: Area<'_>,
+    request: AskRoadmapRunRequest,
+) -> Result<AskRoadmapRunResponse, ApiError> {
+    area.ask_roadmap_run(request).await
+}
+
+#[tauri::command]
+pub async fn decisions_roadmap_runs(
+    area: Area<'_>,
+    query: ListRoadmapRunsQuery,
+) -> Result<RoadmapRunsResponse, ApiError> {
+    area.roadmap_runs(query).await
+}
+
+#[tauri::command]
+pub async fn decisions_roadmap_run(
+    area: Area<'_>,
+    id: RoadmapRunId,
+) -> Result<RoadmapRunResponse, ApiError> {
+    area.roadmap_run(id).await
+}
+
+#[tauri::command]
+pub async fn decisions_stop_roadmap_run(
+    area: Area<'_>,
+    id: RoadmapRunId,
+) -> Result<RoadmapRunResponse, ApiError> {
+    area.stop_roadmap_run(id).await
 }
 
 #[tauri::command]

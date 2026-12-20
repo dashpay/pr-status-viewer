@@ -23,7 +23,7 @@
 // comes from those. When the team's service is not connected the screen says
 // so in one line.
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Dialog } from "../../components/ui/Dialog";
 import { useIsPhone } from "../../lib/layout";
 import { useNow } from "../../lib/useNow";
@@ -46,6 +46,7 @@ import {
 import { countText } from "../lib/text";
 import { EpicRow } from "./EpicRow";
 import { EmptyLine, onRowKeys, Toolbar } from "./ListParts";
+import { WhatsLeftOnCategory } from "./WhatsLeftLazy";
 import "./Roadmap.css";
 
 export function Roadmap() {
@@ -94,6 +95,7 @@ export function Roadmap() {
             onOpen={go}
             onEdit={() => setDialog({ kind: "category", category: entry.category })}
             onRemove={() => setRemoving(entry.category)}
+            whatsLeft={<WhatsLeftOnCategory category={entry.category.name} title={entry.category.title} />}
           />
         ))}
         {view.uncategorized.length > 0 && (
@@ -271,6 +273,7 @@ function CategorySection({
   onOpen,
   onEdit,
   onRemove,
+  whatsLeft,
 }: {
   title: string;
   summary: string | null;
@@ -284,6 +287,8 @@ function CategorySection({
   onOpen(id: string): void;
   onEdit?(): void;
   onRemove?(): void;
+  /** "What's left?" on the heading, for a category of the roadmap. */
+  whatsLeft?: ReactNode;
 }) {
   const [open, setOpen] = useState(true);
   const id = useId();
@@ -307,6 +312,7 @@ function CategorySection({
             Grouped automatically
           </span>
         )}
+        {whatsLeft}
         {onEdit && (
           <button type="button" className="btn ghost rm-cat__action" aria-label={`Edit the category ${title}`} onClick={onEdit}>
             Edit

@@ -162,6 +162,15 @@ pub const NOT_LOCAL: &[&str] = &[
     port::ClaimGrouping::NAME,
     port::CompleteGrouping::NAME,
     port::FailGrouping::NAME,
+    // Runs of roadmap jobs ("What's left?") are about the team's roadmap,
+    // and the team's service hands them to a computer of whoever asked.
+    port::AskRoadmapRun::NAME,
+    port::ListRoadmapRuns::NAME,
+    port::ReadRoadmapRun::NAME,
+    port::ClaimRoadmapRun::NAME,
+    port::CompleteRoadmapRun::NAME,
+    port::FailRoadmapRun::NAME,
+    port::StopRoadmapRun::NAME,
     // The feed is what other tools of the team's read of the team's
     // register. A restricted register has none: nothing of it may reach
     // another tool.

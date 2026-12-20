@@ -1,0 +1,161 @@
+{
+  "id": "run_1",
+  "kind": "whatsLeft",
+  "scope": {
+    "kind": "category",
+    "category": "pqai"
+  },
+  "title": "PQAI",
+  "repo": "dashpay/platform",
+  "askedBy": "sam",
+  "askedAt": "2026-12-20T12:00:00Z",
+  "runBy": "sam",
+  "state": {
+    "state": "done",
+    "answer": {
+      "kind": "whatsLeft",
+      "summary": "The new key types are merged in Platform. What is left is the wallet side and one decision.",
+      "done": [
+        {
+          "epic": "R-1",
+          "text": "The post-quantum key types are merged.",
+          "refs": [
+            {
+              "kind": "pullRequest",
+              "repo": "dashpay/platform",
+              "number": 7140
+            }
+          ]
+        }
+      ],
+      "left": [
+        {
+          "epic": "R-1",
+          "text": "Decide which key type the wallet offers first.",
+          "next": "decide",
+          "waitsOn": "sam",
+          "refs": [
+            {
+              "kind": "decision",
+              "decision": "D-12"
+            }
+          ]
+        },
+        {
+          "epic": "R-2",
+          "text": "Write the wallet's backup of the new keys.",
+          "next": "build",
+          "waitsOn": null,
+          "refs": [
+            {
+              "kind": "issue",
+              "repo": "dashpay/platform",
+              "number": 7100
+            }
+          ]
+        }
+      ],
+      "notListed": [
+        {
+          "epic": null,
+          "text": "Core has no RPC to read the new keys yet.",
+          "refs": [
+            {
+              "kind": "github",
+              "repo": "dashpay/platform",
+              "number": 7188
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "repo": "dashpay/platform",
+          "sha": "0123456789abcdef0123456789abcdef01234567"
+        }
+      ]
+    }
+  },
+  "claim": {
+    "device": "dev_mac",
+    "computer": "Sam's Mac Studio",
+    "claimedAt": "2026-12-20T12:01:00Z",
+    "expiresAt": "2026-12-20T15:01:00Z"
+  },
+  "thread": "thr_whats_left",
+  "model": "claude-opus-5-5",
+  "endedAt": "2026-12-20T12:13:00Z",
+  "input": {
+    "kind": "whatsLeft",
+    "scope": {
+      "kind": "category",
+      "category": "pqai"
+    },
+    "title": "PQAI",
+    "summary": null,
+    "repository": "dashpay/platform",
+    "repositories": [
+      "dashpay/platform"
+    ],
+    "epics": [
+      {
+        "id": "R-1",
+        "title": "Epic 1",
+        "summary": null,
+        "category": "pqai",
+        "project": "dashpay/platform",
+        "state": "open",
+        "anchor": null,
+        "anchorOpen": null,
+        "milestone": null,
+        "subIssues": null,
+        "items": [
+          {
+            "ref": "dashpay/platform#7140",
+            "kind": "pullRequest",
+            "title": "Add the post-quantum key types",
+            "state": "merged"
+          },
+          {
+            "ref": "D-12",
+            "kind": "decision",
+            "title": "Which way should number 12 go?",
+            "state": "Needs you"
+          }
+        ],
+        "inTheWay": [
+          {
+            "ref": "D-12",
+            "kind": "decision",
+            "title": "Which way should number 12 go?",
+            "state": "Needs you"
+          }
+        ]
+      },
+      {
+        "id": "R-2",
+        "title": "Epic 2",
+        "summary": null,
+        "category": "pqai",
+        "project": "dashpay/platform",
+        "state": "open",
+        "anchor": null,
+        "anchorOpen": null,
+        "milestone": null,
+        "subIssues": null,
+        "items": [
+          {
+            "ref": "dashpay/platform#7100",
+            "kind": "issue",
+            "title": "Back up the new keys in the wallet",
+            "state": "open"
+          }
+        ],
+        "inTheWay": []
+      }
+    ],
+    "leftOutCount": 0,
+    "previous": null,
+    "shortened": null
+  }
+}

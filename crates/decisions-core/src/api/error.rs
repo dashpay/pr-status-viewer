@@ -13,6 +13,7 @@ use crate::inbox::DraftSettled;
 use crate::meeting::MeetingError;
 use crate::nudge::NudgeError;
 use crate::question;
+use crate::roadmap::runs::RunError;
 use crate::roadmap::{EpicError, GroupingError};
 use crate::status::TransitionError;
 use crate::validate::Problem;
@@ -258,6 +259,27 @@ impl From<GroupingError> for ApiError {
             GroupingError::NotTheHolder { .. } => Self::new(ErrorCode::NotAllowed, message),
             GroupingError::NoSuchRun(_) => Self::new(ErrorCode::NotFound, message),
             GroupingError::Invalid(problems) => Self::invalid(problems),
+        }
+    }
+}
+
+impl From<RunError> for ApiError {
+    fn from(error: RunError) -> Self {
+        let message = sentence(&error);
+        match error {
+            RunError::NoSuchEpic(_) | RunError::NoSuchCategory(_) | RunError::NoSuchRun(_) => {
+                Self::new(ErrorCode::NotFound, message)
+            }
+            RunError::ClosedEpic(_)
+            | RunError::NoOpenEpic(_)
+            | RunError::NoProject(_)
+            | RunError::NoProjectInCategory(_)
+            | RunError::Running { .. }
+            | RunError::Finished => Self::new(ErrorCode::InvalidTransition, message),
+            RunError::NotYours { .. }
+            | RunError::NotTheHolder { .. }
+            | RunError::NotTheAsker { .. } => Self::new(ErrorCode::NotAllowed, message),
+            RunError::Invalid(problems) => Self::invalid(problems),
         }
     }
 }

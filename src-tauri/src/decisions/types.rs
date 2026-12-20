@@ -80,6 +80,9 @@ pub struct RunnerSettings {
     /// "Draft from meetings on this computer". Does nothing while
     /// `enabled` is off.
     pub draft_meetings: bool,
+    /// "Answer “What's left?” on this computer". Does nothing while
+    /// `enabled` is off.
+    pub answer_whats_left: bool,
 }
 
 /// [`RunnerSettings`] as the UI sends it. The cap is read as any number so
@@ -97,6 +100,9 @@ pub struct RunnerSettingsInput {
     /// Off when a caller written before this setting leaves it out.
     #[serde(default)]
     pub draft_meetings: bool,
+    /// Off when a caller written before this setting leaves it out.
+    #[serde(default)]
+    pub answer_whats_left: bool,
 }
 
 /// Core's `Action`, with why the runner on this computer is holding it
@@ -458,6 +464,7 @@ mod tests {
             grade_new_decisions: true,
             group_roadmap: false,
             draft_meetings: true,
+            answer_whats_left: false,
         };
         assert_eq!(
             serde_json::to_value(settings).unwrap(),
@@ -466,7 +473,8 @@ mod tests {
                 "maxStartsPerDay": 5,
                 "gradeNewDecisions": true,
                 "groupRoadmap": false,
-                "draftMeetings": true
+                "draftMeetings": true,
+                "answerWhatsLeft": false
             })
         );
         // Sent without the newer settings, they are off.
@@ -476,5 +484,6 @@ mod tests {
         .unwrap();
         assert!(!input.group_roadmap);
         assert!(!input.draft_meetings);
+        assert!(!input.answer_whats_left);
     }
 }

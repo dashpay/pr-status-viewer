@@ -10,6 +10,7 @@ use decisions_core::ids::IdError;
 use decisions_core::inbox::DraftSettled;
 use decisions_core::meeting::MeetingError;
 use decisions_core::question;
+use decisions_core::roadmap::runs::RunError;
 use decisions_core::roadmap::{EpicError, GroupingError};
 use decisions_core::status::TransitionError;
 use decisions_core::validate::Problem;
@@ -98,5 +99,6 @@ from_core!(
     question::NoticeError,
     EpicError,
     GroupingError,
+    RunError,
     MeetingError
 );

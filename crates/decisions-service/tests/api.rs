@@ -1735,3 +1735,127 @@ async fn should_refuse_a_body_over_the_limit() {
         .await;
     assert_eq!(small.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn should_ask_whats_left_from_the_web_page_and_let_only_the_askers_computer_answer() {
+    use decisions_core::api::{
+        AskRoadmapRunResponse, ClaimRoadmapRunResponse, RoadmapRunResponse, RoadmapRunsResponse,
+    };
+    use decisions_core::roadmap::runs::{RunInput, RunStateKind};
+
+    let github = FakeGithub::signing_in("sam");
+    let service = service_with_signin(&github, Options::default());
+    let app = &service.app;
+    let mac = service.token("sam", "Sam's Mac Studio");
+    let ana = service.token("ana", "Ana's Mac");
+    let tool = service.agent_token("sam", "decide on Sam's Mac");
+    let _: serde_json::Value = post("/api/v1/epics")
+        .bearer(&mac)
+        .json(&serde_json::json!({"key": "epic-http-left", "epic": {
+            "title": "Post-quantum keys", "project": "dashpay/platform"
+        }}))
+        .send(app)
+        .await
+        .json();
+    let asking = serde_json::json!({"kind": "whatsLeft", "scope": {"kind": "epic", "epic": "R-1"}});
+
+    // An agent's token reads, and never asks.
+    let reply = post("/api/v1/roadmap/runs")
+        .bearer(&tool)
+        .json(&asking)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert!(reply.error().message.contains("askRoadmapRun"));
+
+    // Sam asks from the web page.
+    let session = sign_in(app).await;
+    let asked: AskRoadmapRunResponse = post("/api/v1/roadmap/runs")
+        .session(&session)
+        .origin(ORIGIN)
+        .json(&asking)
+        .send(app)
+        .await
+        .json();
+    assert!(!asked.already);
+    assert_eq!(asked.run.id.as_str(), "run_1");
+    assert_eq!(asked.run.state.kind(), RunStateKind::Asked);
+
+    // What waits for Sam's computers, read the way the runner reads it.
+    let waiting: RoadmapRunsResponse = get("/api/v1/roadmap/runs?waiting=true")
+        .bearer(&mac)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(waiting.scopes.len(), 1);
+    let none: RoadmapRunsResponse = get("/api/v1/roadmap/runs?waiting=true")
+        .bearer(&ana)
+        .send(app)
+        .await
+        .json();
+    assert!(none.scopes.is_empty());
+
+    // Not Ana's computer, not the tool: Sam's own.
+    let claim = serde_json::json!({"key": "whats-left-claim-1"});
+    for (token, status) in [
+        (&ana, StatusCode::FORBIDDEN),
+        (&tool, StatusCode::FORBIDDEN),
+    ] {
+        let reply = post("/api/v1/roadmap/runs/run_1/claim")
+            .bearer(token)
+            .json(&claim)
+            .send(app)
+            .await;
+        assert_eq!(reply.status, status, "{}", reply.text());
+    }
+    let claimed: ClaimRoadmapRunResponse = post("/api/v1/roadmap/runs/run_1/claim")
+        .bearer(&mac)
+        .json(&claim)
+        .send(app)
+        .await
+        .json();
+    let RunInput::WhatsLeft(input) = &claimed.input;
+    assert_eq!(input.epics[0].title, "Post-quantum keys");
+    assert_eq!(claimed.run.computer.as_deref(), Some("Sam's Mac Studio"));
+
+    let report = serde_json::json!({
+        "report": {
+            "kind": "whatsLeft",
+            "summary": "Nothing is done yet.",
+            "done": [],
+            "left": [{"epic": "R-1", "text": "Write it.", "next": "build", "waitsOn": "", "refs": []}],
+            "notListed": [],
+            "commits": [{"repository": "dashpay/platform", "sha": "0123456789abcdef0123456789abcdef01234567"}]
+        },
+        "thread": "thr_left",
+        "model": "claude-opus-5-5"
+    });
+    let mut odd = report.clone();
+    odd["report"]["shell"] = serde_json::json!("rm -rf");
+    let reply = post("/api/v1/roadmap/runs/run_1/complete")
+        .bearer(&mac)
+        .json(&odd)
+        .send(app)
+        .await;
+    assert_eq!(reply.error().code, ErrorCode::InvalidInput);
+    let done: RoadmapRunResponse = post("/api/v1/roadmap/runs/run_1/complete")
+        .bearer(&mac)
+        .json(&report)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(done.run.state.kind(), RunStateKind::Done);
+    // Anyone signed in reads the answer, an agent's token too.
+    let read: RoadmapRunsResponse = get("/api/v1/roadmap/runs?epic=R-1")
+        .bearer(&tool)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(read.scopes[0].latest.state.kind(), RunStateKind::Done);
+    let one: RoadmapRunResponse = get("/api/v1/roadmap/runs/run_1")
+        .bearer(&ana)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(one.run, done.run);
+}

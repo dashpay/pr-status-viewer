@@ -19,7 +19,7 @@ use decisions_client::{
     ClientError, ConnectionState, Hub, HubChange, HubError, HubSetup, Merged, ServiceAddress,
     Unavailable,
 };
-use decisions_core::api::{ApiError, DeviceKind, DeviceToken, ErrorCode, MeResponse};
+use decisions_core::api::{ApiError, ChangeEvent, DeviceKind, DeviceToken, ErrorCode, MeResponse};
 use decisions_core::ids::Login;
 use decisions_core::validate::Problem;
 use tokio::sync::watch;
@@ -387,8 +387,13 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         match change {
             HubChange::Change { event, .. } => {
                 // A decision may link other pull requests now, and there
-                // may be work for the runner.
+                // may be work for the runner. A run of a roadmap job the
+                // runner holds may have been stopped or have ended.
                 self.observer.forget_links();
+                if let (Some(runner), ChangeEvent::RoadmapRun { run, .. }) = (self.runner(), &event)
+                {
+                    runner.roadmap_run_changed(run);
+                }
                 self.events.changed(&DecisionsChange::Register(event));
                 if let Some(runner) = self.runner() {
                     runner.wake();

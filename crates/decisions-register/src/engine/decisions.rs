@@ -125,6 +125,12 @@ impl Register {
                         "This key has already handed in a meeting. Use a new key for a decision.",
                     ));
                 }
+                Some(Filed::RoadmapRun(_)) => {
+                    return Err(Fail::invalid(
+                        "key",
+                        "This key has already claimed a roadmap run. Use a new key for a decision.",
+                    ));
+                }
                 None => {}
             }
             let filed_by = Actor {

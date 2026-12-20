@@ -699,6 +699,13 @@ pub struct RunnerConfig {
     /// drafts the decisions, expectations and questions it heard. Each
     /// thread costs money, and counts against the day's cap.
     pub draft_meetings: bool,
+    /// "Answer “What's left?” on this computer". Off unless the person
+    /// turns it on, and it does nothing unless `enabled` is on too: then
+    /// this computer takes the "What's left?" runs its person asked for,
+    /// one at a time, and starts one thread for each, which reads the code
+    /// and GitHub and answers. Each thread costs money, and counts against
+    /// the day's cap.
+    pub answer_whats_left: bool,
     /// Which meetings are read from Google Meet, while `draft_meetings` is
     /// on and the person is signed in to Google. Nothing by default.
     pub google_reading: GoogleReadingConfig,
@@ -728,6 +735,7 @@ impl Default for RunnerConfig {
             grade_new_decisions: true,
             group_roadmap: false,
             draft_meetings: false,
+            answer_whats_left: false,
             google_reading: GoogleReadingConfig::default(),
             grader_provider: crate::config::DEFAULT_GRADER_PROVIDER.to_owned(),
             grader_model: crate::config::DEFAULT_GRADER_MODEL.to_owned(),

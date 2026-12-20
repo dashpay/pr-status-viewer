@@ -4,7 +4,8 @@
 //! threads were started today, the actions it must not run again by itself,
 //! the threads it started for decisions, which threads it has told the
 //! answer to a question, the grouping run of the roadmap it holds, and
-//! which Google Meet conference records it has read.
+//! which Google Meet conference records it has read, and the runs of
+//! roadmap jobs ("What's left?") it holds.
 //!
 //! The file holds ids, times and counts, the key of a grouping claim that
 //! has no answer yet (random text of this computer's own making), and the
@@ -19,7 +20,10 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use decisions_core::action::ActionResult;
 use decisions_core::decision::ReadAt;
-use decisions_core::ids::{DecisionId, DeviceId, GroupingRunId, IdempotencyKey, JobId, ThreadId};
+use decisions_core::ids::{
+    DecisionId, DeviceId, GroupingRunId, IdempotencyKey, JobId, RoadmapRunId, ThreadId,
+};
+use decisions_core::roadmap::runs::RunKind;
 use serde::{Deserialize, Serialize};
 
 /// The file's name in the app's data folder.
@@ -182,6 +186,68 @@ pub struct GroupingNote {
     pub run: Option<GroupingThread>,
 }
 
+/// A run of a roadmap job ("What's left?") this computer holds, and its
+/// thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoadmapRunThread {
+    pub run: RoadmapRunId,
+    /// What the run does.
+    pub kind: RunKind,
+    /// The thread, once T3 Code has said which it is. While this is `None`
+    /// no thread is known for the run.
+    #[serde(default)]
+    pub thread: Option<ThreadId>,
+    /// Written before the thread is started, and cleared once T3 Code has
+    /// answered. Still set with no thread known, a thread may run: the
+    /// app stopped in between. A second one is never started for the run.
+    #[serde(default)]
+    pub starting: bool,
+    /// The model the thread was started with.
+    pub model: String,
+    /// When this computer took the run. Its thread is given up a fixed
+    /// time later (two hours for "What's left?").
+    pub claimed_at: DateTime<Utc>,
+    /// When the thread was asked to hand its report in again. Written
+    /// before the request is made, and never cleared: a thread is asked
+    /// once.
+    #[serde(default)]
+    pub resubmission_asked_at: Option<DateTime<Utc>>,
+    /// The run failed here with this sentence, and the register has not
+    /// been told yet. It is told on a later pass; nothing else is done
+    /// for the run.
+    #[serde(default)]
+    pub failing: Option<String>,
+}
+
+/// A claim of a roadmap run this computer sent and has no answer to yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingRunClaim {
+    pub run: RoadmapRunId,
+    pub kind: RunKind,
+    /// The key the claim was sent with. A later pass claims again with it:
+    /// the register then answers with the run it already handed this
+    /// computer.
+    pub key: IdempotencyKey,
+}
+
+/// What the runner remembers about runs of roadmap jobs.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RoadmapRunsNote {
+    /// When this computer last asked the register, by itself, for the runs
+    /// that wait for it, by this computer's clock.
+    pub asked_at: Option<DateTime<Utc>>,
+    /// A claim sent with no answer yet. Written before the register is
+    /// asked, and cleared once it has said yes (the run is then in `held`)
+    /// or no.
+    pub claim: Option<PendingRunClaim>,
+    /// The runs this computer holds, at most one of each kind, until each
+    /// has ended.
+    pub held: Vec<RoadmapRunThread>,
+}
+
 /// What the runner remembers about reading meetings from Google Meet.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -217,6 +283,8 @@ pub struct RunnerState {
     pub grouping: GroupingNote,
     /// Reading meetings from Google Meet.
     pub google: GoogleNote,
+    /// Runs of roadmap jobs ("What's left?").
+    pub roadmap_runs: RoadmapRunsNote,
 }
 
 impl RunnerState {
@@ -423,8 +491,31 @@ mod tests {
                 failing: Some("The grouping thread failed.".into()),
             }),
         };
+        state.roadmap_runs = RoadmapRunsNote {
+            asked_at: Some(at(16, 10)),
+            claim: Some(PendingRunClaim {
+                run: RoadmapRunId::parse("run_3").unwrap(),
+                kind: RunKind::WhatsLeft,
+                key: IdempotencyKey::parse("whats-left-claim-1").unwrap(),
+            }),
+            held: vec![RoadmapRunThread {
+                run: RoadmapRunId::parse("run_2").unwrap(),
+                kind: RunKind::WhatsLeft,
+                thread: Some(ThreadId::parse("thr_left").unwrap()),
+                starting: false,
+                model: "claude-opus-5-5".into(),
+                claimed_at: at(16, 10),
+                resubmission_asked_at: None,
+                failing: None,
+            }],
+        };
         file.save(&state).unwrap();
         assert_eq!(file.load(), state);
+        // A state file written before runs of roadmap jobs existed has none.
+        let mut older = serde_json::to_value(&state).unwrap();
+        older.as_object_mut().unwrap().remove("roadmapRuns");
+        let read: RunnerState = serde_json::from_value(older).unwrap();
+        assert_eq!(read.roadmap_runs, RoadmapRunsNote::default());
         // A state file written before the grouping existed has none.
         let mut before = serde_json::to_value(&state).unwrap();
         before.as_object_mut().unwrap().remove("grouping");

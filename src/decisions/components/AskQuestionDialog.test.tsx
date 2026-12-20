@@ -20,7 +20,7 @@ async function openForm(options: Parameters<typeof renderDecisions>[1] = {}) {
 /** The same form, on a computer that carries out decisions. */
 async function openWithRunner(options: Parameters<typeof renderDecisions>[1] = {}) {
   const api = options.api ?? createMockDecisionsApi({ latencyMs: 0 });
-  await api.setRunnerSettings({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false });
+  await api.setRunnerSettings({ enabled: true, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false });
   return openForm({ ...options, api });
 }
 

@@ -185,6 +185,10 @@ function ServiceSection() {
 export const DRAFT_MEETINGS_EXPLAINED =
   "Meetings you bring in, or that are read from Google Meet, are drafted here by an agent thread each, counted against the cap above. Their text stays on this computer and is deleted once drafted.";
 
+/** The one sentence under "Answer “What's left?” on this computer". */
+export const ANSWER_WHATS_LEFT_EXPLAINED =
+  "When you ask “What's left?” of an epic or a category, from here, your phone or the web page, this computer starts an agent thread that reads the code and GitHub and answers. Each answer costs a model run, counted against the cap above.";
+
 /** The one sentence under "Group the roadmap on this computer". */
 export const GROUP_ROADMAP_EXPLAINED =
   "By itself it starts at most one agent thread every 20 hours for the whole team, which puts issues, pull requests and decisions into epics, and each run costs money.";
@@ -200,6 +204,7 @@ function RunnerSection() {
   const capId = useId();
   const groupingId = useId();
   const meetingsId = useId();
+  const whatsLeftId = useId();
 
   useEffect(() => {
     if (!runner) void loadRunner();
@@ -216,7 +221,7 @@ function RunnerSection() {
       setError(message(e));
     }
   };
-  const current: RunnerSettings = runner ?? { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false };
+  const current: RunnerSettings = runner ?? { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false };
   const saveCap = () => {
     const n = Number(cap);
     if (Number.isInteger(n) && n !== current.maxStartsPerDay) void save({ ...current, maxStartsPerDay: n });
@@ -291,6 +296,18 @@ function RunnerSection() {
         </label>
         <p className="dl-settings__text dl-settings__note dim" id={meetingsId}>
           {DRAFT_MEETINGS_EXPLAINED}
+        </p>
+        <label className="dl-check">
+          <input
+            type="checkbox"
+            checked={current.answerWhatsLeft}
+            aria-describedby={whatsLeftId}
+            onChange={(e) => void save({ ...current, answerWhatsLeft: e.target.checked })}
+          />
+          <span>Answer “What's left?” on this computer</span>
+        </label>
+        <p className="dl-settings__text dl-settings__note dim" id={whatsLeftId}>
+          {ANSWER_WHATS_LEFT_EXPLAINED}
         </p>
       </fieldset>
       {error && (

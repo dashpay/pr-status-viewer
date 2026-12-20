@@ -579,6 +579,72 @@ fn attempt(
                 now,
             )
             .map(drop),
+        "askRoadmapRun" => register
+            .ask_roadmap_run(
+                caller,
+                decisions_core::api::AskRoadmapRunRequest {
+                    kind: decisions_core::roadmap::runs::RunKind::WhatsLeft,
+                    scope: decisions_core::roadmap::runs::RunScope::Epic {
+                        epic: decisions_core::ids::EpicId::numbered(1),
+                    },
+                },
+                now,
+            )
+            .map(drop),
+        "listRoadmapRuns" => register
+            .list_roadmap_runs(
+                caller,
+                decisions_core::api::ListRoadmapRunsQuery::default(),
+                now,
+            )
+            .map(drop),
+        "readRoadmapRun" => register
+            .read_roadmap_run(caller, &"run_1".parse().unwrap(), now)
+            .map(drop),
+        "claimRoadmapRun" => register
+            .claim_roadmap_run(
+                caller,
+                &"run_1".parse().unwrap(),
+                decisions_core::api::ClaimRoadmapRunRequest {
+                    key: key("whats-left-claim"),
+                },
+                now,
+            )
+            .map(drop),
+        "completeRoadmapRun" => register
+            .complete_roadmap_run(
+                caller,
+                &"run_1".parse().unwrap(),
+                decisions_core::api::CompleteRoadmapRunRequest {
+                    report: decisions_core::roadmap::runs::RunReport::WhatsLeft(
+                        decisions_core::roadmap::runs::WhatsLeftReport {
+                            summary: "Nothing.".to_owned(),
+                            done: Vec::new(),
+                            left: Vec::new(),
+                            not_listed: Vec::new(),
+                            commits: Vec::new(),
+                        },
+                    ),
+                    thread: thread("t-left"),
+                    model: "claude-opus-5-5".to_owned(),
+                },
+                now,
+            )
+            .map(drop),
+        "failRoadmapRun" => register
+            .fail_roadmap_run(
+                caller,
+                &"run_1".parse().unwrap(),
+                decisions_core::api::FailRoadmapRunRequest {
+                    error: "The thread failed.".to_owned(),
+                    thread: None,
+                },
+                now,
+            )
+            .map(drop),
+        "stopRoadmapRun" => register
+            .stop_roadmap_run(caller, &"run_1".parse().unwrap(), now)
+            .map(drop),
         "readFeed" => register
             .read_feed(caller, decisions_core::api::ReadFeedQuery::default(), now)
             .map(drop),

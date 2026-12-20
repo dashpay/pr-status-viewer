@@ -52,7 +52,7 @@ use super::follow::{
 };
 use super::meeting_queue::{DraftingThread, MAX_QUEUED, MeetingQueueFile, QueuedMeeting};
 use super::projects::{ProjectSource, for_repo};
-use super::{ACTION_RETRY_AFTER, MAX_ATTEMPTS, Runner, brief};
+use super::{ACTION_RETRY_AFTER, GRADING_GIVE_UP, MAX_ATTEMPTS, Runner, brief};
 use crate::config;
 use crate::decisions::service::{api, refusal, sentence};
 use crate::decisions::source::{AppSide, HubBuilder};
@@ -443,6 +443,7 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
             what: format!("meeting {id}"),
             started_at: drafting.started_at,
             resubmission_asked_at: drafting.resubmission_asked_at,
+            give_up: GRADING_GIVE_UP,
         };
         match self.look(&watch, now).await {
             Seen::Running | Seen::Waiting => {}

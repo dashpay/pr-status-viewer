@@ -52,6 +52,7 @@ pub mod change;
 pub mod detail;
 pub mod grouping;
 pub mod progress;
+pub mod runs;
 pub mod slip;
 pub mod way;
 #[cfg(test)]
@@ -282,6 +283,19 @@ impl GithubState {
                 GithubState::Open | GithubState::Merged | GithubState::Closed
             ),
             Item::Decision { .. } | Item::Question { .. } | Item::Expectation { .. } => false,
+        }
+    }
+
+    /// The words for it, as a "What's left?" thread is told where an
+    /// issue or a pull request stood when an app last saw it.
+    pub fn label(self) -> &'static str {
+        match self {
+            GithubState::Open => "open",
+            GithubState::Completed => "closed as completed",
+            GithubState::NotPlanned => "closed as not planned",
+            GithubState::Duplicate => "closed as a duplicate",
+            GithubState::Merged => "merged",
+            GithubState::Closed => "closed without merging",
         }
     }
 }

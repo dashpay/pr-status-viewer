@@ -26,6 +26,7 @@ fn kinds(changes: &[Change]) -> Vec<Option<ChangeKind>> {
             | ChangeEvent::Expectation { .. }
             | ChangeEvent::Question { .. }
             | ChangeEvent::Roadmap { .. }
+            | ChangeEvent::RoadmapRun { .. }
             | ChangeEvent::Meeting { .. } => None,
         })
         .collect()

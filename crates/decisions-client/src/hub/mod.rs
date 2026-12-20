@@ -26,30 +26,33 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use decisions_core::api::{
     ActionResponse, ActionsResponse, AddCommentRequest, AddLinkRequest, AddLinkResponse,
-    AddOptionRequest, AddPersonRequest, ApiError, CategoryResponse, ClaimGroupingRequest,
-    ClaimGroupingResponse, ClaimJobResponse, ClaimQuestionNoticeResponse, ClaimRequest,
+    AddOptionRequest, AddPersonRequest, ApiError, AskRoadmapRunRequest, AskRoadmapRunResponse,
+    CategoryResponse, ClaimGroupingRequest, ClaimGroupingResponse, ClaimJobResponse,
+    ClaimQuestionNoticeResponse, ClaimRequest, ClaimRoadmapRunRequest, ClaimRoadmapRunResponse,
     CommentResponse, CompleteActionRequest, CompleteGroupingRequest, CompleteJobRequest,
-    CompleteJobResponse, ConfirmDraftRequest, ConfirmDraftResponse, ConfirmMeetingDraftRequest,
-    ConfirmMeetingDraftResponse, ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse,
-    CreateEpicRequest, CreateEpicResponse, DecisionResponse, DecisionView, DeferRequest,
-    DeviceKind, DeviceToken, DevicesResponse, DiscardMeetingDraftRequest, DismissDraftRequest,
-    DraftResponse, EditMeetingDraftRequest, EditOptionRequest, Empty, EpicResponse, ErrorCode,
-    ExpectationResponse, ExpectationView, FailGroupingRequest, FailRequest, FileDecisionRequest,
+    CompleteJobResponse, CompleteRoadmapRunRequest, ConfirmDraftRequest, ConfirmDraftResponse,
+    ConfirmMeetingDraftRequest, ConfirmMeetingDraftResponse, ConfirmPlanRequest,
+    CreateDeviceRequest, CreateDeviceResponse, CreateEpicRequest, CreateEpicResponse,
+    DecisionResponse, DecisionView, DeferRequest, DeviceKind, DeviceToken, DevicesResponse,
+    DiscardMeetingDraftRequest, DismissDraftRequest, DraftResponse, EditMeetingDraftRequest,
+    EditOptionRequest, Empty, EpicResponse, ErrorCode, ExpectationResponse, ExpectationView,
+    FailGroupingRequest, FailRequest, FailRoadmapRunRequest, FileDecisionRequest,
     FileDecisionResponse, FileDraftRequest, FileDraftResponse, FileExpectationRequest,
     FileExpectationResponse, FileMeetingRequest, FileMeetingResponse, FileQuestionRequest,
     FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse, GoogleClient,
     GroupingResponse, JobResponse, JobsResponse, JoinEpicRequest, JoinEpicResponse,
     LeaveEpicRequest, ListActionsQuery, ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery,
     ListEventsQuery, ListExpectationsQuery, ListJobsQuery, ListMeetingsQuery, ListOrder,
-    ListQuestionsQuery, LogEntry, MeResponse, MeetingResponse, MeetingView, MoveExpectationRequest,
-    MoveQuestionRequest, NotADecisionRequest, NudgeSettingsView, Page, PeopleResponse,
-    PersonResponse, PlanResponse, PreviewPlanRequest, PutCategoryRequest, PutNudgeSettingsRequest,
-    PutTeamRequest, QuestionResponse, QuestionView, ReadFeedQuery, ReadRoadmapQuery,
-    RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest,
-    ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportEpicItemsRequest,
+    ListQuestionsQuery, ListRoadmapRunsQuery, LogEntry, MeResponse, MeetingResponse, MeetingView,
+    MoveExpectationRequest, MoveQuestionRequest, NotADecisionRequest, NudgeSettingsView, Page,
+    PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest, PutCategoryRequest,
+    PutNudgeSettingsRequest, PutTeamRequest, QuestionResponse, QuestionView, ReadFeedQuery,
+    ReadRoadmapQuery, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
+    ReplaceRequest, ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportEpicItemsRequest,
     ReportEpicItemsResponse, ReportPullRequestsRequest, ReportPullRequestsResponse, ResumeRequest,
-    RoadmapView, StatusFilter, TeamResponse, TeamsResponse, UpdateDecisionRequest,
-    UpdateEpicRequest, UpdateEpicResponse, VersionQuery, WithdrawRequest,
+    RoadmapRunResponse, RoadmapRunsResponse, RoadmapView, StatusFilter, TeamResponse,
+    TeamsResponse, UpdateDecisionRequest, UpdateEpicRequest, UpdateEpicResponse, VersionQuery,
+    WithdrawRequest,
 };
 use decisions_core::decision::Visibility;
 use decisions_core::expectation::Trace;
@@ -57,7 +60,7 @@ use decisions_core::feed::FeedPage;
 use decisions_core::ids::{
     ActionId, CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, GroupingRunId,
     IdempotencyKey, JobId, LinkId, Login, MeetingDraftId, MeetingId, OptionId, QuestionId,
-    StoreKind, TeamName,
+    RoadmapRunId, StoreKind, TeamName,
 };
 use decisions_core::inbox::InboxDraft;
 use decisions_core::limits::{DEFAULT_FIND_LIMIT, MAX_PAGE_SIZE};
@@ -1399,6 +1402,72 @@ impl Hub {
         request: FailGroupingRequest,
     ) -> Result<GroupingResponse, HubError> {
         self.team::<port::FailGrouping>(run, &request).await
+    }
+
+    // ------------------------------------------------------------------
+    // Runs of roadmap jobs ("What's left?"): the team's service only, as
+    // the roadmap is. A person asks and stops; a computer of theirs takes
+    // the run, hands its thread's report in, or fails it.
+
+    /// Asks for a run about one epic or one category, for a computer of
+    /// the caller's to run. A run of the same kind about the same scope
+    /// that waits or runs is answered instead.
+    pub async fn ask_roadmap_run(
+        &self,
+        request: AskRoadmapRunRequest,
+    ) -> Result<AskRoadmapRunResponse, HubError> {
+        self.team::<port::AskRoadmapRun>(&(), &request).await
+    }
+
+    /// Lists runs: the latest of each kind and scope, with the last answer
+    /// beside it.
+    pub async fn roadmap_runs(
+        &self,
+        query: ListRoadmapRunsQuery,
+    ) -> Result<RoadmapRunsResponse, HubError> {
+        self.team::<port::ListRoadmapRuns>(&(), &query).await
+    }
+
+    /// Reads one run.
+    pub async fn roadmap_run(&self, run: &RoadmapRunId) -> Result<RoadmapRunResponse, HubError> {
+        self.team::<port::ReadRoadmapRun>(run, &Empty {}).await
+    }
+
+    /// Takes a run that waits, for this computer. Answers with what its
+    /// thread is given.
+    pub async fn claim_roadmap_run(
+        &self,
+        run: &RoadmapRunId,
+        request: ClaimRoadmapRunRequest,
+    ) -> Result<ClaimRoadmapRunResponse, HubError> {
+        self.team::<port::ClaimRoadmapRun>(run, &request).await
+    }
+
+    /// Hands in the report the thread of a run returned. Only the computer
+    /// that holds the run may.
+    pub async fn complete_roadmap_run(
+        &self,
+        run: &RoadmapRunId,
+        request: CompleteRoadmapRunRequest,
+    ) -> Result<RoadmapRunResponse, HubError> {
+        self.team::<port::CompleteRoadmapRun>(run, &request).await
+    }
+
+    /// Reports that a run failed.
+    pub async fn fail_roadmap_run(
+        &self,
+        run: &RoadmapRunId,
+        request: FailRoadmapRunRequest,
+    ) -> Result<RoadmapRunResponse, HubError> {
+        self.team::<port::FailRoadmapRun>(run, &request).await
+    }
+
+    /// Stops a run that waits or runs. Only the person who asked for it.
+    pub async fn stop_roadmap_run(
+        &self,
+        run: &RoadmapRunId,
+    ) -> Result<RoadmapRunResponse, HubError> {
+        self.team::<port::StopRoadmapRun>(run, &Empty {}).await
     }
 
     // ------------------------------------------------------------------

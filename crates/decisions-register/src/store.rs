@@ -284,6 +284,32 @@ const MIGRATIONS: &[&str] = &[
 
     ALTER TABLE events ADD COLUMN meeting TEXT;
     ",
+    // 9: runs of roadmap jobs ("What's left?" asked of an epic or a
+    // category), and a change that names one.
+    "
+    -- One row per run: its record as JSON (with the answer, once it
+    -- answered), what its thread was given apart from it, and the columns
+    -- lists and asking filter by. `scope` is `epic:R-3` or
+    -- `category:pqai`; `state` is the stored state (`asked`, `running`,
+    -- `done`, `failed` or `stopped`): one that waited or ran too long is
+    -- given up when something next writes it.
+    CREATE TABLE roadmap_runs (
+        number INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        run_by TEXT NOT NULL COLLATE NOCASE,
+        state TEXT NOT NULL,
+        asked_at TEXT NOT NULL,
+        ended_at TEXT,
+        record TEXT NOT NULL,
+        input TEXT
+    );
+    CREATE INDEX roadmap_runs_by_runner ON roadmap_runs (run_by, state, number);
+    CREATE INDEX roadmap_runs_by_scope ON roadmap_runs (kind, scope, state, number);
+
+    ALTER TABLE events ADD COLUMN roadmap_run TEXT;
+    ",
 ];
 
 /// Why a store could not be opened, pinned to a kind, or copied.
@@ -576,6 +602,7 @@ mod tests {
             "nudge_settings",
             "nudges",
             "meetings",
+            "roadmap_runs",
         ] {
             assert!(table_names(&store).contains(&table.to_owned()), "{table}");
         }
