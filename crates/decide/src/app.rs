@@ -1391,13 +1391,19 @@ impl App {
         Ok(Output::new(said, json!({ "event": comment.event })))
     }
 
-    /// `decide regrade`: asks for a decision to be graded again.
+    /// `decide regrade`: asks for a decision to be graded, the first time
+    /// or again. The decision stays with its decider while it is graded.
     pub async fn regrade(&self, id: &DecisionId, reason: Option<String>) -> Outcome {
         let hub = self.hub().await?;
         let regrade = hub.request_regrade(id, RegradeRequest { reason }).await?;
+        let asked = if regrade.decision.decision.grading.is_some() {
+            format!("Asked for {id} to be graded again.")
+        } else {
+            format!("Asked for a grading of {id}.")
+        };
         Ok(Output::new(
             format!(
-                "{id} goes to grading again. Status: {}.",
+                "{asked} It stays with its decider meanwhile. Status: {}.",
                 render::status_words(&regrade.decision.decision.status)
             ),
             json!({ "decision": regrade.decision, "job": regrade.job }),

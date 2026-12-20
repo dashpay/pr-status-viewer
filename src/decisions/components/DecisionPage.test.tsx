@@ -83,8 +83,33 @@ describe("the decision page", () => {
     const stale = screen.getByRole("region", { name: /May be out of date/ });
     expect(stale).toHaveTextContent("Pull request dashpay/platform#6002 has new commits since the grading.");
     await user.click(within(stale).getByRole("button", { name: "Grade again" }));
-    await waitFor(() => expect(decisions.getState().views["D-16"].decision.status.state).toBe("grading"));
-    expect(screen.getByText("Grading", { selector: ".dl-status" })).toBeInTheDocument();
+    // Asked for, the grading runs while the decision stays with its decider.
+    expect(await screen.findByText(/^Grading asked for\./)).toBeInTheDocument();
+    expect(decisions.getState().views["D-16"].decision.status.state).toBe("needsYou");
+    expect(screen.queryByRole("button", { name: "Grade again" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Give another answer" })).toBeInTheDocument();
+  });
+
+  it("should offer to grade a decision filed without a grading, and keep it answerable", async () => {
+    const user = userEvent.setup();
+    const { decisions } = await open("D-18");
+    expect(screen.getByRole("region", { name: "Picks" })).toHaveTextContent("Not graded yet");
+    expect(screen.queryByText(/^Grading asked for\./)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Grade" }));
+    expect(await screen.findByText(/^Grading asked for\./)).toHaveTextContent("a computer of " + decisions.getState().views["D-18"].decision.filedBy.login);
+    expect(screen.queryByRole("button", { name: "Grade" })).toBeNull();
+    expect(decisions.getState().views["D-18"].decision.status.state).toBe("needsYou");
+  });
+
+  it("should say a grading was asked for, and offer only to ask again meanwhile", async () => {
+    const user = userEvent.setup();
+    const { decisions } = await open("D-17");
+    expect(await screen.findByText(/^Grading asked for\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Grade/ })).toBeNull();
+    // Asking again is safe: a waiting job is the answer, a failed one starts over.
+    await user.click(screen.getByRole("button", { name: "Ask again" }));
+    expect(decisions.getState().views["D-17"].decision.status.state).toBe("needsYou");
+    expect(screen.getByText(/^Grading asked for\./)).toBeInTheDocument();
   });
 
   it("should mark a restricted decision and offer to move it to the team register on a desktop", async () => {

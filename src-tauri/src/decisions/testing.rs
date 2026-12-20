@@ -13,7 +13,7 @@ use decisions_client::{
     ClientError, Hub, HubSetup, LocalRegister, Outbox, Service, ServiceAddress,
 };
 use decisions_core::api::{
-    DecisionView, DeviceKind, DeviceToken, Empty, FileDecisionRequest, MeResponse,
+    DecisionView, DeviceKind, DeviceToken, Empty, FileDecisionRequest, MeResponse, RegradeRequest,
 };
 use decisions_core::filing::NewDecision;
 use decisions_core::ids::{DecisionId, StoreKind};
@@ -537,8 +537,19 @@ impl World {
             .decision
     }
 
-    /// Files a decision for the viewer and grades it, so that it waits for
-    /// their answer.
+    /// Files a decision and asks for its grading, as "Grade" on its page
+    /// does: nothing else ever queues a grading job.
+    pub async fn file_to_grade(&self, name: &str, filing: NewDecision) -> DecisionView {
+        let filed = self.file(name, filing).await;
+        self.area
+            .request_regrade(filed.decision.id.clone(), RegradeRequest::default())
+            .await
+            .unwrap_or_else(|e| panic!("no grading of {name} was asked for: {e:?}"))
+            .decision
+    }
+
+    /// Files a decision for the viewer and grades it. It waits for their
+    /// answer from its filing; the grading gives it a grader's pick.
     pub async fn waiting(&self, name: &str, filing: NewDecision) -> DecisionView {
         let filed = self.file(name, filing).await;
         self.grade(&filed.decision.id)

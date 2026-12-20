@@ -548,9 +548,28 @@ fn code<T: std::fmt::Debug>(result: Result<T, ApiError>) -> ErrorCode {
 // The switch.
 
 #[tokio::test]
+async fn should_grade_nothing_that_nobody_asked_to_grade() {
+    let bench = Bench::new();
+    let filed = bench.world.file("filed", World::filing()).await;
+    assert_eq!(filed.decision.status.kind(), StatusKind::NeedsYou);
+    bench.runner.pass().await;
+    bench.runner.pass().await;
+    assert!(bench.t3.starts().is_empty());
+    assert!(bench.state_file().gradings.is_empty());
+    assert!(
+        bench
+            .read(&filed.decision.id)
+            .await
+            .decision
+            .grading
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn should_do_nothing_at_all_while_the_switch_is_off() {
     let bench = Bench::with_switch(false);
-    let to_grade = bench.world.file("grade", World::filing()).await;
+    let to_grade = bench.world.file_to_grade("grade", World::filing()).await;
     let decided = bench
         .world
         .waiting(
@@ -653,9 +672,10 @@ async fn should_grade_a_decision_from_the_claim_to_the_report_handed_in() {
         ],
         ..World::filing()
     };
-    let filed = bench.world.file("grade", filing).await;
+    let filed = bench.world.file_to_grade("grade", filing).await;
     let id = filed.decision.id.clone();
-    assert_eq!(filed.decision.status.kind(), StatusKind::Grading);
+    // Asked for, the grading runs while the decision waits for its decider.
+    assert_eq!(filed.decision.status.kind(), StatusKind::NeedsYou);
     assert_eq!(
         filed
             .decision
@@ -708,7 +728,7 @@ async fn should_grade_a_decision_from_the_claim_to_the_report_handed_in() {
     bench.runner.pass().await;
     bench.runner.pass().await;
     assert_eq!(bench.t3.starts().len(), 1);
-    assert_eq!(bench.status(&id).await, StatusKind::Grading);
+    assert_eq!(bench.status(&id).await, StatusKind::NeedsYou);
 
     // It finishes with a report.
     let report = report_for(&bench.read(&id).await.decision);
@@ -771,7 +791,7 @@ async fn graded_with(filing: NewDecision, level: SetLevel) -> Graded {
         runner.grader_model = TOP_MODEL.into();
         runner.grader_standard_model = STANDARD_MODEL.into();
     });
-    let filed = bench.world.file("grade", filing).await;
+    let filed = bench.world.file_to_grade("grade", filing).await;
     let id = filed.decision.id.clone();
     if let SetLevel::ByHand(level) = level {
         bench
@@ -974,7 +994,10 @@ async fn should_grade_with_the_default_models_when_the_file_names_none() {
             runner.grader_model = String::new();
             runner.grader_standard_model = "  ".into();
         });
-        bench.world.file("grade", holding_up(threads)).await;
+        bench
+            .world
+            .file_to_grade("grade", holding_up(threads))
+            .await;
         bench.runner.pass().await;
         let starts = bench.t3.starts();
         assert_eq!(starts.len(), 1);
@@ -988,7 +1011,7 @@ async fn should_grade_a_restricted_decision_without_the_service_hearing_of_it() 
     let bench = Bench::new();
     let filed = bench
         .world
-        .file(
+        .file_to_grade(
             "secret",
             asking(
                 restricted(World::filing()),
@@ -1052,7 +1075,7 @@ async fn should_fail_a_grading_with_a_plain_sentence_whatever_goes_wrong_in_its_
     ];
     for (state, sentence) in cases {
         let bench = Bench::new();
-        let filed = bench.world.file("grade", World::filing()).await;
+        let filed = bench.world.file_to_grade("grade", World::filing()).await;
         let id = filed.decision.id.clone();
         bench.runner.pass().await;
         bench.t3.set("thr_1", state.clone());
@@ -1063,7 +1086,7 @@ async fn should_fail_a_grading_with_a_plain_sentence_whatever_goes_wrong_in_its_
             "{state:?}: {job:?}"
         );
         assert!(bench.state_file().gradings.is_empty());
-        assert_eq!(bench.status(&id).await, StatusKind::Grading);
+        assert_eq!(bench.status(&id).await, StatusKind::NeedsYou);
         // Not started again at once.
         assert_eq!(bench.t3.starts().len(), 1, "{state:?}");
         // A thread that did not finish has no report to hand in again.
@@ -1074,7 +1097,7 @@ async fn should_fail_a_grading_with_a_plain_sentence_whatever_goes_wrong_in_its_
 #[tokio::test]
 async fn should_hand_in_a_report_the_register_refuses_as_a_failure() {
     let bench = Bench::new();
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     let id = filed.decision.id.clone();
     bench.runner.pass().await;
     // A report that reads as one, and grades an option the decision does
@@ -1105,7 +1128,7 @@ async fn should_hand_in_a_report_the_register_refuses_as_a_failure() {
 #[tokio::test]
 async fn should_keep_a_grading_and_its_report_while_the_register_cannot_answer() {
     let bench = Bench::new();
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     let id = filed.decision.id.clone();
     bench.runner.pass().await;
     let report = report_for(&bench.read(&id).await.decision);
@@ -1122,7 +1145,7 @@ async fn should_keep_a_grading_and_its_report_while_the_register_cannot_answer()
     bench.runner.pass().await;
     bench.runner.pass().await;
     assert_eq!(bench.state_file().gradings.len(), 1);
-    assert_eq!(bench.status(&id).await, StatusKind::Grading);
+    assert_eq!(bench.status(&id).await, StatusKind::NeedsYou);
     assert!(matches!(bench.job(&id).await, JobState::Claimed { .. }));
 
     // It answers again: the same report is handed in. The thread was not
@@ -1142,7 +1165,7 @@ async fn should_not_give_a_grading_up_because_the_register_cannot_answer() {
     // A failure the register cannot be told of yet stays this computer's
     // to tell.
     let bench = Bench::new();
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     let id = filed.decision.id.clone();
     bench.runner.pass().await;
     bench.t3.set("thr_1", ThreadState::Failed { reason: None });
@@ -1161,7 +1184,7 @@ async fn should_not_give_a_grading_up_because_the_register_cannot_answer() {
     // A hold that cannot be renewed just now is not a job lost: the
     // thread is still followed.
     let bench = Bench::new();
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     let id = filed.decision.id.clone();
     bench.runner.pass().await;
     bench.pass_time(TimeDelta::minutes(50));
@@ -1206,7 +1229,7 @@ fn finished_saying(reply: &str) -> ThreadState {
 #[tokio::test]
 async fn should_take_the_report_from_the_last_message_and_ask_for_nothing() {
     let bench = Bench::new();
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     let id = filed.decision.id.clone();
     bench.runner.pass().await;
     let report = report_for(&bench.read(&id).await.decision);
@@ -1253,7 +1276,7 @@ async fn should_ask_the_thread_once_for_its_report_when_its_last_message_holds_n
     ];
     for (what, last_message) in cases {
         let bench = Bench::new();
-        let filed = bench.world.file("grade", World::filing()).await;
+        let filed = bench.world.file_to_grade("grade", World::filing()).await;
         let id = filed.decision.id.clone();
         bench.runner.pass().await;
         let report = report_for(&bench.read(&id).await.decision);
@@ -1332,7 +1355,7 @@ async fn should_fail_a_grading_whose_thread_hands_in_no_report_when_asked_again(
     ];
     for (answer, sentence) in cases {
         let bench = Bench::new();
-        let filed = bench.world.file("grade", World::filing()).await;
+        let filed = bench.world.file_to_grade("grade", World::filing()).await;
         let id = filed.decision.id.clone();
         bench.runner.pass().await;
         bench.t3.set("thr_1", finished_saying("Submitted."));
@@ -1347,7 +1370,7 @@ async fn should_fail_a_grading_whose_thread_hands_in_no_report_when_asked_again(
         assert!(error.starts_with(sentence), "{error}");
         assert!(bench.state_file().gradings.is_empty());
         assert!(bench.read(&id).await.decision.grading.is_none());
-        assert_eq!(bench.status(&id).await, StatusKind::Grading);
+        assert_eq!(bench.status(&id).await, StatusKind::NeedsYou);
 
         // Asked once, and the thread is not looked at again.
         let reads = bench.t3.reads.load(Ordering::SeqCst);
@@ -1370,10 +1393,10 @@ async fn should_fail_a_grading_whose_thread_hands_in_no_report_when_asked_again(
 #[tokio::test]
 async fn should_go_on_with_everything_else_while_a_thread_is_asked_for_its_report() {
     let bench = Bench::new();
-    let slow = bench.world.file("slow", World::filing()).await;
+    let slow = bench.world.file_to_grade("slow", World::filing()).await;
     let quick = bench
         .world
-        .file("quick", asking(World::filing(), "Another question?"))
+        .file_to_grade("quick", asking(World::filing(), "Another question?"))
         .await;
     bench.runner.pass().await;
     assert_eq!(bench.t3.starts().len(), 2);
@@ -1442,7 +1465,7 @@ async fn should_go_on_with_everything_else_while_a_thread_is_asked_for_its_repor
         bench.job(&slow.decision.id).await,
         JobState::Claimed { .. }
     ));
-    assert_eq!(bench.status(&slow.decision.id).await, StatusKind::Grading);
+    assert_eq!(bench.status(&slow.decision.id).await, StatusKind::NeedsYou);
 
     // The answer comes, and the next pass hands it in.
     gate.add_permits(1);
@@ -1467,7 +1490,7 @@ async fn should_not_ask_a_thread_twice_when_the_app_restarts() {
     // The answer never came: the app was closed while the request was out.
     let asked = || async {
         let bench = Bench::new();
-        let filed = bench.world.file("grade", World::filing()).await;
+        let filed = bench.world.file_to_grade("grade", World::filing()).await;
         bench.runner.pass().await;
         bench.t3.hold_outputs();
         bench.t3.set("thr_1", finished_saying("Submitted."));
@@ -1536,7 +1559,7 @@ async fn should_not_ask_a_thread_twice_when_the_app_restarts() {
 #[tokio::test]
 async fn should_not_ask_for_a_report_once_the_switch_is_off() {
     let bench = Bench::new();
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     let id = filed.decision.id.clone();
     bench.runner.pass().await;
     bench.t3.set("thr_1", finished_saying("Submitted."));
@@ -1575,7 +1598,7 @@ async fn should_fail_a_grading_that_has_no_t3_project_to_run_in() {
         .as_mut()
         .unwrap()
         .truncate(1);
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     bench.runner.pass().await;
     let job = bench.job(&filed.decision.id).await;
     assert_eq!(
@@ -1589,7 +1612,7 @@ async fn should_fail_a_grading_that_has_no_t3_project_to_run_in() {
     let bench = Bench::new();
     let filed = bench
         .world
-        .file(
+        .file_to_grade(
             "grade",
             NewDecision {
                 project: None,
@@ -1608,7 +1631,7 @@ async fn should_fail_a_grading_that_has_no_t3_project_to_run_in() {
     // T3 Code is not installed.
     let bench = Bench::new();
     *bench.projects.projects.lock().unwrap() = None;
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     bench.runner.pass().await;
     assert!(
         Bench::job_error(&bench.job(&filed.decision.id).await)
@@ -1618,7 +1641,7 @@ async fn should_fail_a_grading_that_has_no_t3_project_to_run_in() {
     // The clone does not say what its default branch is.
     let bench = Bench::new();
     *bench.projects.default_ref.lock().unwrap() = None;
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     bench.runner.pass().await;
     assert!(
         Bench::job_error(&bench.job(&filed.decision.id).await)
@@ -1634,12 +1657,15 @@ async fn should_grade_at_most_two_decisions_at_a_time() {
     for name in ["one", "two", "three"] {
         let filed = bench
             .world
-            .file(name, asking(World::filing(), &format!("Question {name}?")))
+            .file_to_grade(name, asking(World::filing(), &format!("Question {name}?")))
             .await;
         ids.push(filed.decision.id);
     }
     // One more, on this computer only: the limit counts both registers.
-    bench.world.file("local", restricted(World::filing())).await;
+    bench
+        .world
+        .file_to_grade("local", restricted(World::filing()))
+        .await;
 
     bench.runner.pass().await;
     bench.runner.pass().await;
@@ -1665,14 +1691,14 @@ async fn should_grade_at_most_two_decisions_at_a_time() {
 #[tokio::test]
 async fn should_not_take_new_gradings_when_told_not_to_and_still_finish_the_ones_in_flight() {
     let bench = Bench::new();
-    let first = bench.world.file("one", World::filing()).await;
+    let first = bench.world.file_to_grade("one", World::filing()).await;
     bench.runner.pass().await;
     assert_eq!(bench.t3.starts().len(), 1);
 
     bench.set_runner(|runner| runner.grade_new_decisions = false);
     let second = bench
         .world
-        .file("two", asking(World::filing(), "Another question?"))
+        .file_to_grade("two", asking(World::filing(), "Another question?"))
         .await;
     let report = report_for(&bench.read(&first.decision.id).await.decision);
     bench.t3.set(
@@ -1690,7 +1716,7 @@ async fn should_not_take_new_gradings_when_told_not_to_and_still_finish_the_ones
 #[tokio::test]
 async fn should_not_lose_a_running_grading_when_the_app_restarts() {
     let mut bench = Bench::new();
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     let id = filed.decision.id.clone();
     bench.runner.pass().await;
     assert_eq!(bench.t3.starts().len(), 1);
@@ -1726,7 +1752,7 @@ async fn should_not_lose_a_running_grading_when_the_app_restarts() {
 #[tokio::test]
 async fn should_renew_its_hold_while_a_grading_runs_and_give_up_after_two_hours() {
     let bench = Bench::new();
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     let id = filed.decision.id.clone();
     bench.runner.pass().await;
     let first_lease = bench.state_file().gradings[0].lease_until;
@@ -1770,7 +1796,7 @@ async fn should_renew_its_hold_while_a_grading_runs_and_give_up_after_two_hours(
 #[tokio::test]
 async fn should_try_a_failed_grading_three_times_in_all_with_a_pause_between() {
     let bench = Bench::new();
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     let id = filed.decision.id.clone();
     for attempt in 1..=3_usize {
         bench.runner.pass().await;
@@ -1798,7 +1824,7 @@ async fn should_not_start_a_second_grading_thread_when_the_first_may_be_running(
     *bench.t3.start_fails.lock().unwrap() = Some(ActFailure::unclear(
         "T3 Code gave no answer within 180 seconds when asked to start the thread.",
     ));
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     bench.runner.pass().await;
     assert_eq!(bench.t3.starts().len(), 1);
     assert!(Bench::job_error(&bench.job(&filed.decision.id).await).contains("gave no answer"));
@@ -2072,7 +2098,7 @@ async fn should_hold_starts_back_once_todays_allowance_is_used_up() {
     // A grading thread is not counted against the allowance.
     bench
         .world
-        .file("grade", asking(World::filing(), "One more?"))
+        .file_to_grade("grade", asking(World::filing(), "One more?"))
         .await;
     bench.runner.pass().await;
     assert_eq!(bench.t3.starts().len(), 3);
@@ -2568,7 +2594,7 @@ async fn should_attach_the_pull_request_of_work_it_started_to_the_decision_once(
 async fn should_send_a_follow_up_to_the_thread_that_graded_and_say_how_to_answer() {
     let bench = Bench::new();
     let ask = |text: &str| FollowUpRequest { text: text.into() };
-    let filed = bench.world.file("grade", World::filing()).await;
+    let filed = bench.world.file_to_grade("grade", World::filing()).await;
     let id = filed.decision.id.clone();
     // Not graded yet: there is nobody to ask.
     assert_eq!(

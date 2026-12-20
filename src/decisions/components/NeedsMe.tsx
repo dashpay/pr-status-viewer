@@ -107,7 +107,7 @@ export function NeedsMe() {
         </>
       )}
       {notReady.length > 0 && (
-        <FoldSection title="Grading" hint="Not ready yet" count={notReady.length}>
+        <FoldSection title="Grading" hint="On its way to you" count={notReady.length}>
           {notReady.map((view) => (
             <DecisionRow key={view.decision.id} view={view} now={now} onOpen={go} showStatus />
           ))}

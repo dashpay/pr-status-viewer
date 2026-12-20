@@ -683,6 +683,13 @@ pub enum StaleReason {
         /// The option.
         option: OptionId,
     },
+    /// A decision this one must agree with was answered after the grading.
+    /// Only a view sees it, since it reads the other decisions: see
+    /// [`crate::api::DecisionView::of`].
+    LinkedDecisionAnswered {
+        /// The decision that was answered.
+        decision: DecisionId,
+    },
 }
 
 impl StaleReason {
@@ -701,6 +708,11 @@ impl StaleReason {
             StaleReason::OptionGone { option } => {
                 format!("The grading covers option {option}, which the decision no longer has.")
             }
+            StaleReason::LinkedDecisionAnswered { decision } => {
+                format!(
+                    "{decision}, which this one must agree with, was answered after the grading."
+                )
+            }
         }
     }
 }
@@ -713,8 +725,8 @@ impl Grading {
     /// request it read has been seen with another head commit, when an
     /// option has been added since, or when an option it graded is gone. A
     /// pull request that merged, and a linked decision that was answered,
-    /// are events: the store asks for a regrade when they happen (see
-    /// [`Grading::linked_answers_since`] for the second).
+    /// are not counted here (see [`Grading::linked_answers_since`] for the
+    /// second). None of them queues a grading: one is only ever asked for.
     pub fn stale_reasons(
         &self,
         read_at: &[ReadAt],
@@ -767,7 +779,7 @@ impl Grading {
     }
 
     /// The decisions that must agree with `decision` and were answered
-    /// after this grading. Each is a reason to grade again.
+    /// after this grading. Each is a reason to ask for another grading.
     pub fn linked_answers_since(
         &self,
         decision: &Decision,

@@ -472,8 +472,10 @@ on macOS, and `~/.config/org.dash.prstatus/` on Linux (or under
 
 PR Status keeps a register of decisions only a person can take, with what each one holds up.
 
-- **Needs me** (sidebar, ⌘4, or the Decisions tab on a phone): your decisions waiting for you, most important first. Each row shows the importance, "Cannot be undone" where it applies, what answering frees, its age, the grader's pick with its grade, and whether the author agrees. Decisions not graded yet and deferred ones are folded below.
-- **A decision**: the question, the options side by side with their scores, the grader's reasoning and the facts it checked, both picks ("They disagree" when they do), what it blocks (pull requests the app lists are drawn as rows), and its history with comments. "May be out of date" with **Grade again** appears when what was graded has moved.
+A decision goes to its decider as it was filed: the options, pros and cons and the pick of the agent or person who filed it. Nothing grades it unless someone asks. **Grade** on a decision's page (or `decide regrade`) asks for a grading, and **Grade again** asks for another; the decision stays in Needs me meanwhile, and you can answer it without waiting.
+
+- **Needs me** (sidebar, ⌘4, or the Decisions tab on a phone): your decisions waiting for you, most important first. Each row shows the importance, "Cannot be undone" where it applies, what answering frees, its age, the author's pick, the grader's pick with its grade when it was graded, and whether they agree. Deferred decisions are folded below.
+- **A decision**: the question, the options side by side with their scores, the grader's reasoning and the facts it checked, both picks ("They disagree" when they do), what it blocks (pull requests the app lists are drawn as rows), and its history with comments. **Grade** asks for a grading of a decision that has none, and **Grade again** for another; "Grading asked for" shows while one waits or runs. "May be out of date" appears when what was graded has moved: the old grading stays until someone asks for a new one.
 - **Deciding**: choose an option or give another answer. The sheet shows what the answer will run ("Choosing B messages 1 thread and starts 2 new threads.") before anything is recorded. **Record this answer**, then **Run these now** or **Not now**. A decision marked "cannot be undone" asks you to type the option's letter, or the word `decide`, first.
 - **Goals**, **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
@@ -484,11 +486,11 @@ The decisions service also serves these screens as a web page for teammates who 
 
 ### This computer carries out decisions
 
-A decision needs a computer with T3 Code to grade it, and to run what its answer starts. That is this switch, in the Decisions settings on a desktop. It is off by default, and nothing below happens while it is off. A phone never does any of it.
+A decision needs a computer with T3 Code to run a grading someone asked for, and to run what its answer starts. That is this switch, in the Decisions settings on a desktop. It is off by default, and nothing below happens while it is off. A phone never does any of it.
 
 With it on, PR Status looks for work every 20 seconds and:
 
-- **Grades new decisions** (unless you turn off "Grade new decisions on this computer"). It starts a T3 Code thread in the project that is a clone of the decision's repository, in a new worktree at the commit the decision was read at, or at the default branch. The thread gets the question, the options and the links, but not the author's pick. It is told to change nothing: no pushes, pull requests, comments or messages. Its report becomes the decision's grading. At most two gradings run at a time.
+- **Runs the gradings asked for** of decisions filed from your computers (unless you turn off "Run the gradings asked for on this computer"). Nothing is graded unless someone asks. It starts a T3 Code thread in the project that is a clone of the decision's repository, in a new worktree at the commit the decision was read at, or at the default branch. The thread gets the question, the options and the links, but not the author's pick. It is told to change nothing: no pushes, pull requests, comments or messages. Its report becomes the decision's grading. At most two gradings run at a time.
 - **Carries out the answers you confirmed.** It messages the threads that were waiting, starts the prepared threads, and posts the comment on the issue or pull request as you. An answer to a T3 Code question card is sent to its thread as a message, because T3 Code's command cannot answer a card: the card stays open until the thread moves on.
 - **Sends your questions to the grader.** Under "Ask the grader" on a decision's page you can ask the thread that graded it anything you want to know before you decide. The question is sent to that thread and shown on the page; the grader's reply appears under it when it arrives, usually within a few minutes. The grader is told to help you work the answer out, not to repeat its pick, and it can only reply: the decision stays yours. Questions and replies are kept in the decision's history, so teammates see them too.
 - **Attaches the pull request** of a thread it started to the decision.
@@ -1017,8 +1019,8 @@ Nothing is built into the app.
 ## Decisions service
 
 The decisions register is a record of the decisions that only a person can
-take: one entry per decision, filed by agents and people, graded, answered
-by its decider, and followed until the work it freed has landed. The team's
+take: one entry per decision, filed by agents and people, graded when someone
+asks, answered by its decider, and followed until the work it freed has landed. The team's
 copy is kept by a small web service in this repository,
 `crates/decisions-service`. It is one program and one SQLite file.
 
@@ -1335,7 +1337,7 @@ document, also for an error (`{"error": {...}}`).
 | `link remove` | Removes a link | `decide link remove D-12 2` |
 | `comment` | Adds a comment to the history. `--reply` posts it as the grader's reply to a question the decider asked. A text of `-` reads the comment from standard input | `decide comment D-12 "Measured: 40 ms on the plain server."` |
 | `draft` | Puts a decision found in prose into the inbox, to confirm or dismiss | `decide draft --thread thr_9 --quote "Should we ship it as it is?" --file draft.json` |
-| `regrade` | Asks for the decision to be graded again | `decide regrade D-12 --reason "The pull request has new commits."` |
+| `regrade` | Asks for the decision to be graded, the first time or again. It stays with its decider meanwhile | `decide regrade D-12 --reason "The pull request has new commits."` |
 | `flush` | Sends what waits in the outbox, and shows what the service refused | `decide flush` |
 | `schema` | Prints a JSON Schema: `filing`, `decision` or `grading` | `decide schema filing` |
 | `example` | Prints a complete filing to copy and edit | `decide example filing > filing.json` |

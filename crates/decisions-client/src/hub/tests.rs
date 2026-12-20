@@ -62,7 +62,8 @@ async fn file(hub: &Hub, name: &str, filing: NewDecision) -> DecisionView {
     }
 }
 
-/// Files a decision and grades it, so that it waits for its decider.
+/// Files a decision and has it graded. It waits for its decider either
+/// way; the grading is what the tests that use this look at.
 async fn waiting(
     service: &TestService,
     hub: &Hub,
@@ -1054,7 +1055,7 @@ async fn should_bring_back_a_deferred_restricted_decision_when_its_date_comes() 
             .decision
             .decision
             .status,
-        Status::Grading
+        Status::NeedsYou
     );
 }
 
@@ -1083,8 +1084,8 @@ async fn should_order_needs_me_across_both_stores_as_core_does() {
     );
     critical.links = blocking_pull_requests(5);
     let critical_local = waiting(&service, &hub, "critical-local", critical).await;
-    // Not sam's to answer, and one of sam's that is still being graded:
-    // neither is in "Needs me".
+    // Not sam's to answer: not in "Needs me". One of sam's that nobody
+    // asked to have graded is, as it was filed.
     waiting(
         &service,
         &hub,
@@ -1092,7 +1093,7 @@ async fn should_order_needs_me_across_both_stores_as_core_does() {
         asking(filing_for("ana"), "Which CI runner?"),
     )
     .await;
-    file(&hub, "grading", asking(filing_for("sam"), "Which region?")).await;
+    let ungraded = file(&hub, "ungraded", asking(filing_for("sam"), "Which region?")).await;
 
     assert_eq!(critical_local.level, Level::Critical);
     assert_eq!(high_team.level, Level::High);
@@ -1105,6 +1106,7 @@ async fn should_order_needs_me_across_both_stores_as_core_does() {
             high_team.decision.id.as_str(),
             low_local.decision.id.as_str(),
             low_team.decision.id.as_str(),
+            ungraded.decision.id.as_str(),
         ]
     );
     // Exactly the order core's own function gives the merged views.
@@ -1245,20 +1247,20 @@ async fn should_merge_the_log_and_the_inbox_of_both_stores() {
     file(&hub, "local", restricted(filing_for("sam"))).await;
     let log = hub
         .events(ListEventsQuery {
-            limit: Some(3),
+            limit: Some(1),
             ..ListEventsQuery::default()
         })
         .await
         .unwrap()
         .value;
-    assert_eq!(log.items.len(), 3);
+    assert_eq!(log.items.len(), 1);
     let mut all = log.items;
     let mut cursor = log.next_cursor;
     while let Some(next) = cursor {
         let page = hub
             .events(ListEventsQuery {
                 cursor: Some(next),
-                limit: Some(3),
+                limit: Some(1),
                 ..ListEventsQuery::default()
             })
             .await
@@ -1267,7 +1269,8 @@ async fn should_merge_the_log_and_the_inbox_of_both_stores() {
         all.extend(page.items);
         cursor = page.next_cursor;
     }
-    // Both stores' events, newest first.
+    // Both stores' events, newest first: one filing line each.
+    assert_eq!(all.len(), 2);
     assert!(
         all.iter()
             .any(|entry| entry.event.decision == DecisionId::service(1))
@@ -1362,8 +1365,17 @@ async fn should_answer_and_run_work_in_the_store_each_thing_belongs_to() {
     )
     .await;
 
-    // Both stores have a grading job for this person's computers. The
-    // prefix of its id says where each belongs.
+    // Nothing is queued until someone asks. Asked for, each store has a
+    // grading job for this person's computers; the prefix of its id says
+    // where each belongs.
+    assert!(hub.list_jobs(false).await.unwrap().value.jobs.is_empty());
+    for filed in [&filed_local, &filed_team] {
+        let asked = hub
+            .request_regrade(&filed.decision.id, RegradeRequest::default())
+            .await
+            .unwrap();
+        assert_eq!(asked.decision.decision.status, Status::NeedsYou);
+    }
     let jobs = hub.list_jobs(false).await.unwrap().value.jobs;
     let mut job_ids: Vec<&str> = jobs.iter().map(|job| job.id.as_str()).collect();
     job_ids.sort_unstable();
@@ -1618,9 +1630,10 @@ async fn should_move_a_restricted_decision_to_the_team_register() {
         LinkTarget::PullRequest { number: 7041, .. }
     ));
     assert!(moved.linked_decisions.is_empty());
-    // It is graded afresh in the team register.
+    // Its grading stayed behind: in the team register it waits for its
+    // decider as filed, and is graded there only when someone asks.
     assert_eq!(moved.grading, None);
-    assert_eq!(moved.status, Status::Grading);
+    assert_eq!(moved.status, Status::NeedsYou);
 
     // The one on this computer is replaced by it, and says so.
     let left = hub.read(&local_id).await.unwrap().decision.decision;
@@ -2268,7 +2281,10 @@ async fn should_see_changes_another_program_makes_to_this_computers_register() {
         );
         seen += 1;
     }
-    assert!(seen >= 2, "the filing and its grading job");
+    assert_eq!(
+        seen, 1,
+        "the filing, and no grading job: nobody asked for one"
+    );
 
     // A change the app makes itself is reported without waiting.
     let before = tokio::time::Instant::now();

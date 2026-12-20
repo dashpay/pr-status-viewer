@@ -109,16 +109,22 @@ async fn file(service: &Fixture, token: &str, name: &str) {
 async fn should_replay_what_was_missed_and_then_send_changes_as_they_happen() {
     let service = service(Options::default());
     let token = service.token("ana", "Mac");
-    // Three changes happen before anyone listens: filed, sent for
-    // grading, a job queued.
+    // Three changes happen before anyone listens: filed, a grading asked
+    // for, its job queued.
     file(&service, &token, "one").await;
+    let asked = post("/api/v1/decisions/D-1/regrade")
+        .bearer(&token)
+        .json(&serde_json::json!({}))
+        .send(&service.app)
+        .await;
+    assert_eq!(asked.status, StatusCode::OK, "{}", asked.text());
 
     let mut reader = Reader::open(get("/api/v1/stream?after=1").bearer(&token), &service.app).await;
     let second = reader.next().await.unwrap();
     assert_eq!(second.name, "change");
     assert_eq!(second.id, 2);
     assert_eq!(second.change.seq(), 2);
-    assert_eq!(kind(&second.change), Some(ChangeKind::StatusChanged));
+    assert_eq!(kind(&second.change), Some(ChangeKind::JobsChanged));
     let third = reader.next().await.unwrap();
     assert_eq!(third.id, 3);
     assert_eq!(kind(&third.change), Some(ChangeKind::JobsChanged));
@@ -134,8 +140,7 @@ async fn should_replay_what_was_missed_and_then_send_changes_as_they_happen() {
         ChangeEvent::Decision { decision, .. } => assert_eq!(decision.as_str(), "D-2"),
         other => panic!("{other:?}"),
     }
-    assert_eq!(reader.next().await.unwrap().id, 5);
-    assert_eq!(reader.next().await.unwrap().id, 6);
+    // A filing is one change: nothing is queued to grade it.
     assert!(reader.idle().await);
 }
 
@@ -147,17 +152,17 @@ async fn should_start_with_what_happens_next_when_no_place_is_named() {
     let mut reader = Reader::open(get("/api/v1/stream").bearer(&token), &service.app).await;
     assert!(reader.idle().await);
     file(&service, &token, "after").await;
-    assert_eq!(reader.next().await.unwrap().id, 4);
+    assert_eq!(reader.next().await.unwrap().id, 2);
 
     // A browser that reconnects names its place in a header by itself.
     let mut resumed = Reader::open(
         get("/api/v1/stream")
             .bearer(&token)
-            .header(header::HeaderName::from_static("last-event-id"), "5"),
+            .header(header::HeaderName::from_static("last-event-id"), "1"),
         &service.app,
     )
     .await;
-    assert_eq!(resumed.next().await.unwrap().id, 6);
+    assert_eq!(resumed.next().await.unwrap().id, 2);
     assert!(resumed.idle().await);
 }
 

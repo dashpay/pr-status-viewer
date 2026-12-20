@@ -154,7 +154,8 @@ fn should_confirm_a_draft_into_a_decision() {
         .unwrap();
     let decision = &confirmed.decision.decision;
     assert_eq!(decision.id.as_str(), "D-1");
-    assert_eq!(decision.status, Status::Grading);
+    // It goes straight to its decider, as every filing does.
+    assert_eq!(decision.status, Status::NeedsYou);
     // Filed by the person, for the thread it was found in.
     assert_eq!(decision.filed_by.login, login("ana"));
     assert_eq!(decision.filed_by.thread, Some(thread("t-swept")));

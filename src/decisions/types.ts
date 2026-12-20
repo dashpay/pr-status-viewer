@@ -293,7 +293,9 @@ export type StaleReason =
   | { reason: "readAtChanged" }
   | { reason: "pullRequestMoved"; repo: Repo; number: number; head: CommitSha }
   | { reason: "optionNotGraded"; option: OptionId }
-  | { reason: "optionGone"; option: OptionId };
+  | { reason: "optionGone"; option: OptionId }
+  /** Only in a view: a decision this one must agree with was answered after the grading. */
+  | { reason: "linkedDecisionAnswered"; decision: DecisionId };
 
 export type PickAgreement = "agree" | "disagree" | "noAuthorPick" | "notGraded";
 
@@ -2050,7 +2052,7 @@ export interface RunnerSettings {
   enabled: boolean;
   /** At most this many new threads a day. 1 to 50. */
   maxStartsPerDay: number;
-  /** Grade new decisions filed from this computer here. */
+  /** Run here the gradings someone asked for of decisions filed from this computer. Nothing is graded unless someone asks. The name is kept from when every new decision was graded. */
   gradeNewDecisions: boolean;
   /** "Group the roadmap on this computer". Off by default, and it does nothing while `enabled` is off. */
   groupRoadmap: boolean;

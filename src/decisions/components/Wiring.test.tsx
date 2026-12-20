@@ -82,7 +82,7 @@ describe("the app with decisions", () => {
     const user = userEvent.setup();
     const { app } = await renderDecisions(<App />);
     const nav = within(decisionsNav());
-    await waitFor(() => expect(nav.getByRole("button", { name: /^Needs me/ })).toHaveTextContent("6"));
+    await waitFor(() => expect(nav.getByRole("button", { name: /^Needs me/ })).toHaveTextContent("8"));
     expect(nav.getByRole("button", { name: /^Inbox/ })).toHaveAccessibleName("Inbox 3 drafts");
     expect(nav.getByRole("button", { name: "Goals" })).toBeInTheDocument();
     await user.click(nav.getByRole("button", { name: "Team log" }));
@@ -166,7 +166,7 @@ describe("the app with decisions", () => {
   it("should offer the area in the command palette", async () => {
     const user = userEvent.setup();
     const { app } = await renderDecisions(<App />);
-    await waitFor(() => expect(within(decisionsNav()).getByRole("button", { name: /^Needs me/ })).toHaveTextContent("6"));
+    await waitFor(() => expect(within(decisionsNav()).getByRole("button", { name: /^Needs me/ })).toHaveTextContent("8"));
     act(() => app.getState().setPaletteOpen(true));
     const labels = screen.getAllByRole("option").map((o) => o.textContent ?? "");
     for (const label of [
@@ -200,7 +200,7 @@ describe("the app with decisions", () => {
   it("should open the new-expectation form from the palette", async () => {
     const user = userEvent.setup();
     const { app } = await renderDecisions(<App />);
-    await waitFor(() => expect(within(decisionsNav()).getByRole("button", { name: /^Needs me/ })).toHaveTextContent("6"));
+    await waitFor(() => expect(within(decisionsNav()).getByRole("button", { name: /^Needs me/ })).toHaveTextContent("8"));
     act(() => app.getState().setPaletteOpen(true));
     await user.type(screen.getByRole("combobox"), "new expectation");
     await user.keyboard("{Enter}");
@@ -210,7 +210,7 @@ describe("the app with decisions", () => {
   it("should go to the Questions list and open the ask form from the palette", async () => {
     const user = userEvent.setup();
     const { app } = await renderDecisions(<App />);
-    await waitFor(() => expect(within(decisionsNav()).getByRole("button", { name: /^Needs me/ })).toHaveTextContent("6"));
+    await waitFor(() => expect(within(decisionsNav()).getByRole("button", { name: /^Needs me/ })).toHaveTextContent("8"));
     act(() => app.getState().setPaletteOpen(true));
     await user.type(screen.getByRole("combobox"), "decisions: questions");
     await user.keyboard("{Enter}");
@@ -225,7 +225,7 @@ describe("the app with decisions", () => {
     const user = userEvent.setup();
     const { app } = await renderDecisions(<App />);
     const nav = within(decisionsNav());
-    await waitFor(() => expect(nav.getByRole("button", { name: /^Needs me/ })).toHaveTextContent("6"));
+    await waitFor(() => expect(nav.getByRole("button", { name: /^Needs me/ })).toHaveTextContent("8"));
     await user.click(nav.getByRole("button", { name: "Roadmap" }));
     expect(app.getState().decisionScreen).toEqual({ kind: "roadmap" });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Roadmap");

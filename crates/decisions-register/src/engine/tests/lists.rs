@@ -94,7 +94,7 @@ fn should_list_most_recently_changed_first_page_by_page() {
             &person("sam"),
             &did("D-1"),
             UpdateDecisionRequest {
-                expected_version: 2,
+                expected_version: 1,
                 changes: vec![FieldChange::Area(Some("sdk".to_owned()))],
             },
             at(30),
@@ -115,7 +115,12 @@ fn should_list_most_recently_changed_first_page_by_page() {
 #[test]
 fn should_filter_a_list_by_decider_status_project_and_text() {
     let register = five();
-    grade(&register, &mac("ana"), &did("D-2"), 20);
+    // Every filing waits for its decider; D-2 is answered.
+    let two = register
+        .read_decision(&person("sam"), &did("D-2"), at(20))
+        .unwrap()
+        .decision;
+    decide(&register, &two, "A", 20);
     let list = |query: ListDecisionsQuery| all_pages(&register, query).0;
     assert_eq!(
         list(ListDecisionsQuery {
@@ -126,21 +131,25 @@ fn should_filter_a_list_by_decider_status_project_and_text() {
     );
     assert_eq!(
         list(ListDecisionsQuery {
-            status: Some(StatusFilter(vec![StatusKind::NeedsYou])),
+            status: Some(StatusFilter(vec![StatusKind::Decided])),
             ..ListDecisionsQuery::default()
         }),
         vec!["D-2"]
     );
     assert_eq!(
         list(ListDecisionsQuery {
-            status: Some(StatusFilter(vec![
-                StatusKind::NeedsYou,
-                StatusKind::Grading
-            ])),
+            status: Some(StatusFilter(vec![StatusKind::Grading])),
+            ..ListDecisionsQuery::default()
+        }),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        list(ListDecisionsQuery {
+            status: Some(StatusFilter(vec![StatusKind::NeedsYou])),
             project: Some(repo("dashpay/platform")),
             ..ListDecisionsQuery::default()
         }),
-        vec!["D-4", "D-3", "D-2", "D-1"]
+        vec!["D-4", "D-3", "D-1"]
     );
     // Every word must be there; the start of a word is enough.
     assert_eq!(
@@ -383,14 +392,16 @@ fn should_page_the_team_log_newest_first_and_filter_it() {
             break;
         }
     }
-    // Five filings with two lines each, then graded, moved, decided.
-    assert_eq!(all.len(), 13);
+    // Five filings with one line each, then a grading asked for, graded,
+    // decided.
+    assert_eq!(all.len(), 8);
     assert_eq!(all[0].event.kind, EventKind::Decided);
-    assert_eq!(all[12].event.kind, EventKind::Filed);
+    assert_eq!(all[2].event.kind, EventKind::GradingRequested);
+    assert_eq!(all[7].event.kind, EventKind::Filed);
     let ids: Vec<&str> = all.iter().map(|entry| entry.event.id.as_str()).collect();
     let mut unique = ids.clone();
     unique.dedup();
-    assert_eq!(unique.len(), 13);
+    assert_eq!(unique.len(), 8);
     assert!(
         all.windows(2)
             .all(|pair| pair[0].event.at >= pair[1].event.at)
@@ -426,7 +437,7 @@ fn should_page_the_team_log_newest_first_and_filter_it() {
             ..ListEventsQuery::default()
         })
         .len(),
-        5
+        4
     );
     assert_eq!(
         list(ListEventsQuery {
@@ -434,7 +445,7 @@ fn should_page_the_team_log_newest_first_and_filter_it() {
             ..ListEventsQuery::default()
         })
         .len(),
-        2
+        1
     );
     assert_eq!(
         list(ListEventsQuery {
@@ -451,7 +462,7 @@ fn should_page_the_team_log_newest_first_and_filter_it() {
             ..ListEventsQuery::default()
         })
         .len(),
-        2
+        1
     );
     assert_eq!(
         list(ListEventsQuery {

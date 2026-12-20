@@ -323,6 +323,16 @@ owns:
   moves, `Decision::check_move` adds who may make each (only the decider
   records an outcome), and `edit.rs` holds every way a stored decision
   changes. A store changes a decision only through those.
+- **Grading is asked for, never automatic.** A filing goes straight to its
+  decider (`from_filing` makes it `needsYou`) with the filer's options,
+  pros and cons and pick as they are; nothing needs a grading to reach the
+  decider. A grading runs only when someone asks (`requestRegrade`, "Grade"
+  and "Grade again" in the UI, `decide regrade`), and the decision stays
+  with its decider, answerable, while it runs. A grading put out of date
+  (an option changed, a pull request it read moved, a decision it must
+  agree with was answered) stays and shows as out of date; nothing sends a
+  decision for grading by itself. `draft` and `grading` remain only for
+  older records: the register's tick hands them to their deciders.
 - **Importance and order** (`importance.rs`): what a decision holds up,
   counted through the decisions that wait on it; the level that follows; and
   the order of "Needs me".
@@ -687,7 +697,9 @@ Rules that must not be broken:
   decision by a person raises its version; what a machine observes (a pull
   request's state, the level the rules give) does not.
 - **Never more than one unfinished grading job per decision**
-  (`Ctx::ensure_job`).
+  (`Ctx::ensure_job`), and a job is queued only when someone asks
+  (`Ctx::ask_for_grading`, behind `request_regrade`): no filing, edit,
+  observed pull request, answer or bring-back queues one.
 - **Secrets are never stored.** A device token, a session id and a sign-in
   id are kept only as their SHA-256 and compared in constant time. The
   token is returned once, by `create_device`. `export` holds no hash.
@@ -1059,7 +1071,9 @@ call and merges the two registers.
   (`Engine::roadmap_candidates`), never on a sync.
 - `source.rs`: the seams (`AppSide`, `HubBuilder`, `DecisionsEvents`,
   `RunnerSide`), as `sync/source.rs` is for the engine.
-- `runner/` (desktop only, off by default): takes grading jobs and the
+- `runner/` (desktop only, off by default): takes the grading jobs someone
+  asked for (when "Run the gradings asked for on this computer",
+  `gradeNewDecisions`, is on; the key keeps its old name) and the
   actions of confirmed answers and carries them out. `grading.rs` starts a
   grading thread with the brief in `grader_brief.md` and the grading schema,
   on the model of the tier the claimed job names (`config::grader`) and at

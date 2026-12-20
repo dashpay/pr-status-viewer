@@ -16,7 +16,7 @@ describe("Needs me", () => {
     const ids = rows().map((r) => r.dataset.dlRow);
     expect(ids).toEqual(decisions.getState().needsMe.map((v) => v.decision.id));
     expect(ids.slice(0, 3)).toEqual(["D-15", "D-14", "D-12"]);
-    expect(screen.getByText("6 decisions waiting for you")).toBeInTheDocument();
+    expect(screen.getByText("8 decisions waiting for you")).toBeInTheDocument();
   });
 
   it("should put the expectations that need the viewer before every decision", async () => {
@@ -32,7 +32,7 @@ describe("Needs me", () => {
     expect(order.slice(0, 3)).toEqual(expectations);
     expect(order.filter((id) => !id?.startsWith("E-") && !id?.startsWith("Q-"))).toEqual(decisions.getState().needsMe.map((v) => v.decision.id));
     expect(screen.getByRole("heading", { name: "Expectations that need you 3" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Decisions waiting for you 6" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Decisions waiting for you 8" })).toBeInTheDocument();
     expect(screen.getByText("3 expectations need you")).toBeInTheDocument();
 
     const waiting = within(row("E-4"));
@@ -56,7 +56,7 @@ describe("Needs me", () => {
         .getAllByRole("heading", { level: 3 })
         .map((h) => h.textContent?.replace(/\s+/g, " ").trim())
         .slice(0, 3),
-    ).toEqual(["Expectations that need you 3", "Questions for you 2", "Decisions waiting for you 6"]);
+    ).toEqual(["Expectations that need you 3", "Questions for you 2", "Decisions waiting for you 8"]);
     expect(screen.getByText("2 questions for you")).toBeInTheDocument();
 
     // Each is marked with whom it is from, in words.
@@ -154,18 +154,16 @@ describe("Needs me", () => {
     expect(within(row("D-12")).queryByText("Only on this Mac")).not.toBeInTheDocument();
   });
 
-  it("should fold the decisions not ready yet and the deferred ones away", async () => {
+  it("should list a decision nobody asked to grade with the author's pick, and fold the deferred ones away", async () => {
     const user = userEvent.setup();
     await renderDecisions(<NeedsMe />);
-    const grading = screen.getByRole("button", { name: /^Grading 2, Not ready yet$/ });
+    // Filed decisions wait for their decider at once, graded or not.
+    expect(within(row("D-17")).getByText("Author picks A, not graded")).toBeInTheDocument();
+    expect(within(row("D-18")).getByText("No pick, not graded")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Grading/ })).toBeNull();
     const deferred = screen.getByRole("button", { name: /^Deferred 1$/ });
-    expect(grading).toHaveAttribute("aria-expanded", "false");
     expect(deferred).toHaveAttribute("aria-expanded", "false");
-    expect(document.querySelector("[data-dl-row='D-17']")).toBeNull();
-    await user.click(grading);
-    expect(within(row("D-17")).getByText(/Grading/)).toBeInTheDocument();
-    expect(within(row("D-17")).getByText("Not graded yet")).toBeInTheDocument();
-    expect(row("D-18")).toHaveTextContent("Draft");
+    expect(document.querySelector("[data-dl-row='D-19']")).toBeNull();
     await user.click(deferred);
     expect(row("D-19")).toHaveTextContent("Deferred until the 5.2 release");
   });

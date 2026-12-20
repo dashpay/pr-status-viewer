@@ -90,28 +90,9 @@ impl Register {
                 Event::decided(event, &decided, &outcome)
             })?;
             ctx.cancel_jobs(decision, "The decision was answered.")?;
-
-            // Decisions that must agree with this one and were graded
-            // before it was answered are graded again.
-            let actor = caller.actor();
-            let regrade: Vec<DecisionId> = {
-                let index = ctx.index();
-                index
-                    .must_agree_with(decision)
-                    .into_iter()
-                    .filter(|other| other.status == Status::NeedsYou)
-                    .filter(|other| {
-                        other.grading.as_ref().is_some_and(|grading| {
-                            !grading.linked_answers_since(other, &index).is_empty()
-                        })
-                    })
-                    .map(|other| other.id.clone())
-                    .collect()
-            };
-            for other in regrade {
-                let why = format!("{decision}, which it must agree with, was answered.");
-                ctx.send_to_grading(&other, &actor, Some(&why))?;
-            }
+            // A decision that must agree with this one keeps its grading,
+            // which now shows as out of date; it is graded again only when
+            // someone asks.
             Ok(RecordOutcomeResponse {
                 decision: ctx.fresh_view(decision)?,
                 actions,
@@ -212,8 +193,8 @@ impl Register {
 impl Ctx<'_> {
     /// Carries out a "release a decision" action: the action is taken and
     /// completed by the register itself, and the decision that waited, if
-    /// this store holds it and it is still open, gets a line of history
-    /// and is graded again.
+    /// this store holds it and it is still open, gets a line of history.
+    /// It is not graded again unless someone asks.
     fn release(
         &mut self,
         source: &DecisionId,
@@ -251,10 +232,6 @@ impl Ctx<'_> {
                 format!("No longer waits on {source}, which was answered."),
             )
         })?;
-        if !matches!(self.find(target)?.status, Status::Deferred { .. }) {
-            let why = format!("{source}, which it waited on, was answered.");
-            self.send_to_grading(target, actor, Some(&why))?;
-        }
         Ok(())
     }
 }

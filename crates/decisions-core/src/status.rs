@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::decision::Decision;
 use crate::ids::{DecisionId, Login, StoreKind};
-use crate::validate::{Problem, ready_for_decider};
 
 /// Where a decision stands.
 ///
-/// The usual path is draft, grading, needs you, decided, carried out, done.
-/// In JSON it is an object tagged by `state`, for example
+/// The usual path is needs you, decided, carried out, done: a decision goes
+/// to its decider as it was filed, and is graded only when someone asks,
+/// while it waits there. In JSON it is an object tagged by `state`, for example
 /// `{"state":"needsYou"}` or `{"state":"replaced","by":"D-7"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
@@ -22,11 +22,15 @@ use crate::validate::{Problem, ready_for_decider};
     rename_all_fields = "camelCase"
 )]
 pub enum Status {
-    /// Filed, not yet sent for grading.
+    /// Filed, not yet with its decider. Only a decision filed before
+    /// decisions went straight to their deciders is ever here, and it goes
+    /// on to its decider at its next change.
     Draft,
-    /// A grader is checking the facts and grading the options.
+    /// Being graded before it goes to its decider. Only a decision sent for
+    /// grading before gradings were asked for is ever here, and it goes on
+    /// to its decider at its next change.
     Grading,
-    /// Graded and waiting for its decider.
+    /// Waiting for its decider: as filed, or graded when someone asked.
     NeedsYou,
     /// The decider has answered. What follows from the answer has not all
     /// run yet.
@@ -313,21 +317,13 @@ pub enum TransitionError {
     /// A team decision cannot point at a restricted one.
     #[error("a decision in the team register cannot be replaced by a restricted one")]
     ReplacedAcrossStores,
-    /// The decision is not complete enough to go to its decider.
-    #[error("the decision is not ready for its decider: {}", Problem::join(.problems))]
-    NotReady {
-        /// Everything that is missing.
-        problems: Vec<Problem>,
-    },
 }
 
 /// True when the table of moves has a row from `from` to `to`.
 fn in_table(from: &Status, to: StatusKind) -> bool {
     use StatusKind as K;
     match (from, to) {
-        (Status::Draft, K::Grading)
-        | (Status::Grading, K::NeedsYou)
-        | (Status::NeedsYou, K::Grading)
+        (Status::Draft | Status::Grading, K::NeedsYou)
         | (Status::NeedsYou, K::Decided)
         | (Status::Decided, K::CarriedOut)
         | (Status::CarriedOut, K::Done) => true,
@@ -337,12 +333,8 @@ fn in_table(from: &Status, to: StatusKind) -> bool {
             Status::Draft | Status::Grading | Status::NeedsYou | Status::Deferred { .. },
             K::Deferred | K::Withdrawn | K::NotADecision,
         ) => true,
-        // Coming back: to the status it had, or straight to grading when it
-        // had been graded or was being graded, since the facts may have
-        // moved while it was away.
-        (Status::Deferred { return_to, .. }, to) => {
-            to == return_to.kind() || (to == K::Grading && *return_to != ResumeStatus::Draft)
-        }
+        // Coming back: to the status it had, or straight to its decider.
+        (Status::Deferred { return_to, .. }, to) => to == return_to.kind() || to == K::NeedsYou,
         _ => false,
     }
 }
@@ -353,11 +345,12 @@ fn in_table(from: &Status, to: StatusKind) -> bool {
 /// the move and whether the record is complete are checked by
 /// [`Decision::check_move`], which calls this first.
 ///
-/// Allowed: draft to grading; grading to needs you; needs you back to
-/// grading (a regrade) or on to decided; decided to carried out; carried out
-/// to done. Draft, grading and needs you can be deferred, and a deferred
-/// decision returns to the status it had (or goes to grading, unless it was
-/// a draft). Any open decision can be withdrawn or marked "not a decision".
+/// Allowed: needs you to decided; decided to carried out; carried out to
+/// done; and draft or grading, which only older decisions have, on to needs
+/// you. Nothing moves a decision into grading: a grading is asked for while
+/// the decision waits for its decider. Draft, grading and needs you can be
+/// deferred, and a deferred decision returns to the status it had or goes
+/// straight to its decider. Any open decision can be withdrawn or marked "not a decision".
 /// Any decision that is not already closed can be replaced, an answered one
 /// included. Withdrawn, replaced and "not a decision" are final.
 pub fn check_transition(from: &Status, to: &Status) -> Result<(), TransitionError> {
@@ -423,8 +416,8 @@ impl Decision {
     /// On top of [`check_transition`] it checks who is asking (see
     /// [`required_role`]; logins compare without regard to case), that a
     /// decision does not replace itself or point from the team register at
-    /// a restricted decision, and that a decision going to its decider has
-    /// a grading and a pro and a con for every option.
+    /// a restricted decision. A decision goes to its decider as it is: no
+    /// grading is needed first.
     pub fn check_move(&self, to: &Status, who: &Login) -> Result<(), TransitionError> {
         check_transition(&self.status, to)?;
         match required_role(&self.status, to.kind()) {
@@ -446,12 +439,6 @@ impl Decision {
             }
             if self.store() == StoreKind::Service && by.store() == StoreKind::Local {
                 return Err(TransitionError::ReplacedAcrossStores);
-            }
-        }
-        if to.kind() == StatusKind::NeedsYou {
-            let problems = ready_for_decider(self);
-            if !problems.is_empty() {
-                return Err(TransitionError::NotReady { problems });
             }
         }
         Ok(())
@@ -487,8 +474,6 @@ mod tests {
     #[test]
     fn should_allow_the_usual_path_one_step_at_a_time() {
         let path = [
-            Status::Draft,
-            Status::Grading,
             Status::NeedsYou,
             Status::Decided,
             Status::CarriedOut,
@@ -497,12 +482,17 @@ mod tests {
         for pair in path.windows(2) {
             assert_eq!(check_transition(&pair[0], &pair[1]), Ok(()));
         }
+        // An older decision still in draft or grading goes on to its decider.
+        for older in [Status::Draft, Status::Grading] {
+            assert_eq!(check_transition(&older, &Status::NeedsYou), Ok(()));
+        }
     }
 
     #[test]
     fn should_refuse_to_skip_a_step_or_go_backwards() {
         let refused = [
-            (Status::Draft, Status::NeedsYou),
+            (Status::Draft, Status::Grading),
+            (Status::NeedsYou, Status::Grading),
             (Status::Draft, Status::Decided),
             (Status::Grading, Status::Decided),
             (Status::Grading, Status::Draft),
@@ -527,14 +517,6 @@ mod tests {
                 "{from:?} -> {to:?}"
             );
         }
-    }
-
-    #[test]
-    fn should_send_a_decision_back_for_regrading() {
-        assert_eq!(
-            check_transition(&Status::NeedsYou, &Status::Grading),
-            Ok(())
-        );
     }
 
     #[test]
@@ -573,17 +555,19 @@ mod tests {
     }
 
     #[test]
-    fn should_bring_a_deferred_decision_back_to_where_it_was_or_to_grading() {
+    fn should_bring_a_deferred_decision_back_to_where_it_was_or_to_its_decider() {
         let was_waiting = deferred(ResumeStatus::NeedsYou);
         assert_eq!(check_transition(&was_waiting, &Status::NeedsYou), Ok(()));
-        assert_eq!(check_transition(&was_waiting, &Status::Grading), Ok(()));
+        assert!(check_transition(&was_waiting, &Status::Grading).is_err());
         assert!(check_transition(&was_waiting, &Status::Draft).is_err());
         assert!(check_transition(&was_waiting, &Status::Decided).is_err());
 
-        let was_draft = deferred(ResumeStatus::Draft);
-        assert_eq!(check_transition(&was_draft, &Status::Draft), Ok(()));
-        assert!(check_transition(&was_draft, &Status::Grading).is_err());
-        assert!(check_transition(&was_draft, &Status::NeedsYou).is_err());
+        for older in [ResumeStatus::Draft, ResumeStatus::Grading] {
+            let was_older = deferred(older);
+            assert_eq!(check_transition(&was_older, &older.status()), Ok(()));
+            assert_eq!(check_transition(&was_older, &Status::NeedsYou), Ok(()));
+        }
+        assert!(check_transition(&deferred(ResumeStatus::Draft), &Status::Grading).is_err());
     }
 
     #[test]
@@ -675,7 +659,6 @@ mod tests {
         assert_eq!(
             next_statuses(&Status::NeedsYou),
             vec![
-                StatusKind::Grading,
                 StatusKind::Decided,
                 StatusKind::Deferred,
                 StatusKind::Withdrawn,
@@ -766,7 +749,8 @@ mod tests {
     #[test]
     fn should_let_anyone_make_the_moves_the_stores_make() {
         let mut record = decision(1);
-        assert_eq!(record.check_move(&Status::Grading, &login("bob")), Ok(()));
+        record.status = Status::Grading;
+        assert_eq!(record.check_move(&Status::NeedsYou, &login("bob")), Ok(()));
         record.status = Status::Decided;
         assert_eq!(
             record.check_move(&Status::CarriedOut, &login("bob")),
@@ -835,22 +819,14 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_an_ungraded_decision_away_from_its_decider() {
+    fn should_send_an_ungraded_decision_to_its_decider() {
         let mut record = decision(1);
-        record.status = Status::Grading;
-        let error = record
-            .check_move(&Status::NeedsYou, &login("sam"))
-            .unwrap_err();
-        let TransitionError::NotReady { problems } = error else {
-            panic!("expected NotReady, got {error:?}");
-        };
-        assert!(problems.iter().any(|p| p.field == "grading"));
-
-        let record = {
-            let mut graded = graded(decision(1));
-            graded.status = Status::Grading;
-            graded
-        };
+        for option in &mut record.options {
+            option.pros.clear();
+            option.cons.clear();
+        }
+        record.status = Status::Draft;
+        assert!(record.grading.is_none());
         assert_eq!(record.check_move(&Status::NeedsYou, &login("sam")), Ok(()));
     }
 

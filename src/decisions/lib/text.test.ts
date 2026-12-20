@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mockViews } from "../mock/mockApi";
-import type { ActionView, DecisionView } from "../types";
-import { actionStatus, actionText, agreementText, answerText, dueText, isRestricted, staleText, statusText, WAITING_FOR_SLOT } from "./text";
+import type { ActionView, DecisionView, EventKind, LogEntry } from "../types";
+import { actionStatus, actionText, agreementText, answerText, canAskForGrading, dueText, gradingAskedFor, isRestricted, staleText, statusText, WAITING_FOR_SLOT } from "./text";
 
 const byId = (id: string): DecisionView => mockViews().find((v) => v.decision.id === id)!;
 
@@ -10,7 +10,8 @@ describe("agreementText", () => {
     expect(agreementText(byId("D-14"))).toBe("Author agrees");
     expect(agreementText(byId("D-12"))).toBe("Author picks A");
     expect(agreementText(byId("D-23"))).toBe("No pick from the author");
-    expect(agreementText(byId("D-17"))).toBe("Not graded yet");
+    expect(agreementText(byId("D-17"))).toBe("Author picks A, not graded");
+    expect(agreementText(byId("D-18"))).toBe("No pick, not graded");
   });
 
   it("should say the grading is out of date before anything else the view says", () => {
@@ -27,6 +28,7 @@ describe("staleText", () => {
       "Pull request dashpay/platform#5 has new commits since the grading.",
     );
     expect(staleText({ reason: "optionNotGraded", option: "C" })).toBe("Option C has no grade: it was added after the grading.");
+    expect(staleText({ reason: "linkedDecisionAnswered", decision: "D-4" })).toBe("D-4, which this one must agree with, was answered after the grading.");
     expect(staleText({ reason: "optionGone", option: "D" })).toBe("The grading covers option D, which the decision no longer has.");
   });
 });
@@ -107,5 +109,29 @@ describe("small words", () => {
     expect(dueText("2026-12-21T12:00:00Z", now)).toBe("Due in 5 d");
     expect(dueText("2026-12-16T13:00:00Z", now)).toBe("Due today");
     expect(dueText("2026-12-14T12:00:00Z", now)).toBe("Overdue by 2 d");
+  });
+});
+
+describe("asking for a grading", () => {
+  const entry = (kind: EventKind): LogEntry => ({
+    event: { id: kind, decision: "D-1", who: { login: "sam", thread: null }, at: "2026-12-20T00:00:00Z", kind, summary: kind, detail: null },
+    question: "Which?",
+    project: null,
+    area: null,
+  });
+
+  it("should allow it while the decision waits for its answer and is not put aside", () => {
+    expect(canAskForGrading({ state: "needsYou" })).toBe(true);
+    expect(canAskForGrading({ state: "grading" })).toBe(true);
+    expect(canAskForGrading({ state: "deferred", until: { kind: "event", name: "the release" }, returnTo: "needsYou" })).toBe(false);
+    expect(canAskForGrading({ state: "decided" })).toBe(false);
+  });
+
+  it("should see a request that no grading has answered yet", () => {
+    expect(gradingAskedFor(undefined)).toBe(false);
+    expect(gradingAskedFor([entry("filed")])).toBe(false);
+    expect(gradingAskedFor([entry("filed"), entry("gradingRequested"), entry("commented")])).toBe(true);
+    expect(gradingAskedFor([entry("filed"), entry("gradingRequested"), entry("graded")])).toBe(false);
+    expect(gradingAskedFor([entry("gradingRequested"), entry("graded"), entry("gradingRequested")])).toBe(true);
   });
 });

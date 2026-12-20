@@ -231,8 +231,8 @@ fn should_work_as_an_agent_uses_it_against_the_real_service() {
 
     let found = decide(&home, &["find", "host", "--include-closed"], "", &[]);
     assert_eq!(found.code, 0, "{}", found.stderr);
-    assert!(found.stdout.contains("D-1  Grading"), "{}", found.stdout);
-    assert!(found.stdout.contains("L-1  Grading"), "{}", found.stdout);
+    assert!(found.stdout.contains("D-1  Needs you"), "{}", found.stdout);
+    assert!(found.stdout.contains("L-1  Needs you"), "{}", found.stdout);
 
     let read = decide(&home, &["read", "D-1", "--json"], "", &[]);
     assert_eq!(read.code, 0);

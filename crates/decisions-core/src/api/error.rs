@@ -183,10 +183,6 @@ impl From<TransitionError> for ApiError {
         match error {
             TransitionError::NotTheDecider { .. } => Self::new(ErrorCode::NotTheDecider, message),
             TransitionError::NotAnOwner { .. } => Self::new(ErrorCode::NotAllowed, message),
-            TransitionError::NotReady { problems } => Self {
-                problems,
-                ..Self::new(ErrorCode::InvalidTransition, message)
-            },
             _ => Self::new(ErrorCode::InvalidTransition, message),
         }
     }
@@ -482,15 +478,6 @@ mod tests {
         }
         .into();
         assert_eq!(closed.code, ErrorCode::InvalidTransition);
-        let not_ready: ApiError = TransitionError::NotReady {
-            problems: vec![Problem::new(
-                "grading",
-                "The decision has not been graded yet.",
-            )],
-        }
-        .into();
-        assert_eq!(not_ready.code, ErrorCode::InvalidTransition);
-        assert_eq!(not_ready.problems.len(), 1);
 
         let held: ApiError = ClaimError::Held {
             computer: "Mac".to_owned(),

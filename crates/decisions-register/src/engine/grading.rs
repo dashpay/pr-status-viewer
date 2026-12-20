@@ -79,10 +79,12 @@ impl Register {
         })
     }
 
-    /// Asks for a decision to be graded again. It goes back to grading
-    /// (core decides whether it may, and for a deferred decision that only
-    /// its decider may), and a job is queued unless one is already waiting
-    /// or running, in which case that job is the answer.
+    /// Asks for a decision to be graded: the first time, or again. Nothing
+    /// else ever asks, so this is the only way a grading job is queued.
+    /// Anyone signed in may ask while the decision waits for its answer and
+    /// is not put aside. A job is queued unless one is already waiting or
+    /// running, in which case that job is the answer. The decision stays
+    /// with its decider meanwhile.
     pub fn request_regrade(
         &self,
         caller: &Caller,
@@ -106,7 +108,7 @@ impl Register {
                 )])
                 .into());
             }
-            let job = ctx.send_to_grading(decision, &caller.actor(), reason)?;
+            let job = ctx.ask_for_grading(decision, &caller.actor(), reason)?;
             Ok(RegradeResponse {
                 decision: ctx.fresh_view(decision)?,
                 job,

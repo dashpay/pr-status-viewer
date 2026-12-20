@@ -248,6 +248,16 @@ function staleReasons(d: Decision): StaleReason[] {
   return reasons;
 }
 
+/** Core's `Grading::linked_answers_since`, as `DecisionView::of` adds it: the decisions it must agree with that were answered after its grading. */
+function linkedAnswersSince(d: Decision, all: Decision[]): StaleReason[] {
+  const g = d.grading;
+  if (!g) return [];
+  const linked = all.filter((o) => o.id !== d.id && (d.linkedDecisions.includes(o.id) || o.linkedDecisions.includes(d.id)));
+  return linked
+    .filter((o) => o.outcome != null && Date.parse(o.outcome.decidedAt) > Date.parse(g.gradedAt))
+    .map((o) => ({ reason: "linkedDecisionAnswered" as const, decision: o.id }));
+}
+
 /** Core's `DecisionView::of`. */
 export function viewOf(decision: Decision, all: Decision[], now: number): DecisionView {
   const frees = freesFor(decision, all);
@@ -260,7 +270,7 @@ export function viewOf(decision: Decision, all: Decision[], now: number): Decisi
     freesText: freesSentence(frees),
     letters: (decision.grading?.report.grades ?? []).map((g) => ({ option: g.option, letter: letterFor(g.scores) })),
     picks: pickAgreement(decision),
-    stale: staleReasons(decision),
+    stale: [...staleReasons(decision), ...linkedAnswersSince(decision, all)],
     nextStatuses: nextStatuses(decision.status),
   };
 }

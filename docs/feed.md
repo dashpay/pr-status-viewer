@@ -244,9 +244,11 @@ answered question and a late expectation, is
 
 ### Whose move it is
 
-- A decision in `needsYou` waits on its decider. One in `draft` or
-  `grading` is being prepared and graded and waits on nobody yet; one in
-  `deferred` waits on its date or event. For "who will decide", use `to`.
+- A decision in `needsYou` waits on its decider, from the moment it is
+  filed; a grading someone asked for runs while it waits there. `draft`
+  and `grading` are only ever seen on older records, briefly: the register
+  hands them to their deciders. One in `deferred` waits on its date or
+  event. For "who will decide", use `to`.
 - A question waits on whoever is asked, or on the asker after it was
   asked back.
 - An expectation waits on whoever it is of while it is `proposed`, and on

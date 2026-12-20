@@ -8,8 +8,10 @@
 //! - follows the grading threads in flight and hands in what they return
 //!   (`grading.rs`): the report in a finished thread's last message when
 //!   it is one, else the report the thread hands in when asked, once, to
-//!   hand it in again; and, when "Grade new decisions on this computer" is
-//!   on, takes new grading jobs, at most two at a time;
+//!   hand it in again; and, when "Run the gradings asked for on this
+//!   computer" is on, takes the grading jobs someone asked for, at most two
+//!   at a time (a job exists only when someone asked: nothing is graded by
+//!   itself);
 //! - carries out the actions of answers the person confirmed (`actions.rs`):
 //!   a message to a waiting thread, the answer to a question card (sent as
 //!   a message), a prepared thread, a comment on GitHub;

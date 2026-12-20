@@ -6,13 +6,13 @@ use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddOptionRequest, ClaimRequest, CompleteActionRequest,
     ConfirmPlanRequest, DeferRequest, Empty, ErrorCode, FileDecisionRequest, ListActionsQuery,
     ListEventsQuery, ListJobsQuery, NotADecisionRequest, PreviewPlanRequest, PullRequestReport,
-    RecordOutcomeRequest, ReplaceRequest, ReportPullRequestsRequest, ResumeRequest,
+    RecordOutcomeRequest, RegradeRequest, ReplaceRequest, ReportPullRequestsRequest, ResumeRequest,
     UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
 use decisions_core::decision::{ReadAt, Visibility};
 use decisions_core::edit::FieldChange;
 use decisions_core::event::{CommentKind, EventKind};
-use decisions_core::grading::{GraderTier, GradingEffort, PickAgreement};
+use decisions_core::grading::{GraderTier, GradingEffort, PickAgreement, StaleReason};
 use decisions_core::ids::{DecisionId, LinkId};
 use decisions_core::job::JobState;
 use decisions_core::link::{
@@ -83,6 +83,23 @@ fn kinds(register: &Register, decision: &DecisionId) -> Vec<EventKind> {
     events.into_iter().map(|entry| entry.event.kind).collect()
 }
 
+/// Every grading job of ana's that is not finished.
+fn unfinished_jobs(register: &Register) -> Vec<decisions_core::job::GradingJob> {
+    register
+        .list_jobs(
+            &mac("ana"),
+            ListJobsQuery {
+                claimable: Some(false),
+            },
+            at(0),
+        )
+        .unwrap()
+        .jobs
+        .into_iter()
+        .filter(|job| !job.is_finished())
+        .collect()
+}
+
 fn report(
     register: &Register,
     state: PullRequestState,
@@ -112,19 +129,34 @@ fn should_carry_a_decision_from_filing_to_done() {
     let register = team();
     let (ana, sam) = (mac("ana"), mac("sam"));
 
-    // Filed by a thread for ana: it goes straight for grading, with a job
-    // for ana's computers.
+    // Filed by a thread for ana: it goes straight to sam, as filed, and
+    // nothing is queued to grade it.
     let filed = file(&register, &ana, "host", busy_filing(), 0);
     let id = filed.decision.id.clone();
     assert_eq!(id.as_str(), "D-1");
-    assert_eq!(filed.decision.status, Status::Grading);
-    assert_eq!(filed.decision.version, 2);
+    assert_eq!(filed.decision.status, Status::NeedsYou);
+    assert_eq!(filed.decision.version, 1);
+    assert_eq!(filed.picks, PickAgreement::NotGraded);
     assert_eq!(filed.decision.filed_by.thread, Some(thread("t-filer")));
     assert_eq!(filed.level, Level::High);
     assert_eq!(
         filed.frees_text,
         "Frees: 1 pull request, 1 thread, 1 new thread"
     );
+    assert!(
+        register
+            .list_jobs(&ana, ListJobsQuery::default(), at(1))
+            .unwrap()
+            .jobs
+            .is_empty()
+    );
+
+    // sam asks for a grading: a job for ana's computers, whose thread
+    // filed it.
+    let asked = register
+        .request_regrade(&person("sam"), &id, RegradeRequest::default(), at(1))
+        .unwrap();
+    assert_eq!(asked.decision.decision.status, Status::NeedsYou);
     let jobs = register
         .list_jobs(&ana, ListJobsQuery::default(), at(1))
         .unwrap()
@@ -145,7 +177,7 @@ fn should_carry_a_decision_from_filing_to_done() {
             .is_empty()
     );
 
-    // Graded on ana's computer: it now waits for sam.
+    // Graded on ana's computer: it still waits for sam, now graded.
     let graded = grade(&register, &ana, &id, 10);
     assert_eq!(graded.decision.status, Status::NeedsYou);
     assert_eq!(graded.picks, PickAgreement::Disagree);
@@ -328,7 +360,6 @@ fn should_carry_a_decision_from_filing_to_done() {
             EventKind::Filed,
             EventKind::GradingRequested,
             EventKind::Graded,
-            EventKind::StatusChanged,
             EventKind::Decided,
             EventKind::PlanConfirmed,
             EventKind::ActionDone,
@@ -366,7 +397,7 @@ fn should_return_the_first_decision_when_a_filing_is_sent_again() {
         .list_decisions(&person("sam"), Default::default(), at(7))
         .unwrap();
     assert_eq!(all.items.len(), 2);
-    // One job each, not one per attempt.
+    // Sending it again queues nothing: a filing is never graded by itself.
     let jobs = register
         .list_jobs(
             &mac("ana"),
@@ -377,7 +408,7 @@ fn should_return_the_first_decision_when_a_filing_is_sent_again() {
         )
         .unwrap()
         .jobs;
-    assert_eq!(jobs.len(), 1);
+    assert!(jobs.is_empty());
 }
 
 #[test]
@@ -513,30 +544,27 @@ fn should_refuse_an_edit_made_against_an_old_version() {
         expected_version,
         changes: vec![FieldChange::Area(Some("service".to_owned()))],
     };
+    assert_eq!(filed.decision.version, 1);
+    let updated = register
+        .update_decision(&mac("ana"), &id, change(1), at(1))
+        .unwrap();
+    assert_eq!(updated.decision.decision.version, 2);
+    assert_eq!(updated.decision.decision.area.as_deref(), Some("service"));
+    // The same request again is now the stale one.
     let error = refused(
-        register.update_decision(&mac("ana"), &id, change(1), at(1)),
+        register.update_decision(&mac("ana"), &id, change(1), at(2)),
         ErrorCode::VersionConflict,
     );
     assert_eq!(error.current_version, Some(2));
-    let updated = register
-        .update_decision(&mac("ana"), &id, change(2), at(1))
-        .unwrap();
-    assert_eq!(updated.decision.decision.version, 3);
-    assert_eq!(updated.decision.decision.area.as_deref(), Some("service"));
-    // The same request again is now the stale one.
-    refused(
-        register.update_decision(&mac("ana"), &id, change(2), at(2)),
-        ErrorCode::VersionConflict,
-    );
     // Someone who is neither the decider nor the filer cannot edit.
     refused(
-        register.update_decision(&mac("bob"), &id, change(3), at(2)),
+        register.update_decision(&mac("bob"), &id, change(2), at(2)),
         ErrorCode::NotAllowed,
     );
     // Handing it to a teammate is the decider's alone, and only to
     // someone who can sign in.
     let hand = |to: &str| UpdateDecisionRequest {
-        expected_version: 3,
+        expected_version: 2,
         changes: vec![FieldChange::Decider(login(to))],
     };
     refused(
@@ -554,12 +582,13 @@ fn should_refuse_an_edit_made_against_an_old_version() {
 }
 
 #[test]
-fn should_grade_again_when_an_option_is_added_or_removed() {
+fn should_show_the_grading_out_of_date_when_an_option_is_added_or_removed() {
     let register = team();
     let graded = filed_and_graded(&register, "host", filing());
     let id = graded.decision.id.clone();
     // Anyone signed in may propose an option. The grading no longer
-    // covers every option, so the decision goes back for grading.
+    // covers every option, so it shows as out of date; the decision stays
+    // with its decider and nothing is queued.
     let added = register
         .add_option(
             &person("bob"),
@@ -571,9 +600,17 @@ fn should_grade_again_when_an_option_is_added_or_removed() {
             at(20),
         )
         .unwrap();
-    assert_eq!(added.decision.decision.status, Status::Grading);
+    assert_eq!(added.decision.decision.status, Status::NeedsYou);
     assert_eq!(added.decision.decision.options.len(), 3);
+    assert_eq!(
+        added.decision.stale,
+        vec![StaleReason::OptionNotGraded {
+            option: option_id("C")
+        }]
+    );
+    assert!(unfinished_jobs(&register).is_empty());
     let regraded = grade(&register, &mac("ana"), &id, 25);
+    assert!(regraded.stale.is_empty());
     assert_eq!(regraded.decision.status, Status::NeedsYou);
     assert_eq!(regraded.letters.len(), 3);
 
@@ -588,7 +625,14 @@ fn should_grade_again_when_an_option_is_added_or_removed() {
     let removed = register
         .remove_option(&person("sam"), &id, &option_id("C"), remove, at(26))
         .unwrap();
-    assert_eq!(removed.decision.decision.status, Status::Grading);
+    assert_eq!(removed.decision.decision.status, Status::NeedsYou);
+    assert_eq!(
+        removed.decision.stale,
+        vec![StaleReason::OptionGone {
+            option: option_id("C")
+        }]
+    );
+    assert!(unfinished_jobs(&register).is_empty());
     refused(
         register.remove_option(
             &person("sam"),
@@ -743,7 +787,7 @@ fn should_put_a_decision_aside_and_bring_it_back_when_its_date_comes() {
 }
 
 #[test]
-fn should_bring_a_decision_back_to_grading_when_its_grading_went_stale_while_aside() {
+fn should_bring_a_decision_back_to_its_decider_when_its_grading_went_stale_while_aside() {
     let register = team();
     let graded = filed_and_graded(&register, "host", busy_filing());
     let id = graded.decision.id.clone();
@@ -768,11 +812,52 @@ fn should_bring_a_decision_back_to_grading_when_its_grading_went_stale_while_asi
     assert!(!aside.decision.stale.is_empty());
 
     assert_eq!(register.tick(at(60)).unwrap().resumed, vec![id.clone()]);
+    // Back with its decider, the grading shown as out of date, and nothing
+    // queued: a new grading waits until someone asks.
     let back = register.read_decision(&person("sam"), &id, at(61)).unwrap();
-    assert_eq!(back.decision.decision.status, Status::Grading);
+    assert_eq!(back.decision.decision.status, Status::NeedsYou);
+    assert!(!back.decision.stale.is_empty());
+    assert!(unfinished_jobs(&register).is_empty());
     let regraded = grade(&register, &mac("ana"), &id, 62);
     assert_eq!(regraded.decision.status, Status::NeedsYou);
     assert!(regraded.stale.is_empty());
+}
+
+#[test]
+fn should_hand_a_decision_left_in_grading_to_its_decider_at_the_next_tick() {
+    let register = team();
+    let filed = file(&register, &mac("ana"), "host", filing(), 0);
+    let id = filed.decision.id.clone();
+    // A decision sent for grading before every decision went straight to
+    // its decider, with its job still waiting.
+    register
+        .request_regrade(&person("sam"), &id, RegradeRequest::default(), at(1))
+        .unwrap();
+    let mut older = filed.decision.clone();
+    older.status = Status::Grading;
+    {
+        let store = register.lock();
+        crate::rows::save_decision(&store.conn, &older).unwrap();
+    }
+    let ticked = register.tick(at(2)).unwrap();
+    assert_eq!(ticked.handed_over, vec![id.clone()]);
+    let back = register.read_decision(&person("sam"), &id, at(3)).unwrap();
+    assert_eq!(back.decision.decision.status, Status::NeedsYou);
+    // Handed over by whoever filed it, and its job still runs.
+    let history = register
+        .list_events(
+            &person("sam"),
+            ListEventsQuery {
+                decision: Some(id.clone()),
+                kind: Some(EventKind::StatusChanged),
+                ..ListEventsQuery::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(history.items[0].event.who, filed.decision.filed_by);
+    assert_eq!(unfinished_jobs(&register).len(), 1);
+    // A second tick has nothing left to hand over.
+    assert!(register.tick(at(4)).unwrap().handed_over.is_empty());
 }
 
 #[test]
@@ -802,6 +887,17 @@ fn should_close_a_decision_and_cancel_its_grading() {
     let first = file(&register, &mac("ana"), "one", filing(), 0);
     let second = file(&register, &mac("ana"), "two", filing(), 0);
     let third = file(&register, &mac("ana"), "three", filing(), 0);
+    // Gradings were asked for all three.
+    for filed in [&first, &second, &third] {
+        register
+            .request_regrade(
+                &person("sam"),
+                &filed.decision.id,
+                RegradeRequest::default(),
+                at(0),
+            )
+            .unwrap();
+    }
 
     // Withdrawn by whoever filed it, with a reason; a stranger may not.
     let withdraw = WithdrawRequest {

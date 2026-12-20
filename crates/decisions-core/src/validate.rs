@@ -149,7 +149,7 @@ struct Content<'a> {
 /// (letter case aside), each with a title, what it means and what happens
 /// next; picks that name options the filing has; links whose per-option
 /// entries name its options; and every text within its size limit. Pros and
-/// cons may be left empty at filing: see [`ready_for_decider`].
+/// cons may be left empty: the decision goes to its decider as filed.
 pub fn validate_filing(filing: &NewDecision) -> Vec<Problem> {
     check_content(&Content {
         id: None,
@@ -511,46 +511,6 @@ pub fn brief_problems(brief: &WorkBrief, field: &str) -> Vec<Problem> {
     problems.into_vec()
 }
 
-/// What still keeps a decision from going to its decider. Empty when it is
-/// ready.
-///
-/// It needs a grading that is not out of date (it covers every option the
-/// decision has now, and what it read has not moved: see
-/// [`crate::grading::Grading::stale_reasons`]), and at least one pro and
-/// one con for every option. Pros and cons count whether they are on the
-/// option itself or in the grading's entry for it.
-pub fn ready_for_decider(decision: &Decision) -> Vec<Problem> {
-    let mut problems = Problems::default();
-    let report = decision.grading.as_ref().map(|grading| &grading.report);
-    if report.is_none() {
-        problems.add("grading", "The decision has not been graded yet.");
-    }
-    for reason in decision.grading_stale_reasons() {
-        problems.add(
-            "grading",
-            format!("{} The decision has to be graded again.", reason.describe()),
-        );
-    }
-    for (index, option) in decision.options.iter().enumerate() {
-        let grade = report.and_then(|report| report.grade(&option.id));
-        let has_pro = !option.pros.is_empty() || grade.is_some_and(|grade| !grade.pros.is_empty());
-        let has_con = !option.cons.is_empty() || grade.is_some_and(|grade| !grade.cons.is_empty());
-        if !has_pro {
-            problems.add(
-                format!("options[{index}].pros"),
-                format!("Option {} has no pro yet.", option.id),
-            );
-        }
-        if !has_con {
-            problems.add(
-                format!("options[{index}].cons"),
-                format!("Option {} has no con yet.", option.id),
-            );
-        }
-    }
-    problems.into_vec()
-}
-
 /// Checks an answer before it is recorded: a chosen option must be one the
 /// decision has, an answer in the decider's own words must say something,
 /// and the answer and the note must fit their limits.
@@ -581,7 +541,7 @@ mod tests {
 
     use super::*;
     use crate::link::NewLink;
-    use crate::testing::{brief, decision, filing, graded, option, option_id, repo, thread};
+    use crate::testing::{brief, decision, filing, option, option_id, repo, thread};
 
     fn fields(problems: &[Problem]) -> Vec<&str> {
         problems
@@ -857,55 +817,6 @@ mod tests {
         assert_eq!(
             fields(&validate_filing(&new)),
             vec!["links[0].target.number", "readAt[0].number"]
-        );
-    }
-
-    #[test]
-    fn should_need_a_grading_before_the_decider_sees_it() {
-        let record = decision(1);
-        assert_eq!(fields(&ready_for_decider(&record)), vec!["grading"]);
-        assert_eq!(ready_for_decider(&graded(record)), Vec::new());
-    }
-
-    #[test]
-    fn should_need_a_pro_and_a_con_for_every_option() {
-        let mut record = graded(decision(1));
-        record.options[0].pros.clear();
-        record.options[1].cons.clear();
-        // The grading's own pros and cons still cover them.
-        assert_eq!(ready_for_decider(&record), Vec::new());
-
-        if let Some(grading) = &mut record.grading {
-            grading.report.grades[0].pros.clear();
-            grading.report.grades[1].cons.clear();
-        }
-        assert_eq!(
-            fields(&ready_for_decider(&record)),
-            vec!["options[0].pros", "options[1].cons"]
-        );
-    }
-
-    #[test]
-    fn should_need_a_new_grading_after_an_option_is_added() {
-        let mut record = graded(decision(1));
-        record.options.push(option("C"));
-        let problems = ready_for_decider(&record);
-        assert_eq!(fields(&problems), vec!["grading"]);
-        assert!(problems[0].message.contains("Option C"));
-    }
-
-    #[test]
-    fn should_need_a_new_grading_after_what_it_read_has_moved() {
-        let mut record = graded(decision(1));
-        record.read_at = vec![ReadAt::Commit {
-            repo: repo("dashpay/platform"),
-            commit: crate::testing::sha('c'),
-        }];
-        let problems = ready_for_decider(&record);
-        assert_eq!(fields(&problems), vec!["grading"]);
-        assert_eq!(
-            problems[0].message,
-            "The decision now names other commits than the ones the grading read. The decision has to be graded again."
         );
     }
 
