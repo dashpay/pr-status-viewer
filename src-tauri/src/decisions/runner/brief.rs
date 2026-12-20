@@ -158,7 +158,7 @@ pub fn whats_left_title(scope: &RunScope) -> String {
     match scope {
         RunScope::Epic { epic } => format!("What's left: {epic}"),
         RunScope::Category { category } => format!("What's left: {category}"),
-        RunScope::Everything => "What's left: everything".to_owned(),
+        RunScope::Everything { .. } => "What's left: everything".to_owned(),
     }
 }
 
@@ -191,7 +191,10 @@ fn scope_words(scope: &RunScope) -> String {
     match scope {
         RunScope::Epic { epic } => format!("the epic {epic}"),
         RunScope::Category { category } => format!("the category {category}"),
-        RunScope::Everything => "every open epic".to_owned(),
+        RunScope::Everything { area: None } => "every open epic".to_owned(),
+        RunScope::Everything { area: Some(area) } => {
+            format!("every open epic in the {} area", area.label())
+        }
     }
 }
 
@@ -217,7 +220,8 @@ pub fn qa_title(scope: &RunScope) -> String {
     match scope {
         RunScope::Epic { epic } => format!("QA: {epic}"),
         RunScope::Category { category } => format!("QA: {category}"),
-        RunScope::Everything => "QA: everything".to_owned(),
+        RunScope::Everything { area: None } => "QA: everything".to_owned(),
+        RunScope::Everything { area: Some(area) } => format!("QA: everything in {}", area.label()),
     }
 }
 
@@ -1428,7 +1432,7 @@ mod qa_tests {
         assert!(!brief.contains("{{"), "a placeholder is left");
         let mut one = qa_input();
         one.parts = vec![QaPart::SwiftPlan];
-        one.scope = RunScope::Everything;
+        one.scope = RunScope::everything();
         let brief = render_qa(&one, "origin/master", &run()).unwrap();
         assert!(brief.contains("for every open epic of a team's roadmap"));
         assert!(brief.contains("The parts to run: the Swift example app's test plan."));
@@ -1533,7 +1537,18 @@ mod qa_tests {
         ] {
             assert!(QA_STOP_MESSAGE.contains(rule), "{rule}");
         }
-        assert_eq!(qa_title(&RunScope::Everything), "QA: everything");
+        assert_eq!(qa_title(&RunScope::everything()), "QA: everything");
+        let mobile = RunScope::Everything {
+            area: Some(decisions_core::roadmap::Area::Mobile),
+        };
+        assert_eq!(qa_title(&mobile), "QA: everything in Mobile");
+        let mut in_area = qa_input();
+        in_area.scope = mobile;
+        assert!(
+            render_qa(&in_area, "origin/v5.2-dev", &run())
+                .unwrap()
+                .contains("for every open epic in the Mobile area of a team's roadmap")
+        );
         assert_eq!(
             qa_title(&RunScope::Epic {
                 epic: "R-3".parse().unwrap()

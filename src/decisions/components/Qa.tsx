@@ -1,12 +1,16 @@
-// QA runs of the roadmap: "Start QA" on an epic's page and on each
-// category's heading, and "Test everything" on the Roadmap. Each opens the
+// QA runs of the roadmap: "Start QA" on an epic's page, on each category's
+// heading and on each goal's card, and "Test everything" (in the area the
+// screen's drop-down shows) on the Roadmap and on Goals. Each opens the
 // same confirmation (what it tests, on whose computer, with Opus 5.5, that it
 // can take hours and costs model time, the branch and the parts as fields).
 // While a run waits or runs, one status line says where it stands, with Stop
 // for the person who asked. Then the latest result: what QA has shown of each
-// epic ("12 of 14 passed on a local network, 2 days ago, at platform
-// abc1234", "Never run", "No check covers this"), and a table of the checks
-// of the latest run, each verdict in words, that can show only the failures.
+// epic ("12 of 14 passed (1 failed, 1 blocked) on a local network, 2 days
+// ago, at platform abc1234", "No network came up, 2 days ago", "Never run",
+// "No check covers this"), and a table of the checks of the latest run, each
+// verdict in words, that can show only the failures. A goal's card has one
+// line for its category ("QA on a local network: 9 of 15 epics covered, …"),
+// from the one read of everything the Goals screen makes.
 //
 // The UI decides nothing here: which run is the latest, where it stands, the
 // counts and which epic a check covers are the backend's (core's `QaCoverage`
@@ -18,22 +22,27 @@ import { Dialog } from "../../components/ui/Dialog";
 import { exactLocal } from "../../lib/format";
 import { useNow } from "../../lib/useNow";
 import { runScopeKey, useDecisions } from "../state/store";
-import type { EpicId, QaAnswer, QaCheck, QaPart, RoadmapRunView, RunScope } from "../types";
+import type { EpicId, QaAnswer, QaCheck, QaPart, RoadmapArea, RoadmapRunView, RunScope } from "../types";
 import { useOpenEpic } from "../useNav";
 import {
   CHECK_SOURCE_LABEL,
+  PART_QA_LABEL,
   QA_BRANCH_HINT,
   QA_COST,
   QA_NEEDS_SERVICE,
   QA_PARTS,
   QA_PART_LABEL,
   START_QA,
-  TEST_EVERYTHING,
   VERDICT_LABEL,
   epicQaLine,
+  everythingWords,
+  partQaText,
   qaAskLine,
   qaRunLine,
+  qaScopeWords,
   qaWhat,
+  testEverythingLabel,
+  testEverythingTitle,
 } from "../lib/qaText";
 import { RUN_STATE_LABEL, runStatusLine } from "../lib/whatsLeftText";
 import "./Qa.css";
@@ -203,7 +212,7 @@ function EpicResult({ epic }: { epic: EpicId }) {
       </p>
       {run && answer && run.scope.kind !== "epic" && (
         <p className="dim qa-meta">
-          From the QA run of {run.scope.kind === "everything" ? "every open epic" : `the category ${run.title}`}, asked by {run.askedBy}.
+          From the QA run of {qaScopeWords(run.scope, run.title)}, asked by {run.askedBy}.
         </p>
       )}
       {answer && <Checks checks={answer.checks.filter((check) => check.epics.includes(epic))} />}
@@ -355,7 +364,11 @@ export function StartQaDialog({ scope, title, suggested, onClose }: { scope: Run
   };
 
   return (
-    <Dialog title={scope.kind === "everything" ? "Test everything on a local network" : `Start QA of ${scope.kind === "epic" ? scope.epic : title}`} description={qaWhat(scope, title, me)} onClose={onClose}>
+    <Dialog
+      title={scope.kind === "everything" ? testEverythingTitle(scope.area) : `Start QA of ${scope.kind === "epic" ? scope.epic : title}`}
+      description={qaWhat(scope, title, me)}
+      onClose={onClose}
+    >
       <form onSubmit={(e) => void submit(e)}>
         <div className="dialog-body qa-ask">
           <p className="qa-ask__cost">{QA_COST}</p>
@@ -401,7 +414,7 @@ export function StartQaDialog({ scope, title, suggested, onClose }: { scope: Run
             Cancel
           </button>
           <button type="submit" className="btn primary" disabled={busy || branchWrong != null || noPart}>
-            {busy ? "Asking…" : scope.kind === "everything" ? TEST_EVERYTHING : START_QA}
+            {busy ? "Asking…" : scope.kind === "everything" ? testEverythingLabel(scope.area) : START_QA}
           </button>
         </div>
       </form>
@@ -462,28 +475,35 @@ export function CategoryQa({ category, title }: { category: string; title: strin
   );
 }
 
-/** "Test everything" on the Roadmap: QA of every open epic, in a dialog (a sheet on a phone). */
-export function TestEverything() {
-  const scope: RunScope = { kind: "everything" };
-  const state = useDecisions((s) => s.qaRuns.everything);
+/** The scope of "Test everything": every open epic, or those of `area`. */
+export function everythingScope(area: RoadmapArea | null | undefined): RunScope {
+  return area ? { kind: "everything", area } : { kind: "everything" };
+}
+
+/** "Test everything" on the Roadmap and on Goals: QA of every open epic in the area the screen shows (every area, or one), in a dialog (a sheet on a phone). */
+export function TestEverything({ area = null }: { area?: RoadmapArea | null }) {
+  const scope = everythingScope(area);
+  const key = runScopeKey(scope);
+  const state = useDecisions((s) => s.qaRuns[key]);
   const load = useDecisions((s) => s.loadQaRuns);
   const changes = useDecisions((s) => s.roadmapRunChanges);
   const [showing, setShowing] = useState(false);
   useEffect(() => {
-    void load({ kind: "everything" });
-  }, [load, changes]);
+    void load(everythingScope(area));
+  }, [load, changes, area]);
   const latest = state?.runs?.latest;
   const waiting = latest && latest.state.state !== "done" ? RUN_STATE_LABEL[latest.state.state] : null;
+  const words = everythingWords(area);
   return (
     <>
       <button type="button" className="btn qa-everything" aria-haspopup="dialog" onClick={() => setShowing(true)}>
-        {TEST_EVERYTHING}
+        {testEverythingLabel(area)}
         {waiting && <span className="qa-open__state"> · {waiting}</span>}
       </button>
       {showing && (
-        <Dialog title="QA of every open epic" description="What QA on a local network last showed of each open epic, and a run of everything." onClose={() => setShowing(false)} size="lg">
+        <Dialog title={`QA of ${words}`} description={`What QA on a local network last showed of ${words}, and a run of them all.`} onClose={() => setShowing(false)} size="lg">
           <div className="dialog-body">
-            <QaBody scope={scope} title="Everything" startLabel={TEST_EVERYTHING} />
+            <QaBody scope={scope} title={latest?.title ?? "Everything"} startLabel={testEverythingLabel(area)} />
           </div>
           <div className="dialog-actions">
             <button type="button" className="btn" onClick={() => setShowing(false)}>
@@ -492,6 +512,53 @@ export function TestEverything() {
           </div>
         </Dialog>
       )}
+    </>
+  );
+}
+
+/** What QA has shown of a goal's category (or of the epics in none, `category` null), as one line, from the Goals screen's one read of everything in `area`. Reads nothing itself. */
+export function GoalQaLine({ category, area = null }: { category: string | null; area?: RoadmapArea | null }) {
+  const part = useDecisions((s) => s.qaCoverage[runScopeKey(everythingScope(area))]?.coverage?.categories.find((held) => held.category === category));
+  const now = useNow();
+  const text = part ? partQaText(part.rollup, now) : null;
+  if (!part || !text) return null;
+  return (
+    <p className={`qa-line qa-goal ${part.rollup.neverRun === part.rollup.epics ? "neverRun" : "tested"}`} title={exactLocal(part.rollup.lastEndedAt) ?? undefined}>
+      <span className="qa-line__label">{PART_QA_LABEL}</span> {text}
+    </p>
+  );
+}
+
+/** "Start QA" on a goal's card: QA of the category, through the same confirmation, with the branch the Goals screen's read suggests. While the category's run waits or runs, it says so and asks nothing. */
+export function StartQaOnGoal({ category, title, area = null }: { category: string; title: string; area?: RoadmapArea | null }) {
+  const scope: RunScope = { kind: "category", category };
+  const state = useDecisions((s) => s.qaRuns[runScopeKey(scope)]);
+  const suggested = useDecisions(
+    (s) => s.qaCoverage[runScopeKey(everythingScope(area))]?.coverage?.categories.find((held) => held.category === category)?.branch ?? null,
+  );
+  const loadAll = useDecisions((s) => s.loadCategoryQaRuns);
+  const changes = useDecisions((s) => s.roadmapRunChanges);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    // Every card asks at once: one read answers them all.
+    void loadAll();
+  }, [loadAll, changes]);
+  const latest = state?.runs?.latest;
+  const waiting = latest && latest.state.state !== "done" ? RUN_STATE_LABEL[latest.state.state] : null;
+  return (
+    <>
+      <button
+        type="button"
+        className="btn ghost qa-start"
+        aria-haspopup="dialog"
+        disabled={waiting != null}
+        aria-label={`${START_QA} of the category ${title}${waiting ? `: its QA run is ${waiting.toLowerCase()}` : ""}`}
+        onClick={() => setAsking(true)}
+      >
+        {START_QA}
+        {waiting && <span className="qa-open__state"> · {waiting}</span>}
+      </button>
+      {asking && <StartQaDialog scope={scope} title={title} suggested={suggested} onClose={() => setAsking(false)} />}
     </>
   );
 }

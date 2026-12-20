@@ -1,11 +1,15 @@
 // The words of QA runs: a check's verdict and source, the parts a run is
-// asked to run, what QA has shown of an epic ("12 of 14 passed on a local
-// network, 2 days ago, at platform abc1234", "Never run", "No check covers
-// this"), the line about a finished run, and the asking dialog's sentences.
+// asked to run, what QA has shown of an epic ("12 of 14 passed (1 failed, 1
+// blocked) on a local network, 2 days ago, at platform abc1234", "No network
+// came up, 2 days ago", "Never run", "No check covers this"), of a category
+// ("QA on a local network: 9 of 15 epics covered, 41 of 44 checks passed, last
+// run 2 days ago"), the line about a finished run, and the asking dialog's
+// sentences.
 // Core's own labels are copied here, and a test reads core's files and fails
 // when they differ. Only the QA chunk (`Qa.tsx`) imports this file.
 
-import type { CheckSource, QaAnswer, QaCoverage, QaCoverageKind, QaPart, RoadmapRunView, RunScope, Verdict } from "../types";
+import type { CheckSource, QaAnswer, QaCoverage, QaCoverageKind, QaPart, QaRollup, RoadmapArea, RoadmapRunView, RunScope, Verdict, VerdictCounts } from "../types";
+import { ROADMAP_AREA_LABEL } from "./roadmapText";
 
 /** Core's `Verdict::label`: a check's verdict, in words, never by colour alone. */
 export const VERDICT_LABEL: Record<Verdict, string> = {
@@ -37,6 +41,7 @@ export const QA_PARTS: readonly QaPart[] = ["testSuite", "swiftPlan", "kotlinPla
 export const QA_COVERAGE_LABEL: Record<QaCoverageKind, string> = {
   neverRun: "Never run",
   notCovered: "No check covers this",
+  noNetwork: "No network came up",
   tested: "Tested",
 };
 
@@ -54,10 +59,25 @@ export const QA_COST = `It runs with ${QA_MODEL_LABEL}, can take several hours a
 /** Under the branch field. */
 export const QA_BRANCH_HINT = "A branch of dashpay/platform. Leave it empty for the repository's default branch.";
 
-/** What a QA run is about, for a sentence: "R-3", "the category PQAI" or "every open epic". */
+/** Every open epic, or those of one area: "every open epic", "every open epic in the Mobile area". */
+export function everythingWords(area: RoadmapArea | null | undefined): string {
+  return area ? `every open epic in the ${ROADMAP_AREA_LABEL[area]} area` : "every open epic";
+}
+
+/** What a QA run is about, for a sentence: "R-3", "the category PQAI", "every open epic" or "every open epic in the Mobile area". */
 export function qaScopeWords(scope: RunScope, title: string): string {
-  if (scope.kind === "everything") return "every open epic";
+  if (scope.kind === "everything") return everythingWords(scope.area);
   return scope.kind === "epic" ? scope.epic : `the category ${title}`;
+}
+
+/** The button that asks for QA of every open epic, of the area the screen shows: "Test everything", "Test everything in Mobile". */
+export function testEverythingLabel(area: RoadmapArea | null | undefined): string {
+  return area ? `${TEST_EVERYTHING} in ${ROADMAP_AREA_LABEL[area]}` : TEST_EVERYTHING;
+}
+
+/** The title of the confirmation of a run of everything: "Test everything on a local network", "Test everything in Mobile on a local network". */
+export function testEverythingTitle(area: RoadmapArea | null | undefined): string {
+  return area ? `Test everything in ${ROADMAP_AREA_LABEL[area]} on a local network` : "Test everything on a local network";
 }
 
 /** The dialog's first sentence: what is tested, and on whose computer. */
@@ -84,31 +104,51 @@ export function shortCommit(sha: string): string {
   return sha.slice(0, 7);
 }
 
-/** What QA has shown of one epic, as one line: "12 of 14 passed on a local network, 2 days ago, at platform abc1234". */
-export function epicQaLine(coverage: QaCoverage, now: number): string {
-  if (coverage.state !== "tested") return QA_COVERAGE_LABEL[coverage.state];
-  const { passed, total } = coverage.counts;
-  const at = coverage.commit ? `, at platform ${shortCommit(coverage.commit.sha)}` : "";
-  return `${passed} of ${total} passed on a local network, ${agoInWords(coverage.endedAt, now)}${at}`;
+/** The counts beside "passed": "1 failed, 2 blocked, 3 not run", leaving out the noughts. */
+export function otherCounts(counts: VerdictCounts): string {
+  const parts: string[] = [];
+  if (counts.failed) parts.push(`${counts.failed} failed`);
+  if (counts.blocked) parts.push(`${counts.blocked} blocked`);
+  if (counts.notRun) parts.push(`${counts.notRun} not run`);
+  return parts.join(", ");
 }
 
-/** The counts of a finished run beside "passed": "1 failed, 2 blocked, 3 not run", leaving out the noughts. */
-export function otherCounts(answer: QaAnswer): string {
-  const parts: string[] = [];
-  if (answer.counts.failed) parts.push(`${answer.counts.failed} failed`);
-  if (answer.counts.blocked) parts.push(`${answer.counts.blocked} blocked`);
-  if (answer.counts.notRun) parts.push(`${answer.counts.notRun} not run`);
+/** How checks came out: "12 of 14 passed (1 failed, 1 blocked)", or with `noun`, "12 of 14 checks passed (…)". */
+export function countsText(counts: VerdictCounts, noun = false): string {
+  const rest = otherCounts(counts);
+  const what = noun ? ` ${counts.total === 1 ? "check" : "checks"}` : "";
+  return `${counts.passed} of ${counts.total}${what} passed${rest ? ` (${rest})` : ""}`;
+}
+
+/** What QA has shown of one epic, as one line: "12 of 14 passed (1 failed, 1 blocked) on a local network, 2 days ago, at platform abc1234", or "No network came up, 2 days ago". */
+export function epicQaLine(coverage: QaCoverage, now: number): string {
+  if (coverage.state === "noNetwork") return `${QA_COVERAGE_LABEL.noNetwork}, ${agoInWords(coverage.endedAt, now)}`;
+  if (coverage.state !== "tested") return QA_COVERAGE_LABEL[coverage.state];
+  const at = coverage.commit ? `, at platform ${shortCommit(coverage.commit.sha)}` : "";
+  return `${countsText(coverage.counts)} on a local network, ${agoInWords(coverage.endedAt, now)}${at}`;
+}
+
+/** The start of a part's line. */
+export const PART_QA_LABEL = "QA on a local network:";
+
+/** What QA has shown of a part of the roadmap (a category's epics), after `PART_QA_LABEL`: "9 of 15 epics covered, 41 of 44 checks passed, last run 2 days ago", or "never run". Null for a part with no epic. */
+export function partQaText(rollup: QaRollup, now: number): string | null {
+  if (rollup.epics === 0) return null;
+  if (rollup.neverRun === rollup.epics) return "never run";
+  const epics = (n: number) => `${n} ${n === 1 ? "epic" : "epics"}`;
+  const parts = [`${rollup.tested} of ${epics(rollup.epics)} covered`];
+  if (rollup.counts.total > 0) parts.push(countsText(rollup.counts, true));
+  if (rollup.noNetwork > 0) parts.push(`no network came up for ${epics(rollup.noNetwork)}`);
+  if (rollup.lastEndedAt) parts.push(`last run ${agoInWords(rollup.lastEndedAt, now)}`);
   return parts.join(", ");
 }
 
 /** The one line about a finished QA run: counts, network, when, commit and computer. */
 export function qaRunLine(run: RoadmapRunView, answer: QaAnswer, now: number): string {
-  const { passed, total } = answer.counts;
-  const rest = otherCounts(answer);
   const nodes = answer.network.nodes;
   const network = nodes > 0 ? `on a local network of ${nodes} ${nodes === 1 ? "node" : "nodes"}` : "with no network up";
   const commit = answer.network.commits[0];
-  const parts = [`${passed} of ${total} passed${rest ? ` (${rest})` : ""}`, network, agoInWords(run.endedAt, now)];
+  const parts = [countsText(answer.counts), network, agoInWords(run.endedAt, now)];
   if (commit) parts.push(`at platform ${shortCommit(commit.sha)}`);
   if (run.computer) parts.push(`on ${run.computer}`);
   return parts.join(", ");

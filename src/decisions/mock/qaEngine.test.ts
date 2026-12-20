@@ -32,8 +32,11 @@ import {
   milestoneVersion,
   qaAskOf,
   qaCoverageOf,
+  qaRollupOf,
   qaScopeTarget,
   readQaReport,
+  recordsOf,
+  replaces,
   suggestedBranch,
 } from "./qaEngine";
 import { askRun, claimRun, scopeTarget, type RunWorld } from "./roadmapRunEngine";
@@ -215,6 +218,59 @@ describe("the rules", () => {
       ["R-2", "notCovered"],
     ]);
     expect(qaCoverageOf(world(), [done], { category: "pqai" }).epics).toHaveLength(1);
+  });
+
+  it("should keep an older result when a later run brought no network up, as core does", () => {
+    const tested = finishQaRun(taken(), "dev_mac", acceptQaReport(taken(), "dev_mac", report(), QA_MODEL), "thr_qa", QA_MODEL, dec(20, 361));
+    const down = report();
+    down.network = { ...down.network, nodes: 0, platform: "", core: "" };
+    down.checks = down.checks.map((check) => ({ ...check, verdict: "blocked", note: "The network did not come up." }));
+    const later = { ...taken(), id: "run_3" };
+    const failed = finishQaRun(later, "dev_mac", acceptQaReport(later, "dev_mac", down, QA_MODEL), "thr_qa", QA_MODEL, dec(21));
+    expect(coverage([failed, tested], "R-1")).toMatchObject({ state: "tested", run: "run_2" });
+    expect(coverage([failed, tested], "R-2")).toMatchObject({ state: "notCovered", run: "run_2" });
+    expect(coverage([failed], "R-1")).toEqual({ state: "noNetwork", run: "run_3", endedAt: "2026-12-21T12:00:00Z" });
+    expect(replaces({ state: "noNetwork", run: "run_3", endedAt: "x" }, { state: "neverRun" })).toBe(true);
+    expect(replaces({ state: "noNetwork", run: "run_3", endedAt: "x" }, { state: "notCovered", run: "run_2", endedAt: "x" })).toBe(false);
+    // What is kept of each epic: R-1 with its three checks, R-2 with none.
+    const kept = recordsOf([failed, tested]);
+    expect([...kept.keys()]).toEqual(["R-1", "R-2"]);
+    expect(kept.get("R-1")?.checks.map((check) => check.id)).toEqual(["CORE-05", "Platform Identity should be able to create an identity", "KOT-01"]);
+  });
+
+  it("should count each check of a part once and each epic by what QA showed, and line up the categories, as core does", () => {
+    const both = report();
+    both.checks.push({ id: "ID-02", title: "Both", source: "kotlinPlan", epics: ["R-1", "R-2"], verdict: "notRun", note: "" });
+    both.uncoveredEpics = [];
+    const done = finishQaRun(taken(), "dev_mac", acceptQaReport(taken(), "dev_mac", both, QA_MODEL), "thr_qa", QA_MODEL, dec(20, 361));
+    const kept = recordsOf([done]);
+    expect(qaRollupOf([kept.get("R-1"), kept.get("R-2"), undefined])).toEqual({
+      epics: 3,
+      tested: 2,
+      notCovered: 0,
+      noNetwork: 0,
+      neverRun: 1,
+      counts: { passed: 1, failed: 1, blocked: 1, notRun: 1, total: 4 },
+      lastEndedAt: "2026-12-20T18:01:00Z",
+    });
+    const all = qaCoverageOf(world(), [done], {});
+    expect(all.rollup.tested).toBe(2);
+    expect(all.categories.map((part) => [part.category, part.rollup.epics, part.branch])).toEqual([
+      ["pqai", 1, "v5.2-dev"],
+      [null, 1, null],
+    ]);
+    expect(qaCoverageOf(world(), [done], { category: "pqai" }).categories).toEqual([]);
+  });
+
+  it("should test only the open epics of the area everything names, as core does", () => {
+    const w = world();
+    // R-1 is about dashpay/platform and R-2 about nothing: both guessed Platform.
+    expect(qaScopeTarget(w, { kind: "everything", area: "platform" })).toEqual({ title: "Everything in Platform", repo: QA_REPOSITORY });
+    expect(refusal(() => qaScopeTarget(w, { kind: "everything", area: "core" })).message).toBe("The roadmap has no open epic in the Core area to test.");
+    expect(qaCoverageOf(w, [], { area: "mobile" }).epics).toEqual([]);
+    expect(qaCoverageOf(w, [], { area: "platform" }).epics.map((e) => e.epic)).toEqual(["R-1", "R-2"]);
+    expect(buildQaInput(w, { kind: "everything", area: "platform" }, QA_REPOSITORY, qaAskOf("qa", null)!).title).toBe("Everything in Platform");
+    expect(coreQa).toContain('format!("{EVERYTHING_TITLE} in {}", area.label())');
   });
 });
 

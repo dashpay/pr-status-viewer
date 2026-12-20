@@ -78,10 +78,10 @@ pub use roadmap::{
     ReportEpicItemsResponse, RoadmapView, RoadmapWorld, UpdateEpicRequest, UpdateEpicResponse,
 };
 pub use runs::{
-    AskRoadmapRunRequest, AskRoadmapRunResponse, ClaimRoadmapRunRequest, ClaimRoadmapRunResponse,
-    CompleteRoadmapRunRequest, EpicQa, FailRoadmapRunRequest, ListRoadmapRunsQuery,
-    QaCoverageQuery, QaCoverageResponse, RoadmapRunResponse, RoadmapRunView, RoadmapRunsResponse,
-    ScopeKind, ScopeRuns,
+    AskRoadmapRunRequest, AskRoadmapRunResponse, CategoryQa, ClaimRoadmapRunRequest,
+    ClaimRoadmapRunResponse, CompleteRoadmapRunRequest, EpicQa, FailRoadmapRunRequest,
+    ListRoadmapRunsQuery, QaCoverageQuery, QaCoverageResponse, RoadmapRunResponse, RoadmapRunView,
+    RoadmapRunsResponse, ScopeKind, ScopeRuns,
 };
 pub use work::{
     ActionResponse, ActionsResponse, ClaimJobResponse, ClaimRequest, CompleteActionRequest,

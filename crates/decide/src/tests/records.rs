@@ -1384,7 +1384,7 @@ async fn should_read_a_qa_run_and_what_it_showed_of_an_epic_and_never_ask_or_sto
             &(),
             &AskRoadmapRunRequest {
                 kind: RunKind::Qa,
-                scope: RunScope::Everything,
+                scope: RunScope::everything(),
                 qa: None,
             },
         )
@@ -1472,7 +1472,7 @@ async fn should_read_a_qa_run_and_what_it_showed_of_an_epic_and_never_ask_or_sto
     assert!(
         shown
             .text
-            .starts_with("QA of R-1: 0 of 1 passed on a local network, "),
+            .starts_with("QA of R-1: 0 of 1 check passed, 1 failed on a local network, "),
         "{}",
         shown.text
     );

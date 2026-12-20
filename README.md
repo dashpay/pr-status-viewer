@@ -888,8 +888,9 @@ at. It writes nothing anywhere.
 - An agent's token can read the answers (`decide epic whats-left R-3`,
   `decide category whats-left pqai`) and can ask for none.
 
-**QA on a local network.** "Start QA" on an epic's page, "QA" on a
-category's heading and "Test everything" on the Roadmap ask a computer of
+**QA on a local network.** "Start QA" on an epic's page and on each
+goal's card, "QA" on a category's heading, and "Test everything" on the
+Roadmap and on Goals ask a computer of
 yours to test dashpay/platform on a local network: it brings up dashmate's
 local network of three nodes on that computer, runs the parts you choose
 (the Platform test suite, the Swift example app's test plan on a
@@ -898,6 +899,10 @@ which checks passed, which failed or could not run, and which epics no
 check covers. You can ask from the app, a phone or the service's web page;
 it runs on your computer that carries out decisions.
 
+- **Test everything** tests every open epic of the area the screen's
+  drop-down shows: with Mobile chosen it reads "Test everything in
+  Mobile" and tests only the open epics in Mobile, and the confirmation
+  says so.
 - **The confirmation.** It says what is tested, on whose computer, that it
   runs with Opus 5.5, can take several hours and costs model time. The
   branch of dashpay/platform is a field: empty, it tests the `vX.Y-dev`
@@ -925,16 +930,25 @@ it runs on your computer that carries out decisions.
   so the app rows that need Core funds come back blocked, with that reason.
 - **Stop.** T3 Code has no way to interrupt a thread, so stopping is
   cooperative: the thread reads its run (`decide run read`) between steps
-  and stops when it says stopped, and your computer also sends it one
-  message to stop and tear the network down. Nothing it hands in after a
-  stop is kept.
+  and stops when it says stopped or failed, and your computer also sends
+  it one message to stop and tear the network down. Nothing it hands in
+  after a stop is kept. When its eight hours run out while it still works,
+  the run is failed and the thread gets that same one message (once per
+  run, whichever comes first); your computer starts no other QA run until
+  the thread has ended, or an hour past the run's nine-hour hold.
 - **What you see.** While it waits or runs, one line says where it stands
   and what it tests, with "Stop" for you. Then, for each epic, what the
-  latest QA run that had it in scope showed: "12 of 14 passed on a local
-  network, 2 days ago, at platform abc1234", or "No check covers this", or
-  "Never run". Under it the checks of that run (its id, what it checks,
+  latest QA run that had it in scope showed: "12 of 14 passed (1 failed, 1
+  blocked) on a local network, 2 days ago, at platform abc1234", or "No
+  check covers this", or "Never run". A run whose network never came up
+  tested nothing, so it does not hide an earlier result: the epic keeps
+  that one, and says "No network came up, 2 days ago" only when nothing
+  better is known. Under it the checks of that run (its id, what it checks,
   where it comes from, the verdict in words and a note), which can show
-  only the failures; on a phone each check is a card.
+  only the failures; on a phone each check is a card. On Goals, each card
+  has one line for its epics together ("QA on a local network: 9 of 15
+  epics covered, 41 of 44 checks passed, last run 2 days ago", each check
+  counted once) and each epic row its own line.
 - An agent's token can read the results (`decide epic qa R-3`,
   `decide run read run_4`) and can ask for and stop none.
 
@@ -1031,7 +1045,11 @@ the bar, at `#/roadmap` and `#/goals`, and one epic is at `#/r/R-3`.
     again;
   - its epics as short rows (where each stands, its title, its milestone, its
     areas, how much of it is done and the decisions in its way), each opening
-    the epic.
+    the epic, with what QA showed of it beside it;
+  - "What's left?" and "Start QA" for its category (not on "No category"),
+    and one line of what QA on a local network showed of its epics.
+
+  "Test everything" in the bar tests the open epics of the area shown.
 
   What is done or left, and in what order, comes from the team's service,
   so Goals is the same in the app, on a phone and on the web page. It reads

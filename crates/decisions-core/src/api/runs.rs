@@ -14,10 +14,13 @@ use crate::ids::{
     BranchName, CategoryName, EpicId, IdempotencyKey, Login, Repo, RoadmapRunId, ThreadId,
 };
 use crate::limits::MAX_RUNS_LISTED;
-use crate::roadmap::runs::qa::{self, QaAsk, QaCoverage};
+use std::collections::BTreeMap;
+
+use crate::roadmap::runs::qa::{self, EpicQaRecord, QaAsk, QaCoverage, QaRollup};
 use crate::roadmap::runs::{
     RoadmapRun, RunError, RunInput, RunKind, RunReport, RunScope, RunState, RunStateKind, RunWorld,
 };
+use crate::roadmap::{Area, Epic};
 
 /// Asks for a run about one epic, one category or (QA only) everything,
 /// for a computer of the caller's to run. While a run of the same kind
@@ -95,7 +98,7 @@ impl RunScope {
         match self {
             RunScope::Epic { .. } => ScopeKind::Epic,
             RunScope::Category { .. } => ScopeKind::Category,
-            RunScope::Everything => ScopeKind::Everything,
+            RunScope::Everything { .. } => ScopeKind::Everything,
         }
     }
 }
@@ -105,9 +108,9 @@ impl ListRoadmapRunsQuery {
     pub fn matches(&self, run: &RoadmapRun) -> bool {
         let scope = match (&self.epic, &self.category, &run.scope) {
             (Some(wanted), _, RunScope::Epic { epic }) => wanted == epic,
-            (Some(_), _, RunScope::Category { .. } | RunScope::Everything) => false,
+            (Some(_), _, RunScope::Category { .. } | RunScope::Everything { .. }) => false,
             (None, Some(wanted), RunScope::Category { category }) => wanted == category,
-            (None, Some(_), RunScope::Epic { .. } | RunScope::Everything) => false,
+            (None, Some(_), RunScope::Epic { .. } | RunScope::Everything { .. }) => false,
             (None, None, _) => true,
         };
         scope
@@ -336,6 +339,9 @@ pub struct QaCoverageQuery {
     /// Only the open epics of this category.
     #[serde(default)]
     pub category: Option<CategoryName>,
+    /// With neither: only the open epics in this area.
+    #[serde(default)]
+    pub area: Option<Area>,
 }
 
 impl QaCoverageQuery {
@@ -346,7 +352,7 @@ impl QaCoverageQuery {
             (None, Some(category)) => RunScope::Category {
                 category: category.clone(),
             },
-            (None, None) => RunScope::Everything,
+            (None, None) => RunScope::Everything { area: self.area },
         }
     }
 }
@@ -371,33 +377,119 @@ pub struct QaCoverageResponse {
     /// its epics. Null when no milestone names one: the repository's
     /// default branch.
     pub branch: Option<BranchName>,
-    /// One entry per epic of the scope, the lowest numbers first.
+    /// Each epic of the scope, the lowest numbers first.
     pub epics: Vec<EpicQa>,
+    /// What QA has shown of those epics together: the line of a category,
+    /// or of everything.
+    pub rollup: QaRollup,
+    /// For a read of everything: the same for the epics of each category
+    /// among them, in the order the roadmap keeps its categories, then
+    /// those in no category (`category` null). Empty for an epic or a
+    /// category.
+    pub categories: Vec<CategoryQa>,
+}
+
+/// What QA has shown of the epics of one category, or of those in none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryQa {
+    /// The category; null for the epics in none.
+    pub category: Option<CategoryName>,
+    /// Its epics of the read, together.
+    pub rollup: QaRollup,
+    /// The branch a QA run of the category would test when the person
+    /// names none, from all its open epics (whatever the area); null for
+    /// the default branch, and for the epics in no category, which cannot
+    /// be asked about together.
+    pub branch: Option<BranchName>,
+}
+
+impl QaCoverageQuery {
+    /// The epics a read of it is about: one epic whatever its state, or
+    /// the open epics of a category or of everything (in the area, when
+    /// one is named), the lowest numbers first. None when the scope has
+    /// no open epic. Refused when the epic or the category is not there.
+    pub fn epics<'a>(&self, world: &RunWorld<'a>) -> Result<Vec<&'a Epic>, RunError> {
+        match qa::epics_of(world, &self.scope()) {
+            Ok(epics) => Ok(epics),
+            Err(RunError::NoOpenEpic(_) | RunError::NoOpenEpics | RunError::NoOpenEpicsIn(_)) => {
+                Ok(Vec::new())
+            }
+            Err(other) => Err(other),
+        }
+    }
 }
 
 impl QaCoverageResponse {
     /// What QA has shown of the epics `query` asks about, from `world` as
-    /// it is now and `runs` (every run). Refused when the epic or the
-    /// category is not there. A scope with no open epic answers with none.
+    /// it is now and what the register keeps of each epic (`records`, at
+    /// least those of [`QaCoverageQuery::epics`]; an epic with none was
+    /// never in a QA run's scope). No run is read for it. Refused when the
+    /// epic or the category is not there. A scope with no open epic
+    /// answers with none.
     pub fn of(
         world: &RunWorld<'_>,
-        runs: &[RoadmapRun],
         query: &QaCoverageQuery,
+        records: &BTreeMap<EpicId, EpicQaRecord>,
     ) -> Result<Self, RunError> {
-        let epics = match qa::epics_of(world, &query.scope()) {
-            Ok(epics) => epics,
-            Err(RunError::NoOpenEpic(_) | RunError::NoOpenEpics) => Vec::new(),
-            Err(other) => return Err(other),
+        let epics = query.epics(world)?;
+        let rollup_of =
+            |epics: &[&&Epic]| QaRollup::of(epics.iter().map(|epic| records.get(&epic.id)));
+        let categories = match query.scope() {
+            RunScope::Everything { .. } => {
+                let mut parts: Vec<CategoryQa> = world
+                    .categories
+                    .iter()
+                    .filter_map(|category| {
+                        let held: Vec<&&Epic> = epics
+                            .iter()
+                            .filter(|epic| epic.category.as_ref() == Some(&category.name))
+                            .collect();
+                        (!held.is_empty()).then(|| CategoryQa {
+                            category: Some(category.name.clone()),
+                            rollup: rollup_of(&held),
+                            branch: qa::epics_of(
+                                world,
+                                &RunScope::Category {
+                                    category: category.name.clone(),
+                                },
+                            )
+                            .ok()
+                            .and_then(|all| qa::suggested_branch(all.iter().copied())),
+                        })
+                    })
+                    .collect();
+                let known = |epic: &&&Epic| {
+                    epic.category
+                        .as_ref()
+                        .is_some_and(|name| world.categories.iter().any(|held| &held.name == name))
+                };
+                let in_none: Vec<&&Epic> = epics.iter().filter(|epic| !known(epic)).collect();
+                if !in_none.is_empty() {
+                    parts.push(CategoryQa {
+                        category: None,
+                        rollup: rollup_of(&in_none),
+                        branch: None,
+                    });
+                }
+                parts
+            }
+            RunScope::Epic { .. } | RunScope::Category { .. } => Vec::new(),
         };
+        let all: Vec<&&Epic> = epics.iter().collect();
         Ok(Self {
             branch: qa::suggested_branch(epics.iter().copied()),
+            rollup: rollup_of(&all),
             epics: epics
                 .iter()
                 .map(|epic| EpicQa {
                     epic: epic.id.clone(),
-                    coverage: qa::coverage(runs, &epic.id),
+                    coverage: records
+                        .get(&epic.id)
+                        .map_or(QaCoverage::NeverRun, |record| record.coverage.clone()),
                 })
                 .collect(),
+            categories,
         })
     }
 }
@@ -635,7 +727,7 @@ mod tests {
             "qa": {"branch": "v5.2-dev", "parts": ["swiftPlan"]}
         }))
         .unwrap();
-        assert_eq!(qa.scope, RunScope::Everything);
+        assert_eq!(qa.scope, RunScope::everything());
         assert_eq!(
             qa.qa.and_then(|ask| ask.branch).map(String::from),
             Some("v5.2-dev".to_owned())
@@ -644,7 +736,7 @@ mod tests {
 
     #[test]
     fn should_list_runs_about_everything_apart_from_epics_and_categories() {
-        let mut all = asked(1, RunScope::Everything);
+        let mut all = asked(1, RunScope::everything());
         all.kind = RunKind::Qa;
         let one = asked(2, epic(3));
         let runs = vec![all, one];
@@ -708,17 +800,19 @@ mod tests {
             questions: &[],
             expectations: &[],
         };
-        let everything = QaCoverageResponse::of(&world, &[], &QaCoverageQuery::default()).unwrap();
+        let none = BTreeMap::new();
+        let everything =
+            QaCoverageResponse::of(&world, &QaCoverageQuery::default(), &none).unwrap();
         assert_eq!(everything.epics.len(), 2);
         assert_eq!(everything.epics[0].coverage, QaCoverage::NeverRun);
         assert_eq!(everything.branch, None);
         let category_only = QaCoverageResponse::of(
             &world,
-            &[],
             &QaCoverageQuery {
                 category: Some(category("pqai")),
                 ..QaCoverageQuery::default()
             },
+            &none,
         )
         .unwrap();
         assert_eq!(category_only.epics.len(), 1);
@@ -726,16 +820,70 @@ mod tests {
         assert_eq!(
             QaCoverageResponse::of(
                 &world,
-                &[],
                 &QaCoverageQuery {
                     epic: Some(id(9)),
                     ..QaCoverageQuery::default()
-                }
+                },
+                &none,
             ),
             Err(RunError::NoSuchEpic(id(9)))
         );
         let json = serde_json::to_value(&everything).unwrap();
         assert_eq!(json["epics"][0]["coverage"]["state"], "neverRun");
         assert_eq!(json["branch"], serde_json::Value::Null);
+        // Everything has a line for each category among its epics, then
+        // for those in none; a category's read has its own line only.
+        let never = |epics| QaRollup {
+            epics,
+            never_run: epics,
+            ..QaRollup::default()
+        };
+        assert_eq!(everything.rollup, never(2));
+        assert_eq!(
+            everything.categories,
+            vec![
+                CategoryQa {
+                    category: Some(category("pqai")),
+                    rollup: never(1),
+                    branch: None,
+                },
+                CategoryQa {
+                    category: None,
+                    rollup: never(1),
+                    branch: None,
+                },
+            ]
+        );
+        assert_eq!(category_only.rollup, never(1));
+        assert!(category_only.categories.is_empty());
+        assert_eq!(json["rollup"]["neverRun"], 2);
+        assert_eq!(json["categories"][1]["category"], serde_json::Value::Null);
+        // An area keeps only the open epics in it: both are guessed
+        // Platform from their project.
+        let in_area = |area| {
+            QaCoverageResponse::of(
+                &world,
+                &QaCoverageQuery {
+                    area: Some(area),
+                    ..QaCoverageQuery::default()
+                },
+                &none,
+            )
+            .unwrap()
+        };
+        assert_eq!(in_area(Area::Platform).epics.len(), 2);
+        let mobile = in_area(Area::Mobile);
+        assert!(mobile.epics.is_empty());
+        assert_eq!(mobile.rollup, QaRollup::default());
+        assert_eq!(
+            QaCoverageQuery {
+                area: Some(Area::Mobile),
+                ..QaCoverageQuery::default()
+            }
+            .scope(),
+            RunScope::Everything {
+                area: Some(Area::Mobile)
+            }
+        );
     }
 }

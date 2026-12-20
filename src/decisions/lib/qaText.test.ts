@@ -11,10 +11,12 @@ import {
   VERDICT_LABEL,
   agoInWords,
   epicQaLine,
+  partQaText,
   qaAskLine,
   qaRunLine,
   qaScopeWords,
   qaWhat,
+  testEverythingTitle,
 } from "./qaText";
 
 const camel = (name: string) => name.charAt(0).toLowerCase() + name.slice(1);
@@ -51,7 +53,9 @@ describe("the lines", () => {
         },
         NOW,
       ),
-    ).toBe("12 of 14 passed on a local network, 2 days ago, at platform abc1234");
+    ).toBe("12 of 14 passed (1 failed, 1 blocked) on a local network, 2 days ago, at platform abc1234");
+    // A run whose network never came up tested nothing: it is never "0 of 14 passed".
+    expect(epicQaLine({ state: "noNetwork", run: "run_3", endedAt: "2026-12-21T12:00:00Z" }, NOW)).toBe("No network came up, 1 day ago");
     expect(epicQaLine({ state: "neverRun" }, NOW)).toBe("Never run");
     expect(epicQaLine({ state: "notCovered", run: "run_2", endedAt: "2026-12-20T12:00:00Z" }, NOW)).toBe("No check covers this");
     expect(agoInWords("2026-12-22T11:59:30Z", NOW)).toBe("just now");
@@ -92,7 +96,32 @@ describe("the lines", () => {
     expect(qaRunLine(run, answer, NOW)).toBe(
       "3 of 6 passed (1 failed, 2 not run), on a local network of 3 nodes, 18 hours ago, at platform abc1234, on Sam's Mac Studio",
     );
+    expect(qaRunLine(run, { ...answer, network: { ...answer.network, nodes: 0 } }, NOW)).toMatch(/^3 of 6 passed \(1 failed, 2 not run\), with no network up, /);
     expect(qaScopeWords({ kind: "category", category: "pqai" }, "PQAI")).toBe("the category PQAI");
     expect(qaWhat({ kind: "everything" }, "Everything", "sam")).toMatch(/^QA of every open epic: a computer of sam's with “Run QA on this computer” on/);
+    // The confirmation of a run of one area says which.
+    expect(qaWhat({ kind: "everything", area: "mobile" }, "Everything in Mobile", "sam")).toMatch(/^QA of every open epic in the Mobile area: /);
+    expect(testEverythingTitle("core")).toBe("Test everything in Core on a local network");
+    expect(testEverythingTitle(null)).toBe("Test everything on a local network");
+  });
+
+  it("should say what QA has shown of a category's epics together, as core counted them", () => {
+    const rollup = {
+      epics: 15,
+      tested: 9,
+      notCovered: 3,
+      noNetwork: 0,
+      neverRun: 3,
+      counts: { passed: 41, failed: 2, blocked: 1, notRun: 0, total: 44 },
+      lastEndedAt: "2026-12-20T12:00:00Z",
+    };
+    expect(partQaText(rollup, NOW)).toBe("9 of 15 epics covered, 41 of 44 checks passed (2 failed, 1 blocked), last run 2 days ago");
+    expect(partQaText({ ...rollup, tested: 0, notCovered: 0, neverRun: 15, counts: { passed: 0, failed: 0, blocked: 0, notRun: 0, total: 0 }, lastEndedAt: null }, NOW)).toBe(
+      "never run",
+    );
+    expect(
+      partQaText({ ...rollup, epics: 2, tested: 0, notCovered: 0, noNetwork: 1, neverRun: 1, counts: { passed: 0, failed: 0, blocked: 0, notRun: 0, total: 0 } }, NOW),
+    ).toBe("0 of 2 epics covered, no network came up for 1 epic, last run 2 days ago");
+    expect(partQaText({ ...rollup, epics: 0 }, NOW)).toBeNull();
   });
 });

@@ -76,14 +76,18 @@ export function nobodyTookIt(runBy: Login): string {
   return `No computer of ${runBy}'s took it within ${ROADMAP_RUN_WAIT_HOURS} hours. That computer needs "This computer carries out decisions" and the switch for this job on, and T3 Code with a project of the repository.`;
 }
 
+/** Core's `Area::label`, for `scopeText`. */
+const AREA_WORD = { mobile: "Mobile", platform: "Platform", core: "Core" } as const;
+
 /** Core's `RunScope` as `Display` writes it. */
 export function scopeText(scope: RunScope): string {
-  if (scope.kind === "everything") return "everything";
+  if (scope.kind === "everything") return scope.area ? `everything in ${AREA_WORD[scope.area]}` : "everything";
   return scope.kind === "epic" ? `epic ${scope.epic}` : `category ${scope.category}`;
 }
 
+/** Core's `RunScope` equality: everything of one area is another scope than everything. */
 export function sameScope(a: RunScope, b: RunScope): boolean {
-  if (a.kind === "everything") return b.kind === "everything";
+  if (a.kind === "everything") return b.kind === "everything" && (a.area ?? null) === (b.area ?? null);
   return a.kind === "epic" ? b.kind === "epic" && a.epic === b.epic : b.kind === "category" && a.category === b.category;
 }
 

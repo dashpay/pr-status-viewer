@@ -912,6 +912,7 @@ mod tests {
             &QaCoverageQuery {
                 epic: Some(EpicId::numbered(3)),
                 category: Some(CategoryName::parse("pqai").unwrap()),
+                area: Some(crate::roadmap::Area::Mobile),
             },
         );
         assert_flat("StreamQuery", &StreamQuery { after: Some(41) });

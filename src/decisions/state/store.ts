@@ -143,9 +143,9 @@ export interface RoadmapRunsState {
   error: string | null;
 }
 
-/** How runs of one scope are kept in `roadmapRuns` and `qaRuns`: `epic:R-3`, `category:pqai` or `everything`. */
+/** How runs of one scope are kept in `roadmapRuns` and `qaRuns`: `epic:R-3`, `category:pqai`, `everything` or `everything:mobile` (as the register's `scope` column). */
 export function runScopeKey(scope: RunScope): string {
-  if (scope.kind === "everything") return "everything";
+  if (scope.kind === "everything") return scope.area ? `everything:${scope.area}` : "everything";
   return scope.kind === "epic" ? `epic:${scope.epic}` : `category:${scope.category}`;
 }
 
@@ -380,7 +380,7 @@ export interface DecisionsState {
   roadmapRunChanges: number;
   /** QA runs a screen shows, by `runScopeKey`: the latest QA run of each scope, with the last answer beside it. */
   qaRuns: Record<string, RoadmapRunsState>;
-  /** What QA has shown of the epics of a scope, by `runScopeKey` of the scope read (`epic:R-3`, `category:pqai`, `everything`). */
+  /** What QA has shown of the epics of a scope, by `runScopeKey` of the scope read (`epic:R-3`, `category:pqai`, `everything`, `everything:mobile`). */
   qaCoverage: Record<string, QaCoverageState>;
   /** What QA has shown of each epic, by epic id, from every coverage read: what a card or a line shows of one epic. */
   epicQa: Record<EpicId, EpicQa>;
@@ -1718,7 +1718,8 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         const key = runScopeKey(scope);
         const run = (qaCoverageReads.get(key) ?? 0) + 1;
         qaCoverageReads.set(key, run);
-        const query: QaCoverageQuery = scope.kind === "epic" ? { epic: scope.epic } : scope.kind === "category" ? { category: scope.category } : {};
+        const query: QaCoverageQuery =
+          scope.kind === "epic" ? { epic: scope.epic } : scope.kind === "category" ? { category: scope.category } : scope.area ? { area: scope.area } : {};
         let next: QaCoverageState;
         let epics: Record<EpicId, EpicQa> | null = null;
         try {

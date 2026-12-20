@@ -2,7 +2,7 @@
 // `roadmap/runs/` (with `qa.rs`) and `api/runs.rs`, field for field. Re-exported from `types.ts`; kept in a
 // file of their own so that the roadmap's own types stay as they are.
 
-import type { CategoryName, EpicId, ExpectationId, Login, QuestionId, Repo, DecisionId, EpicStateKind, SubIssues, WorkClaim } from "./types";
+import type { CategoryName, EpicId, ExpectationId, Login, QuestionId, Repo, DecisionId, EpicStateKind, RoadmapArea, SubIssues, WorkClaim } from "./types";
 
 /** The id of one run, such as `run_4`. */
 export type RoadmapRunId = string;
@@ -10,8 +10,8 @@ export type RoadmapRunId = string;
 /** What a run is asked to do. Each kind has its own input, report and answer. */
 export type RunKind = "whatsLeft" | "qa";
 
-/** What a run is about: one epic, one category with its open epics, or (QA only) every open epic. */
-export type RunScope = { kind: "epic"; epic: EpicId } | { kind: "category"; category: CategoryName } | { kind: "everything" };
+/** What a run is about: one epic, one category with its open epics, or (QA only) every open epic, or every open epic of one area when `area` names one (left out of the JSON otherwise). */
+export type RunScope = { kind: "epic"; epic: EpicId } | { kind: "category"; category: CategoryName } | { kind: "everything"; area?: RoadmapArea };
 
 /** A part of the QA material a QA run can be asked to run: core's `QaPart`. */
 export type QaPart = "testSuite" | "swiftPlan" | "kotlinPlan";
@@ -76,10 +76,11 @@ export interface QaAnswer {
   networkProblems: string[];
 }
 
-/** What QA has shown of one epic: core's `QaCoverage`, tagged by `state`. */
+/** What QA has shown of one epic: core's `QaCoverage`, tagged by `state`. `noNetwork`: the latest run that had it in scope brought no network up, and no earlier run whose network came up had it (core keeps an older real result over such a run). */
 export type QaCoverage =
   | { state: "neverRun" }
   | { state: "notCovered"; run: RoadmapRunId; endedAt: string }
+  | { state: "noNetwork"; run: RoadmapRunId; endedAt: string }
   | { state: "tested"; run: RoadmapRunId; endedAt: string; counts: VerdictCounts; network: QaNetworkKind; commit: ReadCommit | null };
 
 export type QaCoverageKind = QaCoverage["state"];
@@ -90,10 +91,31 @@ export interface EpicQa {
   coverage: QaCoverage;
 }
 
-/** Sent as a query string: one epic, the open epics of one category, or (neither) every open epic. */
+/** Sent as a query string: one epic, the open epics of one category, or (neither) every open epic, of `area` when one is named. */
 export interface QaCoverageQuery {
   epic?: EpicId | null;
   category?: CategoryName | null;
+  area?: RoadmapArea | null;
+}
+
+/** What QA has shown of a part of the roadmap, its epics together: core's `QaRollup`. Each check of a run is counted once however many of the part's epics it covers. */
+export interface QaRollup {
+  epics: number;
+  tested: number;
+  notCovered: number;
+  noNetwork: number;
+  neverRun: number;
+  counts: VerdictCounts;
+  /** When the latest run behind them ended; null when none did. */
+  lastEndedAt: string | null;
+}
+
+/** Core's `CategoryQa`: the rollup of one category's epics of a read of everything (`category` null for those in none). */
+export interface CategoryQa {
+  category: CategoryName | null;
+  rollup: QaRollup;
+  /** The branch a QA run of the category tests when the person names none, from all its open epics; null for the default branch, and for those in no category. */
+  branch: string | null;
 }
 
 /** Core's `QaCoverageResponse`. */
@@ -101,6 +123,10 @@ export interface QaCoverageResponse {
   /** The branch a QA run of the scope tests when the person names none; null for the default branch. */
   branch: string | null;
   epics: EpicQa[];
+  /** The epics read, together. */
+  rollup: QaRollup;
+  /** For a read of everything: each category among its epics, in the roadmap's order, then those in none. Empty otherwise. */
+  categories: CategoryQa[];
 }
 
 /** Which kind of scope: core's `ScopeKind`. */

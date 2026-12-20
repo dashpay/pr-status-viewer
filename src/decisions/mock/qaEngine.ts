@@ -6,6 +6,7 @@
 import { DecisionsError } from "../api";
 import type {
   CategoryName,
+  CategoryQa,
   CheckSource,
   Epic,
   EpicQa,
@@ -20,8 +21,10 @@ import type {
   QaInput,
   QaPart,
   QaReport,
+  QaRollup,
   ReadCommit,
   Repo,
+  RoadmapArea,
   RoadmapRun,
   RunKind,
   RunScope,
@@ -29,7 +32,7 @@ import type {
   VerdictCounts,
 } from "../types";
 import { cleanText, plainText } from "./groupingEngine";
-import { epicNumber, isOpenEpic } from "./roadmapEngine";
+import { effectiveAreas, epicNumber, isOpenEpic } from "./roadmapEngine";
 import { MAX_RUN_PROBLEMS, MAX_RUN_SUMMARY_CHARS, MAX_RUN_TITLE_CHARS, checkHolder, iso_, itemOf, type RunWorld } from "./roadmapRunEngine";
 
 // Core's `qa.rs` and `limits.rs`.
@@ -90,9 +93,25 @@ export function qaAskOf(kind: RunKind, qa: QaAsk | null | undefined): QaAsk | nu
   return null;
 }
 
-function openEpics(epics: readonly Epic[]): Epic[] {
-  return epics.filter(isOpenEpic).sort((a, b) => epicNumber(a.id) - epicNumber(b.id));
+/** Core's `open_epics_in`: the open epics, of `area` when one is named, the lowest numbers first. */
+function openEpics(epics: readonly Epic[], area?: RoadmapArea | null): Epic[] {
+  return epics
+    .filter((epic) => isOpenEpic(epic) && (area == null || effectiveAreas(epic).areas.includes(area)))
+    .sort((a, b) => epicNumber(a.id) - epicNumber(b.id));
 }
+
+/** Core's `Area::label`. */
+const AREA_LABEL: Record<RoadmapArea, string> = { mobile: "Mobile", platform: "Platform", core: "Core" };
+
+/** Core's `no_open_epics`. */
+const noOpenEpics = (area?: RoadmapArea | null) =>
+  fail(
+    "invalid_transition",
+    area == null ? "The roadmap has no open epic to test." : `The roadmap has no open epic in the ${AREA_LABEL[area]} area to test.`,
+  );
+
+/** Core's `everything_title`. */
+const everythingTitle = (area?: RoadmapArea | null) => (area == null ? EVERYTHING_TITLE : `${EVERYTHING_TITLE} in ${AREA_LABEL[area]}`);
 
 function openEpicsOf(epics: readonly Epic[], category: CategoryName): Epic[] {
   return openEpics(epics).filter((e) => e.category === category);
@@ -114,8 +133,8 @@ export function qaScopeTarget(world: RunWorld, scope: RunScope): { title: string
     }
     return { title: cleanText(held.title, MAX_RUN_TITLE_CHARS), repo: QA_REPOSITORY };
   }
-  if (openEpics(world.epics).length === 0) throw fail("invalid_transition", "The roadmap has no open epic to test.");
-  return { title: EVERYTHING_TITLE, repo: QA_REPOSITORY };
+  if (openEpics(world.epics, scope.area).length === 0) throw noOpenEpics(scope.area);
+  return { title: everythingTitle(scope.area), repo: QA_REPOSITORY };
 }
 
 /** Core's `milestone_version`: the first `X.Y` a milestone's title names. */
@@ -149,8 +168,8 @@ export function epicsOf(world: RunWorld, scope: RunScope): Epic[] {
     if (open.length === 0) throw fail("invalid_transition", `The category ${scope.category} has no open epic to ask about.`);
     return open;
   }
-  const open = openEpics(world.epics);
-  if (open.length === 0) throw fail("invalid_transition", "The roadmap has no open epic to test.");
+  const open = openEpics(world.epics, scope.area);
+  if (open.length === 0) throw noOpenEpics(scope.area);
   return open;
 }
 
@@ -167,7 +186,7 @@ export function buildQaInput(world: RunWorld, scope: RunScope, repository: Repo,
       ? cleanText(all[0]?.title ?? "", MAX_RUN_TITLE_CHARS)
       : scope.kind === "category"
         ? cleanText(world.categories.find((c) => c.name === scope.category)?.title ?? "", MAX_RUN_TITLE_CHARS)
-        : EVERYTHING_TITLE;
+        : everythingTitle(scope.area);
   const suggested = ask.branch ? null : suggestedBranch(all);
   let leftOut = Math.max(0, all.length - MAX_QA_EPICS);
   const epics = all.slice(0, MAX_QA_EPICS).map((epic): QaEpic => {
@@ -299,31 +318,121 @@ export function readQaReport(report: QaReport, input: QaInput): { answer: QaAnsw
   };
 }
 
-/** Core's `qa::coverage`: what the latest finished QA run that had `epic` in scope showed of it. */
-export function coverage(runs: readonly RoadmapRun[], epic: string): QaCoverage {
-  let best: { run: RoadmapRun; answer: QaAnswer; at: string } | null = null;
-  for (const run of runs) {
-    if (run.kind !== "qa" || run.input?.kind !== "qa" || !run.input.epics.some((held) => held.id === epic)) continue;
-    if (run.state.state !== "done" || run.state.answer.kind !== "qa" || !run.endedAt) continue;
-    if (!best || run.endedAt > best.at) best = { run, answer: run.state.answer, at: run.endedAt };
-  }
-  if (!best) return { state: "neverRun" };
-  const covering = best.answer.checks.filter((check) => check.epics.includes(epic));
-  if (covering.length === 0) return { state: "notCovered", run: best.run.id, endedAt: best.at };
+/** Core's `CoveringCheck`. */
+export interface CoveringCheck {
+  source: CheckSource;
+  id: string;
+  verdict: Verdict;
+}
+
+/** Core's `EpicQaRecord`: what the register keeps of one epic. The mock keeps no table: it works them out from every run (`recordsOf`). */
+export interface EpicQaRecord {
+  coverage: QaCoverage;
+  checks: CoveringCheck[];
+}
+
+/** Core's `QaCoverage::replaces`: a run whose network never came up takes the place only of nothing, or of another such run. */
+export function replaces(next: QaCoverage, previous: QaCoverage): boolean {
+  if (next.state === "neverRun") return false;
+  if (next.state === "noNetwork") return previous.state === "neverRun" || previous.state === "noNetwork";
+  return true;
+}
+
+/** Core's `answered_epics`: the epics a QA answer had in scope, from the answer alone. */
+export function answeredEpics(answer: QaAnswer): string[] {
+  const epics = new Set<string>();
+  for (const check of answer.checks) for (const epic of check.epics) epics.add(epic);
+  for (const epic of answer.uncovered) epics.add(epic);
+  return [...epics].sort((a, b) => epicNumber(a) - epicNumber(b));
+}
+
+/** Core's `record_of`. */
+export function recordOf(run: string, endedAt: string, answer: QaAnswer, epic: string): EpicQaRecord | null {
+  const covering = answer.checks.filter((check) => check.epics.includes(epic));
+  if (covering.length === 0 && !answer.uncovered.includes(epic)) return null;
+  if (answer.network.nodes === 0) return { coverage: { state: "noNetwork", run, endedAt }, checks: [] };
+  if (covering.length === 0) return { coverage: { state: "notCovered", run, endedAt }, checks: [] };
   return {
-    state: "tested",
-    run: best.run.id,
-    endedAt: best.at,
-    counts: verdictCounts(covering),
-    network: best.answer.network.kind,
-    commit: best.answer.network.commits[0] ?? null,
+    coverage: {
+      state: "tested",
+      run,
+      endedAt,
+      counts: verdictCounts(covering),
+      network: answer.network.kind,
+      commit: answer.network.commits[0] ?? null,
+    },
+    checks: covering.map((check) => ({ source: check.source, id: check.id, verdict: check.verdict })),
   };
 }
 
-/** Core's `QaCoverageResponse::of`. */
+/** Core's `records_of`: what is kept of each epic after every QA run answered, in the order they ended. */
+export function recordsOf(runs: readonly RoadmapRun[]): Map<string, EpicQaRecord> {
+  const answered = runs
+    .filter((run) => run.kind === "qa" && run.endedAt && run.state.state === "done" && run.state.answer.kind === "qa")
+    .sort((a, b) => (a.endedAt! < b.endedAt! ? -1 : a.endedAt! > b.endedAt! ? 1 : 0));
+  const records = new Map<string, EpicQaRecord>();
+  for (const run of answered) {
+    if (run.state.state !== "done" || run.state.answer.kind !== "qa") continue;
+    const answer: QaAnswer = run.state.answer;
+    for (const epic of answeredEpics(answer)) {
+      const record = recordOf(run.id, run.endedAt!, answer, epic);
+      const kept = records.get(epic);
+      if (record && (!kept || replaces(record.coverage, kept.coverage))) records.set(epic, record);
+    }
+  }
+  return records;
+}
+
+/** Core's `qa::coverage`. */
+export function coverage(runs: readonly RoadmapRun[], epic: string): QaCoverage {
+  return recordsOf(runs).get(epic)?.coverage ?? { state: "neverRun" };
+}
+
+/** Core's `QaRollup::of`. */
+export function qaRollupOf(records: readonly (EpicQaRecord | undefined)[]): QaRollup {
+  const rollup: QaRollup = {
+    epics: 0,
+    tested: 0,
+    notCovered: 0,
+    noNetwork: 0,
+    neverRun: 0,
+    counts: { passed: 0, failed: 0, blocked: 0, notRun: 0, total: 0 },
+    lastEndedAt: null,
+  };
+  const seen = new Set<string>();
+  for (const record of records) {
+    rollup.epics += 1;
+    const coverage = record?.coverage ?? { state: "neverRun" as const };
+    if (coverage.state === "neverRun") {
+      rollup.neverRun += 1;
+      continue;
+    }
+    if (coverage.state === "notCovered") rollup.notCovered += 1;
+    else if (coverage.state === "noNetwork") rollup.noNetwork += 1;
+    else rollup.tested += 1;
+    if (!rollup.lastEndedAt || coverage.endedAt > rollup.lastEndedAt) rollup.lastEndedAt = coverage.endedAt;
+    for (const check of record?.checks ?? []) {
+      const key = JSON.stringify([coverage.run, check.source, check.id]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const slot = check.verdict === "pass" ? "passed" : check.verdict === "fail" ? "failed" : check.verdict === "blocked" ? "blocked" : "notRun";
+      rollup.counts[slot] += 1;
+      rollup.counts.total += 1;
+    }
+  }
+  return rollup;
+}
+
+/** Core's `QaCoverageQuery::scope`. */
+export function qaQueryScope(query: QaCoverageQuery): RunScope {
+  if (query.epic != null) return { kind: "epic", epic: query.epic };
+  if (query.category != null) return { kind: "category", category: query.category };
+  return query.area != null ? { kind: "everything", area: query.area } : { kind: "everything" };
+}
+
+/** Core's `QaCoverageResponse::of`, over `recordsOf(runs)`. */
 export function qaCoverageOf(world: RunWorld, runs: readonly RoadmapRun[], query: QaCoverageQuery): QaCoverageResponse {
-  const scope: RunScope =
-    query.epic != null ? { kind: "epic", epic: query.epic } : query.category != null ? { kind: "category", category: query.category } : { kind: "everything" };
+  const scope = qaQueryScope(query);
   let epics: Epic[];
   try {
     epics = epicsOf(world, scope);
@@ -331,9 +440,25 @@ export function qaCoverageOf(world: RunWorld, runs: readonly RoadmapRun[], query
     if (e instanceof DecisionsError && e.code === "invalid_transition") epics = [];
     else throw e;
   }
+  const records = recordsOf(runs);
+  const rollupOf = (part: readonly Epic[]) => qaRollupOf(part.map((epic) => records.get(epic.id)));
+  const categories: CategoryQa[] = [];
+  if (scope.kind === "everything") {
+    for (const category of world.categories) {
+      const held = epics.filter((epic) => epic.category === category.name);
+      if (held.length > 0) {
+        const all = openEpicsOf(world.epics, category.name);
+        categories.push({ category: category.name, rollup: rollupOf(held), branch: suggestedBranch(all) });
+      }
+    }
+    const inNone = epics.filter((epic) => !epic.category || !world.categories.some((c) => c.name === epic.category));
+    if (inNone.length > 0) categories.push({ category: null, rollup: rollupOf(inNone), branch: null });
+  }
   return {
     branch: suggestedBranch(epics),
-    epics: epics.map((epic): EpicQa => ({ epic: epic.id, coverage: coverage(runs, epic.id) })),
+    epics: epics.map((epic): EpicQa => ({ epic: epic.id, coverage: records.get(epic.id)?.coverage ?? { state: "neverRun" } })),
+    rollup: rollupOf(epics),
+    categories,
   };
 }
 

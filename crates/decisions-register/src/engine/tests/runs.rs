@@ -16,7 +16,7 @@ use decisions_core::roadmap::runs::{
     RUN_HOLD_RAN_OUT, RunInput, RunKind, RunReport, RunScope, RunState, RunStateKind, Verdict,
     WhatsLeftReport, nobody_took_it,
 };
-use decisions_core::roadmap::{EpicChange, StateKind};
+use decisions_core::roadmap::{Area, EpicChange, StateKind};
 use pretty_assertions::assert_eq;
 
 use super::refused;
@@ -787,7 +787,7 @@ fn should_ask_qa_of_everything_with_what_to_test_and_hold_it_for_nine_hours() {
     let run = register
         .ask_roadmap_run(
             &person("sam"),
-            asking_qa(RunScope::Everything, Some(what.clone())),
+            asking_qa(RunScope::everything(), Some(what.clone())),
             when(0),
         )
         .unwrap()
@@ -885,6 +885,189 @@ fn should_ask_qa_of_everything_with_what_to_test_and_hold_it_for_nine_hours() {
     );
 }
 
+/// Asks for QA of everything, takes it and hands `report` in at `at`.
+fn qa_answered(
+    register: &Register,
+    key: &str,
+    report: QaReport,
+    at: DateTime<Utc>,
+) -> RoadmapRunView {
+    let run = register
+        .ask_roadmap_run(&person("sam"), asking_qa(RunScope::everything(), None), at)
+        .unwrap()
+        .run;
+    claim(register, &mac("sam"), &run.id, key, at);
+    register
+        .complete_roadmap_run(
+            &mac("sam"),
+            &run.id,
+            CompleteRoadmapRunRequest {
+                report: RunReport::Qa(report),
+                thread: thread("thr_qa"),
+                model: "claude-opus-5-5".to_owned(),
+            },
+            at + TimeDelta::hours(1),
+        )
+        .unwrap()
+        .run
+}
+
+#[test]
+fn should_read_what_qa_showed_without_loading_a_run() {
+    let (register, _) = roadmap_with_an_epic();
+    create(&register, &person("sam"), "bare", new_epic("Bare"));
+    let tested = qa_answered(&register, "qa-1", qa_report(), when(10));
+    // A later run whose network never came up: it replaces neither.
+    let mut down = qa_report();
+    down.network.nodes = 0;
+    down.network.platform = String::new();
+    down.network.core = String::new();
+    down.checks[0].verdict = Verdict::Blocked;
+    down.checks[0].note = "The network did not come up.".to_owned();
+    let failed = qa_answered(&register, "qa-2", down, when(20));
+    assert_eq!(failed.state.kind(), RunStateKind::Done);
+    // Every run's record and input made unreadable: a read that loaded a
+    // run would fail now.
+    register
+        .lock()
+        .conn
+        .execute(
+            "UPDATE roadmap_runs SET record = 'not json', input = 'not json'",
+            [],
+        )
+        .unwrap();
+    let read = register
+        .read_qa_coverage(&person("ana"), QaCoverageQuery::default(), when(30))
+        .unwrap();
+    match &read.epics[0].coverage {
+        QaCoverage::Tested { run, counts, .. } => {
+            assert_eq!(run, &tested.id);
+            assert_eq!((counts.failed, counts.total), (1, 1));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        read.epics[1].coverage,
+        QaCoverage::NotCovered {
+            run: tested.id.clone(),
+            ended_at: when(10) + TimeDelta::hours(1),
+        }
+    );
+    assert_eq!(
+        (
+            read.rollup.epics,
+            read.rollup.tested,
+            read.rollup.not_covered
+        ),
+        (2, 1, 1)
+    );
+    assert_eq!(read.rollup.counts.failed, 1);
+    assert_eq!(read.categories.len(), 2);
+    assert_eq!(read.categories[0].category, Some(category("pqai")));
+    assert_eq!(read.categories[0].rollup.tested, 1);
+    assert_eq!(read.categories[1].category, None);
+    // One row per epic, from the run that tested it.
+    let kept: Vec<(String, String)> = {
+        let store = register.lock();
+        let mut statement = store
+            .conn
+            .prepare("SELECT epic, run FROM qa_coverage ORDER BY epic")
+            .unwrap();
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert_eq!(
+        kept,
+        vec![
+            ("R-1".to_owned(), tested.id.to_string()),
+            ("R-2".to_owned(), tested.id.to_string()),
+        ]
+    );
+}
+
+#[test]
+fn should_ask_qa_of_everything_in_one_area_as_a_scope_of_its_own() {
+    let (register, _) = roadmap_with_an_epic();
+    // R-1 is about dashpay/platform: guessed Platform.
+    let platform = RunScope::Everything {
+        area: Some(Area::Platform),
+    };
+    let run = register
+        .ask_roadmap_run(&person("sam"), asking_qa(platform.clone(), None), when(0))
+        .unwrap()
+        .run;
+    assert_eq!(run.scope, platform);
+    assert_eq!(run.title, "Everything in Platform");
+    // Everything of every area is another scope: a second open run.
+    let all = register
+        .ask_roadmap_run(
+            &person("sam"),
+            asking_qa(RunScope::everything(), None),
+            when(1),
+        )
+        .unwrap();
+    assert!(!all.already);
+    let listed = register
+        .list_roadmap_runs(
+            &person("sam"),
+            ListRoadmapRunsQuery {
+                about: Some(ScopeKind::Everything),
+                ..ListRoadmapRunsQuery::default()
+            },
+            when(2),
+        )
+        .unwrap();
+    assert_eq!(listed.scopes.len(), 2);
+    // Asked again, the area's own open run comes back.
+    let again = register
+        .ask_roadmap_run(&person("sam"), asking_qa(platform, None), when(3))
+        .unwrap();
+    assert!(again.already);
+    assert_eq!(again.run.id, run.id);
+    let none = refused(
+        register.ask_roadmap_run(
+            &person("sam"),
+            asking_qa(
+                RunScope::Everything {
+                    area: Some(Area::Core),
+                },
+                None,
+            ),
+            when(4),
+        ),
+        ErrorCode::InvalidTransition,
+    );
+    assert_eq!(
+        none.message,
+        "The roadmap has no open epic in the Core area to test."
+    );
+}
+
+#[test]
+fn should_say_no_network_came_up_where_nothing_better_is_known() {
+    let (register, _) = roadmap_with_an_epic();
+    let mut down = qa_report();
+    down.network.nodes = 0;
+    down.checks[0].verdict = Verdict::Blocked;
+    let failed = qa_answered(&register, "qa-down", down, when(10));
+    assert_eq!(
+        qa_coverage(&register, &person("ana"), QaCoverageQuery::default()),
+        vec![QaCoverage::NoNetwork {
+            run: failed.id,
+            ended_at: when(10) + TimeDelta::hours(1),
+        }]
+    );
+    // Then a run whose network came up takes its place.
+    let tested = qa_answered(&register, "qa-up", qa_report(), when(20));
+    assert!(matches!(
+        &qa_coverage(&register, &person("ana"), QaCoverageQuery::default())[0],
+        QaCoverage::Tested { run, .. } if run == &tested.id
+    ));
+}
+
 #[test]
 fn should_refuse_a_qa_ask_of_nothing_and_what_is_left_of_everything() {
     let (register, _) = roadmap_with_an_epic();
@@ -904,7 +1087,7 @@ fn should_refuse_a_qa_ask_of_nothing_and_what_is_left_of_everything() {
     );
     assert_eq!(nothing.problems[0].field, "qa.parts");
     let everything = refused(
-        register.ask_roadmap_run(&person("sam"), asking(RunScope::Everything), when(0)),
+        register.ask_roadmap_run(&person("sam"), asking(RunScope::everything()), when(0)),
         ErrorCode::InvalidInput,
     );
     assert_eq!(everything.problems[0].field, "scope");

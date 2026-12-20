@@ -13,7 +13,7 @@ use decisions_core::link::{Direction, Effect, Link};
 use decisions_core::question::{Step as QuestionStep, StepKind as QuestionStepKind};
 use decisions_core::roadmap::runs::{
     AnswerLine, AnswerRef, LeftLine, QaAnswer, QaCheck, QaCoverage, RunAnswer, RunScope, RunState,
-    RunStateKind,
+    RunStateKind, VerdictCounts,
 };
 use decisions_core::roadmap::{Area, Category, Epic, Item, ItemState, Rollup, Tally};
 use decisions_core::status::{DeferUntil, Status};
@@ -942,7 +942,7 @@ pub fn whats_left(
                 match scope {
                     RunScope::Epic { epic } => epic.to_string(),
                     RunScope::Category { category } => category.to_string(),
-                    RunScope::Everything => "everything".to_owned(),
+                    RunScope::Everything { .. } => "everything".to_owned(),
                 },
                 flat(&run.title)
             ));
@@ -1145,6 +1145,28 @@ pub fn run(view: &RoadmapRunView) -> String {
     lines.join("\n")
 }
 
+/// How the checks came out, as a line says it: "12 of 14 checks passed,
+/// 1 failed, 1 blocked". Failed, blocked and not run are named only when
+/// there are some.
+fn counts_in_words(counts: &VerdictCounts) -> String {
+    let mut words = vec![format!(
+        "{} of {} {} passed",
+        counts.passed,
+        counts.total,
+        if counts.total == 1 { "check" } else { "checks" }
+    )];
+    if counts.failed > 0 {
+        words.push(format!("{} failed", counts.failed));
+    }
+    if counts.blocked > 0 {
+        words.push(format!("{} blocked", counts.blocked));
+    }
+    if counts.not_run > 0 {
+        words.push(format!("{} not run", counts.not_run));
+    }
+    words.join(", ")
+}
+
 /// What QA has shown of `epic`: the latest finished QA run that had it in
 /// scope (`run`), and each of its checks that covers the epic.
 pub fn epic_qa(
@@ -1166,6 +1188,10 @@ pub fn epic_qa(
             "QA of {epic}: no check covers this. The latest QA run that had it in scope, {id}, ended {}.",
             day_and_time(*ended_at)
         ),
+        QaCoverage::NoNetwork { run: id, ended_at } => format!(
+            "QA of {epic}: no network came up. The latest QA run that had it in scope, {id}, ended {} without bringing its local network up, so it tested nothing, and no earlier run tested it.",
+            day_and_time(*ended_at)
+        ),
         QaCoverage::Tested {
             run: id,
             ended_at,
@@ -1174,9 +1200,8 @@ pub fn epic_qa(
             ..
         } => {
             let mut lines = vec![format!(
-                "QA of {epic}: {} of {} passed on a local network, {}, at {}, in {id}.",
-                counts.passed,
-                counts.total,
+                "QA of {epic}: {} on a local network, {}, at {}, in {id}.",
+                counts_in_words(counts),
                 day_and_time(*ended_at),
                 commit.as_ref().map_or_else(
                     || "an unknown commit".to_owned(),

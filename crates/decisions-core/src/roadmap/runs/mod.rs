@@ -29,6 +29,7 @@ use crate::limits::{
     MAX_BRIEF_FIELD_CHARS, MAX_FAILURE_CHARS, QA_RUN_LEASE_SECONDS, ROADMAP_RUN_LEASE_SECONDS,
     ROADMAP_RUN_WAIT_HOURS, chars,
 };
+use crate::roadmap::Area;
 use crate::validate::Problem;
 
 pub mod qa;
@@ -37,8 +38,8 @@ pub mod whats_left;
 mod wire;
 
 pub use qa::{
-    CheckSource, QaAnswer, QaAsk, QaCheck, QaCoverage, QaCoverageKind, QaInput, QaNetwork,
-    QaNetworkKind, QaPart, QaReport, Verdict, VerdictCounts,
+    CheckSource, CoveringCheck, EpicQaRecord, QaAnswer, QaAsk, QaCheck, QaCoverage, QaCoverageKind,
+    QaInput, QaNetwork, QaNetworkKind, QaPart, QaReport, QaRollup, Verdict, VerdictCounts,
 };
 pub use whats_left::{
     AnswerLine, AnswerRef, LeftLine, NextAction, ReadCommit, RunWorld, WhatsLeftAnswer,
@@ -92,8 +93,22 @@ pub enum RunScope {
         /// That category.
         category: CategoryName,
     },
-    /// Every open epic of the roadmap. Only a QA run is asked of it.
-    Everything,
+    /// Every open epic of the roadmap, or, when `area` names one, every
+    /// open epic in that area (`Epic::effective_areas`). Only a QA run
+    /// is asked of it.
+    Everything {
+        /// Only the open epics in this area. Left out of the JSON when
+        /// none is named.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        area: Option<Area>,
+    },
+}
+
+impl RunScope {
+    /// Every open epic of the roadmap, in every area.
+    pub fn everything() -> Self {
+        RunScope::Everything { area: None }
+    }
 }
 
 impl fmt::Display for RunScope {
@@ -101,7 +116,10 @@ impl fmt::Display for RunScope {
         match self {
             RunScope::Epic { epic } => write!(f, "epic {epic}"),
             RunScope::Category { category } => write!(f, "category {category}"),
-            RunScope::Everything => f.write_str("everything"),
+            RunScope::Everything { area: None } => f.write_str("everything"),
+            RunScope::Everything { area: Some(area) } => {
+                write!(f, "everything in {}", area.label())
+            }
         }
     }
 }
@@ -333,6 +351,9 @@ pub enum RunError {
     /// The roadmap holds no open epic.
     #[error("the roadmap has no open epic to test")]
     NoOpenEpics,
+    /// The roadmap holds no open epic in the area.
+    #[error("the roadmap has no open epic in the {} area to test", .0.label())]
+    NoOpenEpicsIn(Area),
     /// The epic has no project: no repository can be named for the
     /// thread to read.
     #[error(
@@ -1093,16 +1114,16 @@ mod tests {
         assert_eq!(RunKind::Qa.label(), "QA");
         assert_eq!(serde_json::to_value(RunKind::Qa).unwrap(), "qa");
         assert_eq!(
-            serde_json::to_value(RunScope::Everything).unwrap(),
+            serde_json::to_value(RunScope::everything()).unwrap(),
             serde_json::json!({"kind": "everything"})
         );
-        assert_eq!(RunScope::Everything.to_string(), "everything");
+        assert_eq!(RunScope::everything().to_string(), "everything");
         assert_eq!(run_lease(RunKind::WhatsLeft), TimeDelta::hours(3));
         assert_eq!(run_lease(RunKind::Qa), TimeDelta::hours(9));
         let mut run = RoadmapRun::ask(
             RoadmapRunId::parse("run_9").unwrap(),
             RunKind::Qa,
-            RunScope::Everything,
+            RunScope::everything(),
             "Everything".to_owned(),
             crate::testing::repo("dashpay/platform"),
             &login("sam"),

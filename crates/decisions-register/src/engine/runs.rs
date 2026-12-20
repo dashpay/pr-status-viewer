@@ -28,7 +28,7 @@ use decisions_core::api::{
 use decisions_core::ids::RoadmapRunId;
 use decisions_core::port::{self, Endpoint};
 use decisions_core::roadmap::runs::{
-    RoadmapRun, RunError, RunInput, RunWorld, build_input, open_run, qa, scope_target,
+    RoadmapRun, RunAnswer, RunError, RunInput, RunWorld, build_input, open_run, qa, scope_target,
 };
 
 use super::roadmap::Book;
@@ -167,7 +167,6 @@ impl Register {
         caller.gate(port::ReadQaCoverage::NAME)?;
         self.roadmap_is_the_teams()?;
         self.plain_read(|conn| {
-            let runs = rows::answered_qa_runs(conn)?;
             let epics = rows::load_epics(conn)?;
             let categories = rows::categories(conn)?;
             // Only the epics and the categories are looked at.
@@ -178,7 +177,11 @@ impl Register {
                 questions: &[],
                 expectations: &[],
             };
-            Ok(QaCoverageResponse::of(&world, &runs, &query)?)
+            // What is kept of each epic asked about, one small row each:
+            // no run is read.
+            let asked = query.epics(&world)?;
+            let records = rows::qa_records(conn, asked.iter().map(|epic| &epic.id))?;
+            Ok(QaCoverageResponse::of(&world, &query, &records)?)
         })
     }
 
@@ -304,6 +307,15 @@ impl Register {
             let answer = run.accept(device, &request.report, &request.model)?;
             run.finish(device, answer, request.thread, &request.model, now)?;
             rows::update_roadmap_run(ctx.conn, &run)?;
+            // What a QA run showed of each epic it had in scope, as core
+            // says it changes what is kept: in the same transaction.
+            if let Some(RunAnswer::Qa(answer)) = run.answer() {
+                let answered = qa::answered_epics(answer);
+                let kept = rows::qa_records(ctx.conn, &answered)?;
+                for (epic, record) in qa::record_updates(&run, &kept) {
+                    rows::put_qa_record(ctx.conn, &epic, &record)?;
+                }
+            }
             ctx.notify_roadmap_run(&run.id)?;
             Ok(Ok(RoadmapRunResponse {
                 run: RoadmapRunView::of(&run, now),

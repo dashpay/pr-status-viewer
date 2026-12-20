@@ -21,7 +21,7 @@
 //! many of the checks that cover it passed; or that no check covers it; or
 //! that no QA run had it in scope.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::whats_left::{
     CommitEntry, ReadCommit, RunWorld, WhatsLeftItem, cleaned, count, item_of, open_epics_of,
 };
-use super::{RoadmapRun, RunAnswer, RunError, RunInput, RunKind, RunScope};
+use super::{RoadmapRun, RunAnswer, RunError, RunKind, RunScope};
 use crate::ids::{BranchName, CategoryName, CommitSha, EpicId, Repo, RoadmapRunId};
 use crate::limits::{
     MAX_QA_CHECK_EPICS, MAX_QA_CHECK_ID_CHARS, MAX_QA_CHECK_TITLE_CHARS, MAX_QA_CHECKS,
@@ -39,7 +39,7 @@ use crate::limits::{
     MAX_RUN_SUMMARY_CHARS, MAX_RUN_TITLE_CHARS,
 };
 use crate::roadmap::grouping::{clean_text, plain_text};
-use crate::roadmap::{Epic, one_line};
+use crate::roadmap::{Area, Epic, one_line};
 use crate::validate::{Problem, Problems};
 
 /// The model a QA thread runs: the latest Opus. One name, here, for every
@@ -157,11 +157,33 @@ pub fn ask_of(kind: RunKind, qa: Option<QaAsk>) -> Result<Option<QaAsk>, RunErro
 // ---------------------------------------------------------------------
 // Which epics a run is about, and the branch core suggests.
 
-/// The open epics of the roadmap, the lowest numbers first.
-fn open_epics(epics: &[Epic]) -> Vec<&Epic> {
-    let mut open: Vec<&Epic> = epics.iter().filter(|epic| epic.is_open()).collect();
+/// The open epics of the roadmap, or of `area` when it names one (as a
+/// screen shows an epic's areas, [`Epic::is_in`]), the lowest numbers
+/// first.
+fn open_epics_in(epics: &[Epic], area: Option<Area>) -> Vec<&Epic> {
+    let mut open: Vec<&Epic> = epics
+        .iter()
+        .filter(|epic| epic.is_open() && area.is_none_or(|area| epic.is_in(area)))
+        .collect();
     open.sort_by_key(|epic| epic.id.number());
     open
+}
+
+/// Why "everything" has nothing to test.
+fn no_open_epics(area: Option<Area>) -> RunError {
+    match area {
+        None => RunError::NoOpenEpics,
+        Some(area) => RunError::NoOpenEpicsIn(area),
+    }
+}
+
+/// The title of a run of everything: `Everything`, or `Everything in
+/// Mobile`.
+fn everything_title(area: Option<Area>) -> String {
+    match area {
+        None => EVERYTHING_TITLE.to_owned(),
+        Some(area) => format!("{EVERYTHING_TITLE} in {}", area.label()),
+    }
 }
 
 /// The title of the epic, the category or everything `scope` names, and
@@ -193,11 +215,11 @@ pub fn scope_target(world: &RunWorld<'_>, scope: &RunScope) -> Result<(String, R
             }
             clean_text(&held.title, MAX_RUN_TITLE_CHARS)
         }
-        RunScope::Everything => {
-            if open_epics(world.epics).is_empty() {
-                return Err(RunError::NoOpenEpics);
+        RunScope::Everything { area } => {
+            if open_epics_in(world.epics, *area).is_empty() {
+                return Err(no_open_epics(*area));
             }
-            EVERYTHING_TITLE.to_owned()
+            everything_title(*area)
         }
     };
     Ok((title, qa_repository()))
@@ -270,10 +292,10 @@ pub fn epics_of<'a>(world: &RunWorld<'a>, scope: &RunScope) -> Result<Vec<&'a Ep
             }
             Ok(open)
         }
-        RunScope::Everything => {
-            let open = open_epics(world.epics);
+        RunScope::Everything { area } => {
+            let open = open_epics_in(world.epics, *area);
             if open.is_empty() {
-                return Err(RunError::NoOpenEpics);
+                return Err(no_open_epics(*area));
             }
             Ok(open)
         }
@@ -352,7 +374,7 @@ pub fn build_input(
             .find(|held| &held.name == category)
             .map(|held| clean_text(&held.title, MAX_RUN_TITLE_CHARS))
             .unwrap_or_default(),
-        RunScope::Everything => EVERYTHING_TITLE.to_owned(),
+        RunScope::Everything { area } => everything_title(*area),
     };
     let suggested_branch = match ask.branch {
         Some(_) => None,
@@ -665,16 +687,21 @@ impl VerdictCounts {
     pub fn of<'a>(checks: impl IntoIterator<Item = &'a QaCheck>) -> Self {
         let mut counts = Self::default();
         for check in checks {
-            let slot = match check.verdict {
-                Verdict::Pass => &mut counts.passed,
-                Verdict::Fail => &mut counts.failed,
-                Verdict::Blocked => &mut counts.blocked,
-                Verdict::NotRun => &mut counts.not_run,
-            };
-            *slot = slot.saturating_add(1);
-            counts.total = counts.total.saturating_add(1);
+            counts.add(check.verdict);
         }
         counts
+    }
+
+    /// Counts one more check that came out as `verdict`.
+    pub fn add(&mut self, verdict: Verdict) {
+        let slot = match verdict {
+            Verdict::Pass => &mut self.passed,
+            Verdict::Fail => &mut self.failed,
+            Verdict::Blocked => &mut self.blocked,
+            Verdict::NotRun => &mut self.not_run,
+        };
+        *slot = slot.saturating_add(1);
+        self.total = self.total.saturating_add(1);
     }
 }
 
@@ -998,7 +1025,9 @@ impl QaReport {
 // What a screen shows of one epic.
 
 /// What QA has shown of one epic: the latest finished QA run that had it
-/// in scope. In JSON it is an object tagged by `state`.
+/// in scope, except that a run whose network never came up does not take
+/// the place of one whose network did ([`QaCoverage::replaces`]). In JSON
+/// it is an object tagged by `state`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "state",
@@ -1011,6 +1040,15 @@ pub enum QaCoverage {
     /// The latest finished QA run that had it in scope has no check that
     /// covers it.
     NotCovered {
+        /// That run.
+        run: RoadmapRunId,
+        /// When it ended.
+        ended_at: DateTime<Utc>,
+    },
+    /// The latest finished QA run that had it in scope never brought its
+    /// network up (its network had no node), so it tested nothing, and no
+    /// run before it whose network came up had it in scope either.
+    NoNetwork {
         /// That run.
         run: RoadmapRunId,
         /// When it ended.
@@ -1032,17 +1070,57 @@ pub enum QaCoverage {
 }
 
 impl QaCoverage {
-    /// Which of the three it is, as a screen's words name it.
+    /// Which of the four it is, as a screen's words name it.
     pub fn kind(&self) -> QaCoverageKind {
         match self {
             QaCoverage::NeverRun => QaCoverageKind::NeverRun,
             QaCoverage::NotCovered { .. } => QaCoverageKind::NotCovered,
+            QaCoverage::NoNetwork { .. } => QaCoverageKind::NoNetwork,
             QaCoverage::Tested { .. } => QaCoverageKind::Tested,
+        }
+    }
+
+    /// The run it comes from, when one had the epic in scope.
+    pub fn run(&self) -> Option<&RoadmapRunId> {
+        match self {
+            QaCoverage::NeverRun => None,
+            QaCoverage::NotCovered { run, .. }
+            | QaCoverage::NoNetwork { run, .. }
+            | QaCoverage::Tested { run, .. } => Some(run),
+        }
+    }
+
+    /// When that run ended.
+    pub fn ended_at(&self) -> Option<DateTime<Utc>> {
+        match self {
+            QaCoverage::NeverRun => None,
+            QaCoverage::NotCovered { ended_at, .. }
+            | QaCoverage::NoNetwork { ended_at, .. }
+            | QaCoverage::Tested { ended_at, .. } => Some(*ended_at),
+        }
+    }
+
+    /// True when this, from a run that ended after the one `previous`
+    /// comes from, takes its place as what QA has shown of an epic. A run
+    /// whose network never came up tested nothing, so it takes the place
+    /// only of nothing, or of another such run: an older result of a
+    /// network that came up is kept and shown, not hidden by it. Any
+    /// other newer run takes the place of whatever was there.
+    pub fn replaces(&self, previous: &QaCoverage) -> bool {
+        match self {
+            QaCoverage::NeverRun => false,
+            QaCoverage::NoNetwork { .. } => {
+                matches!(
+                    previous,
+                    QaCoverage::NeverRun | QaCoverage::NoNetwork { .. }
+                )
+            }
+            QaCoverage::NotCovered { .. } | QaCoverage::Tested { .. } => true,
         }
     }
 }
 
-/// Which of the three a [`QaCoverage`] is.
+/// Which of the four a [`QaCoverage`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum QaCoverageKind {
@@ -1050,15 +1128,18 @@ pub enum QaCoverageKind {
     NeverRun,
     /// No check of the latest covers it.
     NotCovered,
+    /// The latest that had it in scope brought no network up.
+    NoNetwork,
     /// Tested.
     Tested,
 }
 
 impl QaCoverageKind {
     /// Every kind.
-    pub const ALL: [QaCoverageKind; 3] = [
+    pub const ALL: [QaCoverageKind; 4] = [
         QaCoverageKind::NeverRun,
         QaCoverageKind::NotCovered,
+        QaCoverageKind::NoNetwork,
         QaCoverageKind::Tested,
     ];
 
@@ -1067,49 +1148,215 @@ impl QaCoverageKind {
         match self {
             QaCoverageKind::NeverRun => "Never run",
             QaCoverageKind::NotCovered => "No check covers this",
+            QaCoverageKind::NoNetwork => "No network came up",
             QaCoverageKind::Tested => "Tested",
         }
     }
 }
 
-/// True when `run` is a finished QA run whose thread was given `epic`.
-fn had_in_scope(run: &RoadmapRun, epic: &EpicId) -> bool {
-    matches!(&run.input, Some(RunInput::Qa(input)) if input.epics.iter().any(|held| &held.id == epic))
+/// One check that covers an epic, as the register keeps it beside the
+/// epic's [`QaCoverage`]: enough to count each check once across the
+/// epics of a part of the roadmap. Never sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoveringCheck {
+    /// Where it comes from.
+    pub source: CheckSource,
+    /// Its id within that source.
+    pub id: String,
+    /// How it came out.
+    pub verdict: Verdict,
 }
 
-/// What QA has shown of `epic`, from `runs` (every run): the latest
-/// finished QA run that had it in scope, by when it ended, and how the
-/// checks that cover it came out.
-pub fn coverage(runs: &[RoadmapRun], epic: &EpicId) -> QaCoverage {
-    let latest = runs
+/// What the register keeps of one epic: what QA has shown of it, and the
+/// checks of that run that cover it. Written when a QA run answers
+/// ([`record_updates`]), so that reading what QA has shown never loads a
+/// run. Never sent as it is: a screen gets the coverage, and the counts
+/// of a part of the roadmap made from the checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpicQaRecord {
+    /// What QA has shown of the epic.
+    pub coverage: QaCoverage,
+    /// The checks of that run that cover it; empty unless it was tested.
+    #[serde(default)]
+    pub checks: Vec<CoveringCheck>,
+}
+
+/// The epics a QA answer had in scope: every epic of the run's input,
+/// which are the ones its checks cover and the ones it says no check
+/// covers (core works that list out from the input). Read from the answer
+/// alone, so what its thread was given is never needed for it.
+pub fn answered_epics(answer: &QaAnswer) -> BTreeSet<EpicId> {
+    answer
+        .checks
         .iter()
-        .filter(|run| run.kind == RunKind::Qa && had_in_scope(run, epic))
-        .filter_map(|run| match (run.answer(), run.ended_at) {
-            (Some(RunAnswer::Qa(answer)), Some(at)) => Some((run, answer, at)),
-            _ => None,
-        })
-        .max_by_key(|(_, _, at)| *at);
-    let Some((run, answer, ended_at)) = latest else {
-        return QaCoverage::NeverRun;
-    };
+        .flat_map(|check| check.epics.iter().cloned())
+        .chain(answer.uncovered.iter().cloned())
+        .collect()
+}
+
+/// What `answer`, of the run `run` that ended at `ended_at`, shows of
+/// `epic`, with the checks that cover it. `None` when the epic was not in
+/// its scope.
+pub fn record_of(
+    run: &RoadmapRunId,
+    ended_at: DateTime<Utc>,
+    answer: &QaAnswer,
+    epic: &EpicId,
+) -> Option<EpicQaRecord> {
     let covering: Vec<&QaCheck> = answer
         .checks
         .iter()
         .filter(|check| check.epics.contains(epic))
         .collect();
+    if covering.is_empty() && !answer.uncovered.contains(epic) {
+        return None;
+    }
+    let run = run.clone();
+    if answer.network.nodes == 0 {
+        return Some(EpicQaRecord {
+            coverage: QaCoverage::NoNetwork { run, ended_at },
+            checks: Vec::new(),
+        });
+    }
     if covering.is_empty() {
-        return QaCoverage::NotCovered {
-            run: run.id.clone(),
+        return Some(EpicQaRecord {
+            coverage: QaCoverage::NotCovered { run, ended_at },
+            checks: Vec::new(),
+        });
+    }
+    Some(EpicQaRecord {
+        checks: covering
+            .iter()
+            .map(|check| CoveringCheck {
+                source: check.source,
+                id: check.id.clone(),
+                verdict: check.verdict,
+            })
+            .collect(),
+        coverage: QaCoverage::Tested {
+            run,
             ended_at,
-        };
+            counts: VerdictCounts::of(covering),
+            network: answer.network.kind,
+            commit: answer.network.commits.first().cloned(),
+        },
+    })
+}
+
+/// What a QA run that just answered changes in what the register keeps of
+/// each epic: for every epic it had in scope, its record, unless what is
+/// kept now (`previous`) is not to be replaced by it
+/// ([`QaCoverage::replaces`]). Nothing for a run of another kind or one
+/// that has no answer.
+pub fn record_updates(
+    run: &RoadmapRun,
+    previous: &BTreeMap<EpicId, EpicQaRecord>,
+) -> Vec<(EpicId, EpicQaRecord)> {
+    let (Some(RunAnswer::Qa(answer)), Some(ended_at)) = (run.answer(), run.ended_at) else {
+        return Vec::new();
+    };
+    if run.kind != RunKind::Qa {
+        return Vec::new();
     }
-    QaCoverage::Tested {
-        run: run.id.clone(),
-        ended_at,
-        counts: VerdictCounts::of(covering),
-        network: answer.network.kind,
-        commit: answer.network.commits.first().cloned(),
+    answered_epics(answer)
+        .into_iter()
+        .filter_map(|epic| {
+            let record = record_of(&run.id, ended_at, answer, &epic)?;
+            let replaces = previous
+                .get(&epic)
+                .is_none_or(|kept| record.coverage.replaces(&kept.coverage));
+            replaces.then_some((epic, record))
+        })
+        .collect()
+}
+
+/// What the register keeps of each epic after every run of `runs` (any
+/// order) answered in the order they ended: the same as applying
+/// [`record_updates`] run by run. For checking the register's table, and
+/// for a store that keeps no table.
+pub fn records_of(runs: &[RoadmapRun]) -> BTreeMap<EpicId, EpicQaRecord> {
+    let mut answered: Vec<&RoadmapRun> = runs
+        .iter()
+        .filter(|run| run.kind == RunKind::Qa && run.ended_at.is_some())
+        .collect();
+    answered.sort_by_key(|run| run.ended_at);
+    let mut records = BTreeMap::new();
+    for run in answered {
+        for (epic, record) in record_updates(run, &records) {
+            records.insert(epic, record);
+        }
     }
+    records
+}
+
+/// What QA has shown of a part of the roadmap (a category's open epics,
+/// or every open epic): its epics together, from what the register keeps
+/// of each. Worked out, never stored.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QaRollup {
+    /// How many epics the part has.
+    pub epics: u32,
+    /// How many of them checks covered, in what QA last showed of each.
+    pub tested: u32,
+    /// How many of them the latest QA run that had them in scope covered
+    /// with no check.
+    pub not_covered: u32,
+    /// How many of them only runs whose network never came up had in
+    /// scope.
+    pub no_network: u32,
+    /// How many of them no QA run had in scope.
+    pub never_run: u32,
+    /// How the checks that covered them came out, each check of a run
+    /// counted once however many of the part's epics it covers.
+    pub counts: VerdictCounts,
+    /// When the latest of the runs behind them ended; null when none did.
+    pub last_ended_at: Option<DateTime<Utc>>,
+}
+
+impl QaRollup {
+    /// The rollup of a part whose epics have `records` (one per epic,
+    /// none for an epic no QA run had in scope).
+    pub fn of<'a>(records: impl IntoIterator<Item = Option<&'a EpicQaRecord>>) -> Self {
+        let mut rollup = Self::default();
+        let mut seen: HashSet<(&RoadmapRunId, CheckSource, &str)> = HashSet::new();
+        for record in records {
+            rollup.epics = rollup.epics.saturating_add(1);
+            let Some(record) = record else {
+                rollup.never_run = rollup.never_run.saturating_add(1);
+                continue;
+            };
+            let slot = match &record.coverage {
+                QaCoverage::NeverRun => &mut rollup.never_run,
+                QaCoverage::NotCovered { .. } => &mut rollup.not_covered,
+                QaCoverage::NoNetwork { .. } => &mut rollup.no_network,
+                QaCoverage::Tested { .. } => &mut rollup.tested,
+            };
+            *slot = slot.saturating_add(1);
+            if let Some(ended_at) = record.coverage.ended_at() {
+                rollup.last_ended_at = rollup.last_ended_at.max(Some(ended_at));
+            }
+            let Some(run) = record.coverage.run() else {
+                continue;
+            };
+            for check in &record.checks {
+                if seen.insert((run, check.source, check.id.as_str())) {
+                    rollup.counts.add(check.verdict);
+                }
+            }
+        }
+        rollup
+    }
+}
+
+/// What QA has shown of `epic`, from `runs` (every run): [`records_of`]
+/// for that epic.
+pub fn coverage(runs: &[RoadmapRun], epic: &EpicId) -> QaCoverage {
+    records_of(runs)
+        .remove(epic)
+        .map_or(QaCoverage::NeverRun, |record| record.coverage)
 }
 
 #[cfg(test)]
@@ -1292,18 +1539,84 @@ mod tests {
             Ok(("PQAI".to_owned(), repo("dashpay/platform")))
         );
         assert_eq!(
-            scope_target(&w, &RunScope::Everything),
+            scope_target(&w, &RunScope::everything()),
             Ok(("Everything".to_owned(), repo("dashpay/platform")))
         );
         let none = [closed(placed(5, None, None))];
         assert_eq!(
-            scope_target(&world(&categories, &none), &RunScope::Everything),
+            scope_target(&world(&categories, &none), &RunScope::everything()),
             Err(RunError::NoOpenEpics)
         );
         assert_eq!(
             crate::api::ApiError::from(RunError::NoOpenEpics).message,
             "The roadmap has no open epic to test."
         );
+    }
+
+    #[test]
+    fn should_test_only_the_open_epics_of_the_area_everything_names() {
+        let categories = [Category::put(
+            None,
+            category("pqai"),
+            "PQAI",
+            None,
+            &person("sam"),
+            december(18),
+        )
+        .unwrap()];
+        let mut mobile = placed(3, None, None);
+        let version = mobile.version;
+        mobile
+            .apply(
+                vec![EpicChange::Areas(vec![Area::Mobile])],
+                &person("sam"),
+                version,
+                december(18),
+            )
+            .unwrap();
+        // R-4 has no project: guessed Platform.
+        let epics = [mobile, placed(4, None, None), closed(placed(5, None, None))];
+        let w = world(&categories, &epics);
+        let in_area = |area| RunScope::Everything { area: Some(area) };
+        assert_eq!(
+            scope_target(&w, &in_area(Area::Mobile)),
+            Ok(("Everything in Mobile".to_owned(), repo("dashpay/platform")))
+        );
+        let ids = |scope: &RunScope| {
+            epics_of(&w, scope)
+                .unwrap()
+                .iter()
+                .map(|epic| epic.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&in_area(Area::Mobile)), vec![id(3)]);
+        assert_eq!(ids(&in_area(Area::Platform)), vec![id(4)]);
+        assert_eq!(ids(&RunScope::everything()), vec![id(3), id(4)]);
+        assert_eq!(
+            scope_target(&w, &in_area(Area::Core)),
+            Err(RunError::NoOpenEpicsIn(Area::Core))
+        );
+        assert_eq!(
+            crate::api::ApiError::from(RunError::NoOpenEpicsIn(Area::Core)).message,
+            "The roadmap has no open epic in the Core area to test."
+        );
+        let input = build_input(
+            &w,
+            &in_area(Area::Mobile),
+            &repo("dashpay/platform"),
+            &QaAsk::default(),
+        )
+        .unwrap();
+        assert_eq!(input.title, "Everything in Mobile");
+        assert_eq!(input.epics.len(), 1);
+        // In JSON, the area is there only when one is named.
+        assert_eq!(
+            serde_json::to_value(in_area(Area::Mobile)).unwrap(),
+            serde_json::json!({"kind": "everything", "area": "mobile"})
+        );
+        assert_eq!(in_area(Area::Mobile).to_string(), "everything in Mobile");
+        let read: RunScope = serde_json::from_str(r#"{"kind":"everything"}"#).unwrap();
+        assert_eq!(read, RunScope::everything());
     }
 
     #[test]
@@ -1383,7 +1696,7 @@ mod tests {
         let w = world(&categories, &epics);
         let built = build_input(
             &w,
-            &RunScope::Everything,
+            &RunScope::everything(),
             &qa_repository(),
             &QaAsk::default(),
         )
@@ -1626,7 +1939,12 @@ mod tests {
         );
         assert_eq!(
             QaCoverageKind::ALL.map(QaCoverageKind::label),
-            ["Never run", "No check covers this", "Tested"]
+            [
+                "Never run",
+                "No check covers this",
+                "No network came up",
+                "Tested"
+            ]
         );
     }
 
@@ -1659,7 +1977,7 @@ mod tests {
             &login("sam"),
             &device("mac"),
             "Mac Studio",
-            RunInput::Qa(input),
+            super::super::RunInput::Qa(input),
             at - TimeDelta::hours(3),
         )
         .unwrap();
@@ -1723,5 +2041,127 @@ mod tests {
         let json = serde_json::to_value(coverage(&runs, &id(4))).unwrap();
         assert_eq!(json["state"], "notCovered");
         assert_eq!(json["run"], "run_2");
+    }
+
+    /// A report of a run whose network never came up: every check blocked.
+    fn no_network() -> QaReport {
+        let mut down = report();
+        down.network.nodes = 0;
+        down.network.platform = String::new();
+        down.network.core = String::new();
+        for check in &mut down.checks {
+            check.verdict = Verdict::Blocked;
+            check.note = "The network did not come up.".to_owned();
+        }
+        down
+    }
+
+    #[test]
+    fn should_keep_an_older_result_when_a_later_run_brought_no_network_up() {
+        let tested = finished(1, input(), report(), december(18));
+        let down = finished(2, input(), no_network(), december(19));
+        let runs = vec![tested.clone(), down.clone()];
+        // What the run whose network came up showed stays.
+        assert!(
+            matches!(coverage(&runs, &id(3)), QaCoverage::Tested { run, .. } if run == tested.id)
+        );
+        assert!(
+            matches!(coverage(&runs, &id(4)), QaCoverage::NotCovered { run, .. } if run == tested.id)
+        );
+        // Where nothing better is known, it says no network came up.
+        let only = QaCoverage::NoNetwork {
+            run: down.id.clone(),
+            ended_at: december(19),
+        };
+        assert_eq!(coverage(std::slice::from_ref(&down), &id(3)), only);
+        assert_eq!(coverage(std::slice::from_ref(&down), &id(4)), only);
+        assert_eq!(serde_json::to_value(&only).unwrap()["state"], "noNetwork");
+        // A later run whose network came up takes its place.
+        let again = finished(3, input(), report(), december(20));
+        assert!(
+            matches!(coverage(&[down, again.clone()], &id(3)), QaCoverage::Tested { run, .. } if run == again.id)
+        );
+        assert!(only.replaces(&QaCoverage::NeverRun));
+        assert!(!only.replaces(&coverage(&[tested], &id(4))));
+    }
+
+    #[test]
+    fn should_update_each_epic_a_run_answered_for_as_all_runs_together_say() {
+        let first = finished(1, input(), report(), december(18));
+        let mut kept = BTreeMap::new();
+        for (epic, record) in record_updates(&first, &kept) {
+            kept.insert(epic, record);
+        }
+        assert_eq!(kept.keys().cloned().collect::<Vec<_>>(), vec![id(3), id(4)]);
+        assert_eq!(
+            kept[&id(3)].checks,
+            vec![
+                CoveringCheck {
+                    source: CheckSource::SwiftPlan,
+                    id: "CORE-05".to_owned(),
+                    verdict: Verdict::Fail,
+                },
+                CoveringCheck {
+                    source: CheckSource::TestSuite,
+                    id: "Platform Identity should create an identity".to_owned(),
+                    verdict: Verdict::Pass,
+                },
+            ]
+        );
+        assert!(kept[&id(4)].checks.is_empty());
+        // A later run whose network never came up replaces neither.
+        let down = finished(2, input(), no_network(), december(19));
+        assert!(record_updates(&down, &kept).is_empty());
+        assert_eq!(kept, records_of(&[down, first]));
+        // A run with no answer changes nothing.
+        let mut open = finished(3, input(), report(), december(20));
+        open.state = super::super::RunState::Running;
+        assert!(record_updates(&open, &kept).is_empty());
+    }
+
+    #[test]
+    fn should_count_each_check_of_a_part_once_and_each_epic_by_what_qa_showed() {
+        let mut both = report();
+        both.checks.push(check(
+            "ID-02",
+            CheckSource::KotlinPlan,
+            &["R-3", "R-4"],
+            Verdict::Blocked,
+            "No emulator.",
+        ));
+        both.uncovered_epics = Vec::new();
+        let records = records_of(&[finished(1, input(), both, december(18))]);
+        // R-3 and R-4 were tested, R-9 never was; ID-02 covers both and
+        // counts once.
+        let rollup = QaRollup::of([records.get(&id(3)), records.get(&id(4)), None]);
+        assert_eq!(
+            rollup,
+            QaRollup {
+                epics: 3,
+                tested: 2,
+                not_covered: 0,
+                no_network: 0,
+                never_run: 1,
+                counts: VerdictCounts {
+                    passed: 1,
+                    failed: 1,
+                    blocked: 1,
+                    not_run: 0,
+                    total: 3,
+                },
+                last_ended_at: Some(december(18)),
+            }
+        );
+        let down = records_of(&[finished(2, input(), no_network(), december(19))]);
+        let rollup = QaRollup::of([down.get(&id(3))]);
+        assert_eq!((rollup.no_network, rollup.counts.total), (1, 0));
+        assert_eq!(
+            QaRollup::of([None]),
+            QaRollup {
+                epics: 1,
+                never_run: 1,
+                ..QaRollup::default()
+            }
+        );
     }
 }

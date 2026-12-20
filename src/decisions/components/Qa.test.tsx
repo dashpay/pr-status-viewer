@@ -69,7 +69,7 @@ describe("QA on an epic's page", () => {
     await act(async () => {
       await runs.answerRun(scope!.latest.id);
     });
-    expect(await within(part).findByText(/passed on a local network, just now, at platform 0123456$/)).toBeInTheDocument();
+    expect(await within(part).findByText(/^\d+ of \d+ passed \(1 failed\) on a local network, just now, at platform 0123456$/)).toBeInTheDocument();
     const table = await within(part).findByRole("table", { name: /^Checks/ });
     // Each verdict in words.
     expect(within(table).getByText("Failed")).toHaveClass("pill");
@@ -138,7 +138,7 @@ describe("QA on the Roadmap", () => {
     const dialog = await screen.findByRole("dialog", { name: "QA of PQAI" });
     const byEpic = await within(dialog).findByRole("list", { name: "By epic" });
     expect(within(byEpic).getAllByRole("listitem").length).toBeGreaterThan(0);
-    expect(byEpic).toHaveTextContent(/passed on a local network|No check covers this|Never run/);
+    expect(byEpic).toHaveTextContent(/passed( \(.+?\))? on a local network|No check covers this|No network came up|Never run/);
     expect(within(dialog).getByRole("button", { name: "Start QA" })).toBeInTheDocument();
   });
 

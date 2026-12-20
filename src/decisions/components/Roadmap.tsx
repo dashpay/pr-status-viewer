@@ -121,7 +121,7 @@ export function Roadmap() {
         actions={
           roadmap.unavailable ? undefined : (
             <>
-              {!closed && <TestEverythingButton />}
+              {!closed && <TestEverythingButton area={roadmap.area} />}
               <button type="button" className="btn" onClick={() => setDialog({ kind: "category" })}>
                 New category
               </button>

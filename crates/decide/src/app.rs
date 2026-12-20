@@ -1894,7 +1894,7 @@ impl App {
         match &scope {
             RunScope::Epic { epic } => query.epic = Some(epic.clone()),
             RunScope::Category { category } => query.category = Some(category.clone()),
-            RunScope::Everything => query.about = Some(ScopeKind::Everything),
+            RunScope::Everything { .. } => query.about = Some(ScopeKind::Everything),
         }
         let found = hub
             .roadmap_runs(query)
@@ -1950,11 +1950,9 @@ impl App {
             .into_iter()
             .find(|held| &held.epic == id)
             .map_or(QaCoverage::NeverRun, |held| held.coverage);
-        let run = match &coverage {
-            QaCoverage::Tested { run, .. } | QaCoverage::NotCovered { run, .. } => {
-                Some(hub.roadmap_run(run).await.map_err(team_only)?.run)
-            }
-            QaCoverage::NeverRun => None,
+        let run = match coverage.run() {
+            Some(run) => Some(hub.roadmap_run(run).await.map_err(team_only)?.run),
+            None => None,
         };
         Ok(Output::new(
             render::epic_qa(id, &coverage, run.as_ref()),

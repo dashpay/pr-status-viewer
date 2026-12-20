@@ -732,7 +732,7 @@ async fn should_test_the_branch_named_or_suggested_and_fail_one_the_clone_has_no
 
     let missing = ask_qa(
         &bench,
-        RunScope::Everything,
+        RunScope::everything(),
         Some(QaAsk {
             branch: Some("v9.9-dev".parse().unwrap()),
             parts: vec![QaPart::TestSuite],
@@ -768,7 +768,7 @@ async fn should_fail_a_qa_run_on_a_short_disk_with_how_much_was_free() {
     assert!(held(&bench).is_empty());
     // A disk whose room cannot be read is not trusted either.
     *bench.projects.free_bytes.lock().unwrap() = None;
-    let again = ask_qa(&bench, RunScope::Everything, None).await;
+    let again = ask_qa(&bench, RunScope::everything(), None).await;
     bench.runner.pass().await;
     assert!(
         failure(&run(&bench, &again.id).await)
@@ -782,7 +782,7 @@ async fn should_run_one_qa_run_at_a_time_and_give_its_thread_eight_hours() {
     let bench = qa_bench();
     let id = epic(&bench).await;
     let first = ask_qa(&bench, RunScope::Epic { epic: id }, None).await;
-    let second = ask_qa(&bench, RunScope::Everything, None).await;
+    let second = ask_qa(&bench, RunScope::everything(), None).await;
     bench.runner.pass().await;
     assert_eq!(bench.t3.starts().len(), 1);
     assert_eq!(run(&bench, &second.id).await.state, RunState::Asked);
@@ -936,7 +936,7 @@ async fn should_send_one_stop_message_and_take_nothing_after_a_stop() {
     let bench = qa_bench();
     let id = epic(&bench).await;
     let asked = ask_qa(&bench, RunScope::Epic { epic: id }, None).await;
-    let other = ask_qa(&bench, RunScope::Everything, None).await;
+    let other = ask_qa(&bench, RunScope::everything(), None).await;
     bench.runner.pass().await;
     assert_eq!(bench.t3.starts().len(), 1);
     bench

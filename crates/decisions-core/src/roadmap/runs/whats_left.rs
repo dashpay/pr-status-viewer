@@ -234,7 +234,7 @@ pub fn scope_target(world: &RunWorld<'_>, scope: &RunScope) -> Result<(String, R
                 .ok_or_else(|| RunError::NoProjectInCategory(category.clone()))?;
             Ok((clean_text(&held.title, MAX_RUN_TITLE_CHARS), repo))
         }
-        RunScope::Everything => Err(not_of_everything()),
+        RunScope::Everything { .. } => Err(not_of_everything()),
     }
 }
 
@@ -490,7 +490,7 @@ pub fn build_input(
                     over,
                 )
             }
-            RunScope::Everything => return Err(not_of_everything()),
+            RunScope::Everything { .. } => return Err(not_of_everything()),
         };
 
     let mut repositories = vec![repository.clone()];

@@ -320,7 +320,7 @@ pub(super) fn qa_example() -> RoadmapRun {
         questions: &[],
         expectations: &[],
     };
-    let scope = RunScope::Everything;
+    let scope = RunScope::everything();
     let (title, repository) = super::scope_target(RunKind::Qa, &world, &scope).unwrap();
     let asked_at = noon(2026, 12, 20);
     let mut run = RoadmapRun::ask(
