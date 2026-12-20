@@ -132,6 +132,8 @@ pub const ROADMAP_RUN_COMPLETE: &str = "/api/v1/roadmap/runs/{run}/complete";
 pub const ROADMAP_RUN_FAIL: &str = "/api/v1/roadmap/runs/{run}/fail";
 /// Stop a run that waits or runs (POST).
 pub const ROADMAP_RUN_STOP: &str = "/api/v1/roadmap/runs/{run}/stop";
+/// What QA has shown of the epics of one scope (GET).
+pub const ROADMAP_QA: &str = "/api/v1/roadmap/qa";
 
 /// The feed: the team's open and recently closed decisions, questions and
 /// expectations, for other tools (GET).

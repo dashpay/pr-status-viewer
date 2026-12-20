@@ -12,7 +12,7 @@ use decisions_core::api::StatusFilter;
 use decisions_core::decision::OptionEffort;
 use decisions_core::ids::{
     CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, LinkId, Login, OptionId,
-    QuestionId, Repo, TeamName, ThreadId,
+    QuestionId, Repo, RoadmapRunId, TeamName, ThreadId,
 };
 
 const AFTER_HELP: &str = "\
@@ -225,6 +225,13 @@ pub enum Command {
         /// What to read.
         #[command(subcommand)]
         action: CategoryCommand,
+    },
+    /// Read one run of a roadmap job, such as "What's left?" or QA: where
+    /// it stands, and its answer once it has one (read only)
+    Run {
+        /// What to read.
+        #[command(subcommand)]
+        action: RunCommand,
     },
     /// Read the teams something can be expected of (read only)
     Team {
@@ -531,6 +538,25 @@ pub enum EpicCommand {
     WhatsLeft {
         /// The epic's id, such as R-3
         id: EpicId,
+    },
+    /// Show what QA has shown of one epic: the latest finished QA run that
+    /// had it in scope, and how each check that covers it came out
+    Qa {
+        /// The epic's id, such as R-3
+        id: EpicId,
+    },
+}
+
+/// `decide run ...`
+#[derive(Debug, Subcommand)]
+pub enum RunCommand {
+    /// Show where one run stands (waiting, running, answered, failed or
+    /// stopped) and its answer once it has one. The thread of a QA run
+    /// reads its own run with it between steps, and stops when it says
+    /// stopped
+    Read {
+        /// The run's id, such as run_4
+        id: RoadmapRunId,
     },
 }
 
@@ -1049,8 +1075,10 @@ mod tests {
                 "epic read",
                 "epic find",
                 "epic whats-left",
+                "epic qa",
                 "category list",
                 "category whats-left",
+                "run read",
                 "team list",
                 "schema",
                 "example",
@@ -1068,12 +1096,15 @@ mod tests {
         // sets, asks, answers and changes them.
         for name in &names {
             let mut words = name.split(' ');
-            if let (Some("expectation" | "question" | "epic" | "category" | "team"), Some(verb)) =
-                (words.next(), words.next())
+            if let (
+                Some("expectation" | "question" | "epic" | "category" | "team" | "run"),
+                Some(verb),
+            ) = (words.next(), words.next())
             {
-                // "whats-left" reads the latest answer a person asked for.
+                // "whats-left" reads the latest answer a person asked for,
+                // and "qa" what the latest QA run a person asked for showed.
                 assert!(
-                    ["list", "read", "trace", "find", "whats-left"].contains(&verb),
+                    ["list", "read", "trace", "find", "whats-left", "qa"].contains(&verb),
                     "`decide {name}` is not a read"
                 );
             }

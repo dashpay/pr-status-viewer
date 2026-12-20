@@ -1271,11 +1271,13 @@ pub(crate) fn update_grouping_run(conn: &Connection, run: &GroupingRun) -> Run<(
     Ok(())
 }
 
-/// How a run's scope is kept in its row: `epic:R-3` or `category:pqai`.
+/// How a run's scope is kept in its row: `epic:R-3`, `category:pqai` or
+/// `everything`.
 fn scope_key(scope: &RunScope) -> String {
     match scope {
         RunScope::Epic { epic } => format!("epic:{epic}"),
         RunScope::Category { category } => format!("category:{category}"),
+        RunScope::Everything => "everything".to_owned(),
     }
 }
 
@@ -1373,6 +1375,7 @@ pub(crate) fn listed_roadmap_runs(
     let about = query.about.map(|about| match about {
         ScopeKind::Epic => "epic:%",
         ScopeKind::Category => "category:%",
+        ScopeKind::Everything => "everything",
     });
     let kind = query.kind.as_ref().map(key_of).transpose()?;
     let mut statement = conn.prepare_cached(
@@ -1406,6 +1409,25 @@ pub(crate) fn listed_roadmap_runs(
         )?
         .collect::<Result<_, _>>()?;
     runs_of(records)
+}
+
+/// Every QA run that answered, with what its thread was given, in the
+/// order they were asked for: what QA has shown of each epic is worked
+/// out from these (core's `QaCoverageResponse::of`).
+pub(crate) fn answered_qa_runs(conn: &Connection) -> Run<Vec<RoadmapRun>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT record, input FROM roadmap_runs
+         WHERE kind = ?1 AND state = 'done'
+         ORDER BY number",
+    )?;
+    let rows: Vec<(String, Option<String>)> = statement
+        .query_map(params![key_of(&RunKind::Qa)?], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    rows.iter()
+        .map(|(record, input)| run_of(record, input.as_deref()))
+        .collect()
 }
 
 /// The run of a roadmap job with this id, with what its thread was given,

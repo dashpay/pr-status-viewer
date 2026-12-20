@@ -213,6 +213,37 @@ pub const MAX_WHATS_LEFT_COMMITS: usize = 10;
 pub const MAX_RUN_PROBLEMS: usize = 50;
 /// Most runs one list of roadmap runs holds.
 pub const MAX_RUNS_LISTED: usize = 200;
+/// How long a computer holds a QA run. It is not renewed, so it covers the
+/// eight hours a QA thread is given and the one request to hand the report
+/// in again.
+pub const QA_RUN_LEASE_SECONDS: i64 = 9 * 3_600;
+/// Most epics the thread of one QA run is shown: the epic asked about, the
+/// open epics of a category, or every open epic, the lowest numbers first.
+pub const MAX_QA_EPICS: usize = 150;
+/// Most items of one epic the thread of a QA run is shown.
+pub const MAX_QA_ITEMS: usize = 40;
+/// Longest summary of one QA answer.
+pub const MAX_QA_SUMMARY_CHARS: usize = 1_500;
+/// Most checks one QA answer holds.
+pub const MAX_QA_CHECKS: usize = 600;
+/// Longest id of one check of a QA answer: a test plan's row id, or a
+/// test's full name.
+pub const MAX_QA_CHECK_ID_CHARS: usize = 200;
+/// Longest title of one check of a QA answer.
+pub const MAX_QA_CHECK_TITLE_CHARS: usize = 200;
+/// Longest note of one check, and longest line of what went wrong bringing
+/// the network up, in a QA answer.
+pub const MAX_QA_NOTE_CHARS: usize = 300;
+/// Most epics one check of a QA answer may say it covers.
+pub const MAX_QA_CHECK_EPICS: usize = 20;
+/// Most lines of what went wrong bringing the network up, in a QA answer.
+pub const MAX_QA_NETWORK_PROBLEMS: usize = 20;
+/// Longest version, or image, of Platform or Core in a QA answer.
+pub const MAX_QA_VERSION_CHARS: usize = 100;
+/// Most nodes a QA answer may say its local network had.
+pub const MAX_QA_NODES: u32 = 50;
+/// Most commits a QA answer may say it tested.
+pub const MAX_QA_COMMITS: usize = 10;
 /// Most devices one person can hold tokens for at a time, revoked ones
 /// not counted.
 pub const MAX_DEVICES_PER_PERSON: usize = 50;

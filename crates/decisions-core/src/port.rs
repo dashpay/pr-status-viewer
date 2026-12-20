@@ -499,6 +499,10 @@ endpoints! {
     /// Stops a run that waits or runs. Only the person who asked for it.
     StopRoadmapRun = "stopRoadmapRun": Post routes::ROADMAP_RUN_STOP,
         (RoadmapRunId) Empty => api::RoadmapRunResponse;
+    /// Reads what QA has shown of the epics of one epic, one category or
+    /// everything: the latest finished QA run that had each in scope.
+    ReadQaCoverage = "readQaCoverage": Get routes::ROADMAP_QA,
+        (()) api::QaCoverageQuery => api::QaCoverageResponse;
 
     /// Reads the caller's own Slack nudge settings, whether the service
     /// sends nudges, and what it last set out to send them.
@@ -595,8 +599,8 @@ mod tests {
         DraftFilter, EpicFilter, ExpectationFilter, FindDecisionsQuery, ListActionsQuery,
         ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListEventsQuery,
         ListExpectationsQuery, ListJobsQuery, ListMeetingsQuery, ListOrder, ListQuestionsQuery,
-        ListRoadmapRunsQuery, MeetingFilter, QuestionFilter, ReadFeedQuery, ReadRoadmapQuery,
-        ScopeKind, StatusFilter, StreamQuery, VersionQuery,
+        ListRoadmapRunsQuery, MeetingFilter, QaCoverageQuery, QuestionFilter, ReadFeedQuery,
+        ReadRoadmapQuery, ScopeKind, StatusFilter, StreamQuery, VersionQuery,
     };
     use crate::event::EventKind;
     use crate::feed::FeedKind;
@@ -702,7 +706,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 89);
+        assert_eq!(ENDPOINTS.len(), 90);
     }
 
     #[test]
@@ -895,6 +899,13 @@ mod tests {
                 waiting: true,
             },
         );
+        assert_flat(
+            "QaCoverageQuery",
+            &QaCoverageQuery {
+                epic: Some(EpicId::numbered(3)),
+                category: Some(CategoryName::parse("pqai").unwrap()),
+            },
+        );
         assert_flat("StreamQuery", &StreamQuery { after: Some(41) });
         assert_flat("ListDevicesQuery", &ListDevicesQuery { all: Some(true) });
         assert_flat("Empty", &Empty {});
@@ -928,6 +939,7 @@ mod tests {
             "ReadFeedQuery",
             "ListMeetingsQuery",
             "ListRoadmapRunsQuery",
+            "QaCoverageQuery",
             "Empty",
         ];
         let query_calls = [
@@ -966,6 +978,7 @@ mod tests {
             request_of::<ReadMeeting>(),
             request_of::<ListRoadmapRuns>(),
             request_of::<ReadRoadmapRun>(),
+            request_of::<ReadQaCoverage>(),
         ];
         for request in query_calls {
             assert!(covered.contains(&request), "{request} is not checked");

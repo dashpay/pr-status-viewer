@@ -249,6 +249,25 @@ fn is_commit(text: &str) -> bool {
     (7..=64).contains(&text.len()) && text.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// A branch name as a person types it for git: 1 to 100 letters, digits,
+/// `.`, `_`, `-` or `/`, starting with a letter or a digit, with no `..`,
+/// no `//`, and not ending in `/`, `.` or `.lock`. Narrower than git's own
+/// rule, so that it can never be read as a flag, a range or a path out of
+/// the repository.
+fn is_branch(text: &str) -> bool {
+    (1..=100).contains(&text.len())
+        && text.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
+        && !text.contains("..")
+        && !text.contains("//")
+        && !text.contains("/.")
+        && !text.ends_with('/')
+        && !text.ends_with('.')
+        && !text.ends_with(".lock")
+}
+
 fn decision_number(text: &str) -> Option<(StoreKind, u64)> {
     let (store, digits) = match text.strip_prefix("D-") {
         Some(rest) => (StoreKind::Service, rest),
@@ -682,6 +701,25 @@ text_id!(
 );
 caseless_eq!(CommitSha);
 
+text_id!(
+    /// A branch of a git repository, such as `v5.2-dev`: 1 to 100 letters,
+    /// digits, `.`, `_`, `-` or `/`, starting with a letter or a digit, with
+    /// no `..` or `//`, and not ending in `/`, `.` or `.lock`.
+    BranchName,
+    "branch name",
+    "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+    is_branch
+);
+exact_eq!(BranchName);
+
+impl Repo {
+    /// A repository written in the code, such as `dashpay/platform`. Only
+    /// for names a test checks parse: the text is not checked here.
+    pub(crate) fn from_static(text: &'static str) -> Self {
+        Self(text.to_owned())
+    }
+}
+
 fn is_slack_user(text: &str) -> bool {
     (text.starts_with('U') || text.starts_with('W'))
         && (3..=24).contains(&text.len())
@@ -747,6 +785,41 @@ mod tests {
         }
         // A decision id is never an expectation id, and the other way round.
         assert!(DecisionId::parse("E-1").is_err());
+    }
+
+    #[test]
+    fn should_take_a_branch_name_that_git_cannot_read_as_anything_else() {
+        for good in [
+            "v5.2-dev",
+            "master",
+            "feat/qa-runs",
+            "release_1.0",
+            "v6.0-dev",
+        ] {
+            assert!(BranchName::parse(good).is_ok(), "{good:?} was refused");
+        }
+        for bad in [
+            "",
+            "-x",
+            "--upload-pack=evil",
+            "a..b",
+            "a//b",
+            "a/",
+            "a.",
+            "a.lock",
+            "a/.hidden",
+            "/abs",
+            ".hidden",
+            "a b",
+            "a~1",
+            "a^",
+            "a:b",
+            "a@{1}",
+            "origin\\main",
+            &"x".repeat(101),
+        ] {
+            assert!(BranchName::parse(bad).is_err(), "{bad:?} was accepted");
+        }
     }
 
     #[test]

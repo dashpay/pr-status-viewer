@@ -79,6 +79,7 @@ After filing
 
 Expectations, questions and the roadmap
 - You can read them: decide expectation list, decide epic whats-left R-3,
+  decide epic qa R-3 (what QA last showed of it), decide run read run_4,
   decide question find \"<words>\" --include-closed (was it already asked?),
   decide epic find --item owner/name#123 (the epic your work belongs to).
 - You cannot set an expectation, ask or answer a question, change the

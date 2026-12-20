@@ -1842,6 +1842,8 @@ fn should_offer_its_tools_and_none_that_answers_or_writes_for_a_person() {
             "epics_read",
             "epics_find",
             "epics_whats_left",
+            "epics_qa",
+            "runs_read",
             "categories_list",
             "categories_whats_left",
             "teams_list",
@@ -1855,7 +1857,7 @@ fn should_offer_its_tools_and_none_that_answers_or_writes_for_a_person() {
         }
         assert!(
             // `_whats_left` reads the latest answer a person asked for.
-            ["_list", "_read", "_trace", "_find", "_whats_left"]
+            ["_list", "_read", "_trace", "_find", "_whats_left", "_qa"]
                 .iter()
                 .any(|verb| tool.name.ends_with(verb)),
             "{} is not a read",

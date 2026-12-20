@@ -165,11 +165,11 @@ pub struct RunWorld<'a> {
     pub expectations: &'a [Expectation],
 }
 
-fn count(length: usize) -> u32 {
+pub(super) fn count(length: usize) -> u32 {
     u32::try_from(length).unwrap_or(u32::MAX)
 }
 
-fn cleaned(text: Option<&str>, max: usize) -> Option<String> {
+pub(super) fn cleaned(text: Option<&str>, max: usize) -> Option<String> {
     text.map(|text| clean_text(text, max))
         .filter(|text| !text.is_empty())
 }
@@ -228,11 +228,20 @@ pub fn scope_target(world: &RunWorld<'_>, scope: &RunScope) -> Result<(String, R
                 .ok_or_else(|| RunError::NoProjectInCategory(category.clone()))?;
             Ok((clean_text(&held.title, MAX_RUN_TITLE_CHARS), repo))
         }
+        RunScope::Everything => Err(not_of_everything()),
     }
 }
 
+/// "What's left?" is asked of one epic or one category, not of everything.
+fn not_of_everything() -> RunError {
+    RunError::Invalid(vec![Problem::new(
+        "scope",
+        "“What's left?” is asked of one epic or one category.",
+    )])
+}
+
 /// The open epics of `category`, the lowest numbers first.
-fn open_epics_of<'a>(epics: &'a [Epic], category: &CategoryName) -> Vec<&'a Epic> {
+pub(super) fn open_epics_of<'a>(epics: &'a [Epic], category: &CategoryName) -> Vec<&'a Epic> {
     let mut open: Vec<&Epic> = epics
         .iter()
         .filter(|epic| epic.is_open() && epic.category.as_ref() == Some(category))
@@ -271,7 +280,7 @@ fn expectation_item(world: &RunWorld<'_>, id: &ExpectationId) -> WhatsLeftItem {
     }
 }
 
-fn item_of(world: &RunWorld<'_>, item: &Item) -> WhatsLeftItem {
+pub(super) fn item_of(world: &RunWorld<'_>, item: &Item) -> WhatsLeftItem {
     match item {
         Item::Issue { .. } | Item::PullRequest { .. } => WhatsLeftItem {
             reference: item_ref(item),
@@ -462,6 +471,7 @@ pub fn build_input(
                     over,
                 )
             }
+            RunScope::Everything => return Err(not_of_everything()),
         };
 
     let mut repositories = vec![repository.clone()];

@@ -1,17 +1,19 @@
-//! Runs of roadmap jobs ("What's left?"): a person asks, a computer of
-//! theirs takes the run, hands its thread's report in or fails it, and the
-//! person may stop it.
+//! Runs of roadmap jobs ("What's left?" and QA): a person asks, a
+//! computer of theirs takes the run, hands its thread's report in or fails
+//! it, and the person may stop it. And what QA has shown of each epic.
 
 use chrono::{DateTime, TimeDelta, Utc};
 use decisions_core::api::{
     AskRoadmapRunRequest, ChangeEvent, ClaimRoadmapRunRequest, ClaimRoadmapRunResponse,
     CompleteRoadmapRunRequest, EpicView, ErrorCode, FailRoadmapRunRequest, ListRoadmapRunsQuery,
-    RoadmapRunView, ScopeKind, UpdateEpicRequest,
+    QaCoverageQuery, RoadmapRunView, ScopeKind, UpdateEpicRequest,
 };
 use decisions_core::ids::RoadmapRunId;
+use decisions_core::roadmap::runs::qa::{QaCheckReport, QaNetworkReport};
 use decisions_core::roadmap::runs::whats_left::{CommitEntry, ReportLeftLine, ReportLine};
 use decisions_core::roadmap::runs::{
-    NextAction, RUN_HOLD_RAN_OUT, RunInput, RunKind, RunReport, RunScope, RunState, RunStateKind,
+    CheckSource, NextAction, QaAsk, QaCoverage, QaCoverageKind, QaNetworkKind, QaPart, QaReport,
+    RUN_HOLD_RAN_OUT, RunInput, RunKind, RunReport, RunScope, RunState, RunStateKind, Verdict,
     WhatsLeftReport, nobody_took_it,
 };
 use decisions_core::roadmap::{EpicChange, StateKind};
@@ -49,6 +51,7 @@ fn asking(scope: RunScope) -> AskRoadmapRunRequest {
     AskRoadmapRunRequest {
         kind: RunKind::WhatsLeft,
         scope,
+        qa: None,
     }
 }
 
@@ -246,7 +249,9 @@ fn should_give_the_scope_the_latest_answer_of_anyone() {
     assert_eq!(listed.scopes[0].latest.id, bobs.id);
     assert_eq!(listed.scopes[0].answer.as_ref().unwrap().id, sams.id);
     let taken = claim(&register, &mac("bob"), &bobs.id, "bob", when(32));
-    let RunInput::WhatsLeft(input) = &taken.input;
+    let RunInput::WhatsLeft(input) = &taken.input else {
+        panic!("not a \"What's left?\" input");
+    };
     assert_eq!(input.previous.as_ref().unwrap().answered_at, when(20));
 }
 
@@ -436,7 +441,9 @@ fn should_let_one_computer_of_the_asker_take_a_run_and_answer_the_same_key_again
     let taken = claim(&register, &mac("sam"), &run.id, "one", when(1));
     assert_eq!(taken.run.state, RunState::Running);
     assert_eq!(taken.lease_until, when(1) + TimeDelta::hours(3));
-    let RunInput::WhatsLeft(input) = &taken.input;
+    let RunInput::WhatsLeft(input) = &taken.input else {
+        panic!("not a \"What's left?\" input");
+    };
     assert_eq!(input.epics.len(), 1);
     assert_eq!(input.epics[0].items[0].reference, "dashpay/platform#7100");
     assert_eq!(input.repository, repo("dashpay/platform"));
@@ -517,7 +524,9 @@ fn should_keep_an_answer_that_fits_and_refuse_one_that_does_not() {
     );
     // The next thread is given the last answer.
     let taken = claim(&register, &mac("sam"), &next.id, "two", when(32));
-    let RunInput::WhatsLeft(input) = taken.input;
+    let RunInput::WhatsLeft(input) = taken.input else {
+        panic!("not a \"What's left?\" input");
+    };
     let previous = input.previous.unwrap();
     assert_eq!(previous.answered_at, when(21));
     assert_eq!(previous.answer.summary, "Little is done.");
@@ -717,4 +726,232 @@ fn should_export_every_run_with_its_input() {
     let export = register.export(&mac("sam").with_admin(), when(2)).unwrap();
     assert_eq!(export.roadmap_runs.len(), 1);
     assert!(export.roadmap_runs[0].input.is_some());
+}
+
+// ---------------------------------------------------------------------
+// QA runs.
+
+fn asking_qa(scope: RunScope, qa: Option<QaAsk>) -> AskRoadmapRunRequest {
+    AskRoadmapRunRequest {
+        kind: RunKind::Qa,
+        scope,
+        qa,
+    }
+}
+
+fn qa_report() -> QaReport {
+    QaReport {
+        summary: "Identity creation works on a local network.".to_owned(),
+        network: QaNetworkReport {
+            kind: QaNetworkKind::Local,
+            nodes: 3,
+            platform: "2.1.0-dev.3".to_owned(),
+            core: "22.1.0".to_owned(),
+            commits: vec![CommitEntry {
+                repository: "dashpay/platform".to_owned(),
+                sha: "abc1234def5678abc1234def5678abc1234def56".to_owned(),
+            }],
+        },
+        checks: vec![QaCheckReport {
+            id: "CORE-05".to_owned(),
+            title: "Create an identity".to_owned(),
+            source: CheckSource::SwiftPlan,
+            epics: vec!["R-1".to_owned()],
+            verdict: Verdict::Fail,
+            note: "The key type is missing.".to_owned(),
+        }],
+        uncovered_epics: Vec::new(),
+        network_problems: Vec::new(),
+    }
+}
+
+fn qa_coverage(register: &Register, who: &Caller, query: QaCoverageQuery) -> Vec<QaCoverage> {
+    register
+        .read_qa_coverage(who, query, when(0))
+        .unwrap()
+        .epics
+        .into_iter()
+        .map(|epic| epic.coverage)
+        .collect()
+}
+
+#[test]
+fn should_ask_qa_of_everything_with_what_to_test_and_hold_it_for_nine_hours() {
+    let (register, _) = roadmap_with_an_epic();
+    // An epic about no repository can be tested too: QA is of dashpay/platform.
+    create(&register, &person("sam"), "bare", new_epic("Bare"));
+    let what = QaAsk {
+        branch: Some("v5.2-dev".parse().unwrap()),
+        parts: vec![QaPart::SwiftPlan],
+    };
+    let run = register
+        .ask_roadmap_run(
+            &person("sam"),
+            asking_qa(RunScope::Everything, Some(what.clone())),
+            when(0),
+        )
+        .unwrap()
+        .run;
+    assert_eq!(run.kind, RunKind::Qa);
+    assert_eq!(run.title, "Everything");
+    assert_eq!(run.repo, repo("dashpay/platform"));
+    assert_eq!(run.qa, Some(what));
+    // "What's left?" is a run of its own about the same epic.
+    let left = ask(&register, &person("sam"), epic_scope(), when(1));
+    assert_ne!(left.id, run.id);
+    let everything = register
+        .list_roadmap_runs(
+            &person("ana"),
+            ListRoadmapRunsQuery {
+                about: Some(ScopeKind::Everything),
+                ..ListRoadmapRunsQuery::default()
+            },
+            when(2),
+        )
+        .unwrap();
+    assert_eq!(everything.scopes.len(), 1);
+
+    let taken = claim(&register, &mac("sam"), &run.id, "qa", when(2));
+    assert_eq!(taken.lease_until, when(2) + TimeDelta::hours(9));
+    let RunInput::Qa(input) = &taken.input else {
+        panic!("not a QA input");
+    };
+    assert_eq!(input.epics.len(), 2);
+    assert_eq!(input.parts, vec![QaPart::SwiftPlan]);
+    assert_eq!(input.branch.as_ref().map(|b| b.as_str()), Some("v5.2-dev"));
+    // A report of a part that was not asked for is refused, and the run
+    // stays held.
+    let mut other_part = qa_report();
+    other_part.checks[0].source = CheckSource::TestSuite;
+    let refusal = refused(
+        register.complete_roadmap_run(
+            &mac("sam"),
+            &run.id,
+            CompleteRoadmapRunRequest {
+                report: RunReport::Qa(other_part),
+                thread: thread("thr_qa"),
+                model: "claude-opus-5-5".to_owned(),
+            },
+            when(200),
+        ),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(refusal.problems[0].field, "checks[0].source");
+    let done = register
+        .complete_roadmap_run(
+            &mac("sam"),
+            &run.id,
+            CompleteRoadmapRunRequest {
+                report: RunReport::Qa(qa_report()),
+                thread: thread("thr_qa"),
+                model: "claude-opus-5-5".to_owned(),
+            },
+            when(300),
+        )
+        .unwrap()
+        .run;
+    assert_eq!(done.state.kind(), RunStateKind::Done);
+
+    // What QA has shown: R-1 tested, R-2 in scope with no check.
+    let all = qa_coverage(&register, &person("ana"), QaCoverageQuery::default());
+    match &all[0] {
+        QaCoverage::Tested {
+            counts, run: by, ..
+        } => {
+            assert_eq!((counts.failed, counts.total), (1, 1));
+            assert_eq!(by, &run.id);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(all[1].kind(), QaCoverageKind::NotCovered);
+    let one = qa_coverage(
+        &register,
+        &mac("ana"),
+        QaCoverageQuery {
+            epic: Some(rid(1)),
+            ..QaCoverageQuery::default()
+        },
+    );
+    assert_eq!(one.len(), 1);
+    // An agent's device may read it.
+    assert!(
+        register
+            .read_qa_coverage(
+                &on("sam", "tool-sam").with_kind(decisions_core::api::DeviceKind::Agent),
+                QaCoverageQuery::default(),
+                when(0)
+            )
+            .is_ok()
+    );
+}
+
+#[test]
+fn should_refuse_a_qa_ask_of_nothing_and_what_is_left_of_everything() {
+    let (register, _) = roadmap_with_an_epic();
+    let nothing = refused(
+        register.ask_roadmap_run(
+            &person("sam"),
+            asking_qa(
+                epic_scope(),
+                Some(QaAsk {
+                    branch: None,
+                    parts: Vec::new(),
+                }),
+            ),
+            when(0),
+        ),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(nothing.problems[0].field, "qa.parts");
+    let everything = refused(
+        register.ask_roadmap_run(&person("sam"), asking(RunScope::Everything), when(0)),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(everything.problems[0].field, "scope");
+    let with_qa = refused(
+        register.ask_roadmap_run(
+            &person("sam"),
+            AskRoadmapRunRequest {
+                kind: RunKind::WhatsLeft,
+                scope: epic_scope(),
+                qa: Some(QaAsk::default()),
+            },
+            when(0),
+        ),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(with_qa.problems[0].field, "qa");
+    // A QA run with nothing named tests what core suggests, every part.
+    let run = register
+        .ask_roadmap_run(&person("sam"), asking_qa(epic_scope(), None), when(1))
+        .unwrap()
+        .run;
+    assert_eq!(run.qa, Some(QaAsk::default()));
+    // Stopped, its report is refused.
+    claim(&register, &mac("sam"), &run.id, "stopped", when(2));
+    register
+        .stop_roadmap_run(&person("sam"), &run.id, when(3))
+        .unwrap();
+    refused(
+        register.complete_roadmap_run(
+            &mac("sam"),
+            &run.id,
+            CompleteRoadmapRunRequest {
+                report: RunReport::Qa(qa_report()),
+                thread: thread("thr_qa"),
+                model: "claude-opus-5-5".to_owned(),
+            },
+            when(4),
+        ),
+        ErrorCode::InvalidTransition,
+    );
+    assert_eq!(
+        qa_coverage(&register, &person("sam"), QaCoverageQuery::default()),
+        vec![QaCoverage::NeverRun]
+    );
+    // The local register holds no roadmap.
+    refused(
+        local().read_qa_coverage(&person("sam"), QaCoverageQuery::default(), when(0)),
+        ErrorCode::NotAllowed,
+    );
 }

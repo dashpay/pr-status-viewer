@@ -78,8 +78,9 @@ pub use roadmap::{
 };
 pub use runs::{
     AskRoadmapRunRequest, AskRoadmapRunResponse, ClaimRoadmapRunRequest, ClaimRoadmapRunResponse,
-    CompleteRoadmapRunRequest, FailRoadmapRunRequest, ListRoadmapRunsQuery, RoadmapRunResponse,
-    RoadmapRunView, RoadmapRunsResponse, ScopeKind, ScopeRuns,
+    CompleteRoadmapRunRequest, EpicQa, FailRoadmapRunRequest, ListRoadmapRunsQuery,
+    QaCoverageQuery, QaCoverageResponse, RoadmapRunResponse, RoadmapRunView, RoadmapRunsResponse,
+    ScopeKind, ScopeRuns,
 };
 pub use work::{
     ActionResponse, ActionsResponse, ClaimJobResponse, ClaimRequest, CompleteActionRequest,

@@ -1,16 +1,17 @@
-//! Calls about runs of roadmap jobs, such as "What's left?": a person asks
-//! for one about an epic or a category, reads them and stops one; a
-//! computer of theirs takes it, hands in its thread's report, or says that
-//! it failed.
+//! Calls about runs of roadmap jobs, such as "What's left?" and QA: a
+//! person asks for one about an epic, a category or everything, reads them
+//! and stops one; a computer of theirs takes it, hands in its thread's
+//! report, or says that it failed. And what QA has shown of each epic.
 //!
 //! Every rule is core's (`decisions_core::roadmap::runs`): what may be
 //! asked about and which repository its thread runs in (`scope_target`),
-//! when a person's second run is not asked for (`open_run`: one open run
-//! per kind, scope and asker), who may take, hand in,
-//! fail and stop one, when one that waits or runs is given up, what its
-//! thread is given (`build_input`) and what makes a report unusable. The
-//! engine loads, asks core, stores what core allowed, and announces the
-//! change (`ChangeEvent::RoadmapRun`).
+//! what a QA run is asked to test (`qa::ask_of`), when a person's second
+//! run is not asked for (`open_run`: one open run per kind, scope and
+//! asker), who may take, hand in, fail and stop one, when one that waits or
+//! runs is given up, what its thread is given (`build_input`), what makes a
+//! report unusable, and what QA has shown of an epic
+//! (`QaCoverageResponse::of`). The engine loads, asks core, stores what
+//! core allowed, and announces the change (`ChangeEvent::RoadmapRun`).
 //!
 //! Like the rest of the roadmap this lives only in the team's register.
 //! The register reads nothing from GitHub and starts no thread. Taking,
@@ -21,12 +22,14 @@ use chrono::{DateTime, Utc};
 use decisions_core::api::{
     ApiError, AskRoadmapRunRequest, AskRoadmapRunResponse, ClaimRoadmapRunRequest,
     ClaimRoadmapRunResponse, CompleteRoadmapRunRequest, FailRoadmapRunRequest,
-    ListRoadmapRunsQuery, RoadmapRunResponse, RoadmapRunView, RoadmapRunsResponse, ScopeRuns,
+    ListRoadmapRunsQuery, QaCoverageQuery, QaCoverageResponse, RoadmapRunResponse, RoadmapRunView,
+    RoadmapRunsResponse, ScopeRuns,
 };
 use decisions_core::ids::RoadmapRunId;
 use decisions_core::port::{self, Endpoint};
-use decisions_core::roadmap::runs::whats_left::{RunWorld, build_input, scope_target};
-use decisions_core::roadmap::runs::{RoadmapRun, RunError, RunInput, RunKind, open_run};
+use decisions_core::roadmap::runs::{
+    RoadmapRun, RunError, RunInput, RunWorld, build_input, open_run, qa, scope_target,
+};
 
 use super::roadmap::Book;
 use super::{Caller, Ctx, Register};
@@ -37,10 +40,10 @@ fn held_run(conn: &rusqlite::Connection, id: &RoadmapRunId) -> Run<RoadmapRun> {
     rows::roadmap_run(conn, id)?.ok_or_else(|| RunError::NoSuchRun(id.clone()).into())
 }
 
-/// The input of a run of `kind` about `run`'s scope, built from the
-/// register's records as they are now, with `previous`, the last answer
-/// about the same scope. `Err` is why it cannot be built: the scope is
-/// gone.
+/// The input of `run`, built by core from the register's records as they
+/// are now: for "What's left?" with `previous`, the last answer about the
+/// same scope, for QA with what the person asked to test. `Err` is why it
+/// cannot be built: the scope is gone.
 fn input_for(
     ctx: &Ctx<'_>,
     book: &Book,
@@ -54,11 +57,7 @@ fn input_for(
         questions: &book.questions,
         expectations: &book.expectations,
     };
-    match run.kind {
-        RunKind::WhatsLeft => {
-            build_input(&world, &run.scope, &run.repo, previous).map(RunInput::WhatsLeft)
-        }
-    }
+    build_input(&world, run, previous)
 }
 
 /// Gives up `run` when it waited too long or its hold ran out (core's
@@ -74,11 +73,12 @@ fn given_up(ctx: &mut Ctx<'_>, run: &mut RoadmapRun, now: DateTime<Utc>) -> Run<
 }
 
 impl Register {
-    /// Asks for a run about one epic or one category, for a computer of
-    /// the caller's to run. Core says what may be asked about and which
-    /// repository its thread runs in. While a run of the same kind about
-    /// the same scope that the caller asked for waits or runs, that run is
-    /// the answer and nothing is stored; another person's open run is no
+    /// Asks for a run about one epic, one category or (QA only)
+    /// everything, for a computer of the caller's to run. Core says what
+    /// may be asked about, which repository its thread runs in, and what a
+    /// QA run is asked to test. While a run of the same kind about the
+    /// same scope that the caller asked for waits or runs, that run is the
+    /// answer and nothing is stored; another person's open run is no
     /// reason not to ask. A run of the scope that waited too long, or
     /// whose computer went away, is given up first.
     pub fn ask_roadmap_run(
@@ -89,6 +89,7 @@ impl Register {
     ) -> Result<AskRoadmapRunResponse, ApiError> {
         caller.gate(port::AskRoadmapRun::NAME)?;
         self.roadmap_is_the_teams()?;
+        let asked = qa::ask_of(request.kind, request.qa.clone())?;
         self.write(now, |ctx| {
             let mut runs = rows::open_roadmap_runs(ctx.conn, request.kind, &request.scope)?;
             if let Some(open) = open_run(&runs, request.kind, &request.scope, &caller.login, now) {
@@ -111,9 +112,9 @@ impl Register {
                 questions: &book.questions,
                 expectations: &book.expectations,
             };
-            let (title, repo) = scope_target(&world, &request.scope)?;
+            let (title, repo) = scope_target(request.kind, &world, &request.scope)?;
             let number = rows::next_number(ctx.conn, Numbered::RoadmapRuns)?;
-            let run = RoadmapRun::ask(
+            let mut run = RoadmapRun::ask(
                 ctx.new_id("run", number, RoadmapRunId::parse)?,
                 request.kind,
                 request.scope,
@@ -122,6 +123,7 @@ impl Register {
                 &caller.login,
                 now,
             );
+            run.qa = asked;
             rows::insert_roadmap_run(ctx.conn, number, &run)?;
             ctx.notify_roadmap_run(&run.id)?;
             Ok(AskRoadmapRunResponse {
@@ -149,6 +151,34 @@ impl Register {
             Ok(RoadmapRunsResponse {
                 scopes: ScopeRuns::list(&runs, &query, &caller.login, now),
             })
+        })
+    }
+
+    /// What QA has shown of the epics of one scope: one epic, the open
+    /// epics of a category, or every open epic (core's
+    /// `QaCoverageResponse::of`), with the branch a QA run of it would
+    /// test. Anyone signed in may read it, an agent's device too.
+    pub fn read_qa_coverage(
+        &self,
+        caller: &Caller,
+        query: QaCoverageQuery,
+        _now: DateTime<Utc>,
+    ) -> Result<QaCoverageResponse, ApiError> {
+        caller.gate(port::ReadQaCoverage::NAME)?;
+        self.roadmap_is_the_teams()?;
+        self.plain_read(|conn| {
+            let runs = rows::answered_qa_runs(conn)?;
+            let epics = rows::load_epics(conn)?;
+            let categories = rows::categories(conn)?;
+            // Only the epics and the categories are looked at.
+            let world = RunWorld {
+                categories: &categories,
+                epics: &epics,
+                decisions: &[],
+                questions: &[],
+                expectations: &[],
+            };
+            Ok(QaCoverageResponse::of(&world, &runs, &query)?)
         })
     }
 

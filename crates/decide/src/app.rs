@@ -18,8 +18,8 @@ use decisions_core::api::{
     EditOptionRequest, Empty, EpicFilter, EpicView, ErrorCode, ExpectationFilter,
     FileDecisionRequest, FileDraftRequest, FindDecisionsQuery, ListDecisionsQuery,
     ListExpectationsQuery, ListOrder, ListQuestionsQuery, ListRoadmapRunsQuery, Page,
-    QuestionFilter, ReadRoadmapQuery, RegradeRequest, RoadmapView, StatusFilter,
-    UpdateDecisionRequest, VersionQuery,
+    QaCoverageQuery, QuestionFilter, ReadRoadmapQuery, RegradeRequest, RoadmapView, ScopeKind,
+    StatusFilter, UpdateDecisionRequest, VersionQuery,
 };
 use decisions_core::decision::{DecisionOption, OptionSource, Visibility};
 use decisions_core::edit::FieldChange;
@@ -27,12 +27,12 @@ use decisions_core::event::CommentKind;
 use decisions_core::filing::NewDecision;
 use decisions_core::ids::{
     CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, LinkId, Login, OptionId,
-    QuestionId, Repo, TeamName, ThreadId,
+    QuestionId, Repo, RoadmapRunId, TeamName, ThreadId,
 };
 use decisions_core::limits::{DEFAULT_FIND_LIMIT, MAX_PAGE_SIZE};
 use decisions_core::link::{Direction, LinkTarget, NewLink, WorkBrief};
 use decisions_core::port;
-use decisions_core::roadmap::runs::{RunKind, RunScope};
+use decisions_core::roadmap::runs::{QaCoverage, RunKind, RunScope};
 use decisions_core::roadmap::{Epic, Item};
 use decisions_core::schema;
 use serde_json::{Map, Value, json};
@@ -40,8 +40,8 @@ use tokio::sync::Mutex;
 
 use crate::cli::{
     CategoryCommand, Cli, Command, EpicCommand, ExampleKind, ExpectationCommand, Input, Involving,
-    LinkCommand, OptionCommand, OptionFields, QuestionCommand, SchemaKind, Search, Show,
-    TeamCommand, Where,
+    LinkCommand, OptionCommand, OptionFields, QuestionCommand, RunCommand, SchemaKind, Search,
+    Show, TeamCommand, Where,
 };
 use crate::guide::{GUIDE, example_filing};
 use crate::keys::{draft_key, filing_key};
@@ -549,6 +549,9 @@ impl App {
             Command::Category {
                 action: CategoryCommand::WhatsLeft { name },
             } => self.whats_left(RunScope::Category { category: name }).await,
+            Command::Run {
+                action: RunCommand::Read { id },
+            } => self.roadmap_run(&id).await,
             Command::Team {
                 action: TeamCommand::List,
             } => self.teams().await,
@@ -1494,6 +1497,7 @@ impl App {
             }
             EpicCommand::Read { id } => self.epic(&id).await,
             EpicCommand::WhatsLeft { id } => self.whats_left(RunScope::Epic { epic: id }).await,
+            EpicCommand::Qa { id } => self.epic_qa(&id).await,
             EpicCommand::Find {
                 text,
                 item,
@@ -1872,6 +1876,7 @@ impl App {
         match &scope {
             RunScope::Epic { epic } => query.epic = Some(epic.clone()),
             RunScope::Category { category } => query.category = Some(category.clone()),
+            RunScope::Everything => query.about = Some(ScopeKind::Everything),
         }
         let found = hub
             .roadmap_runs(query)
@@ -1898,6 +1903,44 @@ impl App {
         Ok(Output::new(
             render::whats_left(&scope, latest, answer),
             json!({ "scope": scope, "latest": latest, "answer": answer }),
+        ))
+    }
+
+    /// `decide run read`: where one run of a roadmap job stands, and its
+    /// answer once it has one. Read only: the thread of a QA run reads its
+    /// own run with it between steps, to know when it was stopped.
+    pub async fn roadmap_run(&self, id: &RoadmapRunId) -> Outcome {
+        let hub = self.hub().await?;
+        let run = hub.roadmap_run(id).await.map_err(team_only)?.run;
+        Ok(Output::new(render::run(&run), json!({ "run": run })))
+    }
+
+    /// `decide epic qa`: what QA has shown of one epic, the latest finished
+    /// QA run that had it in scope, and how each check that covers it came
+    /// out. Read only: a person asks for QA, in the app or on the web page.
+    pub async fn epic_qa(&self, id: &EpicId) -> Outcome {
+        let hub = self.hub().await?;
+        let shown = hub
+            .qa_coverage(QaCoverageQuery {
+                epic: Some(id.clone()),
+                ..QaCoverageQuery::default()
+            })
+            .await
+            .map_err(team_only)?;
+        let coverage = shown
+            .epics
+            .into_iter()
+            .find(|held| &held.epic == id)
+            .map_or(QaCoverage::NeverRun, |held| held.coverage);
+        let run = match &coverage {
+            QaCoverage::Tested { run, .. } | QaCoverage::NotCovered { run, .. } => {
+                Some(hub.roadmap_run(run).await.map_err(team_only)?.run)
+            }
+            QaCoverage::NeverRun => None,
+        };
+        Ok(Output::new(
+            render::epic_qa(id, &coverage, run.as_ref()),
+            json!({ "epic": id, "coverage": coverage, "run": run, "branch": shown.branch }),
         ))
     }
 

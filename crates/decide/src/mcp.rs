@@ -13,7 +13,7 @@ use decisions_core::decision::Visibility;
 use decisions_core::edit::FieldChange;
 use decisions_core::ids::{
     CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, Login, QuestionId, Repo,
-    TeamName, ThreadId,
+    RoadmapRunId, TeamName, ThreadId,
 };
 use decisions_core::link::{Direction, NewLink};
 use decisions_core::roadmap::runs::RunScope;
@@ -506,6 +506,24 @@ pub fn tools() -> Vec<Tool> {
             ),
         },
         Tool {
+            name: "epics_qa",
+            description: "Read what QA has shown of one epic, which a person asked for: the latest finished QA run on a local network that had it in scope, how many of the checks that cover it passed, and each of those checks with its verdict and note; or that no check covers it, or that no QA run had it in scope. Read only: you cannot ask for one.",
+            input_schema: arguments(
+                vec![("id", text("The epic's id, such as R-3."))],
+                &["id"],
+                vec![],
+            ),
+        },
+        Tool {
+            name: "runs_read",
+            description: "Read one run of a roadmap job, such as \"What's left?\" or QA: where it stands (asked, running, done, failed or stopped) and its answer once it has one. The thread of a QA run reads its own run with this between steps, and stops when it is stopped. Read only.",
+            input_schema: arguments(
+                vec![("id", text("The run's id, such as run_4."))],
+                &["id"],
+                vec![],
+            ),
+        },
+        Tool {
             name: "categories_list",
             description: "List the roadmap's categories, with how many open and closed epics each has. Read only.",
             input_schema: arguments(vec![], &[], vec![]),
@@ -531,6 +549,12 @@ pub fn tools() -> Vec<Tool> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CategoryNameArgs {
     name: CategoryName,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunIdArgs {
+    id: RoadmapRunId,
 }
 
 #[derive(Debug, Deserialize)]
@@ -907,6 +931,14 @@ pub async fn call_tool(app: &App, name: &str, arguments: Value) -> Option<Outcom
             Ok(args) => app.whats_left(RunScope::Epic { epic: args.id }).await,
             Err(failure) => Err(failure),
         },
+        "epics_qa" => match read_arguments::<EpicIdArgs>(name, arguments) {
+            Ok(args) => app.epic_qa(&args.id).await,
+            Err(failure) => Err(failure),
+        },
+        "runs_read" => match read_arguments::<RunIdArgs>(name, arguments) {
+            Ok(args) => app.roadmap_run(&args.id).await,
+            Err(failure) => Err(failure),
+        },
         "categories_list" => match read_arguments::<NoArgs>(name, arguments) {
             Ok(NoArgs {}) => app.categories().await,
             Err(failure) => Err(failure),
@@ -1044,7 +1076,7 @@ pub async fn handle(app: &App, line: &str) -> Option<Value> {
                         "title": "Decisions register",
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. Call decisions_guide once before the first filing. The expectations_, questions_, epics_, categories_ and teams_ tools only read: use epics_find with `item` to see which epic your work belongs to, and epics_whats_left for what a person last learned is left of it.",
+                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. Call decisions_guide once before the first filing. The expectations_, questions_, epics_, categories_, runs_ and teams_ tools only read: use epics_find with `item` to see which epic your work belongs to, epics_whats_left for what a person last learned is left of it, and epics_qa for what QA last showed of it.",
                 }),
             )
         }
