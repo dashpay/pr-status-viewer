@@ -191,13 +191,15 @@ describe("epicSlipOf", () => {
 });
 
 describe("oneEpicViewOf", () => {
-  it("should add why it slipped to the view a list shows", () => {
+  it("should add why it slipped, and where each item stands, to the view a list shows", () => {
     const records = world([keys()]);
     const one = oneEpicViewOf(epic(), records, noon(2027, 1, 20));
     expect(one.slip?.level).toBe("late");
-    const { slip, ...rest } = one;
+    const { slip, itemStates, ...rest } = one;
     expect(slip).toBeDefined();
+    expect(itemStates).toHaveLength(epic().items.length);
     expect(rest).toEqual(epicViewOf(epic(), records, noon(2027, 1, 20)));
     expect("slip" in epicViewOf(epic(), records, noon(2027, 1, 20))).toBe(false);
+    expect("itemStates" in epicViewOf(epic(), records, noon(2027, 1, 20))).toBe(false);
   });
 });

@@ -20,6 +20,7 @@
       ],
       "joined": 4,
       "categoriesSet": 1,
+      "areasSet": 1,
       "leftAlone": 1,
       "skipped": {
         "held": 0,
@@ -30,7 +31,8 @@
         "joinedTwice": 0,
         "unknownCategory": 0,
         "unknownProject": 0,
-        "refused": 0
+        "refused": 0,
+        "areasSet": 0
       }
     },
     "notes": "Three wallet backup items made one new epic. The flaky test fits no epic.",
@@ -54,6 +56,7 @@
         "summary": null,
         "category": null,
         "project": "dashpay/platform",
+        "areas": [],
         "state": "open",
         "items": 0,
         "examples": []
@@ -64,6 +67,7 @@
         "summary": null,
         "category": null,
         "project": null,
+        "areas": [],
         "state": "open",
         "items": 0,
         "examples": []

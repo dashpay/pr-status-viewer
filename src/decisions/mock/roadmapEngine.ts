@@ -1,8 +1,11 @@
 // The mock backend's copy of core's rules for the roadmap
 // (`crates/decisions-core/src/roadmap/`): how an epic and a category are made
-// (`mod.rs`), every way an epic changes and what the import and the automatic
+// (`mod.rs`), the areas and the one table that guesses an epic's area
+// (`area.rs`), every way an epic changes and what the import and the automatic
 // grouping may not change (`change.rs`), what is in an epic's way (`way.rs`),
-// and the views worked out for a caller (`api/roadmap.rs`). Only the mock uses
+// where each item stands and what a category adds up to (`progress.rs`), what
+// a category has done and has left, item by item (`detail.rs`), and the views
+// worked out for a caller (`api/roadmap.rs`). Only the mock uses
 // this; the UI shows what the backend's views say and never works a rule out
 // itself. Every refusal carries core's code and core's sentence.
 //
@@ -20,21 +23,36 @@ import type {
   EpicFilter,
   EpicId,
   EpicItem,
+  EpicItemReport,
+  EpicItemState,
+  EpicJoin,
   EpicObserved,
+  EpicProgress,
   EpicSkipped,
   EpicView,
   Expectation,
+  GithubState,
   InTheWay,
   IssueRef,
+  ItemState,
   NewEpic,
   Problem,
   Question,
   GroupingRun,
   LastGrouping,
+  Login,
+  PartDetail,
+  PartItem,
+  RoadmapArea,
   RoadmapSource,
   RoadmapView,
+  Rollup,
+  Sighting,
+  Tally,
 } from "../types";
+import { ROADMAP_AREAS } from "../types";
 import { isOpenStatus } from "./engine";
+import { cleanText } from "./groupingEngine";
 import { dayOf, invalid, isOpen as isOpenExpectation, Tree } from "./expectationEngine";
 import { isOpenQuestion } from "./questionEngine";
 
@@ -48,6 +66,7 @@ export const MAX_CATEGORY_SUMMARY_CHARS = 1000;
 export const MAX_EPIC_ISSUE_REPORTS = 500;
 export const MAX_OBSERVED_TEXT_CHARS = 300;
 export const MAX_URL_CHARS = 2000;
+export const MAX_EPIC_ITEM_REPORTS = 200;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const iso = (now: number) => new Date(now).toISOString();
@@ -124,6 +143,61 @@ export function hasItem(epic: Epic, item: EpicItem): boolean {
   return epic.items.some((join) => sameItem(join.item, item));
 }
 
+// Core's `area.rs`: the one table that guesses an epic's area.
+const CORE_REPOSITORIES = ["dashpay/dash", "dashpay/rust-dashcore"];
+const MOBILE_REPOSITORIES = ["dashpay/dashwallet-ios", "dashpay/dash-wallet", "dashpay/dashj"];
+
+/** Core's `Area::of_project`: Core for dashpay/dash and rust-dashcore, Mobile for the three wallet repositories, Platform for every other and for none. */
+export function areaOfProject(project: string | null): RoadmapArea {
+  if (project == null) return "platform";
+  if (CORE_REPOSITORIES.some((known) => same(known, project))) return "core";
+  if (MOBILE_REPOSITORIES.some((known) => same(known, project))) return "mobile";
+  return "platform";
+}
+
+/** Core's `area_set`: each area once, in the order of `ROADMAP_AREAS`. */
+export function areaSet(areas: readonly RoadmapArea[]): RoadmapArea[] {
+  return ROADMAP_AREAS.filter((area) => areas.includes(area));
+}
+
+/** Core's `Epic::effective_areas`: the areas set, or the one guessed from its project. */
+export function effectiveAreas(epic: Epic): { areas: RoadmapArea[]; guessed: boolean } {
+  const stored = epic.areas ?? [];
+  return stored.length === 0 ? { areas: [areaOfProject(epic.project)], guessed: true } : { areas: areaSet(stored), guessed: false };
+}
+
+/** Core's `GithubState::progress`. */
+export function githubProgress(state: GithubState): "open" | "done" | "dropped" {
+  if (state === "open") return "open";
+  return state === "completed" || state === "merged" ? "done" : "dropped";
+}
+
+/** Core's `GithubState::fits`. */
+export function githubStateFits(state: GithubState, item: EpicItem): boolean {
+  if (item.kind === "issue") return state === "open" || state === "completed" || state === "notPlanned" || state === "duplicate";
+  if (item.kind === "pullRequest") return state === "open" || state === "merged" || state === "closed";
+  return false;
+}
+
+/** Core's `Sighting::problems`. */
+export function sightingProblems(seen: Sighting, field: string, item: EpicItem): Problem[] {
+  const problems: Problem[] = [];
+  if (!seen.title.trim()) problems.push({ field: `${field}.title`, message: "The title is empty." });
+  else tooLong(problems, `${field}.title`, "The title", seen.title, MAX_OBSERVED_TEXT_CHARS);
+  if (!githubStateFits(seen.state, item)) {
+    problems.push({ field: `${field}.state`, message: `The ${describeItem(item)} cannot be in that state on GitHub.` });
+  }
+  if (seen.state === "open" && seen.closedAt != null) {
+    problems.push({ field: `${field}.closedAt`, message: "Something open on GitHub has no time it was closed." });
+  }
+  return problems;
+}
+
+/** Core's `Sighting::same_sight`. */
+function sameItemSight(a: Sighting, b: Sighting): boolean {
+  return a.title === b.title && a.state === b.state && a.closedAt === b.closedAt;
+}
+
 function tooLong(problems: Problem[], field: string, what: string, text: string, max: number) {
   const length = chars(text);
   if (length > max) problems.push({ field, message: `${what} is ${length} characters long; the most is ${max}.` });
@@ -150,6 +224,7 @@ export function epicProblems(epic: Epic): Problem[] {
     if ((join.item.kind === "issue" || join.item.kind === "pullRequest") && join.item.number === 0) {
       problems.push({ field: `${field}.number`, message: "The number must be above zero." });
     }
+    if (join.seen) problems.push(...sightingProblems(join.seen, `${field}.seen`, join.item));
     if (epic.items.slice(0, index).some((earlier) => sameItem(earlier.item, join.item))) {
       problems.push({ field, message: `The ${describeItem(join.item)} is listed twice.` });
     }
@@ -236,16 +311,18 @@ export function holderOf(epics: readonly Epic[], item: EpicItem, except: EpicId)
   return epics.find((epic) => epic.id !== except && hasItem(epic, item)) ?? null;
 }
 
-/** Core's `Epic::from_new`: open at version 1 with nothing joined. A person holds the title, and the summary, category, project and GitHub issue they gave. */
+/** Core's `Epic::from_new`: open at version 1 with nothing joined. A person holds the title, and the summary, category, project, GitHub issue and areas they gave. */
 export function epicFromNew(fresh: NewEpic, id: EpicId, by: RoadmapSource, now: number): Epic {
   const summary = fresh.summary?.trim() || null;
   const person = isPerson(by);
+  const areas = areaSet(fresh.areas ?? []);
   const epic: Epic = {
     id,
     title: fresh.title.trim(),
     summary,
     category: fresh.category ?? null,
     project: fresh.project ?? null,
+    areas,
     anchor: fresh.anchor ?? null,
     items: [],
     leftOut: [],
@@ -258,6 +335,7 @@ export function epicFromNew(fresh: NewEpic, id: EpicId, by: RoadmapSource, now: 
       state: false,
       project: person && fresh.project != null,
       anchor: person && fresh.anchor != null,
+      areas: person && areas.length > 0,
     },
     observed: null,
     version: 1,
@@ -275,7 +353,7 @@ function titleFromIssue(title: string): string {
   return [...first].slice(0, MAX_EPIC_TITLE_CHARS).join("").trim();
 }
 
-/** Core's `Epic::from_issue`: the import. Open, or done when the issue is closed; nothing is held. */
+/** Core's `Epic::from_issue`: the import. It starts open, or done when the issue was already closed, in no area; nothing is held. Only a person changes its state after. */
 export function epicFromIssue(anchor: IssueRef, seen: EpicObserved, id: EpicId, now: number): Epic {
   let problems = observedProblems(seen, "observed");
   if (anchor.number === 0) problems.push({ field: "anchor.number", message: "The number must be above zero." });
@@ -285,12 +363,13 @@ export function epicFromIssue(anchor: IssueRef, seen: EpicObserved, id: EpicId, 
     summary: null,
     category: null,
     project: anchor.repo,
+    areas: [],
     anchor,
     items: [],
     leftOut: [],
     state: seen.open ? { state: "open" } : { state: "done", at: iso(now) },
     madeBy: { kind: "import" },
-    held: { title: false, summary: false, category: false, state: false, project: false, anchor: false },
+    held: { title: false, summary: false, category: false, state: false, project: false, anchor: false, areas: false },
     observed: seen,
     version: 1,
     createdAt: iso(now),
@@ -310,11 +389,12 @@ export const EPIC_FIELD_LABEL: Record<EpicField, string> = {
   anchor: "the GitHub issue",
   state: "the state",
   items: "what belongs to it",
+  areas: "the areas",
 };
 
 /** Core's `Epic::holds`: every field a person can set. What belongs to the epic is not held as a whole. */
 export function holds(epic: Epic, field: EpicField): boolean {
-  return field === "items" ? false : epic.held[field];
+  return field === "items" ? false : (epic.held[field] ?? false);
 }
 
 /** Core's `EpicError::VersionConflict`, as the API says it. */
@@ -348,6 +428,8 @@ function setField(epic: Epic, change: EpicChange, now: number): Epic {
       // Putting it in the state it is in keeps the time it got there.
       if (change.value === epic.state.state) return epic;
       return { ...epic, state: change.value === "open" ? { state: "open" } : { state: change.value, at: iso(now) } };
+    case "areas":
+      return { ...epic, areas: areaSet(change.value) };
   }
 }
 
@@ -402,7 +484,7 @@ export function joinItem(epic: Epic, item: EpicItem, by: RoadmapSource, expected
   const changed: Epic = {
     ...epic,
     leftOut: epic.leftOut.filter((left) => !sameItem(left, item)),
-    items: [...epic.items, { item, by, at: iso(now) }],
+    items: [...epic.items, { item, by, at: iso(now) } as EpicJoin],
   };
   const last = `items[${changed.items.length - 1}]`;
   const problems = epicProblems(changed)
@@ -465,22 +547,70 @@ function sameSight(a: EpicObserved, b: EpicObserved): boolean {
 
 /**
  * Core's `Epic::see`: notes what an app saw of the anchor issue. It raises no
- * version. A closed issue marks an open epic done, which does, unless a person
- * holds the state.
+ * version, and nothing else of the epic follows the issue: not even its state
+ * when the issue closes. Only a person marks an epic done.
  */
-export function seeIssue(epic: Epic, seen: EpicObserved, now: number): { epic: Epic; changed: boolean } {
-  let next = epic;
-  let changed = false;
+export function seeIssue(epic: Epic, seen: EpicObserved): { epic: Epic; changed: boolean } {
   if (epic.observed && Date.parse(epic.observed.observedAt) > Date.parse(seen.observedAt)) return { epic, changed: false };
-  if (!epic.observed || !sameSight(epic.observed, seen)) {
-    next = { ...next, observed: seen };
-    changed = true;
+  if (epic.observed && sameSight(epic.observed, seen)) return { epic, changed: false };
+  return { epic: { ...epic, observed: seen }, changed: true };
+}
+
+/**
+ * Core's `Epic::see_item`: notes what an app saw of an issue or a pull
+ * request in the epic. Nothing for an item that is not in it, an older sight
+ * is ignored, the same sight keeps the time it was first seen, and it raises
+ * no version.
+ */
+export function seeItem(epic: Epic, item: EpicItem, seen: Sighting): { epic: Epic; changed: boolean } {
+  if (!inOneEpicOnly(item)) return { epic, changed: false };
+  const at = epic.items.findIndex((join) => sameItem(join.item, item));
+  if (at < 0) return { epic, changed: false };
+  const known = epic.items[at]!.seen;
+  if (known && Date.parse(known.observedAt) > Date.parse(seen.observedAt)) return { epic, changed: false };
+  if (known && sameItemSight(known, seen)) return { epic, changed: false };
+  const items = epic.items.map((join, index) => (index === at ? { ...join, seen } : join));
+  return { epic: { ...epic, items }, changed: true };
+}
+
+/** Core's `EpicItemReport::sighting`: the title cleaned as the grouping's input is (`clean_text`), cut to what is kept. */
+export function reportSighting(report: EpicItemReport): Sighting {
+  return {
+    title: cleanText(report.title, MAX_OBSERVED_TEXT_CHARS),
+    state: report.state,
+    closedAt: report.closedAt,
+    observedAt: report.observedAt,
+  };
+}
+
+/**
+ * Core's `Sighting::no_later_than` and `Observed::no_later_than`: the same
+ * sight, seen no later than `now`, so an app whose clock runs ahead cannot
+ * make every later sight look older.
+ */
+export function noLaterThan<T extends { observedAt: string }>(seen: T, now: number): T {
+  return Date.parse(seen.observedAt) > now ? { ...seen, observedAt: new Date(now).toISOString() } : seen;
+}
+
+/** Core's `ReportEpicItemsRequest::problems`. */
+export function itemReportProblems(items: readonly EpicItemReport[]): Problem[] {
+  const problems: Problem[] = [];
+  if (items.length > MAX_EPIC_ITEM_REPORTS) {
+    problems.push({ field: "items", message: `There are ${items.length} items in this report; the most is ${MAX_EPIC_ITEM_REPORTS}.` });
   }
-  if (next.observed && !next.observed.open && isOpenEpic(next) && !next.held.state) {
-    next = { ...next, state: { state: "done", at: iso(now) }, version: next.version + 1, updatedAt: iso(now) };
-    changed = true;
-  }
-  return { epic: next, changed };
+  items.forEach((report, index) => {
+    const field = `items[${index}]`;
+    if (report.item.kind === "issue" || report.item.kind === "pullRequest") {
+      if (report.item.number === 0) problems.push({ field: `${field}.item.number`, message: "The number must be above zero." });
+      problems.push(...sightingProblems(reportSighting(report), field, report.item));
+    } else {
+      problems.push({ field: `${field}.item`, message: "Only an issue or a pull request is seen on GitHub." });
+    }
+    if (items.slice(0, index).some((earlier) => sameItem(earlier.item, report.item))) {
+      problems.push({ field, message: `The ${describeItem(report.item)} is listed twice.` });
+    }
+  });
+  return problems;
 }
 
 /** Core's `Epic::category_removed`: null when the epic was not in that category. */
@@ -510,6 +640,7 @@ export function joinAmong(
   const other = holderOf(epics, item, id);
   let movedFrom: EpicId | null = null;
   let left: Epic | null = null;
+  let target_ = joined.epic;
   if (other) {
     if (!(moveHere && isPerson(by))) {
       const message = sentence(
@@ -517,11 +648,14 @@ export function joinAmong(
       );
       throw new DecisionsError({ code: "invalid_transition", message, problems: [{ field: "move", message }] });
     }
+    // What was seen of it on GitHub goes with it.
+    const seen = other.items.find((join) => sameItem(join.item, item))?.seen;
     left = leaveItem(other, item, by, other.version, now).epic;
     movedFrom = other.id;
+    if (seen) target_ = { ...target_, items: target_.items.map((join) => (sameItem(join.item, item) ? { ...join, seen } : join)) };
   }
   return {
-    epics: epics.map((epic) => (epic.id === id ? joined.epic : left && epic.id === left.id ? left : epic)),
+    epics: epics.map((epic) => (epic.id === id ? target_ : left && epic.id === left.id ? left : epic)),
     skipped: null,
     movedFrom,
   };
@@ -573,6 +707,159 @@ export interface RoadmapWorld {
   expectations: readonly Expectation[];
 }
 
+// Core's `progress.rs`: where each item stands, and the counts.
+
+type StateAt = { state: ItemState; at: string | null };
+
+/** Core's `decision_state`: open while it waits for its answer; done once answered; dropped when withdrawn, replaced or not a decision. */
+export function decisionState(d: Decision): StateAt {
+  if (isOpenStatus(d.status)) return { state: "open", at: null };
+  const kind = d.status.state;
+  if (kind === "withdrawn" || kind === "replaced" || kind === "notADecision") return { state: "dropped", at: d.updatedAt };
+  return { state: "done", at: d.outcome?.decidedAt ?? d.updatedAt };
+}
+
+/** Core's `Question::closed_at`: its first answer or its withdrawal. */
+function questionClosedAt(q: Question): string | null {
+  if (isOpenQuestion(q)) return null;
+  return q.exchange.find((step) => step.kind === "answered" || step.kind === "withdrawn")?.at ?? q.updatedAt;
+}
+
+/** Core's `Expectation::closed_at`: the last step that declined, confirmed, missed or withdrew it. */
+function expectationClosedAt(e: Expectation): string | null {
+  if (isOpenExpectation(e)) return null;
+  const closing = [...e.exchange]
+    .reverse()
+    .find((step) => step.kind === "declined" || step.kind === "confirmed" || step.kind === "missed" || step.kind === "withdrawn");
+  return closing?.at ?? e.updatedAt;
+}
+
+/** Core's `question_state`: open while it is, done once answered, dropped when withdrawn. */
+export function questionState(q: Question): StateAt {
+  if (q.state.state === "answered") return { state: "done", at: questionClosedAt(q) };
+  if (q.state.state === "withdrawn") return { state: "dropped", at: questionClosedAt(q) };
+  return { state: "open", at: null };
+}
+
+/** Core's `expectation_state`: open while it is, done once met, dropped when it closed any other way. */
+export function expectationState(e: Expectation): StateAt {
+  if (isOpenExpectation(e)) return { state: "open", at: null };
+  return { state: e.state.state === "met" ? "done" : "dropped", at: expectationClosedAt(e) };
+}
+
+/** Core's `github_item_state`: by what an app last saw; not seen until one reported it. */
+export function githubItemState(join: EpicJoin): StateAt {
+  if (!join.seen) return { state: "unseen", at: null };
+  const state = githubProgress(join.seen.state);
+  return { state, at: state === "open" ? null : join.seen.closedAt };
+}
+
+/** Core's `StateIndex::states_of`: where each of the epic's items stands, in the order joined. */
+export function itemStatesOf(epic: Epic, world: RoadmapWorld): EpicItemState[] {
+  return epic.items.map((join): EpicItemState => {
+    const item = join.item;
+    let found: StateAt = { state: "unseen", at: null };
+    if (item.kind === "issue" || item.kind === "pullRequest") found = githubItemState(join);
+    else if (item.kind === "decision") {
+      const d = world.decisions.find((held) => held.id === item.decision);
+      if (d) found = decisionState(d);
+    } else if (item.kind === "question") {
+      const q = world.questions.find((held) => held.id === item.question);
+      if (q) found = questionState(q);
+    } else {
+      const e = world.expectations.find((held) => held.id === item.expectation);
+      if (e) found = expectationState(e);
+    }
+    return { item, state: found.state, at: found.at };
+  });
+}
+
+const emptyTally = (): Tally => ({ done: 0, open: 0, dropped: 0, unseen: 0 });
+
+function addAll(into: Tally, from: Tally) {
+  into.done += from.done;
+  into.open += from.open;
+  into.dropped += from.dropped;
+  into.unseen += from.unseen;
+}
+
+/** Core's `Tally::total`. */
+export function tallyTotal(tally: Tally): number {
+  return tally.done + tally.open + tally.dropped + tally.unseen;
+}
+
+/** Core's `EpicProgress::of`. */
+export function epicProgressOf(states: readonly EpicItemState[]): EpicProgress {
+  const progress: EpicProgress = {
+    all: emptyTally(),
+    issues: emptyTally(),
+    pullRequests: emptyTally(),
+    decisions: emptyTally(),
+    questions: emptyTally(),
+    expectations: emptyTally(),
+  };
+  const kindOf: Record<EpicItem["kind"], keyof EpicProgress> = {
+    issue: "issues",
+    pullRequest: "pullRequests",
+    decision: "decisions",
+    question: "questions",
+    expectation: "expectations",
+  };
+  for (const entry of states) {
+    progress.all[entry.state] += 1;
+    progress[kindOf[entry.item.kind]][entry.state] += 1;
+  }
+  return progress;
+}
+
+/** An empty `Rollup`: core's `Rollup::default`. */
+export const emptyRollup = (): Rollup => ({
+  areas: [],
+  epics: { done: 0, open: 0, dropped: 0 },
+  items: emptyTally(),
+  emptyOpenEpics: 0,
+  inTheWay: { decisions: [], questions: [], expectations: [] },
+});
+
+/**
+ * Core's `Rollup::of`: what these epics add up to, with what is in the way
+ * listed in filing order. Each epic's issues and pull requests come from its
+ * progress; a decision, question or expectation counts once, however many of
+ * the epics hold it.
+ */
+export function rollupOf(views: readonly EpicView[], world: RoadmapWorld): Rollup {
+  const rollup = emptyRollup();
+  const areas: RoadmapArea[] = [];
+  const decisions = new Set<string>();
+  const questions = new Set<string>();
+  const expectations = new Set<string>();
+  const shared = new Set<string>();
+  for (const view of views) {
+    areas.push(...effectiveAreas(view.epic).areas);
+    rollup.epics[view.epic.state.state] += 1;
+    addAll(rollup.items, view.progress.issues);
+    addAll(rollup.items, view.progress.pullRequests);
+    for (const entry of itemStatesOf(view.epic, world)) {
+      if (inOneEpicOnly(entry.item)) continue;
+      const id = describeItem(entry.item);
+      if (shared.has(id)) continue;
+      shared.add(id);
+      rollup.items[entry.state] += 1;
+    }
+    if (isOpenEpic(view.epic) && view.epic.items.length === 0) rollup.emptyOpenEpics += 1;
+    view.inTheWay.decisions.forEach((id) => decisions.add(id));
+    view.inTheWay.questions.forEach((id) => questions.add(id));
+    view.inTheWay.expectations.forEach((id) => expectations.add(id));
+  }
+  rollup.areas = areaSet(areas);
+  rollup.inTheWay = {
+    decisions: world.decisions.filter((d) => decisions.has(d.id)).map((d) => d.id),
+    questions: world.questions.filter((q) => questions.has(q.id)).map((q) => q.id),
+    expectations: world.expectations.filter((e) => expectations.has(e.id)).map((e) => e.id),
+  };
+  return rollup;
+}
+
 /** Core's `EpicView::of`. */
 export function epicViewOf(epic: Epic, world: RoadmapWorld, now: number, tree: Tree = new Tree(world.expectations)): EpicView {
   const today = dayOf(now);
@@ -581,6 +868,7 @@ export function epicViewOf(epic: Epic, world: RoadmapWorld, now: number, tree: T
     const standing = tree.standing(id, today);
     return standing === "late" || standing === "atRisk";
   }).length;
+  const { areas, guessed } = effectiveAreas(epic);
   return {
     epic,
     inTheWay: way,
@@ -589,6 +877,9 @@ export function epicViewOf(epic: Epic, world: RoadmapWorld, now: number, tree: T
       issues: epic.items.filter((join) => join.item.kind === "issue").length,
       pullRequests: epic.items.filter((join) => join.item.kind === "pullRequest").length,
     },
+    areas,
+    areasGuessed: guessed,
+    progress: epicProgressOf(itemStatesOf(epic, world)),
   };
 }
 
@@ -600,10 +891,61 @@ export function allowsEpic(show: EpicFilter, epic: Epic): boolean {
 const folded = (text: string) => text.toLowerCase();
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** The title of a decision, a question or an expectation the register holds: core's `Records::title_of`. */
+function recordTitle(item: EpicItem, world: RoadmapWorld): string | null {
+  if (item.kind === "decision") return world.decisions.find((d) => d.id === item.decision)?.question.trim() ?? null;
+  if (item.kind === "question") return world.questions.find((q) => q.id === item.question)?.question.trim() ?? null;
+  if (item.kind === "expectation") return world.expectations.find((e) => e.id === item.expectation)?.what.trim() ?? null;
+  return null;
+}
+
 /**
- * Core's `RoadmapView::of` and `with_grouping`: categories by title; inside,
- * open epics first, then by title; and the latest run of the automatic
- * grouping as `groupingEngine.ts` views it, when there has been one.
+ * Core's `PartDetail::of`: the done items of every epic of a part, oldest
+ * first and those with no day last; the open items and those not read yet of
+ * its open epics, epic by epic; its open epics with nothing in them; and
+ * whether the viewer decides an open decision in its way. A decision, question
+ * or expectation in several of its epics is listed once.
+ */
+export function partDetailOf(epics: readonly Epic[], inTheWay: InTheWay, world: RoadmapWorld, viewer: Login): PartDetail {
+  const done: PartItem[] = [];
+  const left: PartItem[] = [];
+  const emptyEpics: EpicId[] = [];
+  // What is in several epics is listed once, under the first that lists it.
+  const listed = new Set<string>();
+  for (const epic of epics) {
+    if (isOpenEpic(epic) && epic.items.length === 0) emptyEpics.push(epic.id);
+    const states = itemStatesOf(epic, world);
+    epic.items.forEach((join, index) => {
+      const shared = !inOneEpicOnly(join.item);
+      if (shared && listed.has(describeItem(join.item))) return;
+      const { state, at } = states[index];
+      const entry = (): PartItem => ({ epic: epic.id, item: join.item, title: join.seen ? join.seen.title : recordTitle(join.item, world), state, at });
+      const list = state === "done" ? done : (state === "open" || state === "unseen") && isOpenEpic(epic) ? left : null;
+      if (!list) return;
+      list.push(entry());
+      if (shared) listed.add(describeItem(join.item));
+    });
+  }
+  // Oldest first, those with no day last; the sort is stable. Core orders to the nanosecond, so the
+  // digits below the millisecond break a tie that `Date.parse` cannot see.
+  const key = (entry: PartItem) => (entry.at == null ? Number.POSITIVE_INFINITY : Date.parse(entry.at));
+  const below = (entry: PartItem) => (entry.at == null ? 0 : subMillisecondNanos(entry.at));
+  done.sort((a, b) => key(a) - key(b) || below(a) - below(b));
+  const yours = inTheWay.decisions.some((id) => {
+    const decision = world.decisions.find((d) => d.id === id);
+    return decision != null && isOpenStatus(decision.status) && same(decision.decider, viewer);
+  });
+  return { done, left, emptyEpics, yours };
+}
+
+/**
+ * Core's `RoadmapView::of`, `RoadmapView::read` and `with_grouping`:
+ * categories by title; inside, open epics first, then by title; only the
+ * epics in `area` when one is given, and then only the categories with one;
+ * each part's rollup over every epic of it in that area, whatever `show` lets
+ * through; each part's detail for `detailFor` when it is given (a read with
+ * `detail`); and the latest run of the automatic grouping as
+ * `groupingEngine.ts` views it, when there has been one.
  */
 export function roadmapViewOf(
   categories: readonly Category[],
@@ -612,22 +954,47 @@ export function roadmapViewOf(
   world: RoadmapWorld,
   now: number,
   lastGrouping: LastGrouping | null = null,
+  area: RoadmapArea | null = null,
+  detailFor: Login | null = null,
 ): RoadmapView {
   const tree = new Tree(world.expectations);
   const ordered = [...categories].sort((a, b) => byText(folded(a.title), folded(b.title)) || byText(a.name, b.name));
-  const shown = epics
-    .filter((epic) => allowsEpic(show, epic))
+  const counted = epics
+    .filter((epic) => area == null || effectiveAreas(epic).areas.includes(area))
     .sort(
       (a, b) =>
         Number(isOpenEpic(b)) - Number(isOpenEpic(a)) || byText(folded(a.title), folded(b.title)) || epicNumber(a.id) - epicNumber(b.id),
-    );
+    )
+    .map((epic) => epicViewOf(epic, world, now, tree));
   const inACategory = (epic: Epic) => epic.category != null && categories.some((category) => category.name === epic.category);
-  const view = (epic: Epic) => epicViewOf(epic, world, now, tree);
+  const part = (wanted: (epic: Epic) => boolean) => {
+    const views = counted.filter((view) => wanted(view.epic));
+    const rollup = rollupOf(views, world);
+    const detail =
+      detailFor == null
+        ? undefined
+        : partDetailOf(
+            views.map((view) => view.epic),
+            rollup.inTheWay,
+            world,
+            detailFor,
+          );
+    return { shown: views.filter((view) => allowsEpic(show, view.epic)), rollup, detail };
+  };
+  const sections: CategoryView[] = [];
+  for (const category of ordered) {
+    const { shown, rollup, detail } = part((epic) => epic.category === category.name);
+    // With an area, a category with no epic in it is left out.
+    if (area == null || rollup.epics.done + rollup.epics.open + rollup.epics.dropped > 0) {
+      sections.push(detail ? { category, epics: shown, rollup, detail } : { category, epics: shown, rollup });
+    }
+  }
+  const loose = part((epic) => !inACategory(epic));
   return {
-    categories: ordered.map(
-      (category): CategoryView => ({ category, epics: shown.filter((epic) => epic.category === category.name).map(view) }),
-    ),
-    uncategorized: shown.filter((epic) => !inACategory(epic)).map(view),
+    categories: sections,
+    uncategorized: loose.shown,
+    uncategorizedRollup: loose.rollup,
+    ...(loose.detail ? { uncategorizedDetail: loose.detail } : {}),
     lastGrouping,
   };
 }
@@ -692,4 +1059,10 @@ export function lastGroupingOf(run: GroupingRun, now: number): LastGrouping {
     nextAllowedAt: later(false),
     nextByPersonAt: later(true),
   };
+}
+
+/** The nanoseconds below the millisecond of an RFC 3339 time: "…:00.123456789Z" gives 456789. */
+export function subMillisecondNanos(iso: string): number {
+  const fraction = /\.(\d+)/.exec(iso)?.[1] ?? "";
+  return Number(`${fraction}000000000`.slice(3, 9));
 }

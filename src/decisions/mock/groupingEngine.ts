@@ -1,9 +1,9 @@
 // The mock backend's copy of core's rules for the automatic grouping of the
 // roadmap (`crates/decisions-core/src/roadmap/grouping.rs`): when a run may
-// start, what makes a report unusable, the four things a report may do, and
+// start, what makes a report unusable, the five things a report may do, and
 // what is skipped: because a person holds it or took it out, because the epic
-// is closed, because the report joined the candidate before, or because a new
-// epic names a repository the thread was not given. Only the mock
+// is closed or has its areas already, because the report joined the candidate
+// before, or because a new epic names a repository the thread was not given. Only the mock
 // uses this; the UI shows what the backend's `lastGrouping` says and never
 // works a rule out itself. Every refusal carries core's code and core's
 // sentence.
@@ -34,11 +34,14 @@ import type {
   Login,
   Problem,
   Repo,
+  RoadmapArea,
   RoadmapSource,
 } from "../types";
+import { ROADMAP_AREAS } from "../types";
 import { invalid } from "./expectationEngine";
 import {
   applyEpicChanges,
+  areaSet,
   epicFromNew,
   allowedAt,
   groupedNothing,
@@ -63,6 +66,7 @@ export const MAX_GROUPING_NEW_CATEGORIES = 10;
 export const MAX_GROUPING_NEW_EPICS = 30;
 export const MAX_GROUPING_JOINS = 400;
 export const MAX_GROUPING_CATEGORY_SETTINGS = 100;
+export const MAX_GROUPING_AREA_SETTINGS = 100;
 export const MAX_GROUPING_NOTES_CHARS = 1000;
 export const MAX_GROUPING_KEY_CHARS = 40;
 export const MAX_GROUPING_PROBLEMS = 50;
@@ -85,6 +89,7 @@ export const SKIP_KINDS: readonly GroupingSkipKind[] = [
   "joinedTwice",
   "unknownCategory",
   "unknownProject",
+  "areasSet",
   "refused",
 ];
 
@@ -101,6 +106,7 @@ const noSkips = (): GroupingSkipCounts => ({
   unknownCategory: 0,
   unknownProject: 0,
   refused: 0,
+  areasSet: 0,
 });
 
 /** A time as core's sentences write it: `2026-12-17 12:00:00 UTC`. */
@@ -221,6 +227,7 @@ export function inputOf(
       summary: epic.summary,
       category: epic.category,
       project: epic.project,
+      areas: epic.areas ?? [],
       state: epic.state.state,
       items: epic.items.length,
       examples: [],
@@ -343,6 +350,7 @@ export type GroupingStep =
       /** The report named a repository the input does not name: the epic is made with no project, and that is counted. */
       unknownProject: boolean;
     }
+  | { do: "setAreas"; epic: EpicId; areas: RoadmapArea[] }
   | { do: "setCategory"; epic: EpicId; category: CategoryName }
   | { do: "join"; epic: { existing: EpicId } | { made: string }; item: EpicItem };
 
@@ -371,6 +379,7 @@ function read(report: GroupingReport, input: GroupingInput): { steps: GroupingSt
   count("newEpics", "new epics", report.newEpics.length, MAX_GROUPING_NEW_EPICS);
   count("joins", "joins", report.joins.length, MAX_GROUPING_JOINS);
   count("categoriesSet", "category settings", report.categoriesSet.length, MAX_GROUPING_CATEGORY_SETTINGS);
+  count("areasSet", "area settings", (report.areasSet ?? []).length, MAX_GROUPING_AREA_SETTINGS);
   atMost("notes", "The notes", report.notes.trim(), MAX_GROUPING_NOTES_CHARS);
 
   const names: string[] = [];
@@ -457,6 +466,34 @@ function read(report: GroupingReport, input: GroupingInput): { steps: GroupingSt
     }
   });
 
+  const given: string[] = [];
+  (report.areasSet ?? []).forEach((setting, index) => {
+    const field = `areasSet[${index}]`;
+    const epic = setting.epic.trim();
+    let fits = true;
+    if (!isEpicId(epic)) {
+      add(`${field}.epic`, `"${shown(setting.epic)}" is not the id of an epic, such as R-3.`);
+      fits = false;
+    } else if (!known.has(epic)) {
+      add(`${field}.epic`, `Epic ${epic} was not in the input.`);
+      fits = false;
+    } else if (given.includes(epic)) {
+      add(`${field}.epic`, `Epic ${epic} is given its areas twice.`);
+      fits = false;
+    }
+    const areas: RoadmapArea[] = [];
+    for (const word of setting.areas) {
+      const area = ROADMAP_AREAS.find((known) => known === word.trim().toLowerCase());
+      if (area) areas.push(area);
+      else add(`${field}.areas`, `"${shown(word)}" is not an area: mobile, platform or core.`);
+    }
+    if (setting.areas.length === 0) add(`${field}.areas`, "Name at least one area.");
+    if (fits && areas.length > 0 && areas.length === setting.areas.length) {
+      given.push(epic);
+      steps.push({ do: "setAreas", epic, areas: areaSet(areas) });
+    }
+  });
+
   const candidates = new Map(input.candidates.map((candidate) => [candidate.ref, candidate]));
   report.joins.forEach((join, index) => {
     const field = `joins[${index}]`;
@@ -483,7 +520,7 @@ export function reportProblems(report: GroupingReport, input: GroupingInput): Pr
   return read(report, input).problems;
 }
 
-/** Core's `GroupingReport::steps`: categories, epics, category settings, joins. Refused with every problem when it has one. */
+/** Core's `GroupingReport::steps`: categories, epics, category settings, area settings, joins. Refused with every problem when it has one. */
 export function reportSteps(report: GroupingReport, input: GroupingInput): GroupingStep[] {
   const { steps, problems } = read(report, input);
   if (problems.length) throw invalid(problems);
@@ -527,7 +564,15 @@ export function applySteps(
 ): Applied {
   let categories = [...startCategories];
   let epics = [...startEpics];
-  const outcome: GroupingOutcome = { categoriesMade: [], epicsMade: [], joined: 0, categoriesSet: 0, leftAlone, skipped: noSkips() };
+  const outcome: GroupingOutcome = {
+    categoriesMade: [],
+    epicsMade: [],
+    joined: 0,
+    categoriesSet: 0,
+    areasSet: 0,
+    leftAlone,
+    skipped: noSkips(),
+  };
   const changed: EpicId[] = [];
   const made = new Map<string, EpicId>();
   // The candidates this report has joined to an epic, as a report names them.
@@ -591,6 +636,29 @@ export function applySteps(
         }
         epics = epics.map((epic) => (epic.id === found.id ? applied.epic : epic));
         outcome.categoriesSet += 1;
+        touch(found.id);
+      } catch {
+        skip("refused");
+      }
+    } else if (step.do === "setAreas") {
+      const found = epics.find((epic) => epic.id === step.epic);
+      if (!found) {
+        skip("refused");
+        continue;
+      }
+      // The machine only adds: never to an epic that has areas, or whose areas a person holds.
+      if ((found.areas ?? []).length > 0 || found.held.areas) {
+        skip("areasSet");
+        continue;
+      }
+      try {
+        const applied = applyEpicChanges(found, [{ field: "areas", value: step.areas }], MACHINE, found.version, now);
+        if (applied.skipped.length) {
+          skip("areasSet");
+          continue;
+        }
+        epics = epics.map((epic) => (epic.id === found.id ? applied.epic : epic));
+        outcome.areasSet += 1;
         touch(found.id);
       } catch {
         skip("refused");

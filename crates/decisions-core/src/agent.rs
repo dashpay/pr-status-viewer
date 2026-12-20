@@ -44,8 +44,9 @@ use AgentAccess::{Allowed, Denied, Limited};
 /// its threads the answer (only a person asks or answers, and only a
 /// person's own computer acts in T3 Code), every change to the roadmap
 /// (making and changing epics, joining and taking out items, categories,
-/// and reporting the epic issues an app saw: the roadmap is the team's
-/// plan, and a token in a file is not a person on the team's list),
+/// and reporting the epic issues an app saw and the issues and pull
+/// requests in epics: the roadmap is the team's plan, and a token in a
+/// file is not a person on the team's list),
 /// taking a run of the roadmap's automatic grouping, handing one in and
 /// failing one (the thread that groups could reach a token in a file, and
 /// must never be able to hand in a grouping of its own), asking for a run
@@ -127,6 +128,7 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::PutCategory::NAME, Denied),
     (port::RemoveCategory::NAME, Denied),
     (port::ReportEpicIssues::NAME, Denied),
+    (port::ReportEpicItems::NAME, Denied),
     (port::ClaimGrouping::NAME, Denied),
     (port::CompleteGrouping::NAME, Denied),
     (port::FailGrouping::NAME, Denied),
@@ -337,6 +339,7 @@ mod tests {
             | "putCategory"
             | "removeCategory"
             | "reportEpicIssues"
+            | "reportEpicItems"
             | "claimGrouping"
             | "completeGrouping"
             | "failGrouping"
@@ -434,6 +437,7 @@ mod tests {
             "putCategory",
             "removeCategory",
             "reportEpicIssues",
+            "reportEpicItems",
             "claimGrouping",
             "completeGrouping",
             "failGrouping",

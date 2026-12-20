@@ -220,7 +220,6 @@ pub fn run() {
             decisions::commands::decisions_inbox,
             decisions::commands::decisions_confirm_draft,
             decisions::commands::decisions_dismiss_draft,
-            decisions::commands::decisions_goals,
             decisions::commands::decisions_people,
             decisions::commands::decisions_add_person,
             decisions::commands::decisions_remove_person,

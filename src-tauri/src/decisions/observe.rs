@@ -368,6 +368,10 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             // The roadmap's epic issues, at most every thirty minutes a
             // project (`roadmap.rs`).
             self.import_epics_after_snapshot().await;
+            // Where the issues and pull requests of open epics stand, at
+            // most every five minutes, each read at most every thirty
+            // (`items.rs`).
+            self.report_epic_items_after_snapshot().await;
         }
     }
 }

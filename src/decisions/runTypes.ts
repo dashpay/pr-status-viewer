@@ -237,7 +237,9 @@ export interface AskRoadmapRunResponse {
 export interface WhatsLeftItem {
   ref: string;
   kind: "issue" | "pullRequest" | "decision" | "question" | "expectation";
+  /** A decision's, question's or expectation's own; an issue's or pull request's as an app last saw it on GitHub. */
   title: string | null;
+  /** The record's own state, or where an issue or pull request stood when last seen (core's `GithubState::label`, such as "merged"). */
   state: string | null;
 }
 

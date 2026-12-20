@@ -4,10 +4,15 @@
 //!
 //! | Change | By a person | By the import or the machine |
 //! | --- | --- | --- |
-//! | [`Epic::apply`]: title, summary, category, state, project, GitHub issue | made, and the field is then held | made, unless the field is held: then skipped |
+//! | [`Epic::apply`]: title, summary, category, state, project, GitHub issue, areas | made, and the field is then held | made, unless the field is held: then skipped |
 //! | [`Epic::join`] | made; the item is forgotten as taken out | made, unless a person took the item out: then skipped |
 //! | [`Epic::leave`] | made; the item is remembered as taken out (refused when no more can be remembered) | never made: skipped. Only a person takes something out |
-//! | [`Epic::see`] (what an app saw on GitHub) | not a person's | the import's: a closed issue marks the epic done unless the state is held |
+//! | [`Epic::see`] (what an app saw of its GitHub issue) | not a person's | the import's: noted, and nothing else of the epic follows it |
+//! | [`Epic::see_item`] (what an app saw of an issue or a pull request in it) | not a person's | an app's: noted on the item, and nothing else of the epic follows it |
+//!
+//! Only a person changes an epic's state. Its GitHub issue closing, or
+//! every issue and pull request in it being done, is shown, never acted
+//! on: the roadmap is the register's, and GitHub is what was seen.
 //!
 //! A skipped change is not an error. The function answers which changes
 //! it skipped and why, so that whoever asked can report them.
@@ -24,7 +29,9 @@ use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Epic, EpicState, IssueRef, Item, Join, Observed, Source, holder_of};
+use super::{
+    Area, Epic, EpicState, IssueRef, Item, Join, Observed, Sighting, Source, area_set, holder_of,
+};
 use crate::ids::{CategoryName, EpicId, Repo};
 use crate::limits::{MAX_EPIC_ITEMS, MAX_EPIC_LEFT_OUT};
 use crate::validate::Problem;
@@ -46,6 +53,9 @@ pub enum EpicChange {
     Anchor(Option<IssueRef>),
     /// Open it again, mark it done, or drop it.
     State(StateKind),
+    /// The areas it is in, each at most once, or none (its area is then
+    /// guessed from its project).
+    Areas(Vec<Area>),
 }
 
 impl EpicChange {
@@ -58,6 +68,7 @@ impl EpicChange {
             EpicChange::Project(_) => EpicField::Project,
             EpicChange::Anchor(_) => EpicField::Anchor,
             EpicChange::State(_) => EpicField::State,
+            EpicChange::Areas(_) => EpicField::Areas,
         }
     }
 }
@@ -92,6 +103,8 @@ pub enum EpicField {
     State,
     /// What belongs to it.
     Items,
+    /// The areas it is in.
+    Areas,
 }
 
 impl EpicField {
@@ -105,6 +118,7 @@ impl EpicField {
             EpicField::Anchor => "the GitHub issue",
             EpicField::State => "the state",
             EpicField::Items => "what belongs to it",
+            EpicField::Areas => "the areas",
         }
     }
 }
@@ -196,6 +210,7 @@ impl Epic {
             EpicField::State => self.held.state,
             EpicField::Project => self.held.project,
             EpicField::Anchor => self.held.anchor,
+            EpicField::Areas => self.held.areas,
             EpicField::Items => false,
         }
     }
@@ -208,6 +223,7 @@ impl Epic {
             EpicField::State => self.held.state = true,
             EpicField::Project => self.held.project = true,
             EpicField::Anchor => self.held.anchor = true,
+            EpicField::Areas => self.held.areas = true,
             EpicField::Items => {}
         }
     }
@@ -236,6 +252,7 @@ impl Epic {
             EpicChange::State(StateKind::Open) => self.state = EpicState::Open,
             EpicChange::State(StateKind::Done) => self.state = EpicState::Done { at: now },
             EpicChange::State(StateKind::Dropped) => self.state = EpicState::Dropped { at: now },
+            EpicChange::Areas(areas) => self.areas = area_set(&areas),
         }
     }
 
@@ -338,6 +355,7 @@ impl Epic {
             item,
             by: by.clone(),
             at: now,
+            seen: None,
         });
         let last = changed.items.len() - 1;
         let problems: Vec<Problem> = changed
@@ -413,27 +431,45 @@ impl Epic {
     ///
     /// A sight older than the one held is ignored, and the same sight
     /// again keeps the time it was first seen. Noting a sight does not
-    /// raise the version. A closed issue marks an open epic done, which
-    /// does raise it, unless a person holds the state. Nothing else of
-    /// the epic follows the issue: once made, the epic is its own record.
-    pub fn see(&mut self, seen: Observed, now: DateTime<Utc>) -> bool {
-        let mut changed = false;
+    /// raise the version. Nothing else of the epic follows the issue, not
+    /// even its state when the issue closes: once made, the epic is its
+    /// own record, and only a person marks it done.
+    pub fn see(&mut self, seen: Observed) -> bool {
         match &self.observed {
-            Some(known) if known.observed_at > seen.observed_at => return false,
-            Some(known) if known.same_sight(&seen) => {}
+            Some(known) if known.observed_at > seen.observed_at => false,
+            Some(known) if known.same_sight(&seen) => false,
             _ => {
                 self.observed = Some(seen);
-                changed = true;
+                true
             }
         }
-        let closed = self.observed.as_ref().is_some_and(|known| !known.open);
-        if closed && self.is_open() && !self.held.state {
-            self.state = EpicState::Done { at: now };
-            self.version = self.version.saturating_add(1);
-            self.updated_at = now;
-            changed = true;
+    }
+
+    /// Notes what an app saw of `item`, an issue or a pull request that
+    /// belongs to this epic, on GitHub. Answers true when the epic is now
+    /// different.
+    ///
+    /// Nothing is noted for an item that is not in the epic, or that is
+    /// no issue or pull request. As for the anchor ([`Epic::see`]), a
+    /// sight older than the one held is ignored, the same sight again
+    /// keeps the time it was first seen, and noting one does not raise
+    /// the version. Whether the sight itself is sound is the caller's to
+    /// check first ([`Sighting::problems`]).
+    pub fn see_item(&mut self, item: &Item, seen: Sighting) -> bool {
+        if !item.in_one_epic_only() {
+            return false;
         }
-        changed
+        let Some(join) = self.items.iter_mut().find(|join| &join.item == item) else {
+            return false;
+        };
+        match &join.seen {
+            Some(known) if known.observed_at > seen.observed_at => false,
+            Some(known) if known.same_sight(&seen) => false,
+            _ => {
+                join.seen = Some(seen);
+                true
+            }
+        }
     }
 
     /// The category `name` was removed from the register: an epic in it is
@@ -499,8 +535,17 @@ pub fn join_among(
             return Err(EpicError::InAnotherEpic { item, other });
         }
         if let Some(from) = epics.iter_mut().find(|epic| epic.id == other) {
+            // What was seen of it on GitHub goes with it.
+            let seen = from
+                .items
+                .iter()
+                .find(|join| join.item == item)
+                .and_then(|join| join.seen.clone());
             let version = from.version;
             from.leave(&item, by, version, now)?;
+            if let Some(join) = target.items.iter_mut().find(|join| join.item == item) {
+                join.seen = seen;
+            }
         }
         moved_from = Some(other);
     }
@@ -516,7 +561,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::super::testing::*;
-    use super::super::{Held, SubIssues};
+    use super::super::{GithubState, Held, SubIssues};
     use super::*;
     use crate::ids::{DecisionId, ExpectationId, QuestionId};
     use crate::limits::MAX_EPIC_TITLE_CHARS;
@@ -601,6 +646,7 @@ mod tests {
                 state: true,
                 project: true,
                 anchor: true,
+                areas: false,
             }
         );
 
@@ -1224,20 +1270,20 @@ mod tests {
         // The same sight again, later: nothing changes, not even the time.
         let mut again = first.clone();
         again.observed_at = noon(2026, 12, 20);
-        assert!(!epic.see(again, noon(2026, 12, 20)));
+        assert!(!epic.see(again));
         assert_eq!(epic.observed.as_ref(), Some(&first));
 
         // More sub-issues done: news, and still version 1.
         let mut progress = first.clone();
         progress.sub_issues = Some(SubIssues { total: 8, done: 5 });
         progress.observed_at = noon(2026, 12, 21);
-        assert!(epic.see(progress.clone(), noon(2026, 12, 21)));
+        assert!(epic.see(progress.clone()));
         assert_eq!(epic.observed.as_ref(), Some(&progress));
         assert_eq!(epic.version, 1);
         assert_eq!(epic.updated_at, noon(2026, 12, 17));
 
         // An older sight is ignored.
-        assert!(!epic.see(first, noon(2026, 12, 22)));
+        assert!(!epic.see(first));
         assert_eq!(epic.observed.as_ref(), Some(&progress));
 
         // The issue's title changed on GitHub: seen, and the epic's own
@@ -1245,58 +1291,172 @@ mod tests {
         let mut renamed = progress.clone();
         renamed.title = "Epic: PQ identity keys".to_owned();
         renamed.observed_at = noon(2026, 12, 23);
-        assert!(epic.see(renamed, noon(2026, 12, 23)));
+        assert!(epic.see(renamed));
         assert_eq!(epic.title, "Epic: post-quantum identity keys");
         assert_eq!(epic.version, 1);
     }
 
     #[test]
-    fn should_mark_an_epic_done_when_its_issue_closes_unless_a_person_holds_the_state() {
+    fn should_keep_an_epic_open_when_its_issue_closes_on_github() {
         let closed = |day| {
             let mut sight = seen(7005, "Epic: post-quantum identity keys", false);
             sight.observed_at = noon(2026, 12, day);
             sight
         };
+        // Seen closed: noted, so a screen can say so, and the epic stays
+        // open at the same version. Only a person marks it done.
         let mut epic = imported(1, 7005);
-        assert!(epic.see(closed(20), noon(2026, 12, 20)));
-        assert_eq!(
-            epic.state,
-            EpicState::Done {
-                at: noon(2026, 12, 20)
-            }
-        );
-        assert_eq!(epic.version, 2);
-        // Seen closed again: it is done already, nothing more happens.
-        assert!(!epic.see(closed(21), noon(2026, 12, 21)));
-        assert_eq!(epic.version, 2);
+        assert!(epic.see(closed(20)));
+        assert_eq!(epic.state, EpicState::Open);
+        assert!(!epic.observed.as_ref().unwrap().open);
+        assert_eq!(epic.version, 1);
+        assert!(!epic.see(closed(21)));
 
-        // A person opened it again: the state is theirs from then on.
-        let mut held = imported(2, 7006);
-        let version = held.version;
-        held.apply(
-            vec![EpicChange::State(StateKind::Open)],
+        // A person marks it done: that is the only way.
+        epic.apply(
+            vec![EpicChange::State(StateKind::Done)],
             &person("sam"),
-            version,
+            1,
+            noon(2026, 12, 22),
+        )
+        .unwrap();
+        assert_eq!(epic.state.kind(), StateKind::Done);
+    }
+
+    #[test]
+    fn should_note_what_an_app_saw_of_an_item_and_never_change_the_epic_for_it() {
+        let mut epic = imported(1, 7005);
+        for item in [issue(7100), pull_request(6101)] {
+            let version = epic.version;
+            epic.join(item, &Source::Machine, version, noon(2026, 12, 17))
+                .unwrap();
+        }
+        let version = epic.version;
+        let open = sighting("Hybrid signer", GithubState::Open, 18);
+        assert!(epic.see_item(&pull_request(6101), open.clone()));
+        assert_eq!(epic.items[1].seen.as_ref(), Some(&open));
+        assert_eq!(epic.version, version);
+        assert_eq!(epic.items[0].seen, None);
+
+        // The same again later keeps the time first seen; an older one is
+        // ignored.
+        let mut later = open.clone();
+        later.observed_at = noon(2026, 12, 20);
+        assert!(!epic.see_item(&pull_request(6101), later));
+        assert_eq!(epic.items[1].seen.as_ref(), Some(&open));
+        let merged = sighting("Hybrid signer", GithubState::Merged, 21);
+        assert!(epic.see_item(&pull_request(6101), merged.clone()));
+        assert!(!epic.see_item(&pull_request(6101), open));
+        assert_eq!(epic.items[1].seen.as_ref(), Some(&merged));
+
+        // Every item merged or closed: the epic is still open.
+        assert!(epic.see_item(&issue(7100), sighting("Signer", GithubState::Completed, 21)));
+        assert_eq!(epic.state, EpicState::Open);
+        assert_eq!(epic.version, version);
+
+        // Nothing is noted for what is not in it, or is not on GitHub.
+        assert!(!epic.see_item(&issue(9999), sighting("Elsewhere", GithubState::Open, 21)));
+        let decision = Item::Decision {
+            decision: DecisionId::service(5),
+        };
+        assert!(!epic.see_item(&decision, sighting("D", GithubState::Open, 21)));
+        assert!(epic.problems().is_empty());
+    }
+
+    #[test]
+    fn should_move_what_was_seen_of_an_item_with_it() {
+        let sam = person("sam");
+        let mut epics = vec![imported(1, 7005), imported(2, 7006)];
+        join_among(
+            &mut epics,
+            &id(1),
+            pull_request(6101),
+            &sam,
+            1,
+            false,
             noon(2026, 12, 18),
         )
         .unwrap();
-        assert!(held.see(closed(20), noon(2026, 12, 20)));
-        assert_eq!(held.state, EpicState::Open);
-        assert!(!held.observed.as_ref().unwrap().open);
-        assert_eq!(held.version, 2);
+        let merged = sighting("Hybrid signer", GithubState::Merged, 19);
+        epics[0].see_item(&pull_request(6101), merged.clone());
+        join_among(
+            &mut epics,
+            &id(2),
+            pull_request(6101),
+            &sam,
+            1,
+            true,
+            noon(2026, 12, 20),
+        )
+        .unwrap();
+        assert_eq!(epics[1].items[0].seen.as_ref(), Some(&merged));
+        assert!(!epics[0].has(&pull_request(6101)));
+    }
 
-        // A dropped epic stays dropped.
-        let mut dropped = imported(3, 7007);
-        dropped
-            .apply(
-                vec![EpicChange::State(StateKind::Dropped)],
-                &Source::Machine,
-                1,
-                noon(2026, 12, 18),
-            )
-            .unwrap();
-        dropped.see(closed(20), noon(2026, 12, 20));
-        assert_eq!(dropped.state.kind(), StateKind::Dropped);
+    #[test]
+    fn should_set_the_areas_a_person_chose_and_hold_them_from_the_machine() {
+        let mut epic = imported(1, 7005);
+        // Nobody holds them: the machine may set them, and holds nothing.
+        change(
+            &mut epic,
+            &Source::Machine,
+            18,
+            vec![EpicChange::Areas(vec![Area::Platform])],
+        )
+        .unwrap();
+        assert_eq!(epic.areas, vec![Area::Platform]);
+        assert!(!epic.held.areas);
+        assert_eq!(epic.version, 2);
+
+        // A person sets them, as a set in the listed order: held.
+        change(
+            &mut epic,
+            &person("sam"),
+            19,
+            vec![EpicChange::Areas(vec![
+                Area::Core,
+                Area::Mobile,
+                Area::Core,
+            ])],
+        )
+        .unwrap();
+        assert_eq!(epic.areas, vec![Area::Mobile, Area::Core]);
+        assert!(epic.held.areas && epic.holds(EpicField::Areas));
+        assert_eq!(
+            epic.effective_areas(),
+            (vec![Area::Mobile, Area::Core], false)
+        );
+        let skipped = change(
+            &mut epic,
+            &Source::Machine,
+            20,
+            vec![EpicChange::Areas(vec![Area::Platform])],
+        )
+        .unwrap();
+        assert_eq!(
+            skipped,
+            vec![Skipped {
+                field: EpicField::Areas,
+                reason: "A person set the areas by hand, so it is not changed automatically."
+                    .to_owned(),
+            }]
+        );
+
+        // A person says none: guessed from its project again, and still
+        // held.
+        change(
+            &mut epic,
+            &person("ana"),
+            21,
+            vec![EpicChange::Areas(Vec::new())],
+        )
+        .unwrap();
+        assert!(epic.areas.is_empty() && epic.held.areas);
+        assert_eq!(epic.effective_areas(), (vec![Area::Platform], true));
+        assert_eq!(
+            serde_json::to_value(EpicChange::Areas(vec![Area::Mobile])).unwrap(),
+            serde_json::json!({"field": "areas", "value": ["mobile"]})
+        );
     }
 
     #[test]

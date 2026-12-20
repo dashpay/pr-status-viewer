@@ -113,6 +113,59 @@ fn should_list_most_recently_changed_first_page_by_page() {
 }
 
 #[test]
+fn should_list_what_frees_the_most_first_page_by_page() {
+    let register = five();
+    // D-1 frees nothing but is set to Critical by hand: first in the order
+    // of Needs me, last in the order of what frees the most.
+    register
+        .update_decision(
+            &person("sam"),
+            &did("D-1"),
+            UpdateDecisionRequest {
+                expected_version: 1,
+                changes: vec![FieldChange::Level(Some(
+                    decisions_core::decision::Level::Critical,
+                ))],
+            },
+            at(30),
+        )
+        .unwrap();
+    let importance = all_pages(&register, ListDecisionsQuery::default()).0;
+    assert_eq!(importance, vec!["D-1", "D-5", "D-4", "D-3", "D-2"]);
+    let (ids, pages) = all_pages(
+        &register,
+        ListDecisionsQuery {
+            order: Some(ListOrder::Frees),
+            limit: Some(2),
+            ..ListDecisionsQuery::default()
+        },
+    );
+    assert_eq!(ids, vec!["D-5", "D-4", "D-3", "D-2", "D-1"]);
+    assert_eq!(pages, 3);
+    // A cursor of one order is refused in the other.
+    let first = register
+        .list_decisions(
+            &person("sam"),
+            ListDecisionsQuery {
+                order: Some(ListOrder::Frees),
+                limit: Some(2),
+                ..ListDecisionsQuery::default()
+            },
+            at(60),
+        )
+        .unwrap();
+    let refused_cursor = register.list_decisions(
+        &person("sam"),
+        ListDecisionsQuery {
+            cursor: first.next_cursor,
+            ..ListDecisionsQuery::default()
+        },
+        at(60),
+    );
+    refused(refused_cursor, ErrorCode::InvalidInput);
+}
+
+#[test]
 fn should_filter_a_list_by_decider_status_project_and_text() {
     let register = five();
     // Every filing waits for its decider; D-2 is answered.

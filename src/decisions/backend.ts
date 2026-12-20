@@ -17,7 +17,6 @@ const STATES: readonly MockDecisionsState[] = ["signedOut", "unreachable", "empt
 export const MOCK_APP_FEATURES: DecisionsFeatures = {
   restricted: true,
   followUp: true,
-  goals: true,
   runner: true,
   connectionSettings: true,
   expectations: true,

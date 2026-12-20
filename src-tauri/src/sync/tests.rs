@@ -15,8 +15,8 @@ use super::source::{
 use super::{Deps, Engine, HEAD_MOVED, SELF_REVIEW_HEAD_MOVED, TRACK_SELF, rate_limit_wait};
 use crate::error::{AppError, AppResult};
 use crate::feed::FeedSnapshot;
-use crate::github::decisions::{GhIssueTitle, GhPrLife, GhPrObserved, GhRef};
-use crate::github::roadmap::{GhCandidate, GhCandidates, GhEpicIssue, GhEpicIssues};
+use crate::github::decisions::{GhPrLife, GhPrObserved, GhRef};
+use crate::github::roadmap::{GhCandidate, GhCandidates, GhEpicIssue, GhEpicIssues, GhItemState};
 use crate::github::types::{
     GhAccount, GhAccountKind, GhComment, GhHygiene, GhMergeCheck, GhMergeFacts, GhMergeable,
     GhPrAuthor, GhProject, GhPullRequest, GhSelfReviewCheck,
@@ -100,10 +100,10 @@ struct GitHubWorld {
     state_queries: Mutex<Vec<Vec<GhRef>>>,
     /// Issues that exist, by (lower-cased repo, number): their titles.
     issues: Mutex<HashMap<(String, u64), String>>,
-    /// Every `issue_titles` call: what it asked about.
-    title_queries: Mutex<Vec<Vec<GhRef>>>,
     /// Every `epic_issues` call: the repository it asked about.
     epic_queries: Mutex<Vec<String>>,
+    /// Every `epic_item_states` call: what it asked about.
+    item_queries: Mutex<Vec<Vec<GhRef>>>,
     /// Every `roadmap_candidates` call: the repository it asked about.
     candidate_queries: Mutex<Vec<String>>,
     /// Every `post_comment` call: (subject id, body).
@@ -438,20 +438,23 @@ impl GitHubApi for FakeClient {
             .collect())
     }
 
-    async fn issue_titles(&self, issues: &[GhRef]) -> AppResult<Vec<GhIssueTitle>> {
+    async fn epic_item_states(&self, items: &[GhRef]) -> AppResult<Vec<GhItemState>> {
         self.0.calls.fetch_add(1, Ordering::SeqCst);
-        self.0.title_queries.lock().unwrap().push(issues.to_vec());
+        self.0.item_queries.lock().unwrap().push(items.to_vec());
         self.fail_if_asked()?;
+        // Every issue the fake knows is open, with its title.
         let known = self.0.issues.lock().unwrap();
-        Ok(issues
+        Ok(items
             .iter()
             .filter_map(|(repo, number)| {
                 let title = known.get(&(repo.to_ascii_lowercase(), *number))?;
-                Some(GhIssueTitle {
+                Some(GhItemState {
                     repo: repo.clone(),
                     number: *number,
+                    pull_request: false,
                     title: title.clone(),
-                    url: format!("https://github.com/{repo}/issues/{number}"),
+                    state: decisions_core::roadmap::GithubState::Open,
+                    closed_at: None,
                 })
             })
             .collect())
@@ -3032,12 +3035,7 @@ async fn pull_request_states_are_one_query_and_none_while_rate_limited() {
         h.engine.pull_request_states(&asked).await,
         Err(AppError::RateLimited { .. })
     ));
-    assert!(matches!(
-        h.engine.issue_titles(&asked).await,
-        Err(AppError::RateLimited { .. })
-    ));
     assert_eq!(h.gh.state_queries.lock().unwrap().len(), before);
-    assert!(h.gh.title_queries.lock().unwrap().is_empty());
     wait(11 * 60).await;
     assert_eq!(h.engine.pull_request_states(&asked).await.unwrap().len(), 1);
 }
@@ -3127,21 +3125,6 @@ async fn roadmap_candidates_are_read_only_when_asked_and_never_while_rate_limite
             .len(),
         1
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn issue_titles_are_read_in_one_query() {
-    let h = Harness::new(&["acme/app"], &[]);
-    h.gh.issues
-        .lock()
-        .unwrap()
-        .insert(("acme/app".into(), 70), "Roadmap: SDK".into());
-    let asked: Vec<GhRef> = vec![("acme/app".into(), 70), ("acme/app".into(), 71)];
-    let titles = h.engine.issue_titles(&asked).await.unwrap();
-    assert_eq!(titles.len(), 1);
-    assert_eq!(titles[0].title, "Roadmap: SDK");
-    assert_eq!(titles[0].url, "https://github.com/acme/app/issues/70");
-    assert_eq!(h.gh.title_queries.lock().unwrap().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

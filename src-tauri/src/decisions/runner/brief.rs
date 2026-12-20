@@ -731,9 +731,9 @@ mod tests {
     // ---- The thread that groups the roadmap ----
 
     use decisions_core::limits::{
-        MAX_CATEGORY_TITLE_CHARS, MAX_EPIC_TITLE_CHARS, MAX_GROUPING_CATEGORY_SETTINGS,
-        MAX_GROUPING_JOINS, MAX_GROUPING_NEW_CATEGORIES, MAX_GROUPING_NEW_EPICS,
-        MAX_GROUPING_NOTES_CHARS,
+        MAX_CATEGORY_TITLE_CHARS, MAX_EPIC_TITLE_CHARS, MAX_GROUPING_AREA_SETTINGS,
+        MAX_GROUPING_CATEGORY_SETTINGS, MAX_GROUPING_JOINS, MAX_GROUPING_NEW_CATEGORIES,
+        MAX_GROUPING_NEW_EPICS, MAX_GROUPING_NOTES_CHARS,
     };
     use decisions_core::roadmap::GroupingReport;
     use decisions_core::roadmap::grouping::{Candidate, CandidateKind, InputCategory, InputEpic};
@@ -766,6 +766,7 @@ mod tests {
                 state: decisions_core::roadmap::StateKind::Open,
                 items: 0,
                 examples: Vec::new(),
+                areas: Vec::new(),
             }],
             candidates: vec![
                 candidate(
@@ -853,7 +854,7 @@ mod tests {
     #[test]
     fn should_state_the_limits_core_holds_a_grouping_report_to() {
         let limits = format!(
-            "At most {MAX_GROUPING_NEW_CATEGORIES} new categories, {MAX_GROUPING_NEW_EPICS} new epics, {MAX_GROUPING_JOINS} joins and {MAX_GROUPING_CATEGORY_SETTINGS} category settings."
+            "At most {MAX_GROUPING_NEW_CATEGORIES} new categories, {MAX_GROUPING_NEW_EPICS} new epics, {MAX_GROUPING_JOINS} joins, {MAX_GROUPING_CATEGORY_SETTINGS} category settings and {MAX_GROUPING_AREA_SETTINGS} area settings."
         );
         assert!(GROUPING_TEMPLATE.contains(&limits), "{limits}");
         assert!(GROUPING_TEMPLATE.contains(&format!(
@@ -873,6 +874,7 @@ mod tests {
         assert_eq!(
             required,
             [
+                "areasSet",
                 "categoriesSet",
                 "joins",
                 "leftAlone",

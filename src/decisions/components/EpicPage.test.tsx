@@ -39,13 +39,36 @@ describe("the epic page", () => {
     await open("R-1");
     const page = screen.getByRole("article", { name: "Epic R-1" });
     expect(screen.getByRole("heading", { level: 2, name: "Epic: post-quantum identity keys" })).toBeInTheDocument();
-    expect(within(page).getByText("Open")).toHaveClass("pill");
+    // The epic's own pill; what belongs to it says where each stands in words too.
+    expect(within(page).getAllByText("Open").find((el) => el.classList.contains("pill"))).toBeDefined();
     expect(within(page).getAllByText("From GitHub")[0]).toBeInTheDocument();
     expect(screen.getByText("Identity keys that stay safe against a quantum computer, from the protocol to the wallets.")).toBeInTheDocument();
     // The category by its title, not its short name.
     await waitFor(() => expect(fact("Category")).toHaveTextContent("PQAI"));
     expect(fact("Project")).toHaveTextContent("dashpay/platform");
     expect(fact("Made by")).toHaveTextContent("the import from GitHub");
+    // The areas a person set, and how far it has got.
+    expect(fact("Areas")).toHaveTextContent("Mobile, Platform");
+    expect(fact("Areas")).not.toHaveTextContent("guessed");
+    expect(fact("Progress")).toHaveTextContent("2 of 5 done");
+  });
+
+  it("should say an epic's area is guessed from its project when nobody set one", async () => {
+    await open("R-2");
+    expect(fact("Areas")).toHaveTextContent("Platform (guessed from its project)");
+  });
+
+  it("should show each issue and pull request with its title and where it stands, a done one with its day", async () => {
+    await open("R-1");
+    const merged = item("dashpay/platform#6101");
+    expect(merged).toHaveTextContent("feat(identity): hybrid signer for identity keys");
+    expect(merged.querySelector(".rm-item__state")?.textContent).toMatch(/^Done \S/);
+    expect(item("dashpay/platform#7102").querySelector(".rm-item__state")).toHaveTextContent(/^Open$/);
+    // Not reported by any app yet: said so, and with no title.
+    expect(item("dashpay/platform#6034").querySelector(".rm-item__state")).toHaveTextContent(/^Not read yet$/);
+    expect(item("dashpay/platform#6034").querySelector(".rm-item__title")).toBeNull();
+    // A decision's state is the register's own.
+    expect(item("D-15").querySelector(".rm-item__state")).toHaveTextContent(/^Open$/);
   });
 
   it("should link the GitHub issue and say what was last seen of it there", async () => {
@@ -154,7 +177,7 @@ describe("the epic page", () => {
     expect(issue).toHaveAttribute("href", "https://github.com/dashpay/platform/issues/7101");
     expect(within(item("dashpay/platform#6101")).getByRole("link")).toHaveAttribute("href", "https://github.com/dashpay/platform/pull/6101");
     // Tasks stay on GitHub: nothing of the issue is copied here, only where it is.
-    expect(item("dashpay/platform#7101").textContent).toBe("dashpay/platform#7101 Joined automatically Take out");
+    expect(item("dashpay/platform#7101").textContent).toMatch(/^dashpay\/platform#7101 Identity keys: key type registry Done \S.* Joined automatically Take out$/);
     await user.click(within(item("D-15")).getByRole("button", { name: "D-15" }));
     expect(app.getState().decisionScreen).toEqual({ kind: "decision", id: "D-15", back: { kind: "roadmap" } });
   });
@@ -273,11 +296,41 @@ describe("the epic page", () => {
     });
     // What the viewer set by hand is held from now on.
     // The project and the issue were not sent, so they are not held.
-    expect(saved.held).toEqual({ title: true, summary: true, category: true, state: true, project: false, anchor: false });
+    expect(saved.held).toEqual({ title: true, summary: true, category: true, state: true, project: false, anchor: false, areas: false });
     // The page shows it without a reload.
     expect(screen.getByRole("heading", { level: 2, name: "Contract migrations" })).toBeInTheDocument();
     expect(within(screen.getByRole("article", { name: "Epic R-8" })).getByText("Dropped", { selector: ".pill" })).toBeInTheDocument();
     expect(decisions.getState().epics["R-8"].epic.version).toBe(2);
+  });
+
+  it("should set the areas with checkboxes, hold them, and guess from the project again when all are unchecked", async () => {
+    const { user, api } = await open("R-8");
+    expect(fact("Areas")).toHaveTextContent("Platform (guessed from its project)");
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    let form = await screen.findByRole("dialog", { name: "Edit R-8" });
+    const areas = within(form).getByRole("group", { name: "Areas" });
+    expect(within(areas).getAllByRole("checkbox").map((box) => (box as HTMLInputElement).checked)).toEqual([false, false, false]);
+    expect(areas).toHaveTextContent("Leave all unchecked to guess the area from the epic's project.");
+    await user.click(within(areas).getByRole("checkbox", { name: "Core" }));
+    await user.click(within(areas).getByRole("checkbox", { name: "Mobile" }));
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    let saved = (await api.epic("R-8")).epic;
+    // In the listed order, held, and nothing else sent.
+    expect(saved.areas).toEqual(["mobile", "core"]);
+    expect(saved.held).toMatchObject({ areas: true, title: false });
+    await waitFor(() => expect(fact("Areas")).toHaveTextContent("Mobile, Core"));
+    expect(fact("Areas")).not.toHaveTextContent("guessed");
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    form = await screen.findByRole("dialog", { name: "Edit R-8" });
+    for (const name of ["Mobile", "Core"]) await user.click(within(form).getByRole("checkbox", { name }));
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    saved = (await api.epic("R-8")).epic;
+    expect(saved.areas).toEqual([]);
+    expect(saved.held.areas).toBe(true);
+    await waitFor(() => expect(fact("Areas")).toHaveTextContent("Platform (guessed from its project)"));
   });
 
   it("should close the edit form without a call when nothing changed, and show the register's problems next to their fields", async () => {

@@ -381,7 +381,7 @@ pub fn build_input(
                     .items
                     .iter()
                     .take(MAX_QA_ITEMS)
-                    .map(|join| item_of(world, &join.item))
+                    .map(|join| item_of(world, join))
                     .collect(),
             }
         })

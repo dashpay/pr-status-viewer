@@ -4,17 +4,18 @@
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use decisions_core::api::{
-    ChangeEvent, CreateEpicRequest, EpicFilter, EpicImport, EpicIssueReport, EpicView, ErrorCode,
-    FileExpectationRequest, FileQuestionRequest, JoinEpicRequest, LeaveEpicRequest,
-    MoveExpectationRequest, PutCategoryRequest, ReadRoadmapQuery, ReportEpicIssuesRequest,
-    ReportEpicIssuesResponse, RoadmapView, UpdateEpicRequest,
+    ChangeEvent, CreateEpicRequest, EpicFilter, EpicImport, EpicIssueReport, EpicItemReport,
+    EpicView, ErrorCode, FileExpectationRequest, FileQuestionRequest, JoinEpicRequest,
+    LeaveEpicRequest, MoveExpectationRequest, PutCategoryRequest, ReadRoadmapQuery,
+    ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportEpicItemsRequest, RoadmapView,
+    UpdateEpicRequest,
 };
 use decisions_core::expectation::{About, Move as ExpectationMove};
 use decisions_core::ids::{CategoryName, EpicId, ExpectationId, QuestionId};
 use decisions_core::link::{LinkTarget, NewLink};
 use decisions_core::roadmap::{
-    EpicChange, EpicState, Held, IssueRef, Item, NewEpic, SlipCause, SlipLevel, Source, StateKind,
-    SubIssues,
+    Area, EpicChange, EpicState, GithubState, Held, IssueRef, Item, ItemState, NewEpic, SlipCause,
+    SlipLevel, Source, StateKind, SubIssues,
 };
 use pretty_assertions::assert_eq;
 
@@ -66,6 +67,7 @@ pub(crate) fn new_epic(title: &str) -> NewEpic {
         category: None,
         project: None,
         anchor: None,
+        areas: Vec::new(),
     }
 }
 
@@ -143,7 +145,11 @@ pub(crate) fn roadmap(register: &Register, show: EpicFilter) -> RoadmapView {
     register
         .read_roadmap(
             &person("bob"),
-            ReadRoadmapQuery { show: Some(show) },
+            ReadRoadmapQuery {
+                show: Some(show),
+                area: None,
+                detail: None,
+            },
             noon(2026, 12, 20),
         )
         .unwrap()
@@ -261,6 +267,7 @@ fn should_refuse_an_epic_core_refuses_and_name_every_problem() {
                     category: Some(category("pqai")),
                     project: None,
                     anchor: Some(issue_ref(7005)),
+                    areas: Vec::new(),
                 },
             },
             noon(2026, 12, 18),
@@ -375,6 +382,7 @@ fn should_change_an_epic_for_any_person_and_hold_what_they_set() {
             state: true,
             project: true,
             anchor: false,
+            areas: false,
         }
     );
 
@@ -757,13 +765,15 @@ fn should_say_what_is_in_the_way_of_an_epic_through_its_github_issue() {
     assert_eq!(slip.decisions.len(), 1);
     assert!(slip.decisions[0].in_the_way);
     assert_eq!(slip.waits.len(), 2);
-    // The roadmap shows the same view, without why it slipped.
+    // The roadmap shows the same view, without why it slipped or where
+    // each item stands.
     let on_the_roadmap = &roadmap(&register, EpicFilter::Open).uncategorized[0];
     assert_eq!(on_the_roadmap.slip, None);
     assert_eq!(
         on_the_roadmap,
         &EpicView {
             slip: None,
+            item_states: None,
             ..view.clone()
         }
     );
@@ -1055,7 +1065,7 @@ fn should_never_import_an_issue_twice_whatever_became_of_its_epic() {
 }
 
 #[test]
-fn should_mark_an_epic_done_when_its_issue_closes_and_never_change_what_a_person_holds() {
+fn should_note_that_an_epics_issue_closed_and_leave_the_epic_open() {
     let register = team();
     let sam = person("sam");
     let open = |number, day| seen(number, "Epic: keys", true, 3, noon(2026, 12, day));
@@ -1065,17 +1075,14 @@ fn should_mark_an_epic_done_when_its_issue_closes_and_never_change_what_a_person
         vec![open(7005, 17), open(7006, 17)],
         noon(2026, 12, 17),
     );
-    // Sam gives the second a title of his own and says it stays open.
+    // Sam gives the second a title of his own.
     let held = change(
         &register,
         &sam,
         &rid(2),
-        vec![
-            EpicChange::Title("Voting keys".to_owned()),
-            EpicChange::State(StateKind::Open),
-        ],
+        vec![EpicChange::Title("Voting keys".to_owned())],
     );
-    assert!(held.epic.held.title && held.epic.held.state);
+    assert!(held.epic.held.title);
 
     let after = report(
         &register,
@@ -1083,28 +1090,228 @@ fn should_mark_an_epic_done_when_its_issue_closes_and_never_change_what_a_person
         noon(2026, 12, 19),
     );
     assert_eq!(after.changed, vec![rid(1), rid(2)]);
-    // Nobody holds the first one's state: it is done, at a new version.
+    // Both stay open at the same version: only a person closes an epic.
+    // What was seen says closed, so a screen can say so.
     let first = read(&register, &rid(1)).epic;
-    assert_eq!(
-        first.state,
-        EpicState::Done {
-            at: noon(2026, 12, 19)
-        }
-    );
-    assert_eq!(first.version, 2);
+    assert_eq!(first.state, EpicState::Open);
+    assert_eq!(first.version, 1);
     assert_eq!(first.title, "Epic: keys");
-    // The second keeps what Sam set. What was seen says closed.
+    assert!(!first.observed.unwrap().open);
     let second = read(&register, &rid(2)).epic;
     assert_eq!(second.state, EpicState::Open);
     assert_eq!(second.title, "Voting keys");
     assert_eq!(second.version, held.epic.version);
-    assert!(!second.observed.unwrap().open);
 
-    // Seen closed again: done already, so nothing changes.
+    // Seen closed again: nothing new.
     assert_eq!(
         report(&register, vec![closed(7005, 20)], noon(2026, 12, 20)),
         ReportEpicIssuesResponse::default()
     );
+}
+
+/// What an app saw of `item` on GitHub at noon on that December day.
+fn item_seen(item: Item, state: GithubState, day: u32) -> EpicItemReport {
+    EpicItemReport {
+        item,
+        title: " Hybrid signer ".to_owned(),
+        state,
+        closed_at: (state != GithubState::Open).then(|| noon(2026, 12, 18)),
+        observed_at: noon(2026, 12, day),
+    }
+}
+
+fn report_items(register: &Register, items: Vec<EpicItemReport>, day: u32) -> Vec<EpicId> {
+    register
+        .report_epic_items(
+            &mac("sam"),
+            ReportEpicItemsRequest { items },
+            noon(2026, 12, day),
+        )
+        .unwrap()
+        .changed
+}
+
+#[test]
+fn should_note_what_an_app_saw_of_an_epics_items_and_count_how_far_it_got() {
+    let register = team();
+    let sam = person("sam");
+    let made = create(&register, &sam, "epic-items-0001", new_epic("Segwit"));
+    let id = made.epic.id.clone();
+    for item in [issue(7100), issue(7101), pull_request(6101)] {
+        join(&register, &sam, &id, item);
+    }
+    let version = read(&register, &id).epic.version;
+    let before = register.changes_after(0, 1000).unwrap().len();
+
+    let changed = report_items(
+        &register,
+        vec![
+            item_seen(pull_request(6101), GithubState::Merged, 19),
+            item_seen(issue(7100), GithubState::NotPlanned, 19),
+            // In no epic: passed over.
+            item_seen(issue(9999), GithubState::Open, 19),
+        ],
+        19,
+    );
+    assert_eq!(changed, vec![id.clone()]);
+    let view = read(&register, &id);
+    assert_eq!(view.epic.version, version);
+    assert_eq!(view.epic.state, EpicState::Open);
+    let seen = view.epic.items[2].seen.as_ref().unwrap();
+    assert_eq!(seen.title, "Hybrid signer");
+    assert_eq!(seen.state, GithubState::Merged);
+    assert_eq!(view.progress.all.done, 1);
+    assert_eq!(view.progress.all.dropped, 1);
+    assert_eq!(view.progress.all.unseen, 1);
+    let states: Vec<ItemState> = view
+        .item_states
+        .unwrap()
+        .iter()
+        .map(|entry| entry.state)
+        .collect();
+    assert_eq!(
+        states,
+        [ItemState::Dropped, ItemState::Unseen, ItemState::Done]
+    );
+    // One change, naming the epic.
+    let events = register.changes_after(0, 1000).unwrap();
+    assert_eq!(events.len(), before + 1);
+
+    // The same again: nothing new, and nothing announced.
+    let again = report_items(
+        &register,
+        vec![item_seen(pull_request(6101), GithubState::Merged, 20)],
+        20,
+    );
+    assert!(again.is_empty());
+    assert_eq!(register.changes_after(0, 1000).unwrap().len(), before + 1);
+
+    // A report core refuses changes nothing.
+    let error = refused(
+        register.report_epic_items(
+            &mac("sam"),
+            ReportEpicItemsRequest {
+                items: vec![item_seen(issue(7101), GithubState::Merged, 21)],
+            },
+            noon(2026, 12, 21),
+        ),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(error.problems[0].field, "items[0].state");
+    assert_eq!(read(&register, &id).epic.items[1].seen, None);
+}
+
+#[test]
+fn a_sighting_from_a_fast_clock_does_not_pin_an_item() {
+    let register = team();
+    let sam = person("sam");
+    let id = create(&register, &sam, "epic-items-skew1", new_epic("Segwit"))
+        .epic
+        .id
+        .clone();
+    join(&register, &sam, &id, pull_request(6101));
+    let mut fast = item_seen(pull_request(6101), GithubState::Open, 19);
+    fast.observed_at = noon(2027, 12, 19);
+    report_items(&register, vec![fast], 19);
+    // Kept as seen when the register heard of it.
+    let held = read(&register, &id).epic.items[0].seen.clone().unwrap();
+    assert_eq!(held.observed_at, noon(2026, 12, 19));
+    report_items(
+        &register,
+        vec![item_seen(pull_request(6101), GithubState::Merged, 20)],
+        20,
+    );
+    assert_eq!(
+        read(&register, &id).epic.items[0]
+            .seen
+            .clone()
+            .unwrap()
+            .state,
+        GithubState::Merged
+    );
+}
+
+#[test]
+fn an_epic_issue_seen_from_a_fast_clock_does_not_pin_what_was_seen() {
+    let register = team();
+    // The import itself, from a clock a year ahead.
+    report(
+        &register,
+        vec![seen(7005, "Epic: keys", true, 3, noon(2027, 12, 17))],
+        noon(2026, 12, 17),
+    );
+    let made = read(&register, &rid(1)).epic.observed.unwrap();
+    assert_eq!(made.observed_at, noon(2026, 12, 17));
+    // Again from the fast clock, then from a right one.
+    report(
+        &register,
+        vec![seen(7005, "Epic: keys", true, 4, noon(2027, 12, 18))],
+        noon(2026, 12, 18),
+    );
+    let later = report(
+        &register,
+        vec![seen(7005, "Epic: keys", false, 8, noon(2026, 12, 19))],
+        noon(2026, 12, 19),
+    );
+    assert_eq!(later.changed, vec![rid(1)]);
+    let observed = read(&register, &rid(1)).epic.observed.unwrap();
+    assert!(!observed.open);
+    assert_eq!(observed.sub_issues, Some(SubIssues { total: 8, done: 8 }));
+}
+
+#[test]
+fn should_hold_the_areas_a_person_sets_and_filter_the_roadmap_by_area() {
+    let register = team();
+    let sam = person("sam");
+    put_category(&register, "pqai", "PQAI");
+    let mut mobile = new_epic("Wallet keys");
+    mobile.category = Some(category("pqai"));
+    mobile.areas = vec![Area::Mobile];
+    let made = create(&register, &sam, "epic-areas-0001", mobile);
+    assert!(made.epic.held.areas);
+    assert_eq!(made.areas, vec![Area::Mobile]);
+    assert!(!made.areas_guessed);
+    let mut core = new_epic("Node keys");
+    core.project = Some(repo("dashpay/dash"));
+    let guessed = create(&register, &sam, "epic-areas-0002", core);
+    assert_eq!(guessed.areas, vec![Area::Core]);
+    assert!(guessed.areas_guessed);
+    let changed = change(
+        &register,
+        &sam,
+        &guessed.epic.id,
+        vec![EpicChange::Areas(vec![Area::Core, Area::Platform])],
+    );
+    assert_eq!(changed.epic.areas, vec![Area::Platform, Area::Core]);
+    assert!(changed.epic.held.areas);
+
+    let read_in = |area| {
+        register
+            .read_roadmap(
+                &person("bob"),
+                ReadRoadmapQuery {
+                    show: Some(EpicFilter::Open),
+                    area,
+                    detail: None,
+                },
+                noon(2026, 12, 20),
+            )
+            .unwrap()
+    };
+    let all = read_in(None);
+    assert_eq!(all.categories.len(), 1);
+    assert_eq!(all.categories[0].rollup.areas, vec![Area::Mobile]);
+    assert_eq!(
+        all.uncategorized_rollup.areas,
+        vec![Area::Platform, Area::Core]
+    );
+    let only_core = read_in(Some(Area::Core));
+    assert!(only_core.categories.is_empty());
+    assert_eq!(titles(&only_core.uncategorized), ["Node keys"]);
+    let only_mobile = read_in(Some(Area::Mobile));
+    assert_eq!(titles(&only_mobile.categories[0].epics), ["Wallet keys"]);
+    assert!(only_mobile.uncategorized.is_empty());
+    assert_eq!(only_mobile.uncategorized_rollup.epics.total(), 0);
 }
 
 #[test]

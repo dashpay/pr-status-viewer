@@ -33,6 +33,7 @@ export const EXPECTATIONS: DecisionListScreen = { kind: "expectations" };
 export const QUESTIONS: DecisionListScreen = { kind: "questions" };
 export const ROADMAP: DecisionListScreen = { kind: "roadmap" };
 export const MEETINGS: DecisionListScreen = { kind: "meetings" };
+export const GOALS: DecisionListScreen = { kind: "goals" };
 
 export const LIST_TITLE: Record<DecisionListScreen["kind"], string> = {
   needsMe: "Needs me",

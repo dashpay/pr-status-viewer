@@ -22,12 +22,12 @@ use decisions_core::api::{
     ExpectationResponse, ExpectationView, FileDecisionRequest, FileDecisionResponse,
     FileExpectationRequest, FileExpectationResponse, FileQuestionRequest, FileQuestionResponse,
     FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListDevicesQuery,
-    ListDraftsQuery, ListExpectationsQuery, ListOrder, ListQuestionsQuery, LogEntry, MeResponse,
+    ListDraftsQuery, ListExpectationsQuery, ListQuestionsQuery, LogEntry, MeResponse,
     MoveExpectationRequest, MoveQuestionRequest, NotADecisionRequest, Page, PeopleResponse,
     PersonResponse, PlanResponse, PreviewPlanRequest, PutTeamRequest, QuestionResponse,
     QuestionView, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
-    ReplaceRequest, ResumeRequest, StatusFilter, TeamResponse, TeamsResponse,
-    UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+    ReplaceRequest, ResumeRequest, TeamResponse, TeamsResponse, UpdateDecisionRequest,
+    VersionQuery, WithdrawRequest,
 };
 use decisions_core::api::{
     AskRoadmapRunRequest, AskRoadmapRunResponse, ListRoadmapRunsQuery, QaCoverageQuery,
@@ -49,24 +49,16 @@ use decisions_core::ids::{
     MeetingDraftId, MeetingId, OptionId, QuestionId, RoadmapRunId, TeamName,
 };
 use decisions_core::inbox::InboxDraft;
-use decisions_core::limits::MAX_PAGE_SIZE;
-use tokio::time::Instant;
 
-use super::goals::{GoalsInput, build_goals, epics_in};
 use super::service::{Decisions, api, app_error, invalid, refusal};
 use super::source::OpenUrl;
 use super::source::{AppSide, HubBuilder};
 use super::types::{
     ActionView, BringInMeetingRequest, DecisionActionsResponse, EventsQuery, FollowUpRequest,
-    GoalsView, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry,
-    MoveToTeamRequest, PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings,
-    RunnerSettingsInput,
+    GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry, MoveToTeamRequest,
+    PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings, RunnerSettingsInput,
 };
 use crate::config::STARTS_PER_DAY_RANGE;
-use crate::github::decisions::BATCH;
-
-/// The most pages of open decisions read for Goals.
-const MAX_GOAL_PAGES: usize = 10;
 
 const MSG_DESKTOP_ONLY_RUNNER: &str =
     "Carrying out decisions is only in PR Status on a desktop computer.";
@@ -580,58 +572,6 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         if let Some(runner) = self.runner() {
             runner.wake();
         }
-    }
-
-    // ---- Goals ----
-
-    /// Every open decision of both registers, in the order of Needs me.
-    async fn open_decisions(&self, hub: &Hub) -> Result<Vec<DecisionView>, ApiError> {
-        let mut open = Vec::new();
-        let mut cursor = None;
-        for _ in 0..MAX_GOAL_PAGES {
-            let query = ListDecisionsQuery {
-                status: Some(StatusFilter::open()),
-                order: Some(ListOrder::Importance),
-                cursor,
-                limit: Some(MAX_PAGE_SIZE),
-                ..ListDecisionsQuery::default()
-            };
-            let page = self.part(hub.list(query).await.map_err(api)?);
-            open.extend(page.items);
-            cursor = page.next_cursor;
-            if cursor.is_none() {
-                break;
-            }
-        }
-        Ok(open)
-    }
-
-    /// The Goals view. The epics' titles come from GitHub through one small
-    /// query, kept for half an hour; when GitHub cannot be read an epic is
-    /// shown as `owner/name#N`.
-    pub async fn goals(&self) -> Result<GoalsView, ApiError> {
-        let hub = self.hub().await?;
-        let open = self.open_decisions(&hub).await?;
-        let wanted = epics_in(&open);
-        let mut ask = self.epics.to_ask(&wanted, Instant::now());
-        ask.truncate(BATCH);
-        if !ask.is_empty() {
-            let found = match self.app.issue_titles(&ask).await {
-                Ok(found) => found,
-                Err(error) => {
-                    log::debug!("decisions: the epics' titles were not read: {error}");
-                    Vec::new()
-                }
-            };
-            self.epics.note(&ask, found, Instant::now());
-        }
-        let snapshot = self.app.snapshot();
-        Ok(build_goals(&GoalsInput {
-            viewer: hub.login(),
-            open: &open,
-            snapshot: snapshot.as_ref(),
-            epics: &self.epics.known(),
-        }))
     }
 
     // ---- People and devices: the team's service only ----

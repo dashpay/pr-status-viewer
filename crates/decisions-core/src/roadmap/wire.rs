@@ -8,8 +8,8 @@
 
 use pretty_assertions::assert_eq;
 
-use super::testing::{category, id, issue, issue_ref, noon, person, pull_request, seen};
-use super::{Epic, EpicChange, EpicState, Item, Source, StateKind, SubIssues};
+use super::testing::{category, id, issue, issue_ref, noon, person, pull_request, seen, sighting};
+use super::{Area, Epic, EpicChange, EpicState, GithubState, Item, Source, StateKind, SubIssues};
 use crate::ids::{DecisionId, ExpectationId, QuestionId};
 
 const EPIC_JSON: &str = include_str!("../../tests/fixtures/epic.json");
@@ -21,11 +21,14 @@ fn pretty(epic: &Epic) -> String {
 }
 
 /// An app sees the epic issue 7012 and the register imports it. The
-/// machine puts it in a category, writes a summary and joins two issues
-/// and a pull request. Sam gives it a title of his own, joins a decision,
-/// a question and an expectation, and takes one issue out. The machine
-/// then tries to rename it and to join that issue again: both are
-/// skipped. The app sees more sub-issues done. Sam marks it done.
+/// machine puts it in a category, writes a summary, gives it the Platform
+/// area and joins two issues and a pull request. Sam gives it a title of
+/// his own and the areas Platform and Mobile, joins a decision, a question
+/// and an expectation, and takes one issue out. The machine then tries to
+/// rename it and to join that issue again: both are skipped. An app sees
+/// the pull request merged and the issue closed as completed, and then
+/// the epic issue closed with more sub-issues done: noted, and the epic
+/// stays open. Sam marks it done.
 fn example() -> Epic {
     let sam = person("sam");
     let machine = Source::Machine;
@@ -45,6 +48,7 @@ fn example() -> Epic {
                 EpicChange::Summary(Some(
                     "Identity keys that stay safe against a quantum computer.".to_owned(),
                 )),
+                EpicChange::Areas(vec![Area::Platform]),
             ],
             &machine,
             version,
@@ -60,7 +64,10 @@ fn example() -> Epic {
 
     let version = epic.version;
     epic.apply(
-        vec![EpicChange::Title("Post-quantum identity keys".to_owned())],
+        vec![
+            EpicChange::Title("Post-quantum identity keys".to_owned()),
+            EpicChange::Areas(vec![Area::Platform, Area::Mobile]),
+        ],
         &sam,
         version,
         noon(2026, 12, 18),
@@ -101,10 +108,20 @@ fn example() -> Epic {
         .unwrap();
     assert!(skipped.is_some());
 
-    let mut later = seen(7012, "Epic: post-quantum identity keys", true);
+    assert!(epic.see_item(
+        &pull_request(6101),
+        sighting("Hybrid signer for identity keys", GithubState::Merged, 19)
+    ));
+    assert!(epic.see_item(
+        &issue(7100),
+        sighting("Key rotation for identity keys", GithubState::Completed, 19)
+    ));
+    let mut later = seen(7012, "Epic: post-quantum identity keys", false);
     later.sub_issues = Some(SubIssues { total: 8, done: 6 });
     later.observed_at = noon(2026, 12, 19);
-    assert!(epic.see(later, noon(2026, 12, 19)));
+    assert!(epic.see(later));
+    // Seen closed on GitHub: the epic is still open. Only Sam closes it.
+    assert!(epic.is_open());
 
     let version = epic.version;
     epic.apply(
@@ -152,9 +169,11 @@ fn should_write_the_state_and_the_sources_tagged_and_times_as_rfc_3339_in_utc() 
             "category": false,
             "state": true,
             "project": false,
-            "anchor": false
+            "anchor": false,
+            "areas": true
         })
     );
+    assert_eq!(json["areas"], serde_json::json!(["mobile", "platform"]));
     // Two GitHub items and three of the register's, in the order joined.
     let kinds: Vec<&str> = json["items"]
         .as_array()
@@ -185,7 +204,19 @@ fn should_write_the_state_and_the_sources_tagged_and_times_as_rfc_3339_in_utc() 
         json["leftOut"],
         serde_json::json!([{"kind": "issue", "repo": "dashpay/platform", "number": 7101}])
     );
-    assert_eq!(json["observed"]["open"], true);
+    assert_eq!(json["observed"]["open"], false);
+    assert_eq!(
+        json["items"][1]["seen"],
+        serde_json::json!({
+            "title": "Hybrid signer for identity keys",
+            "state": "merged",
+            "closedAt": "2026-12-19T12:00:00Z",
+            "observedAt": "2026-12-19T12:00:00Z"
+        })
+    );
+    assert_eq!(json["items"][0]["seen"]["state"], "completed");
+    // A decision, a question and an expectation are not seen on GitHub.
+    assert!(json["items"][2].get("seen").is_none());
     assert_eq!(json["observed"]["milestone"], "v5.2");
     assert_eq!(
         json["observed"]["subIssues"],

@@ -163,7 +163,7 @@ export function DecisionsArea() {
           <NeedsMe />
         );
       case "goals":
-        return features.goals ? <Goals /> : <NeedsMe />;
+        return features.roadmap ? <Goals /> : <NeedsMe />;
       case "log":
         return <TeamLog />;
       case "inbox":

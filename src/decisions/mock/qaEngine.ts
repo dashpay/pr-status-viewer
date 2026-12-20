@@ -180,7 +180,7 @@ export function buildQaInput(world: RunWorld, scope: RunScope, repository: Repo,
       project: epic.project,
       milestone: cleaned(epic.observed?.milestone, MAX_RUN_TITLE_CHARS),
       anchor: epic.anchor ? `${epic.anchor.repo}#${epic.anchor.number}` : null,
-      items: epic.items.slice(0, MAX_QA_ITEMS).map((join) => itemOf(world, join.item)),
+      items: epic.items.slice(0, MAX_QA_ITEMS).map((join) => itemOf(world, join)),
     };
   });
   // Core cuts an input longer than its `MAX_QA_INPUT_CHARS` down; the mock's are far shorter.

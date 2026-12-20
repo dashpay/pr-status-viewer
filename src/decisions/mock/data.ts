@@ -2,7 +2,7 @@
 // level and every kind of link; graded and not; one where the author and the
 // grader disagree, one with a grading out of date, one restricted, one
 // deferred, one with actions waiting for confirmation, one with actions
-// running; answers by other people for the team log; inbox drafts; goals.
+// running; answers by other people for the team log; inbox drafts.
 // Pull request numbers match the mock pull requests in `src/mock/snapshot.ts`
 // where the decision page should draw them as rows.
 
@@ -13,7 +13,6 @@ import type {
   Device,
   Event,
   EventKind,
-  GoalsView,
   Grading,
   InboxDraft,
   Link,
@@ -44,7 +43,6 @@ export interface MockData {
   actions: Action[];
   events: Event[];
   drafts: InboxDraft[];
-  goals: Omit<GoalsView, "topDecisions">;
   people: Person[];
   devices: Device[];
 }
@@ -818,56 +816,6 @@ export function mockData(now: number): MockData {
     },
   ];
 
-  // --- Goals -----------------------------------------------------------------
-
-  const goals: MockData["goals"] = {
-    goals: [
-      {
-        id: "epic:dashpay/platform#7005",
-        kind: "epic",
-        title: "5.2 roadmap: SDK",
-        url: "https://github.com/dashpay/platform/issues/7005",
-        repo: "dashpay/platform",
-        pullRequests: [
-          { repo: "dashpay/platform", number: 6022, title: "fix(sdk, drive-abci): read document history on a network below protocol version 15", url: "https://github.com/dashpay/platform/pull/6022", state: "open" },
-          { repo: "dashpay/platform", number: 6038, title: "feat(platform): prove the state before and after the block of a state transition", url: "https://github.com/dashpay/platform/pull/6038", state: "open" },
-          { repo: "dashpay/platform", number: 6101, title: "refactor(sdk): rename the fetch call", url: "https://github.com/dashpay/platform/pull/6101", state: "open" },
-        ],
-        decisions: ["D-12", "D-16"],
-        nextStep: "Decide D-12: it frees a pull request, a thread and the rename.",
-        yours: true,
-      },
-      {
-        id: "milestone:dashpay/platform:v5.1.0",
-        kind: "milestone",
-        title: "v5.1.0",
-        url: "https://github.com/dashpay/platform/milestone/41",
-        repo: "dashpay/platform",
-        pullRequests: [
-          { repo: "dashpay/platform", number: 6033, title: "fix(swift-sdk)!: list DPNS contests and query one contest's vote state in SwiftExampleApp", url: "https://github.com/dashpay/platform/pull/6033", state: "open" },
-          { repo: "dashpay/platform", number: 6034, title: "Identity key cap", url: "https://github.com/dashpay/platform/pull/6034", state: "open" },
-          { repo: "dashpay/platform", number: 5990, title: "fix(drive): bound the identity read", url: "https://github.com/dashpay/platform/pull/5990", state: "merged" },
-        ],
-        decisions: ["D-15"],
-        nextStep: "Decide D-15: it is due in 3 days and cannot be undone.",
-        yours: true,
-      },
-      {
-        id: "epic:dashpay/platform#7016",
-        kind: "epic",
-        title: "Quorums on BLS24-509",
-        url: "https://github.com/dashpay/platform/issues/7016",
-        repo: "dashpay/platform",
-        pullRequests: [
-          { repo: "dashpay/platform", number: 7041, title: "docs: survey of quorums on BLS24-509", url: "https://github.com/dashpay/platform/pull/7041", state: "open" },
-        ],
-        decisions: [],
-        nextStep: null,
-        yours: false,
-      },
-    ],
-  };
-
   const people: Person[] = [
     { login: MOCK_VIEWER, admin: true, addedBy: null, addedAt: at(-24 * 40) },
     { login: "lklimek", admin: false, addedBy: MOCK_VIEWER, addedAt: at(-24 * 30) },
@@ -886,5 +834,5 @@ export function mockData(now: number): MockData {
     { id: "roadmap-tool", name: "Roadmap tool", owner: MOCK_VIEWER, kind: "feed", createdAt: at(-24 * 2), lastSeenAt: at(-3), revokedAt: null },
   ];
 
-  return { decisions, actions, events, drafts, goals, people, devices };
+  return { decisions, actions, events, drafts, people, devices };
 }

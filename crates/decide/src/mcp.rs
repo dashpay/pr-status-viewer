@@ -16,6 +16,7 @@ use decisions_core::ids::{
     RoadmapRunId, TeamName, ThreadId,
 };
 use decisions_core::link::{Direction, NewLink};
+use decisions_core::roadmap::Area;
 use decisions_core::roadmap::runs::RunScope;
 use decisions_core::schema;
 use serde::Deserialize;
@@ -439,7 +440,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "epics_list",
-            description: "List the roadmap's epics by category, each with its GitHub issue, how many issues and pull requests belong to it, and what is in its way. Read only: you cannot change the roadmap.",
+            description: "List the roadmap's epics by category, each with its areas, its GitHub issue, how much of what belongs to it is done, and what is in its way. Read only: you cannot change the roadmap.",
             input_schema: arguments(
                 vec![
                     (
@@ -450,6 +451,14 @@ pub fn tools() -> Vec<Tool> {
                     (
                         "project",
                         text("Only the epics of this repository, as owner/name."),
+                    ),
+                    (
+                        "area",
+                        json!({
+                            "type": "string",
+                            "enum": ["mobile", "platform", "core"],
+                            "description": "Only the epics in this area, as set on the epic or guessed from its project.",
+                        }),
                     ),
                     ("show", show_property("done or dropped")),
                 ],
@@ -676,6 +685,7 @@ struct EpicListToolArgs {
     #[serde(default)]
     uncategorized: bool,
     project: Option<Repo>,
+    area: Option<Area>,
     show: Option<ShowArg>,
 }
 
@@ -896,6 +906,7 @@ pub async fn call_tool(app: &App, name: &str, arguments: Value) -> Option<Outcom
                     category: args.category,
                     uncategorized: args.uncategorized,
                     project: args.project,
+                    area: args.area,
                     show: show_of(args.show),
                 })
                 .await

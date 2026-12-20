@@ -2,11 +2,14 @@
 // are records in the team's decisions register; the tasks themselves stay on
 // GitHub, and nothing here is ever written to GitHub.
 //
-// A switch between the open epics and the closed ones (done or dropped), then
-// one section per category in the order of their titles, each with its
-// summary, how many epics it holds and the way to edit or remove it, and last
-// "No category". The backend lays all of it out: which epics are in which
-// section, their order, and what is in each one's way.
+// A switch between the open epics and the closed ones (done or dropped), and
+// the area to show (every area, Mobile, Platform or Core: remembered between
+// runs), then one section per category in the order of their titles, each
+// with its areas and one line of how far it has got, its summary, how many
+// epics it holds and the way to edit or remove it, and last "No category".
+// The backend lays all of it out: which epics are in which section, their
+// order, what is in each one's way, each one's areas and what each section
+// adds up to (`rollup`), counting every epic whatever the switch shows.
 //
 // Under the bar, one line says what the automatic grouping last did, as the
 // backend's `lastGrouping` has it: who ran it and when, what it made, joined,
@@ -26,10 +29,20 @@ import { useIsPhone } from "../../lib/layout";
 import { useNow } from "../../lib/useNow";
 import { toDecisionsError } from "../api";
 import { ROADMAP_NEEDS_SERVICE, useDecisions } from "../state/store";
-import type { Category, EpicView, LastGrouping } from "../types";
+import type { Category, EpicView, LastGrouping, RoadmapArea, Rollup } from "../types";
+import { ROADMAP_AREAS } from "../types";
 import { useOpenEpic } from "../useNav";
 import { ROADMAP } from "../nav";
-import { groupNowBlocked, groupingLeftOutLines, groupingLine, groupingSkipLines } from "../lib/roadmapText";
+import {
+  ALL_AREAS_LABEL,
+  ROADMAP_AREA_LABEL,
+  areasText,
+  groupNowBlocked,
+  groupingLeftOutLines,
+  groupingLine,
+  groupingSkipLines,
+  rollupText,
+} from "../lib/roadmapText";
 import { countText } from "../lib/text";
 import { EpicRow } from "./EpicRow";
 import { EmptyLine, onRowKeys, Toolbar } from "./ListParts";
@@ -40,15 +53,17 @@ import "./Roadmap.css";
 export function Roadmap() {
   const roadmap = useDecisions((s) => s.roadmap);
   const load = useDecisions((s) => s.loadRoadmap);
+  const setArea = useDecisions((s) => s.setRoadmapArea);
   const changes = useDecisions((s) => s.roadmapChanges);
+  const areaId = useId();
   const setDialog = useDecisions((s) => s.setDialog);
   const openEpic = useOpenEpic();
   const [removing, setRemoving] = useState<Category | null>(null);
 
-  // Read it when the screen opens, and again whenever something it shows may have changed.
+  // Read it when the screen opens, and again whenever something it shows may have changed, or the area does.
   useEffect(() => {
     void load();
-  }, [load, changes]);
+  }, [load, changes, roadmap.area]);
 
   const go = (id: string) => openEpic(id, ROADMAP);
   const closed = roadmap.show === "closed";
@@ -60,7 +75,12 @@ export function Roadmap() {
   else if (roadmap.error) body = <EmptyLine>{roadmap.error}</EmptyLine>;
   else if (!view) body = <EmptyLine>Loading the roadmap…</EmptyLine>;
   else if (total === 0 && view.categories.length === 0) {
-    body = <EmptyLine>{closed ? "No epic is done or dropped yet." : "The roadmap has no epic yet."}</EmptyLine>;
+    const none = roadmap.area
+      ? `No epic is in ${ROADMAP_AREA_LABEL[roadmap.area]}${closed ? " that is done or dropped" : ""}.`
+      : closed
+        ? "No epic is done or dropped yet."
+        : "The roadmap has no epic yet.";
+    body = <EmptyLine>{none}</EmptyLine>;
   } else {
     body = (
       <>
@@ -71,6 +91,7 @@ export function Roadmap() {
             summary={entry.category.summary}
             byMachine={entry.category.madeBy.kind === "machine"}
             epics={entry.epics}
+            rollup={entry.rollup}
             empty={closed ? "No epic in this category is done or dropped." : "No open epic in this category."}
             onOpen={go}
             onEdit={() => setDialog({ kind: "category", category: entry.category })}
@@ -80,7 +101,15 @@ export function Roadmap() {
           />
         ))}
         {view.uncategorized.length > 0 && (
-          <CategorySection title="No category" summary={null} byMachine={false} epics={view.uncategorized} empty="" onOpen={go} />
+          <CategorySection
+            title="No category"
+            summary={null}
+            byMachine={false}
+            epics={view.uncategorized}
+            rollup={view.uncategorizedRollup}
+            empty=""
+            onOpen={go}
+          />
         )}
       </>
     );
@@ -111,6 +140,22 @@ export function Roadmap() {
             Closed
           </button>
         </div>
+        <label className="sr-only" htmlFor={areaId}>
+          Area
+        </label>
+        <select
+          id={areaId}
+          className="input rm-list__area"
+          value={roadmap.area ?? ""}
+          onChange={(event) => void setArea((event.target.value || null) as RoadmapArea | null)}
+        >
+          <option value="">{ALL_AREAS_LABEL}</option>
+          {ROADMAP_AREAS.map((area) => (
+            <option key={area} value={area}>
+              {ROADMAP_AREA_LABEL[area]}
+            </option>
+          ))}
+        </select>
         {view && !roadmap.unavailable && !roadmap.error && (
           <span className="dim">
             {countText(total, "epic", "epics")} {closed ? "closed" : "open"}
@@ -220,12 +265,13 @@ function GroupingLine({ last }: { last: LastGrouping | null }) {
   );
 }
 
-/** One category with its epics: a heading that folds it away, its summary, and the way to edit or remove it. */
+/** One category with its epics: a heading that folds it away, its areas and progress, its summary, and the way to edit or remove it. */
 function CategorySection({
   title,
   summary,
   byMachine,
   epics,
+  rollup,
   empty,
   onOpen,
   onEdit,
@@ -238,6 +284,8 @@ function CategorySection({
   /** True for a category the automatic grouping made. */
   byMachine: boolean;
   epics: EpicView[];
+  /** What every epic of it adds up to, as the backend counted it. A service older than this sends none. */
+  rollup?: Rollup;
   /** What to say where the category has no epic to show. */
   empty: string;
   onOpen(id: string): void;
@@ -283,6 +331,12 @@ function CategorySection({
           </button>
         )}
       </div>
+      {rollup && (
+        <p className="rm-cat__progress">
+          {rollup.areas.length > 0 && <span className="rm-cat__areas">{areasText(rollup.areas)} · </span>}
+          {rollupText(rollup)}
+        </p>
+      )}
       {open && (
         <div id={id} className="dl-fold__body">
           {summary && <p className="rm-cat__summary selectable">{summary}</p>}
