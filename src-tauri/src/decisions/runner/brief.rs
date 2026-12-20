@@ -1434,6 +1434,59 @@ mod qa_tests {
         assert!(brief.contains("The parts to run: the Swift example app's test plan."));
     }
 
+    /// What the review of the trial-based brief asked for: a network is
+    /// reused only for the commit it was set up from, Docker is quit only
+    /// with its own command, older trees go and debug info is off, no
+    /// Kotlin wallet is made, and the owner's dashmate home and helper
+    /// image are left as they were.
+    #[test]
+    fn should_keep_the_qa_coordinator_off_the_owners_dashmate_disk_and_recovery_words() {
+        let brief = render_qa(&qa_input(), "origin/v5.2-dev", &run()).unwrap();
+        for rule in [
+            // A network is reused for its own commit only.
+            "`$QA/network-commit` holds the commit your network was set up from",
+            "**Reuse** only when `$QA/network-commit` holds `C` itself",
+            "**A network from another commit is never reused**",
+            "`yarn dashmate group reset --hard --group=local`",
+            "Then write `C` to `$QA/network-commit`.",
+            // Docker is quit with its own command only.
+            "then only with `docker desktop stop`",
+            "Never with AppleScript or `osascript`",
+            "resets Docker to factory defaults",
+            // The disk.
+            "keep only the current tree",
+            "Remove every other folder under `$QA/trees`",
+            "CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_ANDROID_DEBUG=0 ./build_android.sh --abi arm64 --profile dev",
+            // Recovery words.
+            "Never read, dump the UI text of, or take a screenshot of a seed-backup screen in either app",
+            "**Create no wallet in the Kotlin app**",
+            "\"Making a wallet in the Kotlin app needs its recovery words for the backup quiz, which QA never reads.\"",
+            // The owner's dashmate.
+            "`export DASHMATE_HOME_DIR=$QA/dashmate-home`",
+            "Never read, change or use `~/.dashmate`",
+            "`HOME=$QA/dotenv-home ./scripts/configure_dotenv.sh`",
+            "> $QA/helper-tag-before",
+            "Put the helper's tag back",
+            "`docker pull dashpay/dashmate-helper:<version>`",
+        ] {
+            assert!(brief.contains(rule), "the brief does not say: {rule}");
+        }
+        // Every config read is of the run's own dashmate home.
+        for (number, line) in brief.lines().enumerate() {
+            assert!(
+                !(line.contains("jq") && line.contains("~/.dashmate/config.json")),
+                "line {} reads the owner's dashmate home: {line}",
+                number + 1
+            );
+        }
+        assert!(!brief.contains("Keep dashmate's home at `~/.dashmate`"));
+        // The fixed note fits a check's note.
+        let note = "Making a wallet in the Kotlin app needs its recovery words for the backup quiz, which QA never reads.";
+        assert!(note.chars().count() <= 300);
+        // AppleScript is named only to forbid it.
+        assert!(!brief.contains("osascript -e"));
+    }
+
     #[test]
     fn should_give_an_example_that_is_a_qa_report_core_takes() {
         let (_, after) = QA_TEMPLATE.split_once("The report is:\n\n").unwrap();

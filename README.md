@@ -503,7 +503,7 @@ With it on, PR Status looks for work every 20 seconds and:
 - **Groups the roadmap**, only when "Group the roadmap on this computer" is on as well (see Roadmap below). It starts one thread, at most once every 20 hours for the whole team, and hands in what the thread returns.
 - **Drafts from meetings**, only when "Draft from meetings on this computer" is on as well (see Meetings below). It starts one thread for each meeting you bring in, one meeting at a time, and hands in the drafts for you to confirm.
 - **Answers "What's left?"**, only when "Answer “What's left?” on this computer" is on as well (see Roadmap below). For each run you asked for, from this computer, your phone or the web page, it starts one thread, one run at a time, and hands in the answer.
-- **Runs QA on a local network**, only when "Run QA on this computer" is on as well (see Roadmap below). For each QA run you asked for, it starts one thread on Opus 5.5, one QA run at a time and only with 150 GB free on the disk, which brings up a local network, runs the tests for up to eight hours and hands in what passed. When you stop the run it sends that thread one message to stop and tear the network down.
+- **Runs QA on a local network**, only when "Run QA on this computer" is on as well (see Roadmap below). For each QA run you asked for, it starts one thread on Opus 5.5, one QA run at a time and only with 150 GB free on the disk, which brings up a local network, runs the tests for up to eight hours and hands in what passed. When you stop the run, or its eight hours run out while the thread still works, it sends that thread one message to stop and tear the network down, and starts no other QA run until that thread has ended (at most an hour past the run's nine-hour hold).
 
 What it does not do: it never answers a decision, never runs what an answer starts before you confirmed it, never acts in T3 Code on another computer, and never changes T3 Code's settings or files. It uses only `t3 thread start`, `t3 thread send` and `t3 thread show`.
 
@@ -913,8 +913,13 @@ it runs on your computer that carries out decisions.
 - **Test only, on a local network only.** The thread brings the network
   up, funds tests from the local network's own regtest faucet, runs them,
   maps each check to the epics it covers, reports, and stops the network
-  (keeping its data for the next run). It never touches testnet or
-  mainnet, `~/.dash-qa/`, a key, or a wallet of yours; it commits,
+  (keeping its data for the next run of the same commit; a network from
+  another commit is removed and brought up fresh, about three minutes).
+  It keeps dashmate's home in its own work folder and puts the released
+  `dashpay/dashmate-helper` tag back when it is done, so your own
+  dashmate is left as it was, and it keeps only the newest tree it
+  built. It never touches testnet or
+  mainnet, `~/.dash-qa/`, `~/.dashmate`, a key, or a wallet of yours; it commits,
   pushes, opens, comments on and files nothing; it runs none of the
   qa-fix-loop skill's scripts. A Core sync on three nodes does not finish,
   so the app rows that need Core funds come back blocked, with that reason.

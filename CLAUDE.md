@@ -1505,7 +1505,12 @@ call and merges the two registers.
   local network only, no key but the local network's own, test only (no
   commit, push, pull request, issue, comment, decision, fix thread or QA
   record), not the qa-fix-loop skill's scripts or QA home, sub-agents for
-  the devices only; a test holds its rules. Its steps follow a trial of
+  the devices only, its own dashmate home (`DASHMATE_HOME_DIR`, never
+  `~/.dashmate`) and the released helper image's tag put back at teardown,
+  a network reused only for the commit it was set up from, debug info off
+  and only the current tree kept, Docker quit only with `docker desktop
+  stop`, no seed-backup screen read and no Kotlin wallet made; a test
+  holds its rules. Its steps follow a trial of
   this recipe on the owner's Mac Studio (CI's images of the commit, the
   branch's own dashmate, three nodes; Core SPV cannot sync on three
   nodes, so rows that need Core funds are blocked).
