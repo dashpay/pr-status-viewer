@@ -1,6 +1,6 @@
 [package]
 name = "decisions-core"
-version = "0.5.0"
+version = "0.5.1"
 description = "The decisions register's record, rules and API types, shared by the service, the command line tool and the app"
 authors = ["QuantumExplorer"]
 license = "MIT"
