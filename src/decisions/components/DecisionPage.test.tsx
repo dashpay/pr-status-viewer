@@ -26,7 +26,7 @@ describe("the decision page", () => {
     // Filed as simple to grade: said beside the marks, and the grading names the model that ran.
     await open("D-23");
     expect(screen.getByText("Grading: simple").closest(".dl-head__marks")).not.toBeNull();
-    expect(screen.getByText(/Graded by claude-opus-5-5 at high effort/, { selector: ".dl-grading__by" })).toBeInTheDocument();
+    expect(screen.getByText(/Graded by claude-opus-5-5 at high effort on Sam's Mac Studio \(QuantumExplorer\)/, { selector: ".dl-grading__by" })).toBeInTheDocument();
   });
 
   it("should say nothing about the grading's depth when nothing was said", async () => {
@@ -96,9 +96,28 @@ describe("the decision page", () => {
     expect(screen.getByRole("region", { name: "Picks" })).toHaveTextContent("Not graded yet");
     expect(screen.queryByText(/^Grading asked for\./)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Grade" }));
-    expect(await screen.findByText(/^Grading asked for\./)).toHaveTextContent("a computer of " + decisions.getState().views["D-18"].decision.filedBy.login);
+    // The job is for the computers of whoever asked: the viewer's own.
+    expect(await screen.findByText(/^Grading asked for\./)).toHaveTextContent("It runs on a computer of yours that carries out decisions");
     expect(screen.queryByRole("button", { name: "Grade" })).toBeNull();
     expect(decisions.getState().views["D-18"].decision.status.state).toBe("needsYou");
+  });
+
+  it("should say whose computer a grading waits for, and offer to grade on the viewer's own", async () => {
+    const user = userEvent.setup();
+    const { decisions } = await open("D-18");
+    // Someone else asked: the job waits for their computer.
+    const asked = { ...decisions.getState().history["D-18"]![0] };
+    asked.event = { ...asked.event, id: "e_asked", kind: "gradingRequested", who: { login: "shumkov", thread: null }, summary: "Asked for a grading." };
+    act(() => decisions.setState((s) => ({ history: { ...s.history, "D-18": [...(s.history["D-18"] ?? []), asked] } })));
+    const line = await screen.findByText(/^Grading asked for\./);
+    expect(line).toHaveTextContent("It runs on a computer of shumkov that carries out decisions");
+    expect(line).toHaveTextContent("you can have yours grade it instead");
+    expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
+    // Asking moves the job to the viewer's computers, and the page says so.
+    await user.click(screen.getByRole("button", { name: "Grade on my computer" }));
+    expect(await screen.findByText(/It runs on a computer of yours/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask again" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Grade on my computer" })).toBeNull();
   });
 
   it("should say a grading was asked for, and offer only to ask again meanwhile", async () => {

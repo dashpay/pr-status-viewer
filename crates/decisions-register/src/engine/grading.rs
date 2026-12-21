@@ -4,7 +4,6 @@ use chrono::{DateTime, Utc};
 use decisions_core::api::{
     ApiError, DecisionResponse, RegradeRequest, RegradeResponse, SubmitGradingRequest,
 };
-use decisions_core::edit::RuleError;
 use decisions_core::grading::Grading;
 use decisions_core::ids::DecisionId;
 use decisions_core::limits::{MAX_BRIEF_FIELD_CHARS, MAX_READ_AT, MAX_SHORT_REASON_CHARS, chars};
@@ -43,10 +42,10 @@ pub(crate) fn check_grading_envelope(model: &str, read_at_len: usize) -> Run<()>
 }
 
 impl Register {
-    /// Hands in a grading that did not come from a job. The decider and
-    /// whoever filed the decision may: the same people whose computers
-    /// would run its grading job. Core checks the report; the decision
-    /// goes to its decider when core says it is ready.
+    /// Hands in a grading that did not come from a job. Anyone signed in
+    /// may, as anyone may ask for one; the grading says who handed it in
+    /// and from which computer. Core checks the report; a decision not
+    /// with its decider yet goes on to it.
     pub fn submit_grading(
         &self,
         caller: &Caller,
@@ -56,13 +55,7 @@ impl Register {
     ) -> Result<DecisionResponse, ApiError> {
         caller.gate(port::SubmitGrading::NAME)?;
         self.write(now, |ctx| {
-            let held = ctx.find(decision)?;
-            if !held.is_owner(&caller.login) {
-                return Err(RuleError::NotAnOwner {
-                    decider: held.decider.clone(),
-                }
-                .into());
-            }
+            ctx.find(decision)?;
             check_grading_envelope(&request.model, request.read_at.len())?;
             let grading = Grading {
                 report: request.report,
@@ -71,6 +64,7 @@ impl Register {
                 read_at: request.read_at,
                 thread: request.thread,
                 graded_at: now,
+                graded_by: Some(caller.graded_by()),
             };
             ctx.accept_grading(decision, grading, &caller.actor())?;
             Ok(DecisionResponse {
@@ -82,9 +76,11 @@ impl Register {
     /// Asks for a decision to be graded: the first time, or again. Nothing
     /// else ever asks, so this is the only way a grading job is queued.
     /// Anyone signed in may ask while the decision waits for its answer and
-    /// is not put aside. A job is queued unless one is already waiting or
-    /// running, in which case that job is the answer. The decision stays
-    /// with its decider meanwhile.
+    /// is not put aside, and the job is for the asker's own computers. A
+    /// grading being made now, or a job that already waits for the asker,
+    /// is the answer; a job that waits for someone else, or that failed,
+    /// is replaced (see `Ctx::ask_for_grading`). The decision stays with
+    /// its decider meanwhile.
     pub fn request_regrade(
         &self,
         caller: &Caller,

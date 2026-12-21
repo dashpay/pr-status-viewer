@@ -105,6 +105,7 @@ export function mockData(now: number): MockData {
     readAt,
     thread: `thr_grade_${Math.round(hoursAgo * 7) + grades.length}`,
     gradedAt: at(-hoursAgo),
+    gradedBy: { login: MOCK_VIEWER, computer: MOCK_COMPUTER },
   });
 
   let linkNo = 0;

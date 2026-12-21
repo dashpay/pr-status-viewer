@@ -151,10 +151,10 @@ fn should_carry_a_decision_from_filing_to_done() {
             .is_empty()
     );
 
-    // sam asks for a grading: a job for ana's computers, whose thread
-    // filed it.
+    // ana asks for a grading: a job for her own computers, as for whoever
+    // asks.
     let asked = register
-        .request_regrade(&person("sam"), &id, RegradeRequest::default(), at(1))
+        .request_regrade(&person("ana"), &id, RegradeRequest::default(), at(1))
         .unwrap();
     assert_eq!(asked.decision.decision.status, Status::NeedsYou);
     let jobs = register
@@ -829,9 +829,9 @@ fn should_hand_a_decision_left_in_grading_to_its_decider_at_the_next_tick() {
     let filed = file(&register, &mac("ana"), "host", filing(), 0);
     let id = filed.decision.id.clone();
     // A decision sent for grading before every decision went straight to
-    // its decider, with its job still waiting.
+    // its decider, with its job still waiting for its filer's computer.
     register
-        .request_regrade(&person("sam"), &id, RegradeRequest::default(), at(1))
+        .request_regrade(&person("ana"), &id, RegradeRequest::default(), at(1))
         .unwrap();
     let mut older = filed.decision.clone();
     older.status = Status::Grading;
@@ -891,7 +891,7 @@ fn should_close_a_decision_and_cancel_its_grading() {
     for filed in [&first, &second, &third] {
         register
             .request_regrade(
-                &person("sam"),
+                &person("ana"),
                 &filed.decision.id,
                 RegradeRequest::default(),
                 at(0),

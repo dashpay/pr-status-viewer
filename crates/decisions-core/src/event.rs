@@ -206,12 +206,18 @@ impl Event {
         )
     }
 
-    /// A grading arrived: who graded, how hard, and what it picked.
+    /// A grading arrived: which model graded, how hard, on whose computer,
+    /// and what it picked.
     pub fn graded(id: EventId, decision: &DecisionId, who: Actor, grading: &Grading) -> Self {
         let letter = grading
             .report
             .pick_letter()
             .map_or_else(String::new, |letter| format!(" (grade {letter})"));
+        let on = grading
+            .graded_by
+            .as_ref()
+            .and_then(|by| by.computer.as_deref())
+            .map_or_else(String::new, |computer| format!(", on {computer}"));
         Self::new(
             id,
             decision.clone(),
@@ -219,7 +225,7 @@ impl Event {
             grading.graded_at,
             EventKind::Graded,
             format!(
-                "Graded by {} at {} effort. It would choose option {}{letter}.",
+                "Graded by {} at {} effort{on}. It would choose option {}{letter}.",
                 grading.model,
                 grading.effort.as_str(),
                 grading.report.pick.option
@@ -412,9 +418,21 @@ mod tests {
         assert_eq!(
             event.summary,
             format!(
-                "Graded by claude-fable-5-2 at high effort. It would choose option B (grade {}).",
+                "Graded by claude-fable-5-2 at high effort, on Ana's Mac. It would choose option B (grade {}).",
                 grading.report.pick_letter().unwrap()
             )
+        );
+        // A grading kept before the computer was recorded, or handed in
+        // without one, names none.
+        let mut nowhere = grading.clone();
+        nowhere.graded_by = None;
+        let event = Event::graded(id("e3"), &record.id, sam(), &nowhere);
+        assert!(
+            event
+                .summary
+                .starts_with("Graded by claude-fable-5-2 at high effort. It would"),
+            "{}",
+            event.summary
         );
         // The line names the model and the effort that really ran.
         let mut light = grading.clone();
@@ -424,7 +442,7 @@ mod tests {
         assert!(
             event
                 .summary
-                .starts_with("Graded by claude-opus-5-5 at medium effort."),
+                .starts_with("Graded by claude-opus-5-5 at medium effort,"),
             "{}",
             event.summary
         );

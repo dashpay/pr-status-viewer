@@ -65,9 +65,14 @@ fn report(
 }
 
 fn jobs(register: &Register) -> Vec<GradingJob> {
+    jobs_of(register, "ana")
+}
+
+/// Every grading job that is for the computers of `name`, in any state.
+fn jobs_of(register: &Register, name: &str) -> Vec<GradingJob> {
     register
         .list_jobs(
-            &mac("ana"),
+            &mac(name),
             ListJobsQuery {
                 claimable: Some(false),
             },
@@ -84,11 +89,12 @@ fn unfinished(register: &Register) -> usize {
         .count()
 }
 
-/// Asks for a grading of `decision` as `bob`, and returns the job.
+/// Asks for a grading of `decision` as `ana`, whose computer then runs it,
+/// and returns the job.
 fn ask(register: &Register, decision: &DecisionId, minute: i64) -> GradingJob {
     register
         .request_regrade(
-            &person("bob"),
+            &person("ana"),
             decision,
             RegradeRequest::default(),
             at(minute),
@@ -156,9 +162,117 @@ fn should_queue_a_grading_only_when_asked_and_leave_the_decision_with_its_decide
     // Its decider can still answer while it is graded, and the answer
     // cancels the job.
     decide(&register, &asked.decision, "A", 2);
-    let job = jobs(&register).remove(0);
+    let job = jobs_of(&register, "bob").remove(0);
     assert!(matches!(job.state, JobState::Cancelled { .. }));
     assert_eq!(unfinished(&register), 0);
+}
+
+#[test]
+fn should_give_the_job_to_the_computers_of_whoever_asks() {
+    let register = team();
+    // ana filed it and sam decides it; bob is neither, and asks.
+    let filed = file(&register, &mac("ana"), "host", filing(), 0);
+    let id = filed.decision.id.clone();
+    let asked = register
+        .request_regrade(&person("bob"), &id, RegradeRequest::default(), at(1))
+        .unwrap();
+    assert_eq!(asked.job.run_by, login("bob"));
+    // Nobody else's computer is offered it, or may take it.
+    assert!(jobs(&register).is_empty());
+    assert!(jobs_of(&register, "sam").is_empty());
+    refused(
+        register.claim_job(&mac("ana"), &asked.job.id, ClaimRequest::default(), at(2)),
+        ErrorCode::NotAllowed,
+    );
+    // bob's computer grades it, and the grading says so.
+    let graded = grade(&register, &mac("bob"), &id, 3);
+    let by = graded
+        .decision
+        .grading
+        .as_ref()
+        .and_then(|grading| grading.graded_by.clone())
+        .expect("the grading says who handed it in");
+    assert_eq!(by.login, login("bob"));
+    assert_eq!(by.computer.as_deref(), Some("bob's mac-bob"));
+    let history = register
+        .list_events(
+            &person("sam"),
+            decisions_core::api::ListEventsQuery {
+                decision: Some(id.clone()),
+                kind: Some(EventKind::Graded),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        history.items[0]
+            .event
+            .summary
+            .contains("effort, on bob's mac-bob."),
+        "{}",
+        history.items[0].event.summary
+    );
+}
+
+#[test]
+fn should_move_a_waiting_job_to_the_next_asker_and_leave_a_grading_in_progress_alone() {
+    let register = team();
+    let filed = file(&register, &mac("ana"), "host", filing(), 0);
+    let id = filed.decision.id.clone();
+    // ana asks, and her computer never takes the job.
+    let first = ask(&register, &id, 1);
+    assert_eq!(first.run_by, login("ana"));
+    // sam asks: the job that waited for ana's computer is replaced by one
+    // for his, and the history says he asked.
+    let second = register
+        .request_regrade(&person("sam"), &id, RegradeRequest::default(), at(2))
+        .unwrap()
+        .job;
+    assert_ne!(second.id, first.id);
+    assert_eq!(second.run_by, login("sam"));
+    assert_eq!(second.state, JobState::Queued);
+    let old = jobs(&register).remove(0);
+    assert_eq!(old.id, first.id);
+    assert!(matches!(old.state, JobState::Cancelled { .. }));
+    assert_eq!(requests(&register, &id).len(), 2);
+    // His computer takes it. While it grades, another ask gets that job
+    // back, whoever asks: a grading being made is never thrown away.
+    register
+        .claim_job(
+            &mac("sam"),
+            &second.id,
+            ClaimRequest {
+                lease_seconds: Some(600),
+            },
+            at(3),
+        )
+        .unwrap();
+    let meanwhile = register
+        .request_regrade(&person("bob"), &id, RegradeRequest::default(), at(4))
+        .unwrap()
+        .job;
+    assert_eq!(meanwhile.id, second.id);
+    assert_eq!(meanwhile.run_by, login("sam"));
+    assert_eq!(requests(&register, &id).len(), 2);
+    // Its hold ran out with nothing handed in: the next asker gets a job
+    // of their own.
+    let third = register
+        .request_regrade(&person("bob"), &id, RegradeRequest::default(), at(20))
+        .unwrap()
+        .job;
+    assert_ne!(third.id, second.id);
+    assert_eq!(third.run_by, login("bob"));
+    assert_eq!(requests(&register, &id).len(), 3);
+    // Never more than one unfinished job, whoever it is for.
+    let unfinished_of = |name: &str| {
+        jobs_of(&register, name)
+            .iter()
+            .filter(|job| !job.is_finished())
+            .count()
+    };
+    assert_eq!(unfinished_of("ana"), 0);
+    assert_eq!(unfinished_of("sam"), 0);
+    assert_eq!(unfinished_of("bob"), 1);
 }
 
 #[test]
@@ -510,11 +624,6 @@ fn should_take_a_grading_handed_in_without_a_job() {
         read_at: Vec::new(),
         thread: thread("t-by-hand"),
     };
-    // Only the decider and whoever filed it may.
-    refused(
-        register.submit_grading(&person("bob"), &id, hand_in(), at(1)),
-        ErrorCode::NotAllowed,
-    );
     let mut nameless = hand_in();
     nameless.model = " ".to_owned();
     refused(
@@ -522,14 +631,36 @@ fn should_take_a_grading_handed_in_without_a_job() {
         ErrorCode::InvalidInput,
     );
     ask(&register, &id, 1);
+    // Anyone signed in may hand one in, not only its decider and whoever
+    // filed it, and the grading says who did and from which computer.
     let graded = register
-        .submit_grading(&person("ana"), &id, hand_in(), at(2))
+        .submit_grading(&mac("bob"), &id, hand_in(), at(2))
         .unwrap();
     assert_eq!(graded.decision.decision.status, Status::NeedsYou);
+    let by = graded
+        .decision
+        .decision
+        .grading
+        .and_then(|grading| grading.graded_by)
+        .expect("the grading says who handed it in");
+    assert_eq!(by.login, login("bob"));
+    assert_eq!(by.computer.as_deref(), Some("bob's mac-bob"));
     // The job that was asked for is no longer wanted.
     let job = jobs(&register).remove(0);
     assert!(matches!(job.state, JobState::Cancelled { .. }));
     assert_eq!(unfinished(&register), 0);
+    // Handed in from a browser: the person, and no computer.
+    let graded = register
+        .submit_grading(&person("ana"), &id, hand_in(), at(3))
+        .unwrap();
+    let by = graded
+        .decision
+        .decision
+        .grading
+        .and_then(|grading| grading.graded_by)
+        .expect("the grading says who handed it in");
+    assert_eq!(by.login, login("ana"));
+    assert_eq!(by.computer, None);
 }
 
 #[test]
@@ -538,13 +669,13 @@ fn should_keep_one_unfinished_job_however_often_a_regrade_is_asked_for() {
     let filed = file(&register, &mac("ana"), "host", filing(), 0);
     let id = filed.decision.id.clone();
     let first = register
-        .request_regrade(&person("bob"), &id, RegradeRequest::default(), at(1))
+        .request_regrade(&person("ana"), &id, RegradeRequest::default(), at(1))
         .unwrap();
     assert_eq!(first.job.id.as_str(), "j_1");
-    // Asked again while it waits: the job that waits is the answer, and
-    // the history does not say it twice.
+    // Asked again by the same person while it waits: the job that waits
+    // is the answer, and the history does not say it twice.
     let waiting = register
-        .request_regrade(&person("sam"), &id, RegradeRequest::default(), at(2))
+        .request_regrade(&person("ana"), &id, RegradeRequest::default(), at(2))
         .unwrap();
     assert_eq!(waiting.job.id, first.job.id);
     assert_eq!(unfinished(&register), 1);
@@ -554,7 +685,7 @@ fn should_keep_one_unfinished_job_however_often_a_regrade_is_asked_for() {
     assert_eq!(graded.decision.status, Status::NeedsYou);
     let again = register
         .request_regrade(
-            &person("bob"),
+            &person("ana"),
             &id,
             RegradeRequest {
                 reason: Some("The benchmark was rerun.".to_owned()),
@@ -566,7 +697,7 @@ fn should_keep_one_unfinished_job_however_often_a_regrade_is_asked_for() {
     assert_eq!(again.job.id.as_str(), "j_2");
     assert_eq!(again.job.state, JobState::Queued);
     let once_more = register
-        .request_regrade(&person("sam"), &id, RegradeRequest::default(), at(7))
+        .request_regrade(&person("ana"), &id, RegradeRequest::default(), at(7))
         .unwrap();
     assert_eq!(once_more.job.id, again.job.id);
     assert_eq!(unfinished(&register), 1);

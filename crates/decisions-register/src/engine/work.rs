@@ -262,6 +262,7 @@ impl Register {
                 read_at: request.read_at,
                 thread: request.thread,
                 graded_at: now,
+                graded_by: Some(caller.graded_by()),
             };
             ctx.accept_grading(&job.decision, grading, &caller.actor())?;
             ctx.notify(&job.decision, ChangeKind::JobsChanged)?;

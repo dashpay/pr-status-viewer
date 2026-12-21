@@ -8,8 +8,8 @@ use crate::decision::{
 };
 use crate::filing::NewDecision;
 use crate::grading::{
-    Confidence, Grading, GradingDepth, GradingEffort, GradingReport, OptionGrade, Score, Scores,
-    VerifiedFact,
+    Confidence, GradedBy, Grading, GradingDepth, GradingEffort, GradingReport, OptionGrade, Score,
+    Scores, VerifiedFact,
 };
 use crate::ids::{
     CardId, CommitSha, DecisionId, DeviceId, LinkId, Login, OptionId, Repo, ThreadId,
@@ -196,6 +196,10 @@ pub(crate) fn grading_for(decision: &Decision) -> Grading {
         read_at: decision.read_at.clone(),
         thread: thread("t-grader"),
         graded_at: at(10),
+        graded_by: Some(GradedBy {
+            login: login("ana"),
+            computer: Some("Ana's Mac".to_owned()),
+        }),
     }
 }
 

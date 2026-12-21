@@ -19,7 +19,7 @@ import {
   ageText,
   canAskForGrading,
   dueText,
-  gradingAskedFor,
+  gradingAskedBy,
   isOpen,
   isRestricted,
   letterOf,
@@ -140,7 +140,11 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   const grading = d.grading;
   // A decision is graded only when someone asks. While a grading asked for
   // has not arrived, the page says so instead of offering another.
-  const askedFor = canAskForGrading(d.status) && gradingAskedFor(history);
+  // Its job is for the computers of whoever asked. Asking moves a job that
+  // waits for someone else's computer to the viewer's own.
+  const askedBy = canAskForGrading(d.status) ? gradingAskedBy(history) : null;
+  const askedFor = askedBy !== null;
+  const askedByMe = sameLogin(askedBy, me);
   const canGrade = canAskForGrading(d.status) && !askedFor;
   const gradeLabel = grading ? "Grade again" : "Grade";
   const due = dueText(d.dueAt, now);
@@ -313,11 +317,19 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
       {askedFor && (
         <div className="dl-asked">
           <p className="dl-asked__text" role="status">
-            Grading asked for. It runs on a computer of {d.filedBy.login} that carries out decisions, and shows here when it arrives. The
-            decision can be answered without waiting. If it failed, asking again starts it over.
+            Grading asked for. It runs on a computer of {askedByMe ? "yours" : askedBy} that carries out decisions, and shows here when it
+            arrives. The decision can be answered without waiting.{" "}
+            {askedByMe
+              ? "If it failed, asking again starts it over."
+              : "Unless that computer is grading it now, you can have yours grade it instead."}
           </p>
-          <button type="button" className="btn ghost" disabled={busy} onClick={() => void act(() => regrade(d.id, "Asked again."))}>
-            Ask again
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={busy}
+            onClick={() => void act(() => regrade(d.id, askedByMe ? "Asked again." : "Asked for it to run on my computer."))}
+          >
+            {askedByMe ? "Ask again" : "Grade on my computer"}
           </button>
         </div>
       )}

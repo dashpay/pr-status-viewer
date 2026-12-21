@@ -229,6 +229,7 @@ fn example_decision() -> Decision {
             read_at,
             thread: thread("thr_grade_41"),
             graded_at: at(-20),
+            graded_by: None,
         }),
         version: 4,
         created_at: at(-90),

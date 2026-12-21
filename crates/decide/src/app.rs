@@ -29,6 +29,7 @@ use decisions_core::ids::{
     CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, LinkId, Login, OptionId,
     QuestionId, Repo, RoadmapRunId, TeamName, ThreadId,
 };
+use decisions_core::job::JobState;
 use decisions_core::limits::{DEFAULT_FIND_LIMIT, MAX_PAGE_SIZE};
 use decisions_core::link::{Direction, LinkTarget, NewLink, WorkBrief};
 use decisions_core::port;
@@ -1402,7 +1403,8 @@ impl App {
     }
 
     /// `decide regrade`: asks for a decision to be graded, the first time
-    /// or again. The decision stays with its decider while it is graded.
+    /// or again, on a computer of the person this tool is signed in as. The
+    /// decision stays with its decider while it is graded.
     pub async fn regrade(&self, id: &DecisionId, reason: Option<String>) -> Outcome {
         let hub = self.hub().await?;
         let regrade = hub.request_regrade(id, RegradeRequest { reason }).await?;
@@ -1411,9 +1413,16 @@ impl App {
         } else {
             format!("Asked for a grading of {id}.")
         };
+        let runs = match &regrade.job.state {
+            JobState::Claimed { claim } => format!("{} is grading it now.", claim.computer),
+            _ => format!(
+                "It runs on a computer of {} that carries out decisions.",
+                regrade.job.run_by
+            ),
+        };
         Ok(Output::new(
             format!(
-                "{asked} It stays with its decider meanwhile. Status: {}.",
+                "{asked} {runs} It stays with its decider meanwhile. Status: {}.",
                 render::status_words(&regrade.decision.decision.status)
             ),
             json!({ "decision": regrade.decision, "job": regrade.job }),

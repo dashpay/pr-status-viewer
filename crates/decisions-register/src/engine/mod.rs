@@ -39,7 +39,7 @@ use decisions_core::edit::FieldChange;
 use decisions_core::event::{Event, EventKind};
 use decisions_core::expectation::Expectation;
 use decisions_core::filing::NewDecision;
-use decisions_core::grading::Grading;
+use decisions_core::grading::{GradedBy, Grading};
 use decisions_core::ids::{
     CommitSha, DecisionId, DeviceId, DraftId, EpicId, EventId, IdError, JobId, Login, MeetingId,
     Repo, RoadmapRunId, StoreKind,
@@ -101,6 +101,15 @@ impl Caller {
             computer: Some(computer.into()),
             kind: DeviceKind::Person,
             admin: false,
+        }
+    }
+
+    /// What a grading this caller hands in says about where it came from:
+    /// the person, and the name of the computer that made the call.
+    pub(crate) fn graded_by(&self) -> GradedBy {
+        GradedBy {
+            login: self.login.clone(),
+            computer: self.computer.clone(),
         }
     }
 
@@ -812,14 +821,18 @@ impl<'c> Ctx<'c> {
         Ok(())
     }
 
-    /// Asks for a grading, the first or another: a job is queued unless one
-    /// is waiting or running, in which case that job is the answer. A job
-    /// that failed is replaced by a new one: computers stop taking a job
-    /// after a few failed tries, so asking again is how it is tried again.
-    /// The
-    /// decision stays with its decider, who can answer it while it is
-    /// graded. Only a decision that waits for its answer and is not put
-    /// aside is graded. The history says who asked, and why when given.
+    /// Asks for a grading, the first or another. The job is for the
+    /// computers of whoever asks, whoever filed the decision and whoever
+    /// decides it. A grading that a computer is making now is the answer,
+    /// whoever asked for it, and so is a job that already waits for the
+    /// asker's own computers. Any other unfinished job is replaced by a new
+    /// one for the asker: one that failed (computers stop taking a job
+    /// after a few failed tries, so asking again is how it is tried again),
+    /// and one that waits for somebody else's computers, which may never
+    /// take it. The decision stays with its decider, who can answer it
+    /// while it is graded. Only a decision that waits for its answer and is
+    /// not put aside is graded. The history says who asked, and why when
+    /// given.
     pub(crate) fn ask_for_grading(
         &mut self,
         id: &DecisionId,
@@ -847,10 +860,16 @@ impl<'c> Ctx<'c> {
         let now = self.now;
         let jobs: Vec<GradingJob> = rows::work_of(self.conn, id)?;
         if let Some(mut job) = jobs.into_iter().find(|job| !job.is_finished()) {
-            if !matches!(job.state, JobState::Failed { .. }) {
+            let failed = matches!(job.state, JobState::Failed { .. });
+            if job.is_running(now) || (job.run_by == actor.login && !failed) {
                 return Ok(job);
             }
-            job.cancel("A grading was asked for again after this one failed.", now)?;
+            let why_replaced = if failed {
+                "A grading was asked for again after this one failed."
+            } else {
+                "Someone else asked for the grading, so it runs on their computer."
+            };
+            job.cancel(why_replaced, now)?;
             rows::update_work(self.conn, &job)?;
             self.notify(id, ChangeKind::JobsChanged)?;
         }
@@ -871,7 +890,8 @@ impl<'c> Ctx<'c> {
             with_reason(event, why)
         })?;
         self.sync_read_at(id, actor)?;
-        self.ensure_job(id)
+        let run_by = actor.login.clone();
+        self.queue_job(id, &run_by)
     }
 
     /// Moves a decision that is not with its decider yet on to it: a draft,
@@ -885,9 +905,9 @@ impl<'c> Ctx<'c> {
         Ok(())
     }
 
-    /// The decision's unfinished grading job, queued now if it has none.
-    /// A decision never has two.
-    pub(crate) fn ensure_job(&mut self, id: &DecisionId) -> Run<GradingJob> {
+    /// The decision's unfinished grading job, queued now for the computers
+    /// of `run_by` if it has none. A decision never has two.
+    pub(crate) fn queue_job(&mut self, id: &DecisionId, run_by: &Login) -> Run<GradingJob> {
         let jobs: Vec<GradingJob> = rows::work_of(self.conn, id)?;
         if let Some(job) = jobs.into_iter().find(|job| !job.is_finished()) {
             return Ok(job);
@@ -896,6 +916,7 @@ impl<'c> Ctx<'c> {
         let job = GradingJob::for_decision(
             self.new_id("j", number, JobId::parse)?,
             self.find(id)?,
+            run_by,
             self.now,
         );
         rows::insert_work(self.conn, number, &job)?;

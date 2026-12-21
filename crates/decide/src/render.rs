@@ -172,6 +172,15 @@ pub fn decision(view: &DecisionView) -> String {
             grading.report.pick.option,
             grading.report.pick.reason.trim()
         ));
+        lines.push(format!(
+            "Graded by {} at {} effort{}.",
+            grading.model,
+            grading.effort.as_str(),
+            grading
+                .graded_by
+                .as_ref()
+                .map_or_else(String::new, |by| by.suffix())
+        ));
     }
     for reason in &view.stale {
         lines.push(format!(

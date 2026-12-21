@@ -243,6 +243,26 @@
         }
       ]
     },
+    "GradedBy": {
+      "description": "Who handed a grading in: the person, and the computer that made it.",
+      "properties": {
+        "computer": {
+          "description": "That computer's name, for people to read (\"Sam's Mac Studio\"). `None` when it was handed in without a computer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "login": {
+          "$ref": "#/$defs/Login",
+          "description": "The person whose computer graded."
+        }
+      },
+      "required": [
+        "login"
+      ],
+      "type": "object"
+    },
     "Grading": {
       "description": "A grading as it is kept: the grader's report, and what only the computer that ran it knows.",
       "properties": {
@@ -254,6 +274,17 @@
           "description": "When the grading was received.",
           "format": "date-time",
           "type": "string"
+        },
+        "gradedBy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GradedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who handed it in, and from which computer. The register fills it in from the call itself, so a grading cannot name someone else. A grading kept before this was recorded says nothing."
         },
         "model": {
           "description": "The model that graded, such as `claude-fable-5-2`.",

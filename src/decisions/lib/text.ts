@@ -13,9 +13,11 @@ import type {
   DecisionView,
   DeferUntil,
   Direction,
+  Grading,
   Level,
   LinkTarget,
   LogEntry,
+  Login,
   OptionEffort,
   Scores,
   StaleReason,
@@ -69,18 +71,36 @@ export function canAskForGrading(status: Status): boolean {
 }
 
 /**
- * True when a grading was asked for and has not arrived: the latest of the
- * history's "gradingRequested" and "graded" events is a request. The history
- * is oldest first, as the store keeps it. Nothing else ever queues a grading,
- * so this is the waiting job as the page can see it.
+ * Who asked for the grading that has not arrived, or null when none waits:
+ * the latest of the history's "gradingRequested" and "graded" events is a
+ * request, and this is who made it. The history is oldest first, as the
+ * store keeps it. Nothing else ever queues a grading, and its job is for the
+ * computers of whoever asked, so this is the waiting job as the page can see
+ * it.
  */
-export function gradingAskedFor(history: readonly LogEntry[] | undefined): boolean {
+export function gradingAskedBy(history: readonly LogEntry[] | undefined): Login | null {
   for (let i = (history?.length ?? 0) - 1; i >= 0; i--) {
-    const kind = history![i].event.kind;
-    if (kind === "graded") return false;
-    if (kind === "gradingRequested") return true;
+    const event = history![i].event;
+    if (event.kind === "graded") return null;
+    if (event.kind === "gradingRequested") return event.who.login;
   }
-  return false;
+  return null;
+}
+
+/** True when a grading was asked for and has not arrived (see `gradingAskedBy`). */
+export function gradingAskedFor(history: readonly LogEntry[] | undefined): boolean {
+  return gradingAskedBy(history) !== null;
+}
+
+/**
+ * Where a grading came from, for the line under "The grader's reasoning":
+ * " on Sam's Mac Studio (sam)", " handed in by sam" without a computer, and
+ * nothing for a grading kept before this was recorded.
+ */
+export function gradedOnText(grading: Pick<Grading, "gradedBy">): string {
+  const by = grading.gradedBy;
+  if (!by) return "";
+  return by.computer ? ` on ${by.computer} (${by.login})` : `, handed in by ${by.login}`;
 }
 
 export const EFFORT_LABEL: Record<OptionEffort, string> = {
