@@ -192,7 +192,7 @@ pub enum Command {
         #[arg(long)]
         key: Option<IdempotencyKey>,
     },
-    /// Ask for a decision to be graded, the first time or again
+    /// Ask for a decision to be graded, the first time or again, on a computer of yours
     Regrade {
         /// The decision's id
         id: DecisionId,

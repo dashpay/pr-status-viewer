@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mockViews } from "../mock/mockApi";
 import type { ActionView, DecisionView, EventKind, LogEntry } from "../types";
-import { actionStatus, actionText, agreementText, answerText, canAskForGrading, dueText, gradingAskedFor, isRestricted, staleText, statusText, WAITING_FOR_SLOT } from "./text";
+import { actionStatus, actionText, agreementText, answerText, canAskForGrading, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isRestricted, staleText, statusText, WAITING_FOR_SLOT } from "./text";
 
 const byId = (id: string): DecisionView => mockViews().find((v) => v.decision.id === id)!;
 
@@ -113,8 +113,8 @@ describe("small words", () => {
 });
 
 describe("asking for a grading", () => {
-  const entry = (kind: EventKind): LogEntry => ({
-    event: { id: kind, decision: "D-1", who: { login: "sam", thread: null }, at: "2026-12-20T00:00:00Z", kind, summary: kind, detail: null },
+  const entry = (kind: EventKind, login = "sam"): LogEntry => ({
+    event: { id: kind, decision: "D-1", who: { login, thread: null }, at: "2026-12-20T00:00:00Z", kind, summary: kind, detail: null },
     question: "Which?",
     project: null,
     area: null,
@@ -133,5 +133,21 @@ describe("asking for a grading", () => {
     expect(gradingAskedFor([entry("filed"), entry("gradingRequested"), entry("commented")])).toBe(true);
     expect(gradingAskedFor([entry("filed"), entry("gradingRequested"), entry("graded")])).toBe(false);
     expect(gradingAskedFor([entry("gradingRequested"), entry("graded"), entry("gradingRequested")])).toBe(true);
+  });
+
+  it("should say who asked for the grading that waits: the last to ask", () => {
+    expect(gradingAskedBy(undefined)).toBeNull();
+    expect(gradingAskedBy([entry("filed", "ana")])).toBeNull();
+    expect(gradingAskedBy([entry("gradingRequested", "ana")])).toBe("ana");
+    // Someone else asked after: the job is theirs now.
+    expect(gradingAskedBy([entry("gradingRequested", "ana"), entry("gradingRequested", "sam")])).toBe("sam");
+    expect(gradingAskedBy([entry("gradingRequested", "ana"), entry("graded", "ana")])).toBeNull();
+  });
+
+  it("should say which computer a grading came from, and nothing for an older one", () => {
+    expect(gradedOnText({ gradedBy: { login: "sam", computer: "Sam's Mac Studio" } })).toBe(" on Sam's Mac Studio (sam)");
+    expect(gradedOnText({ gradedBy: { login: "sam", computer: null } })).toBe(", handed in by sam");
+    expect(gradedOnText({ gradedBy: null })).toBe("");
+    expect(gradedOnText({})).toBe("");
   });
 });

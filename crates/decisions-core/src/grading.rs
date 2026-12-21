@@ -17,7 +17,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{Decision, DecisionOption, Level, OptionEffort, OptionSource, Pick, ReadAt};
-use crate::ids::{CommitSha, DecisionId, OptionId, Repo, ThreadId};
+use crate::ids::{CommitSha, DecisionId, Login, OptionId, Repo, ThreadId};
 use crate::importance::Register;
 use crate::limits::{
     MAX_FACT_LINKS, MAX_OPTIONS, MAX_REASON_CHARS, MAX_REPORT_ITEM_CHARS, MAX_REPORT_ITEMS,
@@ -652,6 +652,34 @@ pub struct Grading {
     pub thread: ThreadId,
     /// When the grading was received.
     pub graded_at: DateTime<Utc>,
+    /// Who handed it in, and from which computer. The register fills it in
+    /// from the call itself, so a grading cannot name someone else. A
+    /// grading kept before this was recorded says nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graded_by: Option<GradedBy>,
+}
+
+/// Who handed a grading in: the person, and the computer that made it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GradedBy {
+    /// The person whose computer graded.
+    pub login: Login,
+    /// That computer's name, for people to read ("Sam's Mac Studio").
+    /// `None` when it was handed in without a computer.
+    pub computer: Option<String>,
+}
+
+impl GradedBy {
+    /// What follows "Graded by <model> at <effort> effort" to say where the
+    /// grading came from: " on Ana's Mac (ana)", or ", handed in by ana"
+    /// without a computer.
+    pub fn suffix(&self) -> String {
+        match &self.computer {
+            Some(computer) => format!(" on {computer} ({})", self.login),
+            None => format!(", handed in by {}", self.login),
+        }
+    }
 }
 
 /// Why a grading no longer matches its decision.
@@ -967,6 +995,29 @@ mod tests {
             .iter()
             .map(|problem| problem.field.as_str())
             .collect()
+    }
+
+    #[test]
+    fn should_say_where_a_grading_came_from_and_read_one_kept_before_that_was_recorded() {
+        let on_a_computer = GradedBy {
+            login: crate::testing::login("ana"),
+            computer: Some("Ana's Mac".to_owned()),
+        };
+        assert_eq!(on_a_computer.suffix(), " on Ana's Mac (ana)");
+        let by_hand = GradedBy {
+            login: crate::testing::login("ana"),
+            computer: None,
+        };
+        assert_eq!(by_hand.suffix(), ", handed in by ana");
+
+        // An older grading has no such field: it reads, and says nothing.
+        let record = crate::testing::graded(crate::testing::decision(1));
+        let mut json = serde_json::to_value(record.grading.as_ref().unwrap()).unwrap();
+        assert_eq!(json["gradedBy"]["computer"], "Ana's Mac");
+        json.as_object_mut().unwrap().remove("gradedBy");
+        let older: Grading = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(older.graded_by, None);
+        assert_eq!(serde_json::to_value(&older).unwrap(), json);
     }
 
     #[test]

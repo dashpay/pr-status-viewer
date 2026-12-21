@@ -961,7 +961,7 @@ async fn should_comment_draft_and_ask_for_a_regrade() {
     let first = world.ok(&["regrade", "L-1"]).await;
     assert_eq!(
         first.text,
-        "Asked for a grading of L-1. It stays with its decider meanwhile. Status: Needs you."
+        "Asked for a grading of L-1. It runs on a computer of sam that carries out decisions. It stays with its decider meanwhile. Status: Needs you."
     );
     world
         .service
@@ -976,13 +976,15 @@ async fn should_comment_draft_and_ask_for_a_regrade() {
         .await;
     assert_eq!(
         regrade.text,
-        "Asked for D-1 to be graded again. It stays with its decider meanwhile. Status: Needs you."
+        "Asked for D-1 to be graded again. It runs on a computer of sam that carries out decisions. It stays with its decider meanwhile. Status: Needs you."
     );
     assert_eq!(
         regrade.json["decision"]["decision"]["status"]["state"],
         "needsYou"
     );
     assert!(regrade.json["job"]["id"].is_string());
+    // The job is for the computers of whoever asked: this tool's person.
+    assert_eq!(regrade.json["job"]["runBy"], "sam");
 
     // A draft may be incomplete: a person completes it before confirming.
     let draft = world

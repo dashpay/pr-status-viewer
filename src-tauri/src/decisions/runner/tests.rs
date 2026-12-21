@@ -998,8 +998,17 @@ async fn should_start_each_grading_on_the_grader_and_at_the_effort_its_decision_
         // What is kept with the grading is what ran.
         assert_eq!(grading.model, model, "{name}");
         assert_eq!(grading.effort, effort, "{name}");
+        // And where it ran: the computer that handed it in.
+        let by = grading
+            .graded_by
+            .as_ref()
+            .unwrap_or_else(|| panic!("{name}: the grading says who handed it in"));
+        assert_eq!(by.computer.as_deref(), Some("this computer"), "{name}");
         assert!(
-            line.starts_with(&format!("Graded by {model} at {} effort.", effort.as_str())),
+            line.starts_with(&format!(
+                "Graded by {model} at {} effort, on this computer.",
+                effort.as_str()
+            )),
             "{name}: {line}"
         );
     }

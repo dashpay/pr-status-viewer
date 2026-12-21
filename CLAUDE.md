@@ -348,7 +348,16 @@ owns:
   pros and cons and pick as they are; nothing needs a grading to reach the
   decider. A grading runs only when someone asks (`requestRegrade`, "Grade"
   and "Grade again" in the UI, `decide regrade`), and the decision stays
-  with its decider, answerable, while it runs. A grading put out of date
+  with its decider, answerable, while it runs. Anyone signed in may ask,
+  and the job is for the asker's computers (`GradingJob::run_by`), not the
+  filer's or the decider's: a grading being made (`is_running`) or a job
+  already waiting for the asker is the answer, and any other unfinished
+  job (failed, or waiting for someone else) is cancelled and replaced by
+  one for the asker. Anyone may also hand a grading in without a job
+  (`submit_grading`). Every grading says who handed it in and from which
+  computer (`Grading::graded_by`, a `GradedBy`), filled in by the register
+  from the call, never taken from the request; an older grading has none.
+  A grading put out of date
   (an option changed, a pull request it read moved, a decision it must
   agree with was answered) stays and shows as out of date; nothing sends a
   decision for grading by itself. `draft` and `grading` remain only for
@@ -921,7 +930,7 @@ Rules that must not be broken:
   decision by a person raises its version; what a machine observes (a pull
   request's state, the level the rules give) does not.
 - **Never more than one unfinished grading job per decision**
-  (`Ctx::ensure_job`), and a job is queued only when someone asks
+  (`Ctx::queue_job`), and a job is queued only when someone asks
   (`Ctx::ask_for_grading`, behind `request_regrade`): no filing, edit,
   observed pull request, answer or bring-back queues one.
 - **Secrets are never stored.** A device token, a session id and a sign-in

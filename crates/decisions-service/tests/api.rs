@@ -403,12 +403,13 @@ async fn should_carry_a_decision_through_its_life_over_http() {
     assert_eq!(unreadable.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(unreadable.error().code, ErrorCode::InvalidInput);
 
-    // Nothing is queued until someone asks. Sam asks; ana's computer takes
-    // the grading job (with no body at all) and hands the grading in.
+    // Nothing is queued until someone asks. Ana asks, so the job is for
+    // her computers; one of them takes it (with no body at all) and hands
+    // the grading in.
     let jobs: JobsResponse = get("/api/v1/jobs").bearer(&ana).send(app).await.json();
     assert!(jobs.jobs.is_empty());
     let asked: RegradeResponse = post("/api/v1/decisions/D-1/regrade")
-        .bearer(&sam)
+        .bearer(&ana)
         .json(&RegradeRequest {
             reason: Some("Check the costs.".to_owned()),
         })
@@ -416,6 +417,7 @@ async fn should_carry_a_decision_through_its_life_over_http() {
         .await
         .json();
     assert_eq!(asked.decision.decision.status, Status::NeedsYou);
+    assert_eq!(asked.job.run_by.as_str(), "ana");
     let jobs: JobsResponse = get("/api/v1/jobs").bearer(&ana).send(app).await.json();
     assert_eq!(jobs.jobs.len(), 1);
     let job = &jobs.jobs[0].id;
@@ -437,6 +439,16 @@ async fn should_carry_a_decision_through_its_life_over_http() {
         .await
         .json();
     assert_eq!(graded.decision.decision.status, Status::NeedsYou);
+    // The grading says whose computer made it, in the JSON as well.
+    let by = graded
+        .decision
+        .decision
+        .grading
+        .as_ref()
+        .and_then(|grading| grading.graded_by.as_ref())
+        .expect("the grading says who handed it in");
+    assert_eq!(by.login.as_str(), "ana");
+    assert!(by.computer.is_some());
 
     // Lists and filters travel as a query string.
     let needs_sam: Page<DecisionView> =

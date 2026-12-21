@@ -230,6 +230,14 @@ export interface Grading {
   readAt: ReadAt[];
   thread: ThreadId;
   gradedAt: string;
+  /** Who handed it in, and from which computer. The register fills it in. Absent on a grading kept before it was recorded. */
+  gradedBy?: GradedBy | null;
+}
+
+export interface GradedBy {
+  login: Login;
+  /** That computer's name. Null when it was handed in without a computer. */
+  computer: string | null;
 }
 
 export interface GradingReport {

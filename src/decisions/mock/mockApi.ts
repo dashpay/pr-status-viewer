@@ -245,12 +245,13 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     }
   };
   /**
-   * The decisions with a grading asked for that has not arrived: the mock's
-   * waiting jobs. The made-up history's requests count too.
+   * The decisions with a grading asked for that has not arrived, and who
+   * asked last: the mock's waiting jobs, each for its asker's computers.
+   * The made-up history's requests count too.
    */
-  const gradingsAskedFor = new Set<DecisionId>();
+  const gradingsAskedFor = new Map<DecisionId, Login>();
   for (const e of events) {
-    if (e.kind === "gradingRequested") gradingsAskedFor.add(e.decision);
+    if (e.kind === "gradingRequested") gradingsAskedFor.set(e.decision, e.who.login);
     if (e.kind === "graded") gradingsAskedFor.delete(e.decision);
   }
   const bump = (d: Decision, patch: Partial<Decision>): Decision => store({ ...d, ...patch, version: d.version + 1, updatedAt: iso() });
@@ -798,7 +799,9 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       await wait();
       guardWeb();
       // Core's rule (the register's `ask_for_grading`): asked for, never
-      // automatic; the decision stays with its decider meanwhile.
+      // automatic; the decision stays with its decider meanwhile. The job
+      // is for the asker's computers: one that waits for the viewer is the
+      // answer, one that waits for someone else is replaced.
       let d = find(id);
       if (d.status.state === "deferred") throw fail("invalid_transition", `${id} is put aside. Bring it back before asking for a grading.`);
       if (!["draft", "grading", "needsYou"].includes(d.status.state)) {
@@ -811,9 +814,9 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       // The job is planned as core plans it, from the level the view shows.
       const asked = view(d);
       const plan = neededGrading(d.cannotBeUndone, asked.level, d.gradingDepth);
-      const job = { id: `job_${id}`, decision: id, ...plan, runBy: d.filedBy.login, state: { state: "queued" as const }, attempts: 0, createdAt: iso(), updatedAt: iso() };
-      if (gradingsAskedFor.has(id)) return { decision: asked, job };
-      gradingsAskedFor.add(id);
+      const job = { id: `job_${id}`, decision: id, ...plan, runBy: MOCK_VIEWER, state: { state: "queued" as const }, attempts: 0, createdAt: iso(), updatedAt: iso() };
+      if (gradingsAskedFor.get(id) === MOCK_VIEWER) return { decision: asked, job };
+      gradingsAskedFor.set(id, MOCK_VIEWER);
       const summary = d.grading ? "Asked for it to be graded again." : "Asked for a grading.";
       const reason = request.reason?.trim();
       record(id, "gradingRequested", reason ? `${summary} ${reason}` : summary, reason ? { reason } : null);
@@ -839,6 +842,8 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
               model,
               effort: plan.effort,
               gradedAt: iso(),
+              // The job was the asker's, so their computer handed it in.
+              gradedBy: { login: MOCK_VIEWER, computer: MOCK_COMPUTER },
               readAt: current.readAt,
             },
             version: current.version + 1,
@@ -1173,6 +1178,7 @@ function mockGrading(d: Decision): Grading {
     readAt: d.readAt,
     thread: `thr_grade_${d.id}`,
     gradedAt: new Date().toISOString(),
+    gradedBy: { login: MOCK_VIEWER, computer: MOCK_COMPUTER },
   };
 }
 

@@ -27,7 +27,7 @@ pub struct GradingJob {
     pub grader: GraderTier,
     /// How hard the grading model should work.
     pub effort: GradingEffort,
-    /// Whose computer grades it: the person the decision was filed for.
+    /// Whose computer grades it: the person who asked for the grading.
     /// Only a device of this person may claim it.
     pub run_by: Login,
     /// Where it stands.
@@ -77,16 +77,22 @@ pub enum JobState {
 }
 
 impl GradingJob {
-    /// A queued job to grade `decision`, for the computer of whoever filed
-    /// it, with the grader and at the effort the decision calls for.
-    pub fn for_decision(id: JobId, decision: &Decision, now: DateTime<Utc>) -> Self {
+    /// A queued job to grade `decision`, for the computers of `run_by` (the
+    /// person who asked for the grading), with the grader and at the effort
+    /// the decision calls for.
+    pub fn for_decision(
+        id: JobId,
+        decision: &Decision,
+        run_by: &Login,
+        now: DateTime<Utc>,
+    ) -> Self {
         let plan = decision.grading_plan();
         Self {
             id,
             decision: decision.id.clone(),
             grader: plan.grader,
             effort: plan.effort,
-            run_by: decision.filed_by.login.clone(),
+            run_by: run_by.clone(),
             state: JobState::Queued,
             attempts: 0,
             created_at: now,
@@ -100,6 +106,12 @@ impl GradingJob {
             JobState::Claimed { claim } => Slot::Held(claim),
             JobState::Done { .. } | JobState::Cancelled { .. } => Slot::Finished,
         }
+    }
+
+    /// True while a computer holds the job and its lease has not run out:
+    /// a grading is being made.
+    pub fn is_running(&self, now: DateTime<Utc>) -> bool {
+        matches!(&self.state, JobState::Claimed { claim } if !claim.is_expired(now))
     }
 
     /// True once the job is done or cancelled. It never runs again.
@@ -234,7 +246,12 @@ mod tests {
     use crate::testing::{at, decision, device, login, repo};
 
     fn job(id: &str, decision_number: u64) -> GradingJob {
-        GradingJob::for_decision(JobId::parse(id).unwrap(), &decision(decision_number), at(0))
+        GradingJob::for_decision(
+            JobId::parse(id).unwrap(),
+            &decision(decision_number),
+            &login("ana"),
+            at(0),
+        )
     }
 
     fn claimant(device: &DeviceId, minutes: i64) -> Claimant<'_> {
@@ -246,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn should_queue_a_job_for_the_filers_computer_with_the_needed_grader_and_effort() {
+    fn should_queue_a_job_for_the_askers_computer_with_the_needed_grader_and_effort() {
         // A Low decision: the standard model, at xhigh.
         let plain = job("j1", 1);
         assert_eq!(plain.state, JobState::Queued);
@@ -254,26 +271,38 @@ mod tests {
         assert_eq!(plain.grader, GraderTier::Standard);
         assert_eq!(plain.effort, GradingEffort::Xhigh);
         assert_eq!(plain.decision, DecisionId::service(1));
+        // Whoever asks gets the job, whoever filed the decision.
+        let asked_by_bob = GradingJob::for_decision(
+            JobId::parse("j9").unwrap(),
+            &decision(1),
+            &login("bob"),
+            at(0),
+        );
+        assert_eq!(asked_by_bob.run_by, login("bob"));
 
         let mut high = decision(2);
         high.importance.level = Level::High;
-        let job = GradingJob::for_decision(JobId::parse("j2").unwrap(), &high, at(0));
+        let job =
+            GradingJob::for_decision(JobId::parse("j2").unwrap(), &high, &login("ana"), at(0));
         assert_eq!(job.grader, GraderTier::Top);
         assert_eq!(job.effort, GradingEffort::High);
 
         high.cannot_be_undone = true;
-        let job = GradingJob::for_decision(JobId::parse("j3").unwrap(), &high, at(0));
+        let job =
+            GradingJob::for_decision(JobId::parse("j3").unwrap(), &high, &login("ana"), at(0));
         assert_eq!(job.grader, GraderTier::Top);
         assert_eq!(job.effort, GradingEffort::Xhigh);
 
         let mut critical = decision(3);
         critical.importance.level = Level::Critical;
-        let job = GradingJob::for_decision(JobId::parse("j4").unwrap(), &critical, at(0));
+        let job =
+            GradingJob::for_decision(JobId::parse("j4").unwrap(), &critical, &login("ana"), at(0));
         assert_eq!(job.grader, GraderTier::Top);
         assert_eq!(job.effort, GradingEffort::Xhigh);
 
         critical.grading_depth = GradingDepth::Trivial;
-        let job = GradingJob::for_decision(JobId::parse("j5").unwrap(), &critical, at(0));
+        let job =
+            GradingJob::for_decision(JobId::parse("j5").unwrap(), &critical, &login("ana"), at(0));
         assert_eq!(job.grader, GraderTier::Standard);
         assert_eq!(job.effort, GradingEffort::Medium);
     }

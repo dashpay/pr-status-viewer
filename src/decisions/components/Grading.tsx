@@ -5,7 +5,7 @@
 // graded and what it read.
 
 import type { DecisionView, ReadAt } from "../types";
-import { CONFIDENCE_LABEL, answerText, letterOf } from "../lib/text";
+import { CONFIDENCE_LABEL, answerText, gradedOnText, letterOf } from "../lib/text";
 import { exactLocal, relativeAgo } from "../../lib/format";
 import { LetterBadge } from "./Marks";
 import { ExternalLink } from "./PrLine";
@@ -77,7 +77,7 @@ export function GradingDetails({ view, now, onOpenDecision }: { view: DecisionVi
         The grader's reasoning
       </h3>
       <p className="dl-grading__by dim">
-        Graded by {grading.model} at {grading.effort} effort,{" "}
+        Graded by {grading.model} at {grading.effort} effort{gradedOnText(grading)},{" "}
         <span title={exactLocal(grading.gradedAt) ?? undefined}>{relativeAgo(grading.gradedAt, now)}</span>, in thread{" "}
         <span className="mono selectable">{grading.thread}</span>.
       </p>
