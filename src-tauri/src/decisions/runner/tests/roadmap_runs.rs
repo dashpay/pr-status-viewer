@@ -44,6 +44,7 @@ async fn epic(bench: &Bench) -> EpicId {
                 project: Some(repo()),
                 anchor: None,
                 areas: Vec::new(),
+                release: None,
             },
         })
         .await
@@ -332,6 +333,7 @@ async fn a_computer_without_the_project_leaves_waiting_runs_for_another() {
                     project: Some(repo()),
                     anchor: None,
                     areas: Vec::new(),
+                    release: None,
                 },
             })
             .await
@@ -525,6 +527,7 @@ async fn should_settle_a_claim_with_no_answer_before_claiming_another() {
                 project: Some(repo()),
                 anchor: None,
                 areas: Vec::new(),
+                release: None,
             },
         })
         .await

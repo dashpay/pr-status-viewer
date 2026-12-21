@@ -482,7 +482,7 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 - **Needs me** (sidebar, ⌘4, or the Decisions tab on a phone): your decisions waiting for you, most important first. Each row shows the importance, "Cannot be undone" where it applies, what answering frees, its age, the author's pick, the grader's pick with its grade when it was graded, and whether they agree. Deferred decisions are folded below.
 - **A decision**: the question, the options side by side with their scores, the grader's reasoning and the facts it checked, both picks ("They disagree" when they do), what it blocks (pull requests the app lists are drawn as rows), and its history with comments. **Grade** asks for a grading of a decision that has none, and **Grade again** for another; "Grading asked for" shows while one waits or runs. "May be out of date" appears when what was graded has moved: the old grading stays until someone asks for a new one.
 - **Deciding**: choose an option or give another answer. The sheet shows what the answer will run ("Choosing B messages 1 thread and starts 2 new threads.") before anything is recorded. **Record this answer**, then **Run these now** or **Not now**. A decision marked "cannot be undone" asks you to type the option's letter, or the word `decide`, first.
-- **Goals** (each category of the roadmap, with what is done, what is left and what is in its way; see below), **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
+- **Goals** (the roadmap by version: each version's epics, how far each has got, and an epic's tasks on a press; see below), **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
 - **Only on this Mac**: restricted decisions are kept on this computer, never sent to the team's service; only you can move one to the team register.
 - **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer", "Draft from meetings on this computer", "Answer “What's left?” on this computer" and "Run QA on this computer" under it (off by default too), Google Meet, people and devices.
@@ -888,9 +888,8 @@ at. It writes nothing anywhere.
 - An agent's token can read the answers (`decide epic whats-left R-3`,
   `decide category whats-left pqai`) and can ask for none.
 
-**QA on a local network.** "Start QA" on an epic's page and on each
-goal's card, "QA" on a category's heading, and "Test everything" on the
-Roadmap and on Goals ask a computer of
+**QA on a local network.** "Start QA" on an epic's page, "QA" on a
+category's heading, and "Test everything" on the Roadmap ask a computer of
 yours to test dashpay/platform on a local network: it brings up dashmate's
 local network of three nodes on that computer, runs the parts you choose
 (the Platform test suite, the Swift example app's test plan on a
@@ -945,10 +944,7 @@ it runs on your computer that carries out decisions.
   that one, and says "No network came up, 2 days ago" only when nothing
   better is known. Under it the checks of that run (its id, what it checks,
   where it comes from, the verdict in words and a note), which can show
-  only the failures; on a phone each check is a card. On Goals, each card
-  has one line for its epics together ("QA on a local network: 9 of 15
-  epics covered, 41 of 44 checks passed, last run 2 days ago", each check
-  counted once) and each epic row its own line.
+  only the failures; on a phone each check is a card.
 - An agent's token can read the results (`decide epic qa R-3`,
   `decide run read run_4`) and can ask for and stop none.
 
@@ -1023,38 +1019,40 @@ the bar, at `#/roadmap` and `#/goals`, and one epic is at `#/r/R-3`.
   with its day, "Dropped", "Open", "Not read yet"), who joined it and "Take
   out". "Add something" takes an issue or pull request as `owner/name#123`
   or its link, or an id such as `D-12`, `Q-3` or `E-7`. "Edit" changes the
-  title, the summary, the category, the project, the state, the GitHub
-  issue and the areas; "New epic" takes the areas too.
-- **Goals** shows each category of the roadmap as a goal, and "No category"
-  while it has open epics, of every area or of one (the same choice as the
-  Roadmap's, remembered). At the top, **Decide these first**: the three open
-  decisions that free the most (what answering each frees, then the order of
-  Needs me). Each goal's card says:
-  - its title, its areas, and **Yours** when you decide one of the open
-    decisions in its way;
-  - how complete it is, with a meter: "2 of 5 epics done · 9 of 14 items
-    done · 1 epic with no work listed yet", the same totals as the Roadmap
-    heading;
-  - **Done**: every finished item on one line, oldest first, each with its
-    day, from every epic of the goal (done ones too). Each opens the issue
-    or pull request on GitHub, or the decision, question or expectation here;
-  - **Left**: the open items of its open epics, epic by epic, with those not
-    read on GitHub yet, then the open epics with no work listed yet;
-  - "Open decisions: 2", "Open questions: 7" and "Open expectations: 1":
-    each a button that lists those records as their own rows, and hides them
-    again;
-  - its epics as short rows (where each stands, its title, its milestone, its
-    areas, how much of it is done and the decisions in its way), each opening
-    the epic, with what QA showed of it beside it;
-  - "What's left?" and "Start QA" for its category (not on "No category"),
-    and one line of what QA on a local network showed of its epics.
+  title, the summary, the category, the project, the version, the state,
+  the GitHub issue and the areas; "New epic" takes the version and the
+  areas too.
+- **Goals** shows the roadmap by version, of every area or of one (the same
+  choice as the Roadmap's, remembered) and of every category or of one.
+  - One section per version, such as **Platform v5.2.0**: how far it has got
+    ("70% done", the mean of its epics, each weighing the same) and how many
+    of its epics are done. Versions with an open epic come first, by name
+    and number; then the finished ones; last **No version yet**, the epics
+    nobody planned for a version.
+  - Under it one line per epic: its title, how far it has got with a meter
+    ("62% done · 3 left"), "Done" or "Dropped" when a person closed it, and
+    what is in its way only when something is. An epic's share is its done
+    items out of those that still count: one that was dropped (an issue
+    closed as not planned, a pull request closed without merging) counts in
+    neither, so an epic reaches 100% when everything else in it is done. An
+    open epic with nothing in it says "No work listed yet".
+  - A press on an epic's line shows its tasks under it: what is **Left**,
+    then what is **Done** (newest first, each with its day), then what was
+    **Dropped**. Each opens the issue or pull request on GitHub, or the
+    decision, question or expectation here. Under them, "Open epic" (its
+    page has "What's left?", QA, what is in its way and why it slipped) and
+    "Set version".
 
-  "Test everything" in the bar tests the open epics of the area shown.
+  An epic's version is the one a person set ("Set version" on Goals, or
+  "Edit" on its page), named with its project because each project numbers
+  its own releases: "Platform v5.2.0", "Core v24". Until someone sets one,
+  it is guessed from the milestone of the epic's GitHub issue, and an epic
+  with neither is under "No version yet". What a person sets is never
+  changed automatically.
 
-  What is done or left, and in what order, comes from the team's service,
-  so Goals is the same in the app, on a phone and on the web page. It reads
-  every epic of the roadmap with this detail; the Roadmap's own list leaves
-  the detail out, which keeps it small.
+  Which version an epic is in, every share and every order come from the
+  team's service, so Goals is the same in the app, on a phone and on the web
+  page.
 
 The roadmap needs the team's service. Without it these screens say so in one
 line.

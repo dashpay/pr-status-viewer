@@ -3,9 +3,11 @@
 // category", and "Edit" on a category's heading).
 //
 // An epic's form holds its title, its summary, its category (one the register
-// has), its project, its GitHub issue and its areas (Mobile, Platform, Core,
-// as checkboxes: none checked means the area is guessed from its project, and
-// what the person sets is held); editing adds where it stands. Only
+// has), its project, the version it is planned for (left empty, it is guessed
+// from the milestone of its GitHub issue), its GitHub issue and its areas
+// (Mobile, Platform, Core, as checkboxes: none checked means the area is
+// guessed from its project, and what the person sets is held); editing adds
+// where it stands. "Set version" on Goals is the version alone. Only
 // what changed is sent, at the version the page shows. Every problem the
 // backend returns is shown next to the field it names (`problems[].field`);
 // the rest are listed above the buttons. A new epic's key is made once per
@@ -20,6 +22,7 @@ import { EPIC_CHANGED_NOTICE, useDecisions } from "../state/store";
 import type { Category, EpicChange, EpicStateKind, EpicView, IssueRef, NewEpic, Problem, RoadmapArea } from "../types";
 import { ROADMAP_AREAS } from "../types";
 import { AREAS_HINT, categoryNameFrom, EPIC_STATE_LABEL, EPIC_STATES, issueText, parseIssueInput, ROADMAP_AREA_LABEL } from "../lib/roadmapText";
+import { VERSION_GUESSED, VERSION_HINT } from "../lib/goalText";
 import { useOpenEpic } from "../useNav";
 import { ROADMAP } from "../nav";
 import { newIdempotencyKey } from "./NewDecisionDialog";
@@ -78,6 +81,67 @@ export interface EpicDraft {
   category: string;
   project: string;
   issue: string;
+  /** The version it is planned for, as typed. Empty for none. */
+  release: string;
+}
+
+/** A version as it is sent: with no space at either end; null for nothing. The backend keeps one space between its words. */
+const releaseOf = (text: string): string | null => text.trim() || null;
+
+/** The versions other epics are planned for, set or guessed, to choose from: read with the roadmap, each once. */
+function useKnownVersions(): string[] {
+  const roadmap = useDecisions((s) => s.roadmap.view);
+  const goals = useDecisions((s) => s.goals.view);
+  return useMemo(() => {
+    const found = new Set<string>();
+    for (const view of [roadmap, goals]) {
+      if (!view) continue;
+      for (const epic of [...view.categories.flatMap((part) => part.epics), ...view.uncategorized]) if (epic.release) found.add(epic.release);
+    }
+    return [...found].sort();
+  }, [roadmap, goals]);
+}
+
+/** The version field: free text, with the versions other epics are planned for to choose from. */
+function VersionField({
+  id,
+  value,
+  onChange,
+  known,
+  guessed,
+  problem,
+  autoFocus,
+}: {
+  id: string;
+  value: string;
+  onChange(value: string): void;
+  known: readonly string[];
+  /** The version guessed from its milestone, shown while the field is empty. */
+  guessed?: string | null;
+  problem?: string;
+  autoFocus?: boolean;
+}) {
+  return (
+    <Field id={id} label="Version" optional problem={problem} hint={guessed ? `${VERSION_HINT} Left empty: ${guessed}, ${VERSION_GUESSED}.` : VERSION_HINT}>
+      <input
+        id={id}
+        className="input"
+        list={`${id}-known`}
+        placeholder={guessed ?? "Platform v5.2.0"}
+        autoComplete="off"
+        spellCheck={false}
+        autoFocus={autoFocus}
+        value={value}
+        {...invalid(id, problem)}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <datalist id={`${id}-known`}>
+        {known.map((version) => (
+          <option key={version} value={version} />
+        ))}
+      </datalist>
+    </Field>
+  );
 }
 
 /** The categories to choose from: read with the roadmap when no screen has read it yet. */
@@ -98,13 +162,17 @@ function EpicFields({
   onChange,
   categories,
   problemOf,
+  guessed,
 }: {
   base: string;
   draft: EpicDraft;
   onChange(draft: EpicDraft): void;
   categories: Category[];
   problemOf(field: string): string | undefined;
+  /** The version guessed from its milestone, when the epic has one. */
+  guessed?: string | null;
 }) {
+  const known = useKnownVersions();
   const id = (name: string) => `${base}-${name}`;
   const set = (patch: Partial<EpicDraft>) => onChange({ ...draft, ...patch });
   // A category the register no longer has can still be shown, and taken off.
@@ -149,6 +217,14 @@ function EpicFields({
           />
         </Field>
       </div>
+      <VersionField
+        id={id("release")}
+        value={draft.release}
+        onChange={(release) => set({ release })}
+        known={known}
+        guessed={guessed}
+        problem={problemOf("release")}
+      />
       <Field
         id={id("anchor")}
         label="GitHub issue"
@@ -181,7 +257,7 @@ function readDraft(draft: EpicDraft): { problems: Problem[]; project: string | n
   return { problems, project: project || null, anchor: typeof anchor === "string" ? null : anchor };
 }
 
-const KNOWN = /^(title|summary|category|project|anchor)(\.|$)/;
+const KNOWN = /^(title|summary|category|project|anchor|release)(\.|$)/;
 
 function Problems({ error, problems }: { error: string | null; problems: Problem[] }) {
   if (!error && problems.length === 0) return null;
@@ -203,7 +279,7 @@ export function NewEpicDialog({ category, onClose }: { category?: string; onClos
   const openEpic = useOpenEpic();
   const categories = useCategories();
   const [key] = useState(newIdempotencyKey);
-  const [draft, setDraft] = useState<EpicDraft>({ title: "", summary: "", category: category ?? "", project: "", issue: "" });
+  const [draft, setDraft] = useState<EpicDraft>({ title: "", summary: "", category: category ?? "", project: "", issue: "", release: "" });
   const [areas, setAreas] = useState<RoadmapArea[]>([]);
   const [busy, setBusy] = useState(false);
   const failure = useFailure();
@@ -223,6 +299,8 @@ export function NewEpicDialog({ category, onClose }: { category?: string; onClos
       anchor: read.anchor,
       // None checked: left out, and the area is guessed from the project.
       ...(areas.length ? { areas: inOrder(areas) } : {}),
+      // Left empty: left out, and the version is guessed from the issue's milestone.
+      ...(releaseOf(draft.release) ? { release: releaseOf(draft.release) } : {}),
     };
     setBusy(true);
     try {
@@ -282,6 +360,7 @@ export function epicChanges(
   const after = anchor ? issueText(anchor).toLowerCase() : "";
   if (before !== after) changes.push({ field: "anchor", value: anchor });
   if (state !== epic.state.state) changes.push({ field: "state", value: state });
+  if (releaseOf(draft.release) !== (epic.release ?? null)) changes.push({ field: "release", value: releaseOf(draft.release) });
   if (areas) {
     const chosen = inOrder(areas);
     if (chosen.join(",") !== inOrder(epic.areas ?? []).join(",")) changes.push({ field: "areas", value: chosen });
@@ -325,6 +404,7 @@ export function EpicEditDialog({ view, onClose }: { view: EpicView; onClose(): v
     category: epic.category ?? "",
     project: epic.project ?? "",
     issue: epic.anchor ? issueText(epic.anchor) : "",
+    release: epic.release ?? "",
   });
   const [state, setState] = useState<EpicStateKind>(epic.state.state);
   const [areas, setAreas] = useState<RoadmapArea[]>(inOrder(epic.areas ?? []));
@@ -362,7 +442,7 @@ export function EpicEditDialog({ view, onClose }: { view: EpicView; onClose(): v
     >
       <form className="dl-dialog-form" onSubmit={(event) => void submit(event)} noValidate>
         <div className="dialog-body dl-dialog dl-new__body">
-          <EpicFields base={base} draft={draft} onChange={setDraft} categories={categories} problemOf={failure.of} />
+          <EpicFields base={base} draft={draft} onChange={setDraft} categories={categories} problemOf={failure.of} guessed={view.releaseGuessed ? view.release : null} />
           <Field id={`${base}-state`} label="Where it stands" problem={failure.of("state")}>
             <select id={`${base}-state`} className="input dl-dialog__select" value={state} onChange={(event) => setState(event.target.value as EpicStateKind)}>
               {EPIC_STATES.map((kind) => (
@@ -377,6 +457,62 @@ export function EpicEditDialog({ view, onClose }: { view: EpicView; onClose(): v
             error={failure.error}
             problems={failure.problems.filter((p) => !KNOWN.test(p.field) && !p.field.startsWith("state") && !p.field.startsWith("areas"))}
           />
+        </div>
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn primary" disabled={busy}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** "Set version" on Goals: the version an epic is planned for, and nothing else of it. */
+export function SetVersionDialog({ view, known, onClose }: { view: EpicView; known: readonly string[]; onClose(): void }) {
+  const updateEpic = useDecisions((s) => s.updateEpic);
+  const epic = view.epic;
+  const [release, setRelease] = useState(epic.release ?? "");
+  const [busy, setBusy] = useState(false);
+  const failure = useFailure();
+  const base = useId();
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const wanted = releaseOf(release);
+    if (wanted === (epic.release ?? null)) {
+      onClose();
+      return;
+    }
+    failure.set([]);
+    setBusy(true);
+    try {
+      await updateEpic(epic.id, epic.version, [{ field: "release", value: wanted }]);
+      onClose();
+    } catch (err) {
+      failure.failed(err);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog title={`Version of ${epic.id}`} description={epic.title} onClose={onClose} size="md">
+      <form className="dl-dialog-form" onSubmit={(event) => void submit(event)} noValidate>
+        <div className="dialog-body dl-dialog dl-new__body">
+          <VersionField
+            id={`${base}-release`}
+            value={release}
+            onChange={setRelease}
+            known={known}
+            guessed={view.releaseGuessed ? view.release : null}
+            problem={failure.of("release")}
+            autoFocus
+          />
+          <Problems error={failure.error} problems={failure.problems.filter((p) => !p.field.startsWith("release"))} />
         </div>
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose}>

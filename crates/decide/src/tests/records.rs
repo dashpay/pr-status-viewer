@@ -101,6 +101,7 @@ pub(super) async fn seed(world: &World) -> (NaiveDate, NaiveDate) {
                     number: 7012,
                 }),
                 areas: Vec::new(),
+                release: None,
             },
         ),
         (
@@ -112,6 +113,7 @@ pub(super) async fn seed(world: &World) -> (NaiveDate, NaiveDate) {
                 project: Some(repo()),
                 anchor: None,
                 areas: Vec::new(),
+                release: None,
             },
         ),
     ] {

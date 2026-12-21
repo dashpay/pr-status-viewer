@@ -12,6 +12,8 @@
 //!   and how one is made ([`NewEpic`], [`Epic::from_issue`]).
 //! - [`area`]: the three areas an epic can be in, and the one table that
 //!   guesses an epic's area from its project.
+//! - [`release`]: the version an epic is planned for, and the one guessed
+//!   from the milestone of its GitHub issue.
 //! - [`change`]: every way an epic changes after it is made. Nothing
 //!   changes one except the functions there.
 //! - [`way`]: what is in an epic's way. Worked out, never stored.
@@ -43,7 +45,8 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{CategoryName, DecisionId, EpicId, ExpectationId, Login, QuestionId, Repo};
 use crate::limits::{
     MAX_CATEGORY_SUMMARY_CHARS, MAX_CATEGORY_TITLE_CHARS, MAX_EPIC_ITEMS, MAX_EPIC_LEFT_OUT,
-    MAX_EPIC_SUMMARY_CHARS, MAX_EPIC_TITLE_CHARS, MAX_OBSERVED_TEXT_CHARS, MAX_URL_CHARS,
+    MAX_EPIC_RELEASE_CHARS, MAX_EPIC_SUMMARY_CHARS, MAX_EPIC_TITLE_CHARS, MAX_OBSERVED_TEXT_CHARS,
+    MAX_URL_CHARS,
 };
 use crate::validate::{Problem, Problems};
 
@@ -52,6 +55,7 @@ pub mod change;
 pub mod detail;
 pub mod grouping;
 pub mod progress;
+pub mod release;
 pub mod runs;
 pub mod slip;
 pub mod way;
@@ -60,7 +64,7 @@ mod wire;
 
 pub use area::{Area, area_set};
 pub use change::{EpicChange, EpicError, EpicField, Joined, Skipped, StateKind, join_among};
-pub use detail::{PartDetail, PartItem};
+pub use detail::{PartDetail, PartItem, tasks_of};
 pub use grouping::{
     GroupingError, GroupingInput, GroupingOutcome, GroupingReport, GroupingRun, GroupingState,
 };
@@ -429,6 +433,11 @@ pub struct Held {
     /// in none (its area is then guessed from its project).
     #[serde(default)]
     pub areas: bool,
+    /// True once a person has set the version it is planned for, or said
+    /// that it has none (its version is then guessed from the milestone
+    /// of its GitHub issue).
+    #[serde(default)]
+    pub release: bool,
 }
 
 /// How many sub-issues an issue has on GitHub, and how many are done.
@@ -639,6 +648,13 @@ pub struct Epic {
     /// project ([`Epic::effective_areas`]).
     #[serde(default)]
     pub areas: Vec<Area>,
+    /// The version it is planned for, as people say it: "Platform
+    /// v5.2.0". One line. `None` when none was set: its version is then
+    /// guessed from the milestone of its GitHub issue
+    /// ([`Epic::effective_release`]). Not the count of its changes, which
+    /// is `version`.
+    #[serde(default)]
+    pub release: Option<String>,
     /// The GitHub issue that IS this epic, when it has one. No two epics
     /// have the same anchor.
     pub anchor: Option<IssueRef>,
@@ -691,6 +707,11 @@ pub struct NewEpic {
     /// once. May be left out: its area is then guessed from its project.
     #[serde(default)]
     pub areas: Vec<Area>,
+    /// The version it is planned for, as people say it: "Platform
+    /// v5.2.0". One line of at most 60 characters. May be left out: its
+    /// version is then guessed from the milestone of its GitHub issue.
+    #[serde(default)]
+    pub release: Option<String>,
 }
 
 /// Requires `text` to be one line that is not empty and fits in `max`
@@ -722,8 +743,8 @@ impl Epic {
     ///
     /// It starts open at version 1 with nothing joined. When a person
     /// makes it, the title is held, and so are the summary, the category,
-    /// the project and the GitHub issue when the person gave them. Every
-    /// problem is returned, not only the first.
+    /// the project, the GitHub issue, the areas and the version when the
+    /// person gave them. Every problem is returned, not only the first.
     pub fn from_new(
         new: NewEpic,
         id: EpicId,
@@ -737,6 +758,7 @@ impl Epic {
             .filter(|text| !text.is_empty())
             .map(str::to_owned);
         let areas = area_set(&new.areas);
+        let release = new.release.as_deref().and_then(release::clean);
         let held = if by.is_person() {
             Held {
                 title: true,
@@ -746,6 +768,7 @@ impl Epic {
                 project: new.project.is_some(),
                 anchor: new.anchor.is_some(),
                 areas: !areas.is_empty(),
+                release: release.is_some(),
             }
         } else {
             Held::default()
@@ -757,6 +780,7 @@ impl Epic {
             category: new.category,
             project: new.project,
             areas,
+            release,
             anchor: new.anchor,
             items: Vec::new(),
             left_out: Vec::new(),
@@ -783,7 +807,9 @@ impl Epic {
     /// It starts open, or done when the issue was already closed: that is
     /// where it starts, and from then on only a person changes its state
     /// (see [`Epic::see`]). It is in no area: its area is guessed from its
-    /// project. Nothing is held, so a person can still set every field.
+    /// project. It has no version of its own: its version is guessed from
+    /// the issue's milestone. Nothing is held, so a person can still set
+    /// every field.
     /// Every problem is returned.
     pub fn from_issue(
         anchor: IssueRef,
@@ -805,6 +831,7 @@ impl Epic {
             category: None,
             project: Some(anchor.repo.clone()),
             areas: Vec::new(),
+            release: None,
             anchor: Some(anchor),
             items: Vec::new(),
             left_out: Vec::new(),
@@ -857,13 +884,31 @@ impl Epic {
         self.effective_areas().0.contains(&area)
     }
 
+    /// The version a screen shows for this epic, and whether it was
+    /// guessed: the one stored, or, when there is none, the one the
+    /// milestone of its GitHub issue says ([`release::guess`]), guessed.
+    /// `None` when there is neither.
+    pub fn effective_release(&self) -> (Option<String>, bool) {
+        if let Some(release) = &self.release {
+            return (Some(release.clone()), false);
+        }
+        let guessed = self
+            .anchor
+            .as_ref()
+            .zip(self.observed.as_ref())
+            .and_then(|(anchor, seen)| release::guess(&anchor.repo, seen.milestone.as_deref()?));
+        let found = guessed.is_some();
+        (guessed, found)
+    }
+
     /// True when `issue` is this epic's anchor.
     pub fn is_anchored_to(&self, issue: &IssueRef) -> bool {
         self.anchor.as_ref() == Some(issue)
     }
 
     /// Everything wrong with the epic as it stands, not only the first
-    /// thing: the title is one line that fits, the summary fits, numbers
+    /// thing: the title is one line that fits, the summary fits, the
+    /// version is one line that fits, numbers
     /// are above zero, no item is there twice, and the epic's own issue is
     /// not one of its items.
     pub fn problems(&self) -> Vec<Problem> {
@@ -881,6 +926,15 @@ impl Epic {
             self.summary.as_deref().unwrap_or_default(),
             MAX_EPIC_SUMMARY_CHARS,
         );
+        if let Some(release) = &self.release {
+            one_line(
+                &mut problems,
+                "release",
+                "The version",
+                release,
+                MAX_EPIC_RELEASE_CHARS,
+            );
+        }
         if self
             .anchor
             .as_ref()
@@ -1036,6 +1090,7 @@ pub(crate) mod testing {
             project: None,
             anchor: None,
             areas: Vec::new(),
+            release: None,
         }
     }
 
@@ -1116,6 +1171,7 @@ mod tests {
             project: Some(repo("dashpay/platform")),
             anchor: Some(issue_ref(7005)),
             areas: vec![Area::Core, Area::Mobile, Area::Core],
+            release: Some("  Core   v24 ".to_owned()),
         };
         let made = Epic::from_new(new.clone(), id(1), person("sam"), noon(2026, 12, 17)).unwrap();
         assert_eq!(made.title, "Segwit");
@@ -1133,10 +1189,13 @@ mod tests {
                 project: true,
                 anchor: true,
                 areas: true,
+                release: true,
             }
         );
         // The areas are a set, in the listed order.
         assert_eq!(made.areas, vec![Area::Mobile, Area::Core]);
+        // The version is kept with one space between its words.
+        assert_eq!(made.release.as_deref(), Some("Core v24"));
         assert_eq!(
             made.effective_areas(),
             (vec![Area::Mobile, Area::Core], false)
@@ -1162,11 +1221,12 @@ mod tests {
             project: None,
             anchor: Some(issue_ref(0)),
             areas: Vec::new(),
+            release: Some("v".repeat(MAX_EPIC_RELEASE_CHARS + 1)),
         };
         let problems = Epic::from_new(bad, id(1), person("sam"), noon(2026, 12, 17)).unwrap_err();
         assert_eq!(
             fields(&problems),
-            ["title", "title", "summary", "anchor.number"]
+            ["title", "title", "summary", "release", "anchor.number"]
         );
         assert_eq!(
             problems[0].message,

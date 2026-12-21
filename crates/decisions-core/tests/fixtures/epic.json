@@ -8,6 +8,7 @@
     "mobile",
     "platform"
   ],
+  "release": "Platform v5.2.0",
   "anchor": {
     "repo": "dashpay/platform",
     "number": 7012
@@ -102,7 +103,8 @@
     "state": true,
     "project": false,
     "anchor": false,
-    "areas": true
+    "areas": true,
+    "release": true
   },
   "observed": {
     "title": "Epic: post-quantum identity keys",

@@ -876,7 +876,9 @@ mod tests {
             &ReadRoadmapQuery {
                 show: Some(EpicFilter::Closed),
                 area: Some(crate::roadmap::Area::Core),
-                detail: None,
+                detail: Some(true),
+                releases: Some(true),
+                category: Some(CategoryName::parse("pqai").unwrap()),
             },
         );
         assert_flat(

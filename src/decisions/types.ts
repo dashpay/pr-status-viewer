@@ -820,6 +820,8 @@ export interface EpicHeld {
   anchor: boolean;
   /** The areas it is in (or that it is in none, so they are guessed). */
   areas: boolean;
+  /** The version it is planned for (or that it has none, so it is guessed from its milestone). */
+  release: boolean;
 }
 
 /** Which fields of a category a person has set by hand. The automatic grouping never changes a held field. */
@@ -865,6 +867,8 @@ export interface Epic {
   project: Repo | null;
   /** The areas set for it, each once, in the order of `ROADMAP_AREAS`. Empty when none: a screen then shows the one guessed from its project (`EpicView.areas`). */
   areas: RoadmapArea[];
+  /** The version it is planned for, as people say it ("Platform v5.2.0"). Null when none was set: a screen then shows the one guessed from its milestone (`EpicView.release`). Not `version`, which counts its changes. */
+  release: string | null;
   /** The GitHub issue that IS this epic, when it has one. */
   anchor: IssueRef | null;
   /** What belongs to it, in the order it was joined. */
@@ -888,6 +892,8 @@ export interface NewEpic {
   project?: Repo | null;
   anchor?: IssueRef | null;
   areas?: RoadmapArea[];
+  /** The version it is planned for: one line of at most 60 characters. */
+  release?: string | null;
 }
 
 /** One field of an epic set to a new value: `{"field":"category","value":"pqai"}`. */
@@ -898,7 +904,8 @@ export type EpicChange =
   | { field: "project"; value: Repo | null }
   | { field: "anchor"; value: IssueRef | null }
   | { field: "state"; value: EpicStateKind }
-  | { field: "areas"; value: RoadmapArea[] };
+  | { field: "areas"; value: RoadmapArea[] }
+  | { field: "release"; value: string | null };
 
 /** A part of an epic that a change is about. */
 export type EpicField = EpicChange["field"] | "items";
@@ -1635,10 +1642,18 @@ export interface EpicView {
   areas: RoadmapArea[];
   /** True when `areas` was guessed from its project. */
   areasGuessed: boolean;
+  /** The version a screen shows: the one set, or the one guessed from the milestone of its GitHub issue. Null when there is neither. A service older than versions sends none. */
+  release?: string | null;
+  /** True when `release` was guessed from its milestone. */
+  releaseGuessed?: boolean;
   /** Its items by state. */
   progress: EpicProgress;
+  /** How far it has got, 0 to 100 (core's `percent_done`): 100 for one marked done; for an open one its done items out of those that still count, a dropped item counting in neither. Null for a dropped epic and for an open one with no work listed yet. */
+  percent?: number | null;
   /** Where each item stands, in the order joined. Only in an answer about this one epic, like `slip`. */
   itemStates?: EpicItemState[];
+  /** Its tasks: everything that belongs to it with its title and where it stands, what is left first, then what is done (newest first), then what was dropped. Only in an answer about this one epic. */
+  tasks?: PartItem[];
   /** Why it slipped. Only in an answer about this one epic; a list leaves it out, and so does an older register. */
   slip?: EpicSlip;
 }
@@ -1677,6 +1692,18 @@ export interface CategoryView {
   detail?: PartDetail;
 }
 
+/** One version of the roadmap with its epics (core's `ReleaseView`). */
+export interface ReleaseView {
+  /** The version, as people say it: "Platform v5.2.0". Null for the one group of epics with no version. */
+  release: string | null;
+  /** Its epics the query asked for, in the order to list them. Each is among the epics of `categories` or `uncategorized`. */
+  epics: EpicId[];
+  /** What every epic of the version adds up to, whatever `epics` holds. */
+  rollup: Rollup;
+  /** How far the version has got, 0 to 100: the mean of its epics' shares. Null when every epic of it is dropped. */
+  percent: number | null;
+}
+
 /** Every category in the order of their titles, then the epics in none. */
 export interface RoadmapView {
   categories: CategoryView[];
@@ -1685,6 +1712,8 @@ export interface RoadmapView {
   uncategorizedRollup: Rollup;
   /** What every epic in no category has done and has left. Only in a read with `detail`. */
   uncategorizedDetail?: PartDetail;
+  /** The same epics laid out by version: those with an open epic first, by name and number; then the finished ones; last the epics with no version. Only in a read with `releases`. */
+  releases?: ReleaseView[];
   /** The latest run of the automatic grouping. Null when the roadmap was never grouped automatically. */
   lastGrouping: LastGrouping | null;
 }
@@ -1843,8 +1872,12 @@ export interface ReadRoadmapQuery {
   show?: EpicFilter | null;
   /** Only the epics in this area, set or guessed. */
   area?: RoadmapArea | null;
-  /** With each part's detail (`CategoryView.detail`, `RoadmapView.uncategorizedDetail`). The Goals screen asks for it; the Roadmap screen does not. */
+  /** With each part's detail (`CategoryView.detail`, `RoadmapView.uncategorizedDetail`). */
   detail?: boolean | null;
+  /** With the epics laid out by version (`RoadmapView.releases`). The Goals screen asks for it; the Roadmap screen does not. */
+  releases?: boolean | null;
+  /** Only with `releases`: lay out by version only the epics in this category. The categories of the answer stay as they are. */
+  category?: CategoryName | null;
 }
 
 /** What an app saw of one issue or pull request of an epic on GitHub (core's `EpicItemReport`). Only the mock takes one. */

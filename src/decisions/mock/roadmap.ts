@@ -365,12 +365,13 @@ export function mockRoadmapData(now: number, viewer: Login): MockRoadmapData {
   sighted(segwit, issue(7131), "Segwit: fee rules for witness data", "notPlanned", ago(1));
   const groupingRuns: GroupingRun[] = [seededRun(categories, before, segwit, ago(4))];
 
-  // Made by the viewer by hand, with no GitHub issue. A question and an
-  // expectation were joined to it, and both are still open.
+  // Made by the viewer by hand, with no GitHub issue, and planned by them for
+  // Platform v5.3. A question and an expectation were joined to it, and both
+  // are still open.
   const backups = next();
   epics.push(
     epicFromNew(
-      { title: "Wallet backups that survive a lost phone", summary: "What a person needs to get their wallet back.", category: "wallets" },
+      { title: "Wallet backups that survive a lost phone", summary: "What a person needs to get their wallet back.", category: "wallets", release: "Platform v5.3" },
       backups,
       me,
       ago(3),
@@ -565,7 +566,7 @@ export function createMockRoadmap(deps: MockRoadmapDeps): MockRoadmapApi {
     async roadmap(query) {
       await wait();
       guard();
-      return roadmapViewOf(categories, epics, query.show ?? "open", await world(), now(), lastGrouping(), query.area ?? null, query.detail ? viewer : null);
+      return roadmapViewOf(categories, epics, query.show ?? "open", await world(), now(), lastGrouping(), query.area ?? null, query.detail ? viewer : null, query.releases ? { category: query.category ?? null } : null);
     },
 
     async epic(id) {

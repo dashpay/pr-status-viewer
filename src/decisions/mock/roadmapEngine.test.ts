@@ -18,14 +18,17 @@ import {
   MAX_EPIC_LEFT_OUT,
   anchoredTo,
   applyEpicChanges,
+  areaOfProject,
   categoryProblem,
   categoryRemoved,
+  cleanRelease,
   describeItem,
+  effectiveAreas,
+  effectiveRelease,
   epicFromIssue,
   epicFromNew,
-  areaOfProject,
-  effectiveAreas,
   epicViewOf,
+  guessRelease,
   hasItem,
   holderOf,
   inTheWay,
@@ -37,12 +40,17 @@ import {
   leaveItem,
   noLaterThan,
   partDetailOf,
+  percentDone,
   putCategory,
+  releaseLabel,
+  releaseOrder,
+  releasesOf,
   reportSighting,
   roadmapViewOf,
   seeIssue,
   seeItem,
   subMillisecondNanos,
+  tasksOf,
 } from "./roadmapEngine";
 
 /** Noon UTC on a day of December 2026. */
@@ -103,14 +111,14 @@ describe("making an epic", () => {
   it("should start open at version 1, with the title held when a person makes it", () => {
     const made = epic(3);
     expect(made).toMatchObject({ id: "R-3", title: "Segwit", state: { state: "open" }, madeBy: sam, version: 1, items: [], leftOut: [], observed: null });
-    expect(made.held).toEqual({ title: true, summary: false, category: false, state: false, project: false, anchor: false, areas: false });
+    expect(made.held).toEqual({ title: true, summary: false, category: false, state: false, project: false, anchor: false, areas: false, release: false });
   });
 
   it("should hold the summary and the category a person gave, and nothing for the machine", () => {
     const fresh = { title: "  Segwit ", summary: " Smaller signatures on chain.\n", category: "pqai", project: REPO, anchor: { repo: REPO, number: 7005 } };
     const byHand = epicFromNew(fresh, "R-1", sam, dec(17));
     expect(byHand).toMatchObject({ title: "Segwit", summary: "Smaller signatures on chain." });
-    expect(byHand.held).toEqual({ title: true, summary: true, category: true, state: false, project: true, anchor: true, areas: false });
+    expect(byHand.held).toEqual({ title: true, summary: true, category: true, state: false, project: true, anchor: true, areas: false, release: false });
     expect(epicFromNew(fresh, "R-2", machine, dec(17)).held).toEqual({
       title: false,
       summary: false,
@@ -119,6 +127,7 @@ describe("making an epic", () => {
       project: false,
       anchor: false,
       areas: false,
+      release: false,
     });
     expect(epicFromNew({ title: "Segwit", summary: "  " }, "R-3", sam, dec(17))).toMatchObject({ summary: null, held: { summary: false } });
   });
@@ -137,7 +146,7 @@ describe("making an epic", () => {
   it("should make the epic of an issue an app saw, done when the issue is closed", () => {
     const made = imported(4, 7005);
     expect(made).toMatchObject({ title: "Epic: post-quantum identity keys", madeBy: theImport, project: REPO, anchor: { repo: REPO, number: 7005 }, version: 1 });
-    expect(made.held).toEqual({ title: false, summary: false, category: false, state: false, project: false, anchor: false, areas: false });
+    expect(made.held).toEqual({ title: false, summary: false, category: false, state: false, project: false, anchor: false, areas: false, release: false });
     expect(made.observed?.milestone).toBe("v5.2");
     const closed = epicFromIssue({ repo: REPO, number: 7006 }, seen(7006, "Epic: withdrawals", false), "R-5", dec(18));
     expect(closed.state).toEqual({ state: "done", at: at(18) });
@@ -199,7 +208,7 @@ describe("changing an epic", () => {
   it("should make each change a person asks for, in one version, and hold what can be held", () => {
     let e = change(imported(1, 7005), sam, 18, [{ field: "title", value: "  Post-quantum keys " }]).epic;
     expect(e).toMatchObject({ title: "Post-quantum keys", version: 2, updatedAt: at(18) });
-    expect(e.held).toEqual({ title: true, summary: false, category: false, state: false, project: false, anchor: false, areas: false });
+    expect(e.held).toEqual({ title: true, summary: false, category: false, state: false, project: false, anchor: false, areas: false, release: false });
     e = change(e, sam, 18, [
       { field: "summary", value: " Identity keys that survive. " },
       { field: "category", value: "pqai" },
@@ -211,7 +220,7 @@ describe("changing an epic", () => {
     expect(e.anchor).toEqual({ repo: REPO, number: 7010 });
     // What was seen was seen of the old issue.
     expect(e.observed).toBeNull();
-    expect(e.held).toEqual({ title: true, summary: true, category: true, state: true, project: true, anchor: true, areas: false });
+    expect(e.held).toEqual({ title: true, summary: true, category: true, state: true, project: true, anchor: true, areas: false, release: false });
     e = change(e, sam, 19, [
       { field: "state", value: "open" },
       { field: "summary", value: "  " },
@@ -725,6 +734,7 @@ describe("core's fixture", () => {
     e = change(e, sam, 18, [
       { field: "title", value: "Post-quantum identity keys" },
       { field: "areas", value: ["platform", "mobile"] },
+      { field: "release", value: "Platform v5.2.0" },
     ]).epic;
     for (const item of [
       { kind: "decision", decision: "D-15" },
@@ -770,7 +780,17 @@ describe("core's fixture of a read with each part's detail", () => {
   };
   const world = { decisions: records.decisions, questions: records.questions, expectations: records.expectations };
   const read = (detailFor: string | null) =>
-    roadmapViewOf(records.categories, records.epics, records.query.show ?? "open", world, Date.parse(records.now), null, records.query.area ?? null, detailFor);
+    roadmapViewOf(
+      records.categories,
+      records.epics,
+      records.query.show ?? "open",
+      world,
+      Date.parse(records.now),
+      null,
+      records.query.area ?? null,
+      detailFor,
+      records.query.releases ? { category: records.query.category ?? null } : null,
+    );
 
   it("should lay the roadmap out, with what each part has done and has left, exactly as core writes it", () => {
     expect(read(records.viewer)).toEqual(records.view);
@@ -797,6 +817,109 @@ describe("core's fixture of a read with each part's detail", () => {
     const epics = records.epics.filter((epic) => epic.category === "pqai");
     expect(partDetailOf(epics, pqai.rollup.inTheWay, world, "SAM").yours).toBe(true);
     expect(partDetailOf(epics, pqai.rollup.inTheWay, world, "petra").yours).toBe(false);
+  });
+});
+
+describe("versions", () => {
+  it("should name a project as core's table does, keep a version tidy, and guess one from a milestone", () => {
+    expect(releaseLabel("dashpay/platform")).toBe("Platform");
+    expect(releaseLabel("DashPay/Dash")).toBe("Core");
+    expect(releaseLabel("dashpay/dash-evo-tool")).toBe("Dash Evo Tool");
+    expect(releaseLabel("dashpay/grovedb")).toBe("GroveDB");
+    expect(releaseLabel("dashpay/dashj")).toBe("dashj");
+    expect(cleanRelease("  Platform   v5.2.0 ")).toBe("Platform v5.2.0");
+    expect(cleanRelease(" \t ")).toBeNull();
+    expect(guessRelease("dashpay/platform", "v5.2.0")).toBe("Platform v5.2.0");
+    expect(guessRelease("dashpay/dash", " v24 ")).toBe("Core v24");
+    expect(guessRelease("dashpay/platform", "platform v6")).toBe("platform v6");
+    expect(guessRelease("dashpay/platform", "  ")).toBeNull();
+  });
+
+  it("should order versions by their words and their numbers as numbers, as core does", () => {
+    const releases = ["Platform v5.10.0", "platform v5.9.0", "Core v24", "Platform v6.0.0", "Core v9", "Platform v5.2.0"];
+    expect([...releases].sort(releaseOrder)).toEqual(["Core v9", "Core v24", "Platform v5.2.0", "platform v5.9.0", "Platform v5.10.0", "Platform v6.0.0"]);
+    expect(releaseOrder("core v1", "Core v1")).toBeGreaterThan(0);
+    expect(releaseOrder("Core v1", "Core v1")).toBe(0);
+  });
+
+  it("should hold the version a person sets, skip the machine's, and guess it from the milestone otherwise", () => {
+    let e = imported(1, 7005);
+    expect(effectiveRelease(e)).toEqual({ release: "Platform v5.2", guessed: true });
+    e = change(e, sam, 18, [{ field: "release", value: "  Platform   v5.3.0 " }]).epic;
+    expect(e.release).toBe("Platform v5.3.0");
+    expect(e.held.release).toBe(true);
+    expect(effectiveRelease(e)).toEqual({ release: "Platform v5.3.0", guessed: false });
+    expect(change(e, machine, 19, [{ field: "release", value: "Platform v6" }]).skipped).toEqual([
+      { field: "release", reason: "A person set the version by hand, so it is not changed automatically." },
+    ]);
+    expect(refusal(() => change(e, sam, 20, [{ field: "release", value: "v".repeat(61) }])).problems[0].field).toBe("release");
+    // Nothing but spaces is none: guessed from the milestone again, and still held.
+    e = change(e, ana, 21, [{ field: "release", value: "  " }]).epic;
+    expect(e.release).toBeNull();
+    expect(e.held.release).toBe(true);
+    expect(effectiveRelease(e)).toEqual({ release: "Platform v5.2", guessed: true });
+    // No GitHub issue: no version at all.
+    expect(effectiveRelease(epic(2))).toEqual({ release: null, guessed: false });
+    expect(epicFromNew({ title: "Keys", release: " Core  v24 " }, "R-3", sam, dec(17))).toMatchObject({ release: "Core v24", held: { release: true } });
+    expect(epicFromNew({ title: "Keys", release: "Core v24" }, "R-3", machine, dec(17)).held.release).toBe(false);
+  });
+
+  it("should say how far an epic has got as core's percent_done does", () => {
+    const tally = (done: number, open: number, dropped: number, unseen: number) => ({ done, open, dropped, unseen });
+    expect(percentDone("done", tally(0, 3, 0, 0))).toBe(100);
+    expect(percentDone("dropped", tally(3, 0, 0, 0))).toBeNull();
+    expect(percentDone("open", tally(1, 1, 0, 2))).toBe(25);
+    expect(percentDone("open", tally(1, 0, 5, 0))).toBe(100);
+    expect(percentDone("open", tally(199, 1, 0, 0))).toBe(99);
+    expect(percentDone("open", tally(0, 0, 2, 0))).toBeNull();
+  });
+
+  it("should list an epic's tasks with what is left first, then what is done, newest first, then what was dropped", () => {
+    let e = epic(1);
+    for (const item of [pullRequest(6101), issue(7101), issue(7102), { kind: "decision", decision: "D-1" } as EpicItem, pullRequest(6102), issue(7103)]) e = join(e, sam, item).epic;
+    const saw = (item: EpicItem, title: string, state: GithubState, closed: number | null) =>
+      (e = seeItem(e, item, { title, state, closedAt: closed == null ? null : at(closed), observedAt: at(20) }).epic);
+    saw(pullRequest(6101), "Hybrid signer", "merged", 14);
+    saw(issue(7101), "Key registry", "completed", 19);
+    saw(issue(7102), "Wallet migration", "open", null);
+    saw(pullRequest(6102), "A dead end", "closed", 15);
+    const world = { decisions: [], questions: [], expectations: [] };
+    const tasks = tasksOf(e, world);
+    expect(tasks.map((task) => [describeItem(task.item), task.state])).toEqual([
+      [describeItem(issue(7102)), "open"],
+      ["decision D-1", "unseen"],
+      [describeItem(issue(7103)), "unseen"],
+      [describeItem(issue(7101)), "done"],
+      [describeItem(pullRequest(6101)), "done"],
+      [describeItem(pullRequest(6102)), "dropped"],
+    ]);
+    expect(tasks[0]).toMatchObject({ epic: "R-1", title: "Wallet migration", at: null });
+    expect(tasks[2].title).toBeNull();
+    expect(tasks[3].at).toBe(at(19));
+    // 2 done of the 5 that count.
+    expect(epicViewOf(e, world, dec(20)).percent).toBe(40);
+  });
+
+  it("should lay epics out by version as core's ReleaseView does, whatever is listed", () => {
+    const world = { decisions: [], questions: [], expectations: [] };
+    const planned = (number: number, title: string, release: string | null, done = false) => {
+      let e = epicFromNew({ title, release }, `R-${number}`, sam, dec(17));
+      if (done) e = change(e, sam, 18, [{ field: "state", value: "done" }]).epic;
+      return epicViewOf(e, world, dec(20));
+    };
+    // Already in the order epics are listed in: open first, then by title.
+    const views = [planned(2, "Alpha", "platform v5.10.0"), planned(3, "Keys", "Platform v5.9.0"), planned(5, "Loose", null), planned(1, "Zeta", "Platform v5.10.0"), planned(4, "Old", "Platform v5.1.0", true)];
+    const all = releasesOf(views, "all", world);
+    expect(all.map((view) => [view.release, view.epics])).toEqual([
+      ["Platform v5.9.0", ["R-3"]],
+      ["Platform v5.10.0", ["R-2", "R-1"]],
+      ["Platform v5.1.0", ["R-4"]],
+      [null, ["R-5"]],
+    ]);
+    expect(all[2].percent).toBe(100);
+    expect(all[0].percent).toBe(0);
+    // Only the open ones listed: the finished version is left out.
+    expect(releasesOf(views, "open", world).map((view) => view.release)).toEqual(["Platform v5.9.0", "Platform v5.10.0", null]);
   });
 });
 

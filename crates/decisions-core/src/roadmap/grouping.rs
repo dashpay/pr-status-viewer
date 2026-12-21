@@ -1396,6 +1396,7 @@ pub fn apply(
                     project: project.clone(),
                     anchor: None,
                     areas: Vec::new(),
+                    release: None,
                 };
                 match Epic::from_new(new, id.clone(), machine.clone(), now) {
                     Ok(epic) => {

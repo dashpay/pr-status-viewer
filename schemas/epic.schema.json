@@ -156,6 +156,11 @@
           "description": "True once a person has set the repository it is about, or said that it is about none.",
           "type": "boolean"
         },
+        "release": {
+          "default": false,
+          "description": "True once a person has set the version it is planned for, or said that it has none (its version is then guessed from the milestone of its GitHub issue).",
+          "type": "boolean"
+        },
         "state": {
           "description": "True once a person has set the state.",
           "type": "boolean"
@@ -602,6 +607,14 @@
         }
       ],
       "description": "The repository it is mostly about, when there is one."
+    },
+    "release": {
+      "default": null,
+      "description": "The version it is planned for, as people say it: \"Platform v5.2.0\". One line. `None` when none was set: its version is then guessed from the milestone of its GitHub issue ([`Epic::effective_release`]). Not the count of its changes, which is `version`.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "state": {
       "$ref": "#/$defs/EpicState",

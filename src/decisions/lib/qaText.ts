@@ -8,7 +8,7 @@
 // Core's own labels are copied here, and a test reads core's files and fails
 // when they differ. Only the QA chunk (`Qa.tsx`) imports this file.
 
-import type { CheckSource, QaAnswer, QaCoverage, QaCoverageKind, QaPart, QaRollup, RoadmapArea, RoadmapRunView, RunScope, Verdict, VerdictCounts } from "../types";
+import type { CheckSource, QaAnswer, QaCoverage, QaCoverageKind, QaPart, RoadmapArea, RoadmapRunView, RunScope, Verdict, VerdictCounts } from "../types";
 import { ROADMAP_AREA_LABEL } from "./roadmapText";
 
 /** Core's `Verdict::label`: a check's verdict, in words, never by colour alone. */
@@ -126,21 +126,6 @@ export function epicQaLine(coverage: QaCoverage, now: number): string {
   if (coverage.state !== "tested") return QA_COVERAGE_LABEL[coverage.state];
   const at = coverage.commit ? `, at platform ${shortCommit(coverage.commit.sha)}` : "";
   return `${countsText(coverage.counts)} on a local network, ${agoInWords(coverage.endedAt, now)}${at}`;
-}
-
-/** The start of a part's line. */
-export const PART_QA_LABEL = "QA on a local network:";
-
-/** What QA has shown of a part of the roadmap (a category's epics), after `PART_QA_LABEL`: "9 of 15 epics covered, 41 of 44 checks passed, last run 2 days ago", or "never run". Null for a part with no epic. */
-export function partQaText(rollup: QaRollup, now: number): string | null {
-  if (rollup.epics === 0) return null;
-  if (rollup.neverRun === rollup.epics) return "never run";
-  const epics = (n: number) => `${n} ${n === 1 ? "epic" : "epics"}`;
-  const parts = [`${rollup.tested} of ${epics(rollup.epics)} covered`];
-  if (rollup.counts.total > 0) parts.push(countsText(rollup.counts, true));
-  if (rollup.noNetwork > 0) parts.push(`no network came up for ${epics(rollup.noNetwork)}`);
-  if (rollup.lastEndedAt) parts.push(`last run ${agoInWords(rollup.lastEndedAt, now)}`);
-  return parts.join(", ");
 }
 
 /** The one line about a finished QA run: counts, network, when, commit and computer. */

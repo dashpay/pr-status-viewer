@@ -1082,6 +1082,7 @@ async fn should_reach_the_roadmap_only_through_the_service() {
             number,
         }),
         areas: Vec::new(),
+        release: None,
     };
 
     // A category has to exist before an epic names it.
@@ -1262,6 +1263,8 @@ async fn should_reach_the_roadmap_only_through_the_service() {
             show: Some(EpicFilter::Closed),
             area: None,
             detail: None,
+            releases: None,
+            category: None,
         })
         .await
         .unwrap();
@@ -1273,6 +1276,8 @@ async fn should_reach_the_roadmap_only_through_the_service() {
             show: Some(EpicFilter::All),
             area: None,
             detail: Some(true),
+            releases: None,
+            category: None,
         })
         .await
         .unwrap();
@@ -1287,6 +1292,8 @@ async fn should_reach_the_roadmap_only_through_the_service() {
             show: Some(EpicFilter::All),
             area: None,
             detail: None,
+            releases: None,
+            category: None,
         })
         .await
         .unwrap();
@@ -1372,6 +1379,8 @@ async fn should_import_the_epic_issues_after_a_snapshot_at_most_every_thirty_min
                 show: Some(EpicFilter::All),
                 area: None,
                 detail: None,
+                releases: None,
+                category: None,
             })
             .await
             .unwrap()
@@ -1502,6 +1511,7 @@ async fn should_report_where_the_items_of_open_epics_stand_cheaply() {
                 project: Some(repo()),
                 anchor: None,
                 areas: Vec::new(),
+                release: None,
             },
         })
         .await
@@ -1652,6 +1662,7 @@ async fn epic_with(
                 project: Some(repo()),
                 anchor: None,
                 areas: Vec::new(),
+                release: None,
             },
         })
         .await

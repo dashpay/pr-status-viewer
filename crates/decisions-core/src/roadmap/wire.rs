@@ -23,7 +23,8 @@ fn pretty(epic: &Epic) -> String {
 /// An app sees the epic issue 7012 and the register imports it. The
 /// machine puts it in a category, writes a summary, gives it the Platform
 /// area and joins two issues and a pull request. Sam gives it a title of
-/// his own and the areas Platform and Mobile, joins a decision, a question
+/// his own, the areas Platform and Mobile and the version Platform v5.2.0,
+/// joins a decision, a question
 /// and an expectation, and takes one issue out. The machine then tries to
 /// rename it and to join that issue again: both are skipped. An app sees
 /// the pull request merged and the issue closed as completed, and then
@@ -67,6 +68,7 @@ fn example() -> Epic {
         vec![
             EpicChange::Title("Post-quantum identity keys".to_owned()),
             EpicChange::Areas(vec![Area::Platform, Area::Mobile]),
+            EpicChange::Release(Some("Platform v5.2.0".to_owned())),
         ],
         &sam,
         version,
@@ -170,10 +172,12 @@ fn should_write_the_state_and_the_sources_tagged_and_times_as_rfc_3339_in_utc() 
             "state": true,
             "project": false,
             "anchor": false,
-            "areas": true
+            "areas": true,
+            "release": true
         })
     );
     assert_eq!(json["areas"], serde_json::json!(["mobile", "platform"]));
+    assert_eq!(json["release"], "Platform v5.2.0");
     // Two GitHub items and three of the register's, in the order joined.
     let kinds: Vec<&str> = json["items"]
         .as_array()
@@ -227,4 +231,21 @@ fn should_write_the_state_and_the_sources_tagged_and_times_as_rfc_3339_in_utc() 
     // was refused and the sight an app reported raised nothing.
     assert_eq!(json["version"], 11);
     assert!(matches!(example().state, EpicState::Done { .. }));
+}
+
+#[test]
+fn should_read_an_epic_stored_before_versions_as_planned_for_none() {
+    let mut json: serde_json::Value = serde_json::from_str(EPIC_JSON).unwrap();
+    let record = json.as_object_mut().unwrap();
+    record.remove("release");
+    record["held"].as_object_mut().unwrap().remove("release");
+    let read: Epic = serde_json::from_value(json).unwrap();
+    assert_eq!(read.release, None);
+    assert!(!read.held.release);
+    // Its version is then guessed from the milestone of its GitHub issue.
+    assert_eq!(
+        read.effective_release(),
+        (Some("Platform v5.2".to_owned()), true)
+    );
+    assert_eq!(read.title, example().title);
 }
