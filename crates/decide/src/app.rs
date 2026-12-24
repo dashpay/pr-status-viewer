@@ -14,12 +14,12 @@ use decisions_client::{
     Outbox, Service, ServiceAddress, ServiceClient, Settings,
 };
 use decisions_core::api::{
-    AddCommentRequest, AddLinkRequest, AddOptionRequest, DecisionView, DeviceKind, DeviceToken,
-    EditOptionRequest, Empty, EpicFilter, EpicView, ErrorCode, ExpectationFilter,
-    FileDecisionRequest, FileDraftRequest, FindDecisionsQuery, ListDecisionsQuery,
-    ListExpectationsQuery, ListOrder, ListQuestionsQuery, ListRoadmapRunsQuery, Page,
-    QaCoverageQuery, QuestionFilter, ReadRoadmapQuery, RegradeRequest, RoadmapView, ScopeKind,
-    StatusFilter, UpdateDecisionRequest, VersionQuery,
+    AddCommentRequest, AddLinkRequest, AddOptionRequest, CancelGradingRequest, DecisionView,
+    DeviceKind, DeviceToken, EditOptionRequest, Empty, EpicFilter, EpicView, ErrorCode,
+    ExpectationFilter, FileDecisionRequest, FileDraftRequest, FindDecisionsQuery,
+    ListDecisionsQuery, ListExpectationsQuery, ListOrder, ListQuestionsQuery, ListRoadmapRunsQuery,
+    Page, QaCoverageQuery, QuestionFilter, ReadRoadmapQuery, RegradeRequest, RoadmapView,
+    ScopeKind, StatusFilter, UpdateDecisionRequest, VersionQuery,
 };
 use decisions_core::decision::{DecisionOption, OptionSource, Visibility};
 use decisions_core::edit::FieldChange;
@@ -542,6 +542,8 @@ impl App {
                     .await
             }
             Command::Regrade { id, reason } => self.regrade(&id, reason).await,
+            Command::Gradings => self.gradings().await,
+            Command::CancelGrading { id, reason } => self.cancel_grading(&id, reason).await,
             Command::Flush => self.flush().await,
             Command::Expectation { action } => self.expectation_command(action).await,
             Command::Question { action } => self.question_command(action).await,
@@ -1426,6 +1428,65 @@ impl App {
                 render::status_words(&regrade.decision.decision.status)
             ),
             json!({ "decision": regrade.decision, "job": regrade.job }),
+        ))
+    }
+
+    /// `decide gradings`: the gradings asked for that are for the computers
+    /// of the person this tool is signed in as and have not finished: the
+    /// ones that wait, the ones that failed, and the ones a computer is
+    /// making now. Oldest first, from both registers.
+    pub async fn gradings(&self) -> Outcome {
+        let hub = self.hub().await?;
+        let listed = hub.list_jobs(false).await?;
+        let now = chrono::Utc::now();
+        let jobs: Vec<_> = listed
+            .value
+            .jobs
+            .iter()
+            .filter(|job| !job.is_finished())
+            .collect();
+        let mut lines: Vec<String> = jobs
+            .iter()
+            .map(|job| render::grading_job(job, now))
+            .collect();
+        if jobs.is_empty() {
+            lines.push(format!(
+                "No grading waits for a computer of {}.",
+                hub.login()
+            ));
+        } else if jobs.iter().any(|job| job.is_waiting(now)) {
+            lines.push(
+                "A waiting one runs on a computer of yours with \"Run the gradings asked for on this computer\" on. Cancel one with: decide cancel-grading <id>"
+                    .to_owned(),
+            );
+        }
+        if let Some(missing) = &listed.team_missing {
+            lines.push(render::team_missing(missing));
+        }
+        Ok(Output::new(
+            lines.join("\n"),
+            json!({
+                "jobs": jobs,
+                "teamMissing": missing_json(listed.team_missing.as_ref()),
+            }),
+        ))
+    }
+
+    /// `decide cancel-grading`: cancels the grading of a decision that
+    /// waits for a computer, so that none takes it. The register lets the
+    /// person whose computers would grade it and the decider do this, and
+    /// leaves a grading that a computer is making now alone.
+    pub async fn cancel_grading(&self, id: &DecisionId, reason: Option<String>) -> Outcome {
+        let hub = self.hub().await?;
+        let cancelled = hub
+            .cancel_grading(id, CancelGradingRequest { reason })
+            .await?;
+        Ok(Output::new(
+            format!(
+                "Cancelled the grading of {id} that was waiting. No computer will take it. Status: {}.",
+                render::status_words(&cancelled.decision.decision.status)
+            ),
+            json!({ "decision": cancelled.decision }),
         ))
     }
 

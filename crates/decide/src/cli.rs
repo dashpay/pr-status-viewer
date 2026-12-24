@@ -200,6 +200,16 @@ pub enum Command {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// List the gradings asked for that wait for a computer of yours, or run on one now
+    Gradings,
+    /// Cancel the grading of a decision that waits for a computer, so that none takes it
+    CancelGrading {
+        /// The decision's id
+        id: DecisionId,
+        /// Why, for the history
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Send the filings that wait because the service could not be reached
     Flush,
     /// Read the expectations people have of each other (read only)
@@ -817,6 +827,19 @@ mod tests {
             parse(&["regrade", "D-12", "--reason", "The head moved."]).unwrap().command,
             Command::Regrade { reason: Some(ref reason), .. } if reason == "The head moved."
         ));
+        assert!(matches!(
+            parse(&["cancel-grading", "D-12", "--reason", "Filed twice."]).unwrap().command,
+            Command::CancelGrading { reason: Some(ref reason), .. } if reason == "Filed twice."
+        ));
+        assert!(matches!(
+            parse(&["cancel-grading", "D-12"]).unwrap().command,
+            Command::CancelGrading { reason: None, .. }
+        ));
+        assert!(parse(&["cancel-grading"]).is_err());
+        assert!(matches!(
+            parse(&["gradings"]).unwrap().command,
+            Command::Gradings
+        ));
     }
 
     #[test]
@@ -1072,6 +1095,8 @@ mod tests {
                 "comment",
                 "draft",
                 "regrade",
+                "gradings",
+                "cancel-grading",
                 "flush",
                 "expectation list",
                 "expectation read",

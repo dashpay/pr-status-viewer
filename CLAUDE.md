@@ -353,7 +353,14 @@ owns:
   filer's or the decider's: a grading being made (`is_running`) or a job
   already waiting for the asker is the answer, and any other unfinished
   job (failed, or waiting for someone else) is cancelled and replaced by
-  one for the asker. Anyone may also hand a grading in without a job
+  one for the asker. A job that waits (queued, failed, or its hold ran
+  out) can be cancelled by the person it is for or by the decider
+  (`cancelGrading`, "Cancel the grading", `decide cancel-grading`); one
+  that is running is refused. The history line for it is a
+  `statusChanged` event with `detail.gradingCancelled: true`
+  (`Event::grading_cancelled`), not a kind of its own, so that clients
+  from before it existed still read the history; the UI's
+  `gradingAskedBy` reads it. Anyone may also hand a grading in without a job
   (`submit_grading`). Every grading says who handed it in and from which
   computer (`Grading::graded_by`, a `GradedBy`), filled in by the register
   from the call, never taken from the request; an older grading has none.

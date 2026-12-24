@@ -24,6 +24,8 @@ pub const REACHES: &[&str] = &[
     port::AddComment::NAME,
     port::FileDraft::NAME,
     port::RequestRegrade::NAME,
+    port::CancelGrading::NAME,
+    port::ListJobs::NAME,
     // Expectations, questions and the roadmap: reading only.
     port::ListExpectations::NAME,
     port::ReadExpectation::NAME,

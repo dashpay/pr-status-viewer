@@ -305,6 +305,9 @@ endpoints! {
     /// Asks for a decision to be graded again.
     RequestRegrade = "requestRegrade": Post routes::DECISION_REGRADE,
         (DecisionId) api::RegradeRequest => api::RegradeResponse;
+    /// Cancels the grading that waits for a computer.
+    CancelGrading = "cancelGrading": Post routes::DECISION_GRADING_CANCEL,
+        (DecisionId) api::CancelGradingRequest => api::DecisionResponse;
     /// Says what an answer would run, without recording it.
     PreviewPlan = "previewPlan": Post routes::DECISION_PLAN,
         (DecisionId) api::PreviewPlanRequest => api::PlanResponse;
@@ -712,7 +715,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 91);
+        assert_eq!(ENDPOINTS.len(), 92);
     }
 
     #[test]

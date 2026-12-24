@@ -4,9 +4,9 @@
 
 use decisions_core::Level;
 use decisions_core::api::{
-    ClaimRequest, CompleteJobRequest, ErrorCode, FailRequest, FileDecisionRequest, ListJobsQuery,
-    PullRequestReport, RegradeRequest, ReportPullRequestsRequest, SubmitGradingRequest,
-    UpdateDecisionRequest,
+    CancelGradingRequest, ClaimRequest, CompleteJobRequest, ErrorCode, FailRequest,
+    FileDecisionRequest, ListJobsQuery, PullRequestReport, RegradeRequest,
+    ReportPullRequestsRequest, SubmitGradingRequest, UpdateDecisionRequest,
 };
 use decisions_core::decision::{OptionEffort, OptionSource, ReadAt};
 use decisions_core::edit::FieldChange;
@@ -273,6 +273,248 @@ fn should_move_a_waiting_job_to_the_next_asker_and_leave_a_grading_in_progress_a
     assert_eq!(unfinished_of("ana"), 0);
     assert_eq!(unfinished_of("sam"), 0);
     assert_eq!(unfinished_of("bob"), 1);
+}
+
+/// Cancels the grading of `decision` that waits, as `caller`.
+fn cancel(
+    register: &Register,
+    caller: &crate::Caller,
+    decision: &DecisionId,
+    minute: i64,
+) -> Result<decisions_core::api::DecisionResponse, decisions_core::api::ApiError> {
+    register.cancel_grading(
+        caller,
+        decision,
+        CancelGradingRequest::default(),
+        at(minute),
+    )
+}
+
+/// The decision's history lines that say a grading was cancelled.
+fn cancellations(register: &Register, decision: &DecisionId) -> Vec<decisions_core::event::Event> {
+    register
+        .list_events(
+            &person("sam"),
+            decisions_core::api::ListEventsQuery {
+                decision: Some(decision.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|entry| entry.event)
+        .filter(decisions_core::event::Event::is_grading_cancelled)
+        .collect()
+}
+
+#[test]
+fn should_cancel_a_grading_that_waits_so_no_computer_takes_it() {
+    let register = team();
+    let filed = file(&register, &mac("ana"), "host", filing(), 0);
+    let id = filed.decision.id.clone();
+    let job = ask(&register, &id, 1);
+    // ana asked, and changes her mind before her computer took it.
+    let cancelled = register
+        .cancel_grading(
+            &person("ana"),
+            &id,
+            CancelGradingRequest {
+                reason: Some("  Not worth a grading.  ".to_owned()),
+            },
+            at(2),
+        )
+        .unwrap();
+    // The decision is as it was: still with its decider, still ungraded.
+    assert_eq!(cancelled.decision.decision.status, Status::NeedsYou);
+    assert!(cancelled.decision.decision.grading.is_none());
+    assert_eq!(cancelled.decision.decision.version, filed.decision.version);
+    let held = jobs(&register).remove(0);
+    assert_eq!(held.id, job.id);
+    assert_eq!(
+        held.state,
+        JobState::Cancelled {
+            reason: "ana cancelled the grading.".to_owned()
+        }
+    );
+    // Her computer is offered nothing, and cannot take it.
+    assert!(
+        register
+            .list_jobs(&mac("ana"), ListJobsQuery::default(), at(3))
+            .unwrap()
+            .jobs
+            .is_empty()
+    );
+    assert!(
+        register
+            .claim_job(&mac("ana"), &job.id, ClaimRequest::default(), at(3))
+            .is_err()
+    );
+    // The history says who cancelled it and why, in a kind every client
+    // can read.
+    let lines = cancellations(&register, &id);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].kind, EventKind::StatusChanged);
+    assert_eq!(lines[0].who.login, login("ana"));
+    assert_eq!(
+        lines[0].summary,
+        "Cancelled the grading that was asked for. Not worth a grading."
+    );
+    assert_eq!(
+        lines[0].detail,
+        Some(serde_json::json!({ "gradingCancelled": true, "reason": "Not worth a grading." }))
+    );
+    // Nothing is left to cancel.
+    let again = refused(
+        cancel(&register, &person("ana"), &id, 4),
+        ErrorCode::InvalidTransition,
+    );
+    assert_eq!(
+        again.message,
+        format!("No grading of {id} is waiting, so there is none to cancel.")
+    );
+    // Asking again queues a new job.
+    let second = ask(&register, &id, 5);
+    assert_ne!(second.id, job.id);
+    assert_eq!(second.state, JobState::Queued);
+}
+
+#[test]
+fn should_let_only_the_asker_and_the_decider_cancel_a_waiting_grading() {
+    let register = team();
+    // ana filed it, sam decides it, and bob asked for the grading.
+    let filed = file(&register, &mac("ana"), "host", filing(), 0);
+    let id = filed.decision.id.clone();
+    let asked = register
+        .request_regrade(&person("bob"), &id, RegradeRequest::default(), at(1))
+        .unwrap()
+        .job;
+    // ana is neither the asker nor the decider.
+    let error = refused(
+        cancel(&register, &person("ana"), &id, 2),
+        ErrorCode::NotAllowed,
+    );
+    assert_eq!(
+        error.message,
+        format!(
+            "The grading of {id} waits for a computer of bob. Only bob or the decider, sam, can cancel it."
+        )
+    );
+    assert_eq!(unfinished_for(&register, "bob"), 1);
+    // The decider can, though the job is for bob's computers.
+    cancel(&register, &person("sam"), &id, 3).unwrap();
+    assert_eq!(unfinished_for(&register, "bob"), 0);
+    assert_eq!(cancellations(&register, &id)[0].who.login, login("sam"));
+    // And so can the asker, from an agent's tool as well as in person.
+    let again = register
+        .request_regrade(&person("bob"), &id, RegradeRequest::default(), at(4))
+        .unwrap()
+        .job;
+    assert_ne!(again.id, asked.id);
+    let tool = on("bob", "tool-bob").with_kind(decisions_core::api::DeviceKind::Agent);
+    cancel(&register, &tool, &id, 5).unwrap();
+    assert_eq!(unfinished_for(&register, "bob"), 0);
+    assert_eq!(cancellations(&register, &id).len(), 2);
+}
+
+#[test]
+fn should_leave_a_grading_in_progress_alone_and_cancel_one_that_failed_or_ran_out() {
+    let register = team();
+    let filed = file(&register, &mac("ana"), "host", filing(), 0);
+    let id = filed.decision.id.clone();
+    let job = ask(&register, &id, 1);
+    register
+        .claim_job(
+            &mac("ana"),
+            &job.id,
+            ClaimRequest {
+                lease_seconds: Some(600),
+            },
+            at(2),
+        )
+        .unwrap();
+    // Her computer is grading it: a grading being made is never thrown
+    // away, by her or by the decider.
+    for who in ["ana", "sam"] {
+        let error = refused(
+            cancel(&register, &person(who), &id, 3),
+            ErrorCode::InvalidTransition,
+        );
+        assert_eq!(
+            error.message,
+            format!(
+                "A computer of ana is grading {id} now, so it is not cancelled. Its grading arrives when it is done."
+            )
+        );
+    }
+    assert!(cancellations(&register, &id).is_empty());
+    // Its hold ran out with nothing handed in: it waits again, and can be
+    // cancelled.
+    cancel(&register, &person("ana"), &id, 20).unwrap();
+    assert_eq!(unfinished(&register), 0);
+    // A job that failed waits too.
+    let second = ask(&register, &id, 21);
+    register
+        .claim_job(&mac("ana"), &second.id, ClaimRequest::default(), at(22))
+        .unwrap();
+    register
+        .fail_job(
+            &mac("ana"),
+            &second.id,
+            FailRequest {
+                error: "The grading thread stopped.".to_owned(),
+            },
+            at(23),
+        )
+        .unwrap();
+    cancel(&register, &person("ana"), &id, 24).unwrap();
+    assert_eq!(unfinished(&register), 0);
+    assert_eq!(cancellations(&register, &id).len(), 2);
+}
+
+#[test]
+fn should_refuse_to_cancel_where_no_grading_waits_or_the_reason_is_too_long() {
+    let register = team();
+    let filed = file(&register, &mac("ana"), "host", filing(), 0);
+    let id = filed.decision.id.clone();
+    // Nothing was asked for.
+    refused(
+        cancel(&register, &person("sam"), &id, 1),
+        ErrorCode::InvalidTransition,
+    );
+    // A decision that does not exist.
+    refused(
+        cancel(&register, &person("sam"), &"D-99".parse().unwrap(), 1),
+        ErrorCode::NotFound,
+    );
+    // A reason too long for a history line cancels nothing.
+    ask(&register, &id, 2);
+    refused(
+        register.cancel_grading(
+            &person("ana"),
+            &id,
+            CancelGradingRequest {
+                reason: Some("x".repeat(decisions_core::limits::MAX_SHORT_REASON_CHARS + 1)),
+            },
+            at(3),
+        ),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(unfinished(&register), 1);
+    // A grading that arrived leaves nothing waiting either.
+    grade(&register, &mac("ana"), &id, 4);
+    refused(
+        cancel(&register, &person("ana"), &id, 5),
+        ErrorCode::InvalidTransition,
+    );
+}
+
+/// How many unfinished grading jobs are for the computers of `name`.
+fn unfinished_for(register: &Register, name: &str) -> usize {
+    jobs_of(register, name)
+        .iter()
+        .filter(|job| !job.is_finished())
+        .count()
 }
 
 #[test]

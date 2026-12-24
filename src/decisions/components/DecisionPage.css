@@ -85,6 +85,7 @@
   font-size: 12px;
 }
 .dl-asked__text { margin: 0; }
+.dl-asked__actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* A section of the page, with a small heading in the app's heading style. */
 .dl-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

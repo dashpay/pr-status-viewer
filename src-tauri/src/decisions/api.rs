@@ -16,10 +16,10 @@ use decisions_core::Action;
 use decisions_core::action::ActionState;
 use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddLinkResponse, AddOptionRequest, AddPersonRequest,
-    ApiError, CommentResponse, ConfirmDraftRequest, ConfirmDraftResponse, ConfirmPlanRequest,
-    CreateDeviceRequest, CreateDeviceResponse, DecisionResponse, DecisionView, DeferRequest,
-    DevicesResponse, DismissDraftRequest, DraftResponse, EditOptionRequest, Empty, ErrorCode,
-    ExpectationResponse, ExpectationView, FileDecisionRequest, FileDecisionResponse,
+    ApiError, CancelGradingRequest, CommentResponse, ConfirmDraftRequest, ConfirmDraftResponse,
+    ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse, DecisionResponse, DecisionView,
+    DeferRequest, DevicesResponse, DismissDraftRequest, DraftResponse, EditOptionRequest, Empty,
+    ErrorCode, ExpectationResponse, ExpectationView, FileDecisionRequest, FileDecisionResponse,
     FileExpectationRequest, FileExpectationResponse, FileQuestionRequest, FileQuestionResponse,
     FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListDevicesQuery,
     ListDraftsQuery, ListExpectationsQuery, ListQuestionsQuery, LogEntry, MeResponse,
@@ -253,6 +253,18 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             .map_err(api)?;
         self.wake_runner();
         Ok(regraded)
+    }
+
+    pub async fn cancel_grading(
+        &self,
+        id: DecisionId,
+        request: CancelGradingRequest,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub()
+            .await?
+            .cancel_grading(&id, request)
+            .await
+            .map_err(api)
     }
 
     // ---- Answering and closing ----

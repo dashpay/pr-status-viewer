@@ -83,6 +83,7 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::RemoveLink::NAME, Allowed),
     (port::SubmitGrading::NAME, Allowed),
     (port::RequestRegrade::NAME, Allowed),
+    (port::CancelGrading::NAME, Allowed),
     (port::PreviewPlan::NAME, Allowed),
     (port::RecordOutcome::NAME, Denied),
     (port::ListDecisionActions::NAME, Allowed),
@@ -277,6 +278,7 @@ mod tests {
             | "removeLink"
             | "submitGrading"
             | "requestRegrade"
+            | "cancelGrading"
             | "previewPlan"
             | "listDecisionActions"
             | "addComment"

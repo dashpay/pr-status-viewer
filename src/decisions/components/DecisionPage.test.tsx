@@ -131,6 +131,41 @@ describe("the decision page", () => {
     expect(screen.getByText(/^Grading asked for\./)).toBeInTheDocument();
   });
 
+  it("should let whoever asked cancel a grading that waits, and offer to grade again after", async () => {
+    const user = userEvent.setup();
+    const { decisions } = await open("D-18");
+    await user.click(screen.getByRole("button", { name: "Grade" }));
+    expect(await screen.findByText(/^Grading asked for\./)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel the grading" }));
+    // Nothing waits any more: the page offers a grading again, and the
+    // history says it was cancelled.
+    expect(await screen.findByRole("button", { name: "Grade" })).toBeInTheDocument();
+    expect(screen.queryByText(/^Grading asked for\./)).toBeNull();
+    expect(decisions.getState().views["D-18"].decision.status.state).toBe("needsYou");
+    const history = decisions.getState().history["D-18"] ?? [];
+    expect(history[history.length - 1].event.summary).toBe("Cancelled the grading that was asked for.");
+  });
+
+  it("should offer to cancel someone else's waiting grading only to the decider", async () => {
+    const { decisions } = await open("D-18");
+    const view = decisions.getState().views["D-18"];
+    const asked = { ...decisions.getState().history["D-18"]![0] };
+    asked.event = { ...asked.event, id: "e_asked", kind: "gradingRequested", who: { login: "shumkov", thread: null }, summary: "Asked for a grading." };
+    act(() => decisions.setState((s) => ({ history: { ...s.history, "D-18": [...(s.history["D-18"] ?? []), asked] } })));
+    expect(await screen.findByText(/^Grading asked for\./)).toBeInTheDocument();
+    const me = decisions.getState().me?.login;
+    const viewerDecides = view.decision.decider === me;
+    expect(screen.queryByRole("button", { name: "Cancel the grading" }) !== null).toBe(viewerDecides);
+    // With the decision handed to someone else, the viewer is neither.
+    act(() =>
+      decisions.setState((s) => ({
+        views: { ...s.views, "D-18": { ...view, decision: { ...view.decision, decider: viewerDecides ? "someone-else" : (me ?? "sam") } } },
+      })),
+    );
+    expect(screen.queryByRole("button", { name: "Cancel the grading" }) !== null).toBe(!viewerDecides);
+    expect(screen.getByRole("button", { name: "Grade on my computer" })).toBeInTheDocument();
+  });
+
   it("should mark a restricted decision and offer to move it to the team register on a desktop", async () => {
     const user = userEvent.setup();
     await open("L-3");

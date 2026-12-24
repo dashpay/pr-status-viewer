@@ -24,6 +24,8 @@ pub const DECISION_LINK: &str = "/api/v1/decisions/{decision}/links/{link}";
 pub const DECISION_GRADING: &str = "/api/v1/decisions/{decision}/grading";
 /// Ask for the decision to be graded again (POST).
 pub const DECISION_REGRADE: &str = "/api/v1/decisions/{decision}/regrade";
+/// Cancel the grading that waits for a computer (POST).
+pub const DECISION_GRADING_CANCEL: &str = "/api/v1/decisions/{decision}/grading/cancel";
 /// What an answer would run, without recording it (POST).
 pub const DECISION_PLAN: &str = "/api/v1/decisions/{decision}/plan";
 /// Record the decider's answer (POST).
