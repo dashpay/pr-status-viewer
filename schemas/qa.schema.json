@@ -1,7 +1,7 @@
 {
   "$defs": {
     "CheckSource": {
-      "description": "Where a check comes from: `testSuite` (a test of the Platform test suite, `packages/platform-test-suite`), `swiftPlan` (a row of the Swift example app's `TEST_PLAN.md`), `kotlinPlan` (a row of the Kotlin example app's `TEST_PLAN.md`) or `other` (anything else you checked, such as the network's health; say what in its title).",
+      "description": "Where a check comes from: `testSuite` (a `platform-e2e` case or a test of the legacy JavaScript suite), `swiftPlan` (a row of the Swift example app's `TEST_PLAN.md`), `kotlinPlan` (a row of the Kotlin example app's `TEST_PLAN.md`) or `other` (anything else you checked, such as the network's health; say what in its title).",
       "enum": [
         "testSuite",
         "swiftPlan",
@@ -41,7 +41,7 @@
           "type": "array"
         },
         "id": {
-          "description": "The check's id: a test plan's row id, such as `CORE-05`, or a test's full name as the test suite prints it, such as `Platform Identity should be able to create an identity`. One line of at most 200 characters. Each check is named once.",
+          "description": "The check's id: a test plan's row id, such as `CORE-05`, or a test's JUnit case name or full Mocha title. One line of at most 200 characters. Each check is named once.",
           "type": "string"
         },
         "note": {

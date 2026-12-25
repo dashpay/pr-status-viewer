@@ -1492,6 +1492,25 @@ mod qa_tests {
     }
 
     #[test]
+    fn should_run_the_suite_shipped_by_the_tested_commit() {
+        let brief = render_qa(&qa_input(), "origin/v5.2-dev", &run()).unwrap();
+        for rule in [
+            "packages/platform-test-suite/package.json",
+            "./scripts/configure_test_suite.sh",
+            "yarn workspace @dashevo/platform-test-suite test",
+            "./scripts/configure_legacy_js_faucet.sh",
+            "./scripts/configure_e2e.sh --mint",
+            "yarn test:suite --strict --junit",
+            "A `<failure>` is `fail`",
+            "A `<skipped>` is `notRun`",
+            "`setup` case with `<error>`",
+            "repeat the faucet and dotenv commands in step 3.3",
+        ] {
+            assert!(brief.contains(rule), "the brief does not say: {rule}");
+        }
+    }
+
+    #[test]
     fn should_give_an_example_that_is_a_qa_report_core_takes() {
         let (_, after) = QA_TEMPLATE.split_once("The report is:\n\n").unwrap();
         let (example, _) = after.split_once("\n\n## Your answer").unwrap();
