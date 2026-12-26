@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mockViews } from "../mock/mockApi";
 import type { ActionView, DecisionView, EventKind, LogEntry } from "../types";
-import { actionStatus, actionText, agreementText, answerText, canAskForGrading, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isRestricted, staleText, statusText, WAITING_FOR_SLOT } from "./text";
+import { actionStatus, actionText, agreementText, answerText, canAskForGrading, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isRestricted, staleText, statusText, WAITING_FOR_SLOT } from "./text";
 
 const byId = (id: string): DecisionView => mockViews().find((v) => v.decision.id === id)!;
 
@@ -142,6 +142,22 @@ describe("asking for a grading", () => {
     // Someone else asked after: the job is theirs now.
     expect(gradingAskedBy([entry("gradingRequested", "ana"), entry("gradingRequested", "sam")])).toBe("sam");
     expect(gradingAskedBy([entry("gradingRequested", "ana"), entry("graded", "ana")])).toBeNull();
+  });
+
+  it("should say no grading waits once the one asked for was cancelled, until someone asks again", () => {
+    const cancelled = (login: string): LogEntry => {
+      const line = entry("statusChanged", login);
+      return { ...line, event: { ...line.event, detail: { gradingCancelled: true } } };
+    };
+    expect(isGradingCancelled(cancelled("ana").event)).toBe(true);
+    expect(gradingAskedBy([entry("gradingRequested", "ana"), cancelled("sam")])).toBeNull();
+    expect(gradingAskedFor([entry("gradingRequested", "ana"), cancelled("sam")])).toBe(false);
+    expect(gradingAskedBy([entry("gradingRequested", "ana"), cancelled("ana"), entry("gradingRequested", "sam")])).toBe("sam");
+    // Any other status change leaves the grading waiting, whatever its detail holds.
+    expect(isGradingCancelled(entry("statusChanged").event)).toBe(false);
+    expect(isGradingCancelled({ detail: { gradingCancelled: "yes" } })).toBe(false);
+    expect(isGradingCancelled({ detail: "gradingCancelled" })).toBe(false);
+    expect(gradingAskedBy([entry("gradingRequested", "ana"), entry("statusChanged", "sam")])).toBe("ana");
   });
 
   it("should say which computer a grading came from, and nothing for an older one", () => {

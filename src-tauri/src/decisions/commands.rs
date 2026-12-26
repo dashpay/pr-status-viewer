@@ -18,9 +18,9 @@ use std::sync::Arc;
 
 use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddLinkResponse, AddOptionRequest, AddPersonRequest,
-    ApiError, CommentResponse, ConfirmDraftRequest, ConfirmDraftResponse, ConfirmPlanRequest,
-    CreateDeviceRequest, CreateDeviceResponse, DecisionResponse, DecisionView, DeferRequest,
-    DevicesResponse, DismissDraftRequest, DraftResponse, EditOptionRequest, Empty,
+    ApiError, CancelGradingRequest, CommentResponse, ConfirmDraftRequest, ConfirmDraftResponse,
+    ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse, DecisionResponse, DecisionView,
+    DeferRequest, DevicesResponse, DismissDraftRequest, DraftResponse, EditOptionRequest, Empty,
     ExpectationResponse, ExpectationView, FileDecisionRequest, FileDecisionResponse,
     FileExpectationRequest, FileExpectationResponse, FileQuestionRequest, FileQuestionResponse,
     FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListDevicesQuery,
@@ -96,6 +96,7 @@ pub const COMMANDS: &[&str] = &[
     "decisions_replace",
     "decisions_not_a_decision",
     "decisions_request_regrade",
+    "decisions_cancel_grading",
     "decisions_ask_follow_up",
     "decisions_comment",
     "decisions_move_to_team",
@@ -342,6 +343,15 @@ pub async fn decisions_request_regrade(
     request: RegradeRequest,
 ) -> Result<RegradeResponse, ApiError> {
     area.request_regrade(id, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_cancel_grading(
+    area: Area<'_>,
+    id: DecisionId,
+    request: CancelGradingRequest,
+) -> Result<DecisionResponse, ApiError> {
+    area.cancel_grading(id, request).await
 }
 
 #[tauri::command]

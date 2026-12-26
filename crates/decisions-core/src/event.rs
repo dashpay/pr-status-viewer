@@ -35,6 +35,9 @@ pub struct Event {
     pub detail: Option<serde_json::Value>,
 }
 
+/// The history line of a cancelled grading, before the reason.
+const GRADING_CANCELLED: &str = "Cancelled the grading that was asked for.";
+
 /// The kinds of change a history holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +123,41 @@ impl Event {
             summary: summary.chars().take(MAX_EVENT_SUMMARY_CHARS).collect(),
             detail: None,
         }
+    }
+
+    /// The grading that waited for a computer was cancelled. There is no
+    /// kind of its own for it, so that a client from before this could be
+    /// cancelled still reads the history: it is a `statusChanged` event
+    /// whose `detail.gradingCancelled` is true, which is a contract (see
+    /// [`Event::is_grading_cancelled`]). `why` is added to the summary and
+    /// kept as `detail.reason`.
+    pub fn grading_cancelled(
+        id: EventId,
+        decision: DecisionId,
+        who: Actor,
+        at: DateTime<Utc>,
+        why: Option<&str>,
+    ) -> Self {
+        let why = why.map(str::trim).filter(|why| !why.is_empty());
+        let summary = match why {
+            Some(why) => format!("{GRADING_CANCELLED} {why}"),
+            None => GRADING_CANCELLED.to_owned(),
+        };
+        let mut detail = serde_json::json!({ "gradingCancelled": true });
+        if let Some(why) = why {
+            detail["reason"] = serde_json::Value::String(why.to_owned());
+        }
+        Self::new(id, decision, who, at, EventKind::StatusChanged, summary).with_detail(detail)
+    }
+
+    /// True for the event [`Event::grading_cancelled`] makes: after it, no
+    /// grading that was asked for is waiting.
+    pub fn is_grading_cancelled(&self) -> bool {
+        self.detail
+            .as_ref()
+            .and_then(|detail| detail.get("gradingCancelled"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
     }
 
     /// The same event with detail attached.
@@ -588,6 +626,54 @@ mod tests {
         assert_eq!(summary(0), "Confirmed the answer. Nothing runs.");
         assert_eq!(summary(1), "Confirmed the answer. 1 action runs.");
         assert_eq!(summary(3), "Confirmed the answer. 3 actions run.");
+    }
+
+    #[test]
+    fn should_mark_a_cancelled_grading_in_a_kind_every_client_reads() {
+        let plain = Event::grading_cancelled(id("e1"), DecisionId::service(1), sam(), at(4), None);
+        // No kind of its own: a client from before this reads the history.
+        assert_eq!(plain.kind, EventKind::StatusChanged);
+        assert_eq!(plain.summary, "Cancelled the grading that was asked for.");
+        assert_eq!(
+            plain.detail,
+            Some(serde_json::json!({ "gradingCancelled": true }))
+        );
+        assert!(plain.is_grading_cancelled());
+        // The reason is trimmed, added to the line and kept; an empty one
+        // is none.
+        let why = Event::grading_cancelled(
+            id("e2"),
+            DecisionId::service(1),
+            sam(),
+            at(5),
+            Some("  Filed twice.  "),
+        );
+        assert_eq!(
+            why.summary,
+            "Cancelled the grading that was asked for. Filed twice."
+        );
+        assert_eq!(
+            why.detail,
+            Some(serde_json::json!({ "gradingCancelled": true, "reason": "Filed twice." }))
+        );
+        let blank =
+            Event::grading_cancelled(id("e3"), DecisionId::service(1), sam(), at(6), Some("  "));
+        assert_eq!(blank.summary, plain.summary);
+        // Any other event is not one, whatever its detail holds.
+        let other = Event::new(
+            id("e4"),
+            DecisionId::service(1),
+            sam(),
+            at(7),
+            EventKind::StatusChanged,
+            "Put aside.",
+        );
+        assert!(!other.is_grading_cancelled());
+        assert!(
+            !other
+                .with_detail(serde_json::json!({ "gradingCancelled": "yes" }))
+                .is_grading_cancelled()
+        );
     }
 
     #[test]

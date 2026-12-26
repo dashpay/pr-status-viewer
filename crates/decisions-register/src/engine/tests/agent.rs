@@ -3,14 +3,15 @@
 
 use decisions_core::agent::{AgentAccess, agent_access};
 use decisions_core::api::{
-    AddCommentRequest, AddLinkRequest, AddOptionRequest, AddPersonRequest, ApiError, ClaimRequest,
-    CompleteActionRequest, CompleteJobRequest, ConfirmDraftRequest, ConfirmPlanRequest,
-    CreateDeviceRequest, DecisionView, DeferRequest, DeviceKind, DismissDraftRequest,
-    EditOptionRequest, Empty, ErrorCode, FailRequest, FileDecisionRequest, FileDraftRequest,
-    FindDecisionsQuery, ListActionsQuery, ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery,
-    ListEventsQuery, ListJobsQuery, NotADecisionRequest, PreviewPlanRequest, RecordOutcomeRequest,
-    RegradeRequest, ReplaceRequest, ReportPullRequestsRequest, ResumeRequest, SubmitGradingRequest,
-    UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+    AddCommentRequest, AddLinkRequest, AddOptionRequest, AddPersonRequest, ApiError,
+    CancelGradingRequest, ClaimRequest, CompleteActionRequest, CompleteJobRequest,
+    ConfirmDraftRequest, ConfirmPlanRequest, CreateDeviceRequest, DecisionView, DeferRequest,
+    DeviceKind, DismissDraftRequest, EditOptionRequest, Empty, ErrorCode, FailRequest,
+    FileDecisionRequest, FileDraftRequest, FindDecisionsQuery, ListActionsQuery,
+    ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListEventsQuery, ListJobsQuery,
+    NotADecisionRequest, PreviewPlanRequest, RecordOutcomeRequest, RegradeRequest, ReplaceRequest,
+    ReportPullRequestsRequest, ResumeRequest, SubmitGradingRequest, UpdateDecisionRequest,
+    VersionQuery, WithdrawRequest,
 };
 use decisions_core::edit::FieldChange;
 use decisions_core::event::CommentKind;
@@ -167,6 +168,9 @@ fn attempt(
             .map(drop),
         "requestRegrade" => register
             .request_regrade(caller, id, RegradeRequest::default(), now)
+            .map(drop),
+        "cancelGrading" => register
+            .cancel_grading(caller, id, CancelGradingRequest::default(), now)
             .map(drop),
         "previewPlan" => register
             .preview_plan(

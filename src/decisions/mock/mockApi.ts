@@ -35,6 +35,7 @@ import type {
   Status,
 } from "../types";
 import { MOCK_ADDRESS, MOCK_COMPUTER, MOCK_STANDARD_MODEL, MOCK_TOP_MODEL, MOCK_VIEWER, mockData, type MockData } from "./data";
+import { isGradingCancelled } from "../lib/text";
 import { actionsFrom, compareViews, freesMost, isOpenStatus, neededGrading, planFor, planSummary, viewOf } from "./engine";
 import type { MockExpectationsApi } from "./expectations";
 import type { MockMeetingsApi } from "./meetings";
@@ -252,7 +253,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
   const gradingsAskedFor = new Map<DecisionId, Login>();
   for (const e of events) {
     if (e.kind === "gradingRequested") gradingsAskedFor.set(e.decision, e.who.login);
-    if (e.kind === "graded") gradingsAskedFor.delete(e.decision);
+    if (e.kind === "graded" || isGradingCancelled(e)) gradingsAskedFor.delete(e.decision);
   }
   const bump = (d: Decision, patch: Partial<Decision>): Decision => store({ ...d, ...patch, version: d.version + 1, updatedAt: iso() });
   const record = (decision: DecisionId, kind: EventKind, summary: string, detail: unknown = null): Event => {
@@ -794,6 +795,26 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       await wait();
       guardWeb();
       return move(id, request.expectedVersion, { state: "notADecision" }, "notADecision", "Marked as not a decision.");
+    },
+    async cancelGrading(id, request) {
+      await wait();
+      guardWeb();
+      // Core's rule (the register's `cancel_grading`): only a grading that
+      // waits is cancelled, by whoever asked for it or by the decider. The
+      // mock's jobs are never "being graded now", so that refusal is not
+      // played here.
+      const d = find(id);
+      const askedBy = gradingsAskedFor.get(id);
+      if (!askedBy) throw fail("invalid_transition", `No grading of ${id} is waiting, so there is none to cancel.`);
+      if (!same(askedBy, MOCK_VIEWER) && !isDecider(d)) {
+        throw fail("not_allowed", `The grading of ${id} waits for a computer of ${askedBy}. Only ${askedBy} or the decider, ${d.decider}, can cancel it.`);
+      }
+      gradingsAskedFor.delete(id);
+      const summary = "Cancelled the grading that was asked for.";
+      const reason = request.reason?.trim();
+      record(id, "statusChanged", reason ? `${summary} ${reason}` : summary, reason ? { gradingCancelled: true, reason } : { gradingCancelled: true });
+      changed(d, "jobsChanged");
+      return view(d);
     },
     async requestRegrade(id, request) {
       await wait();

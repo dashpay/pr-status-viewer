@@ -170,6 +170,13 @@ impl GradingJob {
         Ok(())
     }
 
+    /// True while it waits for a computer: not finished, and no computer
+    /// is grading it now. A job that failed waits too, and so does one
+    /// whose computer let its hold run out.
+    pub fn is_waiting(&self, now: DateTime<Utc>) -> bool {
+        !self.is_finished() && !self.is_running(now)
+    }
+
     /// Cancels a job that is no longer wanted, whoever holds it. A job
     /// that is already done or cancelled is refused.
     pub fn cancel(&mut self, reason: &str, now: DateTime<Utc>) -> Result<(), ClaimError> {
@@ -357,6 +364,25 @@ mod tests {
         assert!(job.can_claim(&mac, at(6)));
         job.claim(&claimant(&mac, 60), at(6)).unwrap();
         assert_eq!(job.attempts, 2);
+    }
+
+    #[test]
+    fn should_wait_while_no_computer_is_grading_it_and_it_is_not_finished() {
+        let mut job = job("j1", 1);
+        let mac = device("mac");
+        assert!(job.is_waiting(at(0)));
+        // A computer is grading it.
+        job.claim(&claimant(&mac, 60), at(0)).unwrap();
+        assert!(!job.is_waiting(at(1)));
+        // Its hold ran out with nothing handed in.
+        assert!(job.is_waiting(at(61)));
+        // It failed: a computer may take it again, so it waits.
+        job.claim(&claimant(&mac, 60), at(62)).unwrap();
+        job.fail(&mac, "The thread stopped.", at(63)).unwrap();
+        assert!(job.is_waiting(at(64)));
+        // Cancelled, it waits for nothing.
+        job.cancel("No longer wanted.", at(65)).unwrap();
+        assert!(!job.is_waiting(at(66)));
     }
 
     #[test]

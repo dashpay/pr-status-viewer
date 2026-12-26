@@ -27,20 +27,20 @@ use chrono::{DateTime, Utc};
 use decisions_core::api::{
     ActionResponse, ActionsResponse, AddCommentRequest, AddLinkRequest, AddLinkResponse,
     AddOptionRequest, AddPersonRequest, ApiError, AskRoadmapRunRequest, AskRoadmapRunResponse,
-    CategoryResponse, ClaimGroupingRequest, ClaimGroupingResponse, ClaimJobResponse,
-    ClaimQuestionNoticeResponse, ClaimRequest, ClaimRoadmapRunRequest, ClaimRoadmapRunResponse,
-    CommentResponse, CompleteActionRequest, CompleteGroupingRequest, CompleteJobRequest,
-    CompleteJobResponse, CompleteRoadmapRunRequest, ConfirmDraftRequest, ConfirmDraftResponse,
-    ConfirmMeetingDraftRequest, ConfirmMeetingDraftResponse, ConfirmPlanRequest,
-    CreateDeviceRequest, CreateDeviceResponse, CreateEpicRequest, CreateEpicResponse,
-    DecisionResponse, DecisionView, DeferRequest, DeviceKind, DeviceToken, DevicesResponse,
-    DiscardMeetingDraftRequest, DismissDraftRequest, DraftResponse, EditMeetingDraftRequest,
-    EditOptionRequest, Empty, EpicResponse, ErrorCode, ExpectationResponse, ExpectationView,
-    FailGroupingRequest, FailRequest, FailRoadmapRunRequest, FileDecisionRequest,
-    FileDecisionResponse, FileDraftRequest, FileDraftResponse, FileExpectationRequest,
-    FileExpectationResponse, FileMeetingRequest, FileMeetingResponse, FileQuestionRequest,
-    FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse, GoogleClient,
-    GroupingResponse, JobResponse, JobsResponse, JoinEpicRequest, JoinEpicResponse,
+    CancelGradingRequest, CategoryResponse, ClaimGroupingRequest, ClaimGroupingResponse,
+    ClaimJobResponse, ClaimQuestionNoticeResponse, ClaimRequest, ClaimRoadmapRunRequest,
+    ClaimRoadmapRunResponse, CommentResponse, CompleteActionRequest, CompleteGroupingRequest,
+    CompleteJobRequest, CompleteJobResponse, CompleteRoadmapRunRequest, ConfirmDraftRequest,
+    ConfirmDraftResponse, ConfirmMeetingDraftRequest, ConfirmMeetingDraftResponse,
+    ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse, CreateEpicRequest,
+    CreateEpicResponse, DecisionResponse, DecisionView, DeferRequest, DeviceKind, DeviceToken,
+    DevicesResponse, DiscardMeetingDraftRequest, DismissDraftRequest, DraftResponse,
+    EditMeetingDraftRequest, EditOptionRequest, Empty, EpicResponse, ErrorCode,
+    ExpectationResponse, ExpectationView, FailGroupingRequest, FailRequest, FailRoadmapRunRequest,
+    FileDecisionRequest, FileDecisionResponse, FileDraftRequest, FileDraftResponse,
+    FileExpectationRequest, FileExpectationResponse, FileMeetingRequest, FileMeetingResponse,
+    FileQuestionRequest, FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse,
+    GoogleClient, GroupingResponse, JobResponse, JobsResponse, JoinEpicRequest, JoinEpicResponse,
     LeaveEpicRequest, ListActionsQuery, ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery,
     ListEventsQuery, ListExpectationsQuery, ListJobsQuery, ListMeetingsQuery, ListOrder,
     ListQuestionsQuery, ListRoadmapRunsQuery, LogEntry, MeResponse, MeetingResponse, MeetingView,
@@ -1030,6 +1030,16 @@ impl Hub {
         request: RegradeRequest,
     ) -> Result<RegradeResponse, HubError> {
         self.on::<port::RequestRegrade>(id.store(), id.clone(), request)
+            .await
+    }
+
+    /// Cancels the grading of a decision that waits for a computer.
+    pub async fn cancel_grading(
+        &self,
+        id: &DecisionId,
+        request: CancelGradingRequest,
+    ) -> Result<DecisionResponse, HubError> {
+        self.on::<port::CancelGrading>(id.store(), id.clone(), request)
             .await
     }
 

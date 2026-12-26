@@ -428,7 +428,12 @@ export interface Event {
   at: string;
   kind: EventKind;
   summary: string;
-  /** Its shape depends on the kind and is not a contract. */
+  /**
+   * Its shape depends on the kind and is not a contract, but for two: a
+   * `commented` event's `text`, and `gradingCancelled: true` on the
+   * `statusChanged` event that says the grading that waited was cancelled
+   * (core's `Event::grading_cancelled`).
+   */
   detail: unknown;
 }
 
@@ -1271,6 +1276,11 @@ export interface RegradeRequest {
 export interface RegradeResponse {
   decision: DecisionView;
   job: GradingJob;
+}
+
+/** Core's `CancelGradingRequest`: cancels the grading that waits for a computer. */
+export interface CancelGradingRequest {
+  reason: string | null;
 }
 
 export interface PreviewPlanRequest {

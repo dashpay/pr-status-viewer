@@ -444,6 +444,8 @@ export interface DecisionsState {
   replace(id: DecisionId, version: number, by: DecisionId): Promise<void>;
   notADecision(id: DecisionId, version: number, reason: string | null): Promise<void>;
   regrade(id: DecisionId, reason: string | null): Promise<void>;
+  /** Cancels the grading that waits for a computer, so that none takes it. */
+  cancelGrading(id: DecisionId, reason: string | null): Promise<void>;
   handTo(id: DecisionId, version: number, login: string): Promise<void>;
   addOption(id: DecisionId, version: number, option: DecisionOption): Promise<void>;
   addLink(id: DecisionId, version: number, link: NewLink): Promise<void>;
@@ -1404,6 +1406,12 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         const result = await edit(id, () => api.requestRegrade(id, { reason }));
         accept(result.decision);
         void loadHistory(id);
+      },
+      async cancelGrading(id, reason) {
+        accept(await edit(id, () => api.cancelGrading(id, { reason })));
+        // The page reads "a grading waits" from the history, so it is read
+        // again before this is done.
+        await loadHistory(id);
       },
       async handTo(id, version, login) {
         accept(await edit(id, () => api.update(id, { expectedVersion: version, changes: [{ field: "decider", value: login.trim().replace(/^@/, "") }] })));

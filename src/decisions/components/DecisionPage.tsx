@@ -122,6 +122,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   const actions = useDecisions((s) => s.actions[d.id]);
   const history = useDecisions((s) => s.history[d.id]);
   const regrade = useDecisions((s) => s.regrade);
+  const cancelGrading = useDecisions((s) => s.cancelGrading);
   const resume = useDecisions((s) => s.resume);
   const now = useNow();
   const [decide, setDecide] = useState<DecideStart | null>(null);
@@ -323,14 +324,23 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
               ? "If it failed, asking again starts it over."
               : "Unless that computer is grading it now, you can have yours grade it instead."}
           </p>
-          <button
-            type="button"
-            className="btn ghost"
-            disabled={busy}
-            onClick={() => void act(() => regrade(d.id, askedByMe ? "Asked again." : "Asked for it to run on my computer."))}
-          >
-            {askedByMe ? "Ask again" : "Grade on my computer"}
-          </button>
+          <div className="dl-asked__actions">
+            {/* Whoever asked and the decider can take the ask back while it
+                waits; the register refuses one that is being graded now. */}
+            {(askedByMe || isDecider) && (
+              <button type="button" className="btn ghost" disabled={busy} onClick={() => void act(() => cancelGrading(d.id, null))}>
+                Cancel the grading
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={busy}
+              onClick={() => void act(() => regrade(d.id, askedByMe ? "Asked again." : "Asked for it to run on my computer."))}
+            >
+              {askedByMe ? "Ask again" : "Grade on my computer"}
+            </button>
+          </div>
         </div>
       )}
 

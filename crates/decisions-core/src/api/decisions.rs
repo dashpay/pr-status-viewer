@@ -392,6 +392,15 @@ pub struct RegradeResponse {
     pub job: GradingJob,
 }
 
+/// Cancels the grading that waits for a computer, so that no computer
+/// takes it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelGradingRequest {
+    /// Why, for the history.
+    pub reason: Option<String>,
+}
+
 /// Asks what an answer would run, without recording anything.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

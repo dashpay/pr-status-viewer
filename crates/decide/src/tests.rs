@@ -986,6 +986,49 @@ async fn should_comment_draft_and_ask_for_a_regrade() {
     // The job is for the computers of whoever asked: this tool's person.
     assert_eq!(regrade.json["job"]["runBy"], "sam");
 
+    // Both wait for a computer of sam's, and the list says so, oldest
+    // first, with how to cancel one.
+    let waiting = world.ok(&["gradings"]).await;
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    assert_eq!(
+        waiting.text,
+        format!(
+            "D-1  waiting since {today} (standard grader, xhigh effort)\nL-1  waiting since {today} (standard grader, xhigh effort)\nA waiting one runs on a computer of yours with \"Run the gradings asked for on this computer\" on. Cancel one with: decide cancel-grading <id>"
+        )
+    );
+    assert_eq!(waiting.json["jobs"].as_array().unwrap().len(), 2);
+    assert_eq!(waiting.json["jobs"][0]["decision"], "D-1");
+    assert_eq!(waiting.json["jobs"][0]["state"]["state"], "queued");
+
+    // A grading that waits can be cancelled, in either register, and then
+    // there is none left to cancel.
+    for id in ["D-1", "L-1"] {
+        let cancelled = world
+            .ok(&["cancel-grading", id, "--reason", "Asked by mistake."])
+            .await;
+        assert_eq!(
+            cancelled.text,
+            format!(
+                "Cancelled the grading of {id} that was waiting. No computer will take it. Status: Needs you."
+            )
+        );
+        assert_eq!(
+            cancelled.json["decision"]["decision"]["status"]["state"],
+            "needsYou"
+        );
+        let again = world.run(&["cancel-grading", id]).await.unwrap_err();
+        assert_eq!(again.exit, Exit::Refused, "{id}");
+        let api = again.api.as_ref().unwrap();
+        assert_eq!(api.code, ErrorCode::InvalidTransition);
+        assert_eq!(
+            api.message,
+            format!("No grading of {id} is waiting, so there is none to cancel.")
+        );
+    }
+    let none = world.ok(&["gradings"]).await;
+    assert_eq!(none.text, "No grading waits for a computer of sam.");
+    assert_eq!(none.json["jobs"], serde_json::json!([]));
+
     // A draft may be incomplete: a person completes it before confirming.
     let draft = world
         .run_with(
@@ -1639,6 +1682,8 @@ async fn use_everything(world: &World) {
         world.ok(&["link", "remove", id, "1"]).await;
         world.ok(&["comment", id, "Seen."]).await;
         world.ok(&["regrade", id]).await;
+        world.ok(&["gradings"]).await;
+        world.ok(&["cancel-grading", id]).await;
     }
     world.ok(&["list"]).await;
     world.ok(&["list", "--needs-me"]).await;

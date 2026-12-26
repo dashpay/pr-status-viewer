@@ -128,6 +128,7 @@ import type {
   QuestionView,
   RecordOutcomeRequest,
   RecordOutcomeResponse,
+  CancelGradingRequest,
   RegradeRequest,
   RegradeResponse,
   ReplaceRequest,
@@ -194,6 +195,7 @@ export interface TauriContract {
   decisions_replace: { args: { id: DecisionId; request: ReplaceRequest }; result: DecisionResponse };
   decisions_not_a_decision: { args: { id: DecisionId; request: NotADecisionRequest }; result: DecisionResponse };
   decisions_request_regrade: { args: { id: DecisionId; request: RegradeRequest }; result: RegradeResponse };
+  decisions_cancel_grading: { args: { id: DecisionId; request: CancelGradingRequest }; result: DecisionResponse };
   decisions_ask_follow_up: { args: { id: DecisionId; request: FollowUpRequest }; result: null };
   decisions_comment: { args: { id: DecisionId; request: AddCommentRequest }; result: CommentResponse };
   decisions_move_to_team: { args: { id: DecisionId; request: MoveToTeamRequest }; result: DecisionResponse };
@@ -387,6 +389,12 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   decisions_request_regrade: {
     method: "requestRegrade",
     when: "\"Grade again\", offered when the view says the grading may be out of date. Core's `requestRegrade`.",
+    errors: EDIT,
+    definedBy: "core",
+  },
+  decisions_cancel_grading: {
+    method: "cancelGrading",
+    when: "\"Cancel the grading\", offered to whoever asked and to the decider while a grading asked for waits. Core's `cancelGrading`.",
     errors: EDIT,
     definedBy: "core",
   },
@@ -807,6 +815,8 @@ export interface DecisionsApi {
   replace(id: DecisionId, request: ReplaceRequest): Promise<DecisionView>;
   notADecision(id: DecisionId, request: NotADecisionRequest): Promise<DecisionView>;
   requestRegrade(id: DecisionId, request: RegradeRequest): Promise<RegradeResponse>;
+  /** Cancels the grading that waits for a computer. One being made now is refused (`invalid_transition`). */
+  cancelGrading(id: DecisionId, request: CancelGradingRequest): Promise<DecisionView>;
   askFollowUp(id: DecisionId, request: FollowUpRequest): Promise<void>;
   comment(id: DecisionId, request: AddCommentRequest): Promise<Event>;
   moveToTeam(id: DecisionId, request: MoveToTeamRequest): Promise<DecisionView>;
@@ -1030,6 +1040,7 @@ export function createTauriDecisionsApi(): DecisionsApi {
     replace: (id, request) => view(call("decisions_replace", { id, request })),
     notADecision: (id, request) => view(call("decisions_not_a_decision", { id, request })),
     requestRegrade: (id, request) => call("decisions_request_regrade", { id, request }),
+    cancelGrading: (id, request) => view(call("decisions_cancel_grading", { id, request })),
     askFollowUp: async (id, request) => {
       await call("decisions_ask_follow_up", { id, request });
     },
@@ -1131,6 +1142,7 @@ export const ROUTES = {
   DECISION_LINK: "/api/v1/decisions/{decision}/links/{link}",
   DECISION_GRADING: "/api/v1/decisions/{decision}/grading",
   DECISION_REGRADE: "/api/v1/decisions/{decision}/regrade",
+  DECISION_GRADING_CANCEL: "/api/v1/decisions/{decision}/grading/cancel",
   DECISION_PLAN: "/api/v1/decisions/{decision}/plan",
   DECISION_OUTCOME: "/api/v1/decisions/{decision}/outcome",
   DECISION_ACTIONS: "/api/v1/decisions/{decision}/actions",
@@ -1377,6 +1389,7 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
     replace: (id, body) => view(post(decision(ROUTES.DECISION_REPLACE, id), body)),
     notADecision: (id, body) => view(post(decision(ROUTES.DECISION_NOT_A_DECISION, id), body)),
     requestRegrade: (id, body) => post(decision(ROUTES.DECISION_REGRADE, id), body),
+    cancelGrading: (id, body) => view(post(decision(ROUTES.DECISION_GRADING_CANCEL, id), body)),
     askFollowUp: () => notOnTheWeb("Asking the grader a follow-up"),
     comment: async (id, body) =>
       (await post<CommentResponse>(decision(ROUTES.DECISION_COMMENTS, id), body)).event,

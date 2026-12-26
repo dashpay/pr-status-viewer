@@ -418,6 +418,29 @@ async fn should_carry_a_decision_through_its_life_over_http() {
         .json();
     assert_eq!(asked.decision.decision.status, Status::NeedsYou);
     assert_eq!(asked.job.run_by.as_str(), "ana");
+    // She takes it back (with no body at all): no computer is offered it,
+    // and there is nothing left to cancel. Asking again queues a new one.
+    let cancelled: DecisionResponse = post("/api/v1/decisions/D-1/grading/cancel")
+        .bearer(&ana)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(cancelled.decision.decision.status, Status::NeedsYou);
+    let jobs: JobsResponse = get("/api/v1/jobs").bearer(&ana).send(app).await.json();
+    assert!(jobs.jobs.is_empty());
+    let nothing = post("/api/v1/decisions/D-1/grading/cancel")
+        .bearer(&ana)
+        .send(app)
+        .await;
+    assert_eq!(nothing.status, StatusCode::CONFLICT);
+    assert_eq!(nothing.error().code, ErrorCode::InvalidTransition);
+    let asked: RegradeResponse = post("/api/v1/decisions/D-1/regrade")
+        .bearer(&ana)
+        .json(&RegradeRequest::default())
+        .send(app)
+        .await
+        .json();
+    assert_eq!(asked.job.run_by.as_str(), "ana");
     let jobs: JobsResponse = get("/api/v1/jobs").bearer(&ana).send(app).await.json();
     assert_eq!(jobs.jobs.len(), 1);
     let job = &jobs.jobs[0].id;

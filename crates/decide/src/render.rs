@@ -10,6 +10,7 @@ use decisions_core::expectation::{
     StepKind as ExpectationStepKind, Team, Trace,
 };
 use decisions_core::ids::Login;
+use decisions_core::job::{GradingJob, JobState};
 use decisions_core::link::{Direction, Effect, Link};
 use decisions_core::question::{Step as QuestionStep, StepKind as QuestionStepKind};
 use decisions_core::roadmap::runs::{
@@ -221,6 +222,38 @@ pub fn team_missing(missing: &Unavailable) -> String {
         "Note: only decisions on this computer are shown. {}",
         missing.message
     )
+}
+
+/// One line for a grading job that has not finished: the decision, where
+/// the job stands, and which grader would make it at what effort.
+pub fn grading_job(job: &GradingJob, now: DateTime<Utc>) -> String {
+    let stands = match &job.state {
+        JobState::Claimed { claim } if !claim.is_expired(now) => {
+            format!("being graded now on {}", flat(&claim.computer))
+        }
+        JobState::Claimed { claim } => format!(
+            "waiting again since {} let its hold run out",
+            flat(&claim.computer)
+        ),
+        JobState::Failed { error, .. } => {
+            format!("failed after {}: {}", tries(job.attempts), flat(error))
+        }
+        _ => format!("waiting since {}", day(&job.created_at)),
+    };
+    format!(
+        "{}  {stands} ({} grader, {} effort)",
+        job.decision,
+        job.grader.as_str(),
+        job.effort.as_str()
+    )
+}
+
+fn tries(count: u32) -> String {
+    if count == 1 {
+        "1 try".to_owned()
+    } else {
+        format!("{count} tries")
+    }
 }
 
 // ----------------------------------------------------------------------

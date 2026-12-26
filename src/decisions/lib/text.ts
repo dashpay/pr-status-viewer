@@ -13,6 +13,7 @@ import type {
   DecisionView,
   DeferUntil,
   Direction,
+  Event,
   Grading,
   Level,
   LinkTarget,
@@ -72,8 +73,8 @@ export function canAskForGrading(status: Status): boolean {
 
 /**
  * Who asked for the grading that has not arrived, or null when none waits:
- * the latest of the history's "gradingRequested" and "graded" events is a
- * request, and this is who made it. The history is oldest first, as the
+ * the latest of the history's "gradingRequested", "graded" and "grading
+ * cancelled" events is a request, and this is who made it. The history is oldest first, as the
  * store keeps it. Nothing else ever queues a grading, and its job is for the
  * computers of whoever asked, so this is the waiting job as the page can see
  * it.
@@ -81,10 +82,21 @@ export function canAskForGrading(status: Status): boolean {
 export function gradingAskedBy(history: readonly LogEntry[] | undefined): Login | null {
   for (let i = (history?.length ?? 0) - 1; i >= 0; i--) {
     const event = history![i].event;
-    if (event.kind === "graded") return null;
+    if (event.kind === "graded" || isGradingCancelled(event)) return null;
     if (event.kind === "gradingRequested") return event.who.login;
   }
   return null;
+}
+
+/**
+ * True for the history line that says the grading that waited was
+ * cancelled: a `statusChanged` event whose detail carries
+ * `gradingCancelled: true` (core's `Event::is_grading_cancelled`). It has no
+ * kind of its own, so that older clients still read the history.
+ */
+export function isGradingCancelled(event: Pick<Event, "detail">): boolean {
+  const detail = event.detail;
+  return typeof detail === "object" && detail !== null && (detail as { gradingCancelled?: unknown }).gradingCancelled === true;
 }
 
 /** True when a grading was asked for and has not arrived (see `gradingAskedBy`). */

@@ -25,6 +25,8 @@ pub const REACHES: &[&str] = &[
     port::AddComment::NAME,
     port::FileDraft::NAME,
     port::RequestRegrade::NAME,
+    port::CancelGrading::NAME,
+    port::ListJobs::NAME,
     // Setting an expectation in the person's name: the one write on a
     // record between two people. The register marks it as set by an agent
     // and holds agents to so many a day.
