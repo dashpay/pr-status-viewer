@@ -576,24 +576,31 @@ An expectation that waits on your answer comes before every decision. It is
 always a team record: there is no "only on this Mac" form of it, and it is
 not graded.
 
-**An agent can set one in your name, and do nothing else to one.** A thread
-that works for you can expect something of a teammate with
-`decide expectation set` (see The `decide` tool). It goes out at once, as
-yours, without you reading it first. So that nobody mistakes it for your own
-words:
+**An agent can set or move an expectation in your name.** A thread that
+works for you can expect something of a teammate with `decide expectation
+set`. With `decide expectation move` it can make any of the 14 moves that
+you could make in the same place. The words reach the other person at
+once. You may not have seen them first.
 
-- It is marked **Set by an agent** on its row and its page, with the name of
-  the tool's device and the thread it came from. While it waits on a first
-  answer, the Slack message about it says so too: "ana expects this of you
+- An expectation an agent sets is marked **Set by an agent** on its row
+  and its page. The page names the device and thread when known.
+  While it waits on a first answer, the Slack message says so too.
+  For example, "ana expects this of you
   by Fri 15 Jan 2027. An agent set it for ana." The service writes the mark
-  from the token that made the call; nothing a caller sends can leave it
+  from the token that made the call. Nothing a caller sends can leave it
   out, and what you set yourself never carries it.
 - Agents may set ten for one person in any 24 hours, over all of that
   person's tools and threads. The eleventh is refused and says when there is
   room again. What you set yourself is never counted.
-- An agent cannot agree to an expectation, offer another date, report it
-  done, confirm it, or withdraw it, also not one it set. Those stay yours:
-  **Withdraw** on its page takes back one an agent set for you.
+- An agent can agree, offer another date, report it done, confirm or
+  withdraw, among other moves. The exchange on the expectation's page
+  says who spoke, for example "bruno, through an agent, agreed to 20 Jan
+  2027." It gives the device and the thread when known. Explanations in
+  the trace say when an agent spoke too. Only the first step determines
+  the mark on the row.
+- Moves do not count towards the ten. Each move needs the version the
+  caller read and must be theirs to make. At 200 steps the exchange takes
+  no more moves, even **Withdraw**.
 
 An agent reads them with `decide expectation` as well.
 
@@ -694,9 +701,13 @@ opening the app:
 Each message says what it is, from whom and by when, and links to it on
 the service's page (`#/e/E-7`, `#/q/Q-3`); without a page it names the id
 to open in PR Status. With full detail, the default, it also quotes what
-is expected or asked, on one line of at most 300 characters, and the last
-note the other person wrote. With `DECISIONS_SLACK_DETAIL=brief` it holds
-none of the record's words.
+is expected or asked, on one line of at most 300 characters. It can quote
+the other side's words when they passed the turn, even if they later
+explained a delay. It says when an agent spoke, including when your agent
+agreed for you or the other person's agent accepted your offer. Brief
+messages (`DECISIONS_SLACK_DETAIL=brief`) keep that distinction but omit
+the record's words. Neither includes the device or thread. You get no
+separate message just because your agent made a move.
 
 It is meant to be polite:
 
@@ -1006,6 +1017,9 @@ expectation), and shows, in this order:
   that passed before it was met, deliveries, refusals, what people said
   about why, and the decisions that were needed and when they were answered.
 
+The timeline names the person even when their agent spoke. Open the
+expectation to see which steps an agent made.
+
 It is worked out each time, never stored, and comes only with one epic's
 page, not with the Roadmap's list.
 
@@ -1241,6 +1255,13 @@ Nothing in it is public. Every call needs a device token or a browser
 sign-in, and only people on the service's own list are let in. It holds no
 credential for any repository and never writes to GitHub.
 
+**Upgrading for agent moves.** Upgrade the service before `decide`. Every
+agent token already issued gains all 14 expectation moves when the service
+is upgraded. The same rules about role, state and version apply to old
+and new tokens. Older apps and tools can show a step without its mark.
+Do not roll the service back past this release. An older service ignores
+the marks on steps and loses them the next time it saves that expectation.
+
 ### Run it on your own computer
 
 ```sh
@@ -1274,7 +1295,7 @@ runs:
 | `person add <login> [--admin]` | Puts a GitHub login on the list of people who may sign in |
 | `person remove <login>` | Takes a login off the list, ends their sessions and revokes their devices. The last admin cannot be removed |
 | `person list` | Lists everyone on the list |
-| `device create --login <login> --name <computer> [--agent \| --feed]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one. With `--feed`, a token for another tool that reads the feed and does nothing else; `--login` must be an admin |
+| `device create --login <login> --name <computer> [--agent \| --feed]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one. It can also set and move expectations in that person's name. With `--feed`, a token for another tool that reads the feed and does nothing else; `--login` must be an admin |
 | `device list` | Lists every device, with its kind (`person`, `agent` or `feed`) and when it was last seen |
 | `device revoke <id>` | Revokes a device's token |
 | `nudge link <login> <member id>` | Links a person's Slack account and turns their nudges on. They get a welcome message there first |
@@ -1492,9 +1513,9 @@ T3 Code) use to put a decision in the register instead of leaving it as
 prose at the end of a reply. It files decisions and describes them. It can
 never answer one: it has no command for that, and it works with an agent
 token, which the service refuses for an answer anyway. It also reads the
-team's expectations, questions and roadmap. It changes none of them, with
-one exception: it can set an expectation in your name
-(`decide expectation set`), marked as set by an agent.
+team's expectations, questions and roadmap. It can set an expectation
+in your name (`decide expectation set`) or make a move you authorised
+(`decide expectation move`). The service marks each step an agent makes.
 
 ### Install and set up
 
@@ -1565,6 +1586,7 @@ document, also for an error (`{"error": {...}}`).
 | `expectation trace` | Shows why an expectation is late or was not met, down to where it slipped first | `decide expectation trace E-7` |
 | `expectation find` | Looks for expectations by a few words | `decide expectation find "iOS registration"` |
 | `expectation set` | Sets an expectation of a person (`--of`) or a team (`--team`) in your name, due `--due`, marked as set by an agent. Also `--why`, `--parent`, `--project`, `--about` (repeat), `--key`. A single `-` reads what is expected from standard input | `decide expectation set --of ana --due 2027-01-15 "The review is done."` |
+| `expectation move` | Makes one move in your name at the version you read. Use `--due` for `counter` and `propose`, and optionally `--because` for `explain`. A single `-` reads the words from standard input | `decide expectation move E-7 counter --version 3 --due 2027-01-20 "The signer lands on the 16th."` |
 | `question list` | Lists questions, newest first, with the same filters as expectations except `--team` and `--parent` | `decide question list --show all` |
 | `question read` | Shows one question with its answer and its exchange (also `show`) | `decide question read Q-3` |
 | `question find` | Looks for questions by a few words, before raising the same thing | `decide question find "ML-DSA-44" --include-closed` |
@@ -1596,30 +1618,32 @@ The MCP server offers the same as tools: `decisions_find`,
 `decisions_add_option`, `decisions_add_link`, `decisions_comment`,
 `decisions_draft` and `decisions_guide`, and for the other records
 `expectations_list`, `expectations_read`, `expectations_trace`,
-`expectations_find`, `expectations_set`, `questions_list`, `questions_read`,
-`questions_find`,
-`epics_list`, `epics_read`, `epics_find`, `epics_whats_left`,
+`expectations_find`, `expectations_set`, `expectations_move`,
+`questions_list`, `questions_read`, `questions_find`, `epics_list`,
+`epics_read`, `epics_find`, `epics_whats_left`, `epics_qa`, `runs_read`,
 `categories_list`, `categories_whats_left` and `teams_list`.
 
-**Expectations, questions and the roadmap: reading, and setting an
-expectation.** They are kept only in the team's register, so these commands
-need the service: without it they exit with 4 (not set up) or 2 (not
-reachable), and nothing of them is kept on this computer or waits in the
-outbox. `expectation set` is the one write: it sets an expectation in the
-name of the person the tool works for, which the service marks as set by an
-agent, with the tool's device and its thread (`T3CODE_THREAD_ID`). Its key
-is worked out from the thread, who it is expected of, the day and what is
-expected, so a retry sets nothing new. Agents may set ten for one person in
-24 hours; past that the service answers `rate_limited` with
-`retryAfterSeconds`, and the tool exits with 1. Nothing waits in the outbox
-for it: an expectation that could not be sent is not sent later. Every move
-on an expectation (agreeing, another date, reporting it done, confirming,
-withdrawing), asking or answering a question, a move on one, and every
-change to the roadmap are a person's word to other people. The tool has no
-command for any of them, and the service refuses an agent's token for each.
-The
-register has no search for these records, so `find` reads them itself, the
-newest 2,000 at most. It takes words as `decide find` does (each word
+**Expectations, questions and the roadmap** live only in the team's
+register. Without it these commands exit with 4 (not set up) or 2 (not
+reachable). Nothing waits in the outbox. Questions and the roadmap are
+read only.
+
+`expectation set` uses a key made from the thread (`T3CODE_THREAD_ID`),
+the party, the day and the words. A retry sets nothing new. Agents may
+set ten for one person in 24 hours. The next filing gets `rate_limited`
+with `retryAfterSeconds` and exit 1.
+
+`expectation move` checks that the token in use belongs to your agent
+before every move. It needs your instruction, for this one or as a
+standing instruction. Read first with `decide expectation read E-7` and
+give that version. If someone moved first, read again. Never retry on
+new terms without authority. A lost answer can be checked against the
+whole step at the old version's index in `exchange`, counting from zero.
+The command and `expectations_move` give a line for the agent's last
+message. The exchange keeps the device and the thread when known.
+
+The register has no search for these records, so `find` reads them itself,
+the newest 2,000 at most. It takes words as `decide find` does (each word
 matches the start of a word, and any word finds a record), and puts the
 record that holds the most of the words first. `epic find --item` takes
 `owner/name#123` (an issue and a pull request share their numbers, so
@@ -1636,7 +1660,7 @@ searched only with `--include-closed` (`includeClosed` over MCP).
 | 1 | A register refused it. The refusal is printed as the register gave it |
 | 2 | The service could not be reached, and nothing was queued |
 | 3 | What was given to the tool is not usable: an argument, a file, JSON |
-| 4 | The tool is not set up, or not signed in |
+| 4 | The tool is not set up or signed in, or a move needs the configured person's agent token |
 
 ### Where its files are
 

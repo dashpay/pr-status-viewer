@@ -78,7 +78,7 @@ use AgentAccess::{Allowed, Denied, Limited};
 /// by an agent and holds to [`MAX_AGENT_EXPECTATIONS_PER_DAY`] a person a
 /// day. Everything else is open:
 /// filing, finding, reading, describing, commenting, asking for a grading,
-/// and taking and reporting on work.
+/// moving an expectation, and taking and reporting on work.
 ///
 /// A call that is not in this table is refused to an agent device. A test
 /// fails when the table and [`port::ENDPOINTS`] differ.

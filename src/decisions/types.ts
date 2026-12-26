@@ -509,9 +509,9 @@ export interface Expectation {
   updatedAt: string;
 }
 
-/** The agent that set an expectation in a person's name. The person did not see it before it reached whoever it is expected of. */
+/** The agent that set or moved an expectation in a person's name. The person may not have seen the words before they were sent. */
 export interface SetByAgent {
-  /** The name of the device whose token set it, such as "decide on Sam's Mac". */
+  /** The name of the device whose token made the call, such as "decide on Sam's Mac". */
   computer: string | null;
   /** The T3 Code thread the agent ran in, when it said. */
   thread: ThreadId | null;

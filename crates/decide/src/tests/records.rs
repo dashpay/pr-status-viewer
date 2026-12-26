@@ -1576,7 +1576,7 @@ async fn should_set_an_expectation_in_its_persons_name_and_mark_it() {
         json!({"computer": "decide on Sam's Mac", "thread": "thr_agent-1"})
     );
     assert_eq!(set.json["expectation"]["waitsOn"], "ana");
-    // The tool is offered no move on it.
+    // The tool is offered sam's moves.
     assert_eq!(
         set.json["expectation"]["moves"],
         json!(["propose", "withdraw"])
