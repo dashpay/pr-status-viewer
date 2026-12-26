@@ -1,6 +1,6 @@
 [package]
 name = "decide"
-version = "0.5.2"
+version = "0.5.3"
 description = "The command line tool agents use to put a decision in the register instead of leaving it as prose. It files and describes decisions, and can never answer one"
 authors = ["QuantumExplorer"]
 license = "MIT"
