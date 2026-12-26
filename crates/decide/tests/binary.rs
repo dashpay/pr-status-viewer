@@ -286,7 +286,7 @@ fn should_work_as_an_agent_uses_it_against_the_real_service() {
     let unknown = decide(&home, &["expectation", "read", "E-1"], "", &[]);
     assert_eq!(unknown.code, 1, "{}", unknown.stderr);
 
-    // The one write on them: an expectation set in sam's name, over HTTP,
+    // An expectation set in sam's name, over HTTP,
     // marked by the service as set by an agent, with the tool's device
     // and the thread. Nobody else is on this list, so first someone is.
     service
@@ -328,7 +328,21 @@ fn should_work_as_an_agent_uses_it_against_the_real_service() {
     let mark = held[0].set_by_agent.as_ref().unwrap();
     assert_eq!(mark.computer.as_deref(), Some("decide on a test"));
     assert_eq!(mark.thread.as_ref().unwrap().as_str(), "thr_e2e");
-    // No command moves it: asking for one is bad input, not a call.
+    let moved = decide(
+        &home,
+        &["expectation", "move", "E-1", "withdraw", "--version", "1"],
+        "",
+        &thread,
+    );
+    assert_eq!(moved.code, 0, "{}", moved.stderr);
+    let after = service
+        .state
+        .register()
+        .operator_export(Utc::now())
+        .unwrap()
+        .expectations;
+    assert_eq!(after[0].exchange[1].set_by_agent.as_ref(), Some(mark));
+    // These are moves, never commands of their own.
     for verb in ["withdraw", "agree", "move"] {
         let refused = decide(&home, &["expectation", verb, "E-1"], "", &[]);
         assert_eq!(refused.code, 3, "{verb}: {}", refused.stderr);
@@ -405,7 +419,7 @@ fn should_serve_mcp_on_standard_input_and_output() {
         .collect();
     assert_eq!(answers.len(), 4);
     assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 27);
+    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 28);
     assert_eq!(answers[2]["result"]["structuredContent"]["id"], "L-1");
     assert_eq!(answers[2]["result"]["isError"], false);
     assert_eq!(

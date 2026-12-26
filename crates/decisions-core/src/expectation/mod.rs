@@ -680,13 +680,12 @@ impl Expectation {
     /// its own in older records. The record's mark stands for it.
     pub fn agent_at(&self, at: usize) -> Option<&SetByAgent> {
         let step = self.exchange.get(at)?;
-        step.set_by_agent.as_ref().or_else(|| {
-            if at == 0 {
-                self.set_by_agent.as_ref()
-            } else {
-                None
-            }
-        })
+        let filing = if at == 0 {
+            self.set_by_agent.as_ref()
+        } else {
+            None
+        };
+        step.set_by_agent.as_ref().or(filing)
     }
 
     /// Makes the stored expectation from a filing an agent sent in `by`'s

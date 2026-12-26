@@ -1,10 +1,10 @@
 //! The tool itself: each command, on top of the client's hub.
 //!
-//! Everything here files or describes. Nothing answers a decision: there
-//! is no code path to an outcome, and the hub is opened as an agent's
-//! device, which both registers refuse for one anyway.
+//! Nothing here answers a decision. The hub opens as an agent's device,
+//! which both registers refuse for an outcome.
 
 use std::future::Future;
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -16,19 +16,20 @@ use decisions_client::{
 use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddOptionRequest, CancelGradingRequest, DecisionView,
     DeviceKind, DeviceToken, EditOptionRequest, Empty, EpicFilter, EpicView, ErrorCode,
-    ExpectationFilter, FileDecisionRequest, FileDraftRequest, FileExpectationRequest,
-    FindDecisionsQuery, ListDecisionsQuery, ListExpectationsQuery, ListOrder, ListQuestionsQuery,
-    ListRoadmapRunsQuery, Page, QaCoverageQuery, QuestionFilter, ReadRoadmapQuery, RegradeRequest,
-    RoadmapView, ScopeKind, StatusFilter, UpdateDecisionRequest, VersionQuery,
+    ExpectationFilter, ExpectationView, FileDecisionRequest, FileDraftRequest,
+    FileExpectationRequest, FindDecisionsQuery, ListDecisionsQuery, ListExpectationsQuery,
+    ListOrder, ListQuestionsQuery, ListRoadmapRunsQuery, MoveExpectationRequest, Page,
+    QaCoverageQuery, QuestionFilter, ReadRoadmapQuery, RegradeRequest, RoadmapView, ScopeKind,
+    StatusFilter, UpdateDecisionRequest, VersionQuery,
 };
 use decisions_core::decision::{DecisionOption, OptionSource, Visibility};
 use decisions_core::edit::FieldChange;
 use decisions_core::event::CommentKind;
-use decisions_core::expectation::{NewExpectation, NewParty};
+use decisions_core::expectation::{Cause, Move, MoveKind, NewExpectation, NewParty};
 use decisions_core::filing::NewDecision;
 use decisions_core::ids::{
     CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, LinkId, Login, OptionId,
-    QuestionId, Repo, RoadmapRunId, TeamName, ThreadId,
+    QuestionId, Repo, RoadmapRunId, StoreKind, TeamName, ThreadId,
 };
 use decisions_core::job::JobState;
 use decisions_core::limits::{DEFAULT_FIND_LIMIT, MAX_PAGE_SIZE};
@@ -187,6 +188,48 @@ pub struct App {
     connect: Connector,
     stdin: Stdin,
     hub: Mutex<Option<Hub>>,
+}
+
+fn expectation_status(view: &ExpectationView) -> String {
+    match &view.waits_on {
+        Some(who) => format!("It waits on {who}'s answer."),
+        None => format!("It is {}.", view.expectation.state.label()),
+    }
+}
+
+/// A missing mark is a warning after success. A failure would invite
+/// the agent to send the move again.
+pub(crate) fn move_receipt(view: &ExpectationView, kind: MoveKind) -> Output {
+    let held = &view.expectation;
+    let step = held.exchange.last();
+    let by = step.map_or("unknown", |step| step.by.as_str());
+    let marked = step.is_some_and(|step| step.set_by_agent.is_some());
+    let mark = if marked {
+        "It is marked as made by an agent.".to_owned()
+    } else {
+        format!(
+            "Warning: the service did not mark it as made by an agent. Do not make it again. Tell {by} in your last message."
+        )
+    };
+    let offer = step
+        .filter(|_| kind == MoveKind::Counter)
+        .and_then(|step| step.due)
+        .map_or_else(String::new, |due| format!(" ({due})"));
+    let label = kind.label();
+    let id = &held.id;
+    let link = format!(
+        "Expectation {id}, \"{label}\"{offer}: {} (of {}, by {})",
+        render::flat(&held.what),
+        held.expected_of.describe(),
+        held.due
+    );
+    let status = expectation_status(view);
+    Output::new(
+        format!(
+            "Made the move \"{label}\" on {id}, in {by}'s name. {mark}\n{status}\nPut this line in your last message, so {by} knows what was done in their name:\n{link}"
+        ),
+        json!({"moved":true,"id":id,"move":kind,"version":held.version,"markedAsAgent":marked,"link":link,"expectation":view}),
+    )
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(
@@ -411,8 +454,7 @@ impl App {
     }
 
     /// The thread the tool runs in, when T3 Code said. A value that is
-    /// not a thread id is left aside: the filing is then the person's
-    /// own.
+    /// not a thread id is left aside. The device still identifies the agent.
     fn thread(&self) -> Option<ThreadId> {
         self.env
             .thread
@@ -1494,10 +1536,9 @@ impl App {
     }
 
     // ------------------------------------------------------------------
-    // Expectations, questions and the roadmap: read only. They are kept
-    // only in the team's register, and an agent's token may read them and
-    // change nothing of them (core's `AGENT_ACCESS`), so there is nothing
-    // here that writes and nothing that waits in the outbox.
+    // Expectations, questions and the roadmap live only in the team's
+    // register. Setting and moving an expectation reach it at once or
+    // fail. Neither belongs in the outbox.
 
     async fn expectation_command(&self, action: ExpectationCommand) -> Outcome {
         match action {
@@ -1525,6 +1566,29 @@ impl App {
             ExpectationCommand::Read { id } => self.expectation(&id).await,
             ExpectationCommand::Trace { id } => self.trace(&id).await,
             ExpectationCommand::Find { search } => self.find_expectations(find_args(search)).await,
+            ExpectationCommand::Move {
+                id,
+                action,
+                version,
+                due,
+                because,
+                text,
+            } => {
+                let text = match text.as_slice() {
+                    [] => None,
+                    [one] if one == "-" => Some(self.read_input(None)?),
+                    _ => Some(text.join(" ")),
+                };
+                let cause = because
+                    .as_deref()
+                    .map(crate::links::parse_cause)
+                    .transpose()
+                    .map_err(Failure::bad_input)?;
+                let movement = action
+                    .movement(text, due, cause)
+                    .map_err(Failure::bad_input)?;
+                self.move_expectation(&id, version, movement).await
+            }
             ExpectationCommand::Set {
                 of,
                 team,
@@ -1738,11 +1802,65 @@ impl App {
         ))
     }
 
+    /// Make one move on the terms the agent read. Never fetch a newer
+    /// version: agreeing to it could mean agreeing to a different date.
+    pub async fn move_expectation(
+        &self,
+        id: &ExpectationId,
+        version: NonZeroU64,
+        movement: Move,
+    ) -> Outcome {
+        if let Some(Cause::Decision { decision }) = movement.cause()
+            && decision.store() != StoreKind::Service
+        {
+            return Err(Failure::bad_input(format!(
+                "{decision} is kept only on this computer. Name a decision in the team's register, such as D-15."
+            )));
+        }
+        // The environment can override the token checked at setup.
+        let hub = self.hub().await?;
+        let connection = hub.check_connection().await;
+        let Some(me) = connection.me else {
+            return Err(team_only(HubError::Unavailable(
+                decisions_client::Unavailable {
+                    state: connection.state,
+                    message: connection.message.unwrap_or_default(),
+                },
+            )));
+        };
+        if !me
+            .device
+            .is_some_and(|device| device.kind == DeviceKind::Agent)
+        {
+            return Err(Failure::not_set_up(
+                "The token in use belongs to a person's own device, so this move would not be marked as an agent's. Nothing was sent. Give the tool an agent token: check DECISIONS_TOKEN, or run `decide setup`.",
+            ));
+        }
+        if &me.login != hub.login() {
+            return Err(Failure::not_set_up(format!(
+                "The token in use belongs to {}, and this tool is set up for {}. Nothing was sent. Check DECISIONS_TOKEN, or run `decide setup`.",
+                me.login,
+                hub.login()
+            )));
+        }
+        let kind = movement.kind();
+        let moved = hub
+            .move_expectation(
+                id,
+                MoveExpectationRequest {
+                    version: version.get(),
+                    thread: self.thread(),
+                    movement,
+                },
+            )
+            .await
+            .map_err(team_only)?;
+        Ok(move_receipt(&moved.expectation, kind))
+    }
+
     /// `decide expectation set`: sets an expectation in the name of the
     /// person the tool works for. It reaches whoever it is expected of at
-    /// once, and the register marks it as set by an agent. This is the
-    /// one write the tool makes on an expectation: there is no command
-    /// for a move on one.
+    /// once, and the register marks it as set by an agent.
     pub async fn set_expectation(
         &self,
         mut filing: NewExpectation,
@@ -1788,14 +1906,11 @@ impl App {
                 held.id, held.expected_by
             )
         };
-        let waits = match &view.waits_on {
-            Some(who) => format!("It waits on {who}'s answer."),
-            None => format!("It is {}.", held.state.label()),
-        };
+        let waits = expectation_status(view);
         let link = render::expectation_link_line(view);
         let text = format!(
-            "{first}\n{waits} Only {} can withdraw it or make any other move on it, in PR Status.\nPut this line in your last message, so {} knows what was set in their name:\n{link}",
-            held.expected_by, held.expected_by
+            "{first}\n{waits} To change it or take it back in {}'s name: decide expectation move {} <move> --version {}\nPut this line in your last message, so {} knows what was set in their name:\n{link}",
+            held.expected_by, held.id, held.version, held.expected_by
         );
         Ok(Output::new(
             text,

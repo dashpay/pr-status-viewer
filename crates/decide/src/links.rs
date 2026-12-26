@@ -11,11 +11,23 @@
 //! Work that has not started is not written this way: it is a brief in a
 //! JSON file.
 
-use decisions_core::expectation::About;
+use decisions_core::expectation::{About, Cause};
 use decisions_core::ids::{
     CardId, DecisionId, ExpectationId, OptionId, QuestionId, Repo, ThreadId,
 };
 use decisions_core::link::{Effect, LinkTarget, OnChoice};
+
+/// What an explanation says it was waiting on.
+pub(crate) fn parse_cause(text: &str) -> Result<Cause, String> {
+    if let Ok(expectation) = text.parse() {
+        return Ok(Cause::Expectation { expectation });
+    }
+    text.parse()
+        .map(|decision| Cause::Decision { decision })
+        .map_err(|_| {
+            "Give --because a sub-expectation such as E-9 or a decision such as D-15.".into()
+        })
+}
 
 /// What an epic link says beyond its number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

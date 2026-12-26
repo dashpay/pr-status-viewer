@@ -1,5 +1,5 @@
 //! Decisions, and the expectations, questions and epics beside them, as
-//! plain text, for a terminal and for an agent that reads one.
+//! plain text. The exchange and trace say when an agent spoke.
 
 use chrono::{DateTime, Utc};
 use decisions_client::Unavailable;
@@ -257,8 +257,7 @@ fn tries(count: u32) -> String {
 }
 
 // ----------------------------------------------------------------------
-// Expectations, questions and the roadmap. The tool only reads these: the
-// moves they offer are the person's, made in PR Status or on the web page.
+// Expectations, questions and the roadmap.
 
 fn day(at: &DateTime<Utc>) -> String {
     at.format("%Y-%m-%d").to_string()
@@ -311,7 +310,7 @@ fn moves_line(labels: &[&str], login: &Login) -> String {
     }
 }
 
-fn quoted(by: &Login, what: &str, text: Option<&str>) -> String {
+fn quoted(by: &impl std::fmt::Display, what: &str, text: Option<&str>) -> String {
     match text.map(flat).filter(|text| !text.is_empty()) {
         Some(text) => format!("{by} {what}: \"{text}\""),
         None => format!("{by} {what}."),
@@ -319,7 +318,7 @@ fn quoted(by: &Login, what: &str, text: Option<&str>) -> String {
 }
 
 /// One step of an expectation's exchange, as the app words it.
-fn expectation_step(step: &ExpectationStep, first: bool) -> String {
+fn expectation_step(step: &ExpectationStep, first: bool, agent: Option<&SetByAgent>) -> String {
     let date = step.due.map(|due| due.to_string());
     let with = |prefix: &str| {
         date.as_ref()
@@ -348,7 +347,7 @@ fn expectation_step(step: &ExpectationStep, first: bool) -> String {
     format!(
         "  {}  {}",
         day(&step.at),
-        quoted(&step.by, &what, step.note.as_deref())
+        quoted(&speaker(&step.by, agent), &what, step.note.as_deref())
     )
 }
 
@@ -401,18 +400,30 @@ pub fn expectation_link_line(view: &ExpectationView) -> String {
     )
 }
 
-/// Who set an expectation, when an agent did: "Set by an agent for sam on
-/// decide on Sam's Mac (thread thr_1)."
+fn source(agent: &SetByAgent) -> String {
+    let computer = agent
+        .computer
+        .as_deref()
+        .map_or_else(String::new, |name| format!(" on {}", flat(name)));
+    match &agent.thread {
+        Some(thread) => format!("{computer} (thread {thread})"),
+        None => computer,
+    }
+}
+
+fn speaker(by: &Login, agent: Option<&SetByAgent>) -> String {
+    match agent {
+        Some(agent) => format!("{}{},", SetByAgent::through(by), source(agent)),
+        None => by.to_string(),
+    }
+}
+
 fn set_by_line(held: &Expectation) -> Option<String> {
     let agent = held.set_by_agent.as_ref()?;
-    let thread = match &agent.thread {
-        Some(thread) => format!(" (thread {thread})"),
-        None => String::new(),
-    };
     Some(format!(
-        "{}{}{thread}.",
+        "{}{}.",
         SetByAgent::label(&held.expected_by),
-        agent.suffix()
+        source(agent)
     ))
 }
 
@@ -462,14 +473,30 @@ pub fn expectation(view: &ExpectationView, login: &Login) -> String {
             ids(&view.sub_expectations)
         ));
     }
-    let labels: Vec<&str> = view.moves.iter().map(|kind| kind.label()).collect();
-    lines.push(moves_line(&labels, login));
+    if view.moves.is_empty() {
+        lines.push(format!("Nothing waits on {login} here."));
+    } else {
+        let moves = view
+            .moves
+            .iter()
+            .map(|kind| {
+                let name = serde_json::json!(kind);
+                format!("{} ({})", kind.label(), name.as_str().unwrap_or_default())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!("{login} can now: {moves}."));
+        lines.push(format!(
+            "When {login} told you to make one: decide expectation move {} <move> --version {}",
+            held.id, held.version
+        ));
+    }
     lines.push("Exchange:".to_owned());
     lines.extend(
         held.exchange
             .iter()
             .enumerate()
-            .map(|(at, step)| expectation_step(step, at == 0)),
+            .map(|(at, step)| expectation_step(step, at == 0, held.agent_at(at))),
     );
     lines.push(format!("Version {}.", held.version));
     lines.join("\n")
@@ -508,7 +535,11 @@ pub fn trace(trace: &Trace) -> String {
             lines.push(format!(
                 "{indent}   {}  {}",
                 day(&said.at),
-                quoted(&said.by, &what, Some(&said.note))
+                quoted(
+                    &speaker(&said.by, said.set_by_agent.as_ref()),
+                    &what,
+                    Some(&said.note)
+                )
             ));
         }
     }
@@ -1368,11 +1399,13 @@ mod tests {
         // The other date waits on sam, who expects it: their moves.
         assert!(text.contains("Waits on sam."), "{text}");
         assert!(
-            text.contains("sam can now: Accept the date, Keep the date"),
+            text.contains("sam can now: Accept the date (accept), Keep the date (hold)"),
             "{text}"
         );
         assert!(
-            text.contains("Only sam can, in PR Status or on the web page."),
+            text.contains(
+                "When sam told you to make one: decide expectation move E-7 <move> --version 7"
+            ),
             "{text}"
         );
         // Someone else reading it is told nothing waits on them.
@@ -1519,5 +1552,19 @@ Where it slipped first: E-9.
 Decisions named as a cause: D-15.
 The chain goes deeper than the trace follows."
         );
+    }
+
+    #[test]
+    fn should_keep_the_device_name_on_one_line() {
+        let mut held: Expectation = serde_json::from_str(EXPECTATION).unwrap();
+        held.set_by_agent = Some(SetByAgent {
+            computer: Some("My\nMac".into()),
+            thread: None,
+        });
+        let all = [held.clone()];
+        let view = ExpectationView::of(&held, &Tree::new(&all), &login("sam"), noon(29));
+        let text = expectation(&view, &login("sam"));
+        assert!(text.contains("Set by an agent for sam on My Mac."));
+        assert!(text.contains("sam, through an agent on My Mac, expected"));
     }
 }

@@ -6,8 +6,8 @@
 //! outcome, confirming what an answer runs, putting a decision aside,
 //! closing one or settling an inbox draft. On top of that it runs as an
 //! agent's device, which both registers refuse for each of those. It also
-//! reads the team's expectations, questions and roadmap, and writes none
-//! of them.
+//! reads the team's questions and roadmap, and can read, set and move
+//! expectations in its person's name.
 //!
 //! - [`cli`]: the command line.
 //! - [`app`]: each command, on top of `decisions_client::Hub`.

@@ -1862,7 +1862,7 @@ async fn should_be_refused_by_the_register_if_it_ever_tried_to_answer() {
 // The MCP server.
 
 #[test]
-fn should_offer_its_tools_and_none_that_answers_or_writes_for_a_person() {
+fn should_offer_its_tools_and_none_that_answers_a_decision() {
     let tools = mcp::tools();
     let names: Vec<&str> = tools.iter().map(|tool| tool.name).collect();
     assert_eq!(
@@ -1883,6 +1883,7 @@ fn should_offer_its_tools_and_none_that_answers_or_writes_for_a_person() {
             "expectations_trace",
             "expectations_find",
             "expectations_set",
+            "expectations_move",
             "questions_list",
             "questions_read",
             "questions_find",
@@ -1897,10 +1898,30 @@ fn should_offer_its_tools_and_none_that_answers_or_writes_for_a_person() {
             "teams_list",
         ]
     );
-    // Expectations, questions and the roadmap: reading only. A tool that
-    // asked, moved, joined or made one would be a person's word. The one
-    // write is setting an expectation in the person's name (decision
-    // D-42), and its tool says what it is.
+    let moving = tools
+        .iter()
+        .find(|tool| tool.name == "expectations_move")
+        .unwrap();
+    for phrase in [
+        "in the name of the person",
+        "marked as made by an agent",
+        "standing instruction",
+        "expectations_read",
+        "expectation.moves",
+        "expectation.expectation.version",
+        "version_conflict",
+        "200 steps",
+        "last message",
+    ] {
+        assert!(moving.description.contains(phrase), "{phrase}");
+    }
+    assert!(!moving.description.contains("Read only"));
+    assert_eq!(moving.input_schema["properties"]["version"]["minimum"], 1);
+    assert_eq!(
+        moving.input_schema["required"],
+        json!(["id", "version", "move"])
+    );
+    assert!(moving.input_schema.get("oneOf").is_none());
     let set = tools
         .iter()
         .find(|tool| tool.name == "expectations_set")
@@ -1909,12 +1930,14 @@ fn should_offer_its_tools_and_none_that_answers_or_writes_for_a_person() {
     for needed in [
         "in the name of the person you work for",
         "marked as set by an agent",
-        "only a person can",
+        "expectations_move",
     ] {
         assert!(set.description.contains(needed), "{needed}");
     }
     for tool in &tools {
-        if tool.name.starts_with("decisions_") || tool.name == "expectations_set" {
+        if tool.name.starts_with("decisions_")
+            || matches!(tool.name, "expectations_set" | "expectations_move")
+        {
             continue;
         }
         assert!(
