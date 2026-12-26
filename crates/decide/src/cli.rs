@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 
+use chrono::NaiveDate;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use decisions_core::api::StatusFilter;
 use decisions_core::decision::OptionEffort;
@@ -26,7 +27,8 @@ Exit codes:
 
 Start with `decide guide`. This tool files decisions and describes them. It
 cannot answer one: only the decider can, in PR Status or on the web page.
-Expectations, questions and the roadmap it can only read.";
+It can set an expectation in your person's name (`decide expectation set`)
+and make no other move on one. Questions and the roadmap it can only read.";
 
 /// The whole command line.
 #[derive(Debug, Parser)]
@@ -212,9 +214,10 @@ pub enum Command {
     },
     /// Send the filings that wait because the service could not be reached
     Flush,
-    /// Read the expectations people have of each other (read only)
+    /// Read the expectations people have of each other, or set one in
+    /// your person's name
     Expectation {
-        /// What to read.
+        /// What to do.
         #[command(subcommand)]
         action: ExpectationCommand,
     },
@@ -477,6 +480,46 @@ pub enum ExpectationCommand {
         /// What to look for.
         #[command(flatten)]
         search: Search,
+    },
+    /// Set an expectation of someone in your person's name. It reaches
+    /// them at once, marked as set by an agent
+    Set {
+        /// Who it is expected of: a GitHub login
+        #[arg(
+            long,
+            value_name = "LOGIN",
+            conflicts_with = "team",
+            required_unless_present = "team"
+        )]
+        of: Option<Login>,
+        /// The team it is expected of, by its short name. Its lead answers
+        #[arg(long, value_name = "NAME")]
+        team: Option<TeamName>,
+        /// The day it is due, as 2027-01-15
+        #[arg(long, value_name = "DATE")]
+        due: NaiveDate,
+        /// Why, or what "done" means here
+        #[arg(long, value_name = "TEXT")]
+        why: Option<String>,
+        /// The expectation this one serves: one that is expected of your
+        /// person
+        #[arg(long, value_name = "E-N")]
+        parent: Option<ExpectationId>,
+        /// The repository it is about, as owner/name
+        #[arg(long, value_name = "OWNER/NAME")]
+        project: Option<Repo>,
+        /// What it is about: owner/name#123 (a pull request),
+        /// issue:owner/name#123, epic:owner/name#123, a GitHub address, or
+        /// a decision such as D-12. Repeat for more
+        #[arg(long, value_name = "TARGET")]
+        about: Vec<String>,
+        /// The key to set it under, when the one worked out will not do
+        #[arg(long)]
+        key: Option<IdempotencyKey>,
+        /// What is expected, as one plain sentence. A single `-` reads it
+        /// from standard input
+        #[arg(required = true, value_name = "WHAT")]
+        what: Vec<String>,
     },
 }
 
@@ -1102,6 +1145,7 @@ mod tests {
                 "expectation read",
                 "expectation trace",
                 "expectation find",
+                "expectation set",
                 "question list",
                 "question read",
                 "question find",
@@ -1127,8 +1171,13 @@ mod tests {
             }
         }
         // Expectations, questions and the roadmap are only read: a person
-        // sets, asks, answers and changes them.
+        // asks, answers and changes them. The one write is setting an
+        // expectation in the person's name (decision D-42); every move on
+        // one stays the person's.
         for name in &names {
+            if name == "expectation set" {
+                continue;
+            }
             let mut words = name.split(' ');
             if let (
                 Some("expectation" | "question" | "epic" | "category" | "team" | "run"),

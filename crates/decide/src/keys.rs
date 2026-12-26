@@ -39,6 +39,27 @@ pub fn filing_key(
     key("decide", &[&who, &settled(question)])
 }
 
+/// The key of an expectation set by `thread` for `login`: the same for
+/// the same thing expected of the same party by the same day, so a retry
+/// sets nothing new. `of` is the party as it is written, such as `ana` or
+/// `team:mobile`; `due` the day as `2027-01-15`.
+pub fn expectation_key(
+    thread: Option<&ThreadId>,
+    login: &Login,
+    of: &str,
+    due: &str,
+    what: &str,
+) -> Result<IdempotencyKey, String> {
+    let who = match thread {
+        Some(thread) => format!("thread:{thread}"),
+        None => format!("login:{}", login.as_str().to_ascii_lowercase()),
+    };
+    key(
+        "decide-expect",
+        &[&who, &of.to_ascii_lowercase(), due, &settled(what)],
+    )
+}
+
 /// The key of an inbox draft found in a message of `thread`: the same for
 /// the same quote and proposed question, so a sweep that runs twice over
 /// one message leaves one draft.
@@ -57,6 +78,56 @@ mod tests {
 
     fn thread(text: &str) -> ThreadId {
         ThreadId::parse(text).unwrap()
+    }
+
+    #[test]
+    fn should_give_one_expectation_one_key_and_another_another() {
+        let sam: Login = "sam".parse().unwrap();
+        let t = thread("thr_1");
+        let base = expectation_key(Some(&t), &sam, "ana", "2027-01-15", "The review is done.");
+        let base = base.unwrap();
+        assert!(base.as_str().starts_with("decide-expect:"));
+        // Re-wrapped, and the login in another case: the same.
+        assert_eq!(
+            expectation_key(
+                Some(&t),
+                &sam,
+                "Ana",
+                "2027-01-15",
+                " The review\n is done. "
+            )
+            .unwrap(),
+            base
+        );
+        // Another person, day, thing or thread: another expectation.
+        for other in [
+            expectation_key(Some(&t), &sam, "bob", "2027-01-15", "The review is done."),
+            expectation_key(Some(&t), &sam, "ana", "2027-01-16", "The review is done."),
+            expectation_key(Some(&t), &sam, "ana", "2027-01-15", "The fix is merged."),
+            expectation_key(
+                Some(&thread("thr_2")),
+                &sam,
+                "ana",
+                "2027-01-15",
+                "The review is done.",
+            ),
+            expectation_key(None, &sam, "ana", "2027-01-15", "The review is done."),
+            // A team is not the person of the same name.
+            expectation_key(
+                Some(&t),
+                &sam,
+                "team:ana",
+                "2027-01-15",
+                "The review is done.",
+            ),
+        ] {
+            assert_ne!(other.unwrap(), base);
+        }
+        // Never the key of a decision that asks the same words.
+        assert_ne!(
+            filing_key(Some(&t), &sam, "The review is done.").unwrap(),
+            base
+        );
     }
 
     fn login(text: &str) -> Login {

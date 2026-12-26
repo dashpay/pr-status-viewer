@@ -1,6 +1,7 @@
 // One epic of the roadmap: its title and where it stands; its category, its
 // project, its areas (with "guessed from its project" when none were set),
-// how many of its items are done, and who made it; its summary; its GitHub
+// the version it is planned for (with where a guessed one came from), how
+// many of its items are done, and who made it; its summary; its GitHub
 // issue as a link, with what an app last saw of it there. Then "Why it
 // slipped" (`WhyItSlipped`): the backend's slip, causes first. Then "In its
 // way": the open decisions, questions and expectations that hold it up, each
@@ -36,6 +37,7 @@ import {
   parseItemInput,
   sourceText,
 } from "../lib/roadmapText";
+import { epicVersionText } from "../lib/goalText";
 import { githubUrl } from "../lib/text";
 import { exactLocal, relativeAgo } from "../../lib/format";
 import { focusIsBusy, isDialogActive } from "../../lib/keys";
@@ -189,6 +191,12 @@ function EpicBody({ view, ...opens }: { view: EpicView } & Opens) {
             <div>
               <dt>Areas</dt>
               <dd>{epicAreasText(view)}</dd>
+            </div>
+          )}
+          {epicVersionText(view) && (
+            <div>
+              <dt>Version</dt>
+              <dd>{epicVersionText(view)}</dd>
             </div>
           )}
           {view.progress && doneText(view.progress.all) && (

@@ -226,6 +226,7 @@ fn should_keep_a_key_to_the_one_thing_it_filed() {
                     "ana",
                     chrono::NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
                 ),
+                thread: None,
             },
             now,
         ),

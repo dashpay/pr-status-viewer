@@ -16,14 +16,15 @@ use decisions_client::{
 use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddOptionRequest, CancelGradingRequest, DecisionView,
     DeviceKind, DeviceToken, EditOptionRequest, Empty, EpicFilter, EpicView, ErrorCode,
-    ExpectationFilter, FileDecisionRequest, FileDraftRequest, FindDecisionsQuery,
-    ListDecisionsQuery, ListExpectationsQuery, ListOrder, ListQuestionsQuery, ListRoadmapRunsQuery,
-    Page, QaCoverageQuery, QuestionFilter, ReadRoadmapQuery, RegradeRequest, RoadmapView,
-    ScopeKind, StatusFilter, UpdateDecisionRequest, VersionQuery,
+    ExpectationFilter, FileDecisionRequest, FileDraftRequest, FileExpectationRequest,
+    FindDecisionsQuery, ListDecisionsQuery, ListExpectationsQuery, ListOrder, ListQuestionsQuery,
+    ListRoadmapRunsQuery, Page, QaCoverageQuery, QuestionFilter, ReadRoadmapQuery, RegradeRequest,
+    RoadmapView, ScopeKind, StatusFilter, UpdateDecisionRequest, VersionQuery,
 };
 use decisions_core::decision::{DecisionOption, OptionSource, Visibility};
 use decisions_core::edit::FieldChange;
 use decisions_core::event::CommentKind;
+use decisions_core::expectation::{NewExpectation, NewParty};
 use decisions_core::filing::NewDecision;
 use decisions_core::ids::{
     CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, LinkId, Login, OptionId,
@@ -45,8 +46,10 @@ use crate::cli::{
     Show, TeamCommand, Where,
 };
 use crate::guide::{GUIDE, example_filing};
-use crate::keys::{draft_key, filing_key};
-use crate::links::{EpicFlags, Wanted, describe, parse_on, parse_target, parse_wanted};
+use crate::keys::{draft_key, expectation_key, filing_key};
+use crate::links::{
+    EpicFlags, Wanted, describe, parse_about, parse_on, parse_target, parse_wanted,
+};
 use crate::output::{Exit, Failure, Output, sentence};
 use crate::render;
 use crate::search;
@@ -1522,6 +1525,51 @@ impl App {
             ExpectationCommand::Read { id } => self.expectation(&id).await,
             ExpectationCommand::Trace { id } => self.trace(&id).await,
             ExpectationCommand::Find { search } => self.find_expectations(find_args(search)).await,
+            ExpectationCommand::Set {
+                of,
+                team,
+                due,
+                why,
+                parent,
+                project,
+                about,
+                key,
+                what,
+            } => {
+                // A single `-` is what is expected on standard input.
+                let what = if what.len() == 1 && what[0] == "-" {
+                    self.read_input(None)?
+                } else {
+                    what.join(" ")
+                };
+                let expected_of = match (of, team) {
+                    (Some(login), None) => NewParty::Person { login },
+                    (None, Some(team)) => NewParty::Team { team },
+                    _ => {
+                        return Err(Failure::bad_input(
+                            "Say who it is expected of: --of <login> or --team <name>, not both.",
+                        ));
+                    }
+                };
+                let about = about
+                    .iter()
+                    .map(|text| parse_about(text))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(Failure::bad_input)?;
+                self.set_expectation(
+                    NewExpectation {
+                        what,
+                        why: why.unwrap_or_default(),
+                        expected_of,
+                        due,
+                        parent,
+                        project,
+                        about,
+                    },
+                    key,
+                )
+                .await
+            }
         }
     }
 
@@ -1690,6 +1738,78 @@ impl App {
         ))
     }
 
+    /// `decide expectation set`: sets an expectation in the name of the
+    /// person the tool works for. It reaches whoever it is expected of at
+    /// once, and the register marks it as set by an agent. This is the
+    /// one write the tool makes on an expectation: there is no command
+    /// for a move on one.
+    pub async fn set_expectation(
+        &self,
+        mut filing: NewExpectation,
+        key: Option<IdempotencyKey>,
+    ) -> Outcome {
+        // One line, as the register asks: what came wrapped is joined.
+        filing.what = filing.what.split_whitespace().collect::<Vec<_>>().join(" ");
+        let hub = self.hub().await?;
+        let thread = self.thread();
+        let of = match &filing.expected_of {
+            NewParty::Person { login } => login.to_string(),
+            NewParty::Team { team } => format!("team:{team}"),
+        };
+        let key = match key {
+            Some(key) => key,
+            None => expectation_key(
+                thread.as_ref(),
+                hub.login(),
+                &of,
+                &filing.due.to_string(),
+                &filing.what,
+            )
+            .map_err(Failure::bad_input)?,
+        };
+        let filed = hub
+            .file_expectation(FileExpectationRequest {
+                key: key.clone(),
+                expectation: filing,
+                thread,
+            })
+            .await
+            .map_err(team_only)?;
+        let view = &filed.expectation;
+        let held = &view.expectation;
+        let first = if filed.already_existed {
+            format!(
+                "Already set as {}: this key set it before, and nothing new was made.",
+                held.id
+            )
+        } else {
+            format!(
+                "Set {} in the team's register, in {}'s name. It is marked as set by an agent.",
+                held.id, held.expected_by
+            )
+        };
+        let waits = match &view.waits_on {
+            Some(who) => format!("It waits on {who}'s answer."),
+            None => format!("It is {}.", held.state.label()),
+        };
+        let link = render::expectation_link_line(view);
+        let text = format!(
+            "{first}\n{waits} Only {} can withdraw it or make any other move on it, in PR Status.\nPut this line in your last message, so {} knows what was set in their name:\n{link}",
+            held.expected_by, held.expected_by
+        );
+        Ok(Output::new(
+            text,
+            json!({
+                "set": true,
+                "alreadyExisted": filed.already_existed,
+                "id": held.id,
+                "key": key,
+                "link": link,
+                "expectation": view,
+            }),
+        ))
+    }
+
     /// `decide question list`: a page of questions, newest first.
     pub async fn questions(&self, args: QuestionListArgs) -> Outcome {
         if args.mine && args.involves.is_some() {
@@ -1780,6 +1900,8 @@ impl App {
             show: Some(show.epics()),
             area,
             detail: None,
+            releases: None,
+            category: None,
         })
         .await
         .map_err(team_only)

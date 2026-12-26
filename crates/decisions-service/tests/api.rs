@@ -695,15 +695,6 @@ async fn should_carry_an_expectation_from_asked_to_agreed_over_http() {
             "about": [{"kind": "epic", "repo": "dashpay/platform", "number": 7012}]
         }
     });
-    // An agent's token cannot expect something of someone in sam's name.
-    let reply = post("/api/v1/expectations")
-        .bearer(&tool)
-        .json(&filing)
-        .send(app)
-        .await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN);
-    assert!(reply.error().message.starts_with("An agent's token cannot"));
-
     let filed: FileExpectationResponse = post("/api/v1/expectations")
         .bearer(&sam)
         .json(&filing)
@@ -713,6 +704,19 @@ async fn should_carry_an_expectation_from_asked_to_agreed_over_http() {
     let id = filed.expectation.expectation.id.clone();
     assert_eq!(id.as_str(), "E-1");
     assert_eq!(filed.expectation.waits_on, Some(login("ana")));
+    // sam set it on a device of their own: it carries no agent's mark,
+    // and the JSON has no such field.
+    assert_eq!(filed.expectation.expectation.set_by_agent, None);
+    let raw: serde_json::Value = get("/api/v1/expectations/E-1")
+        .bearer(&sam)
+        .send(app)
+        .await
+        .json();
+    assert!(
+        raw["expectation"]["expectation"]
+            .get("setByAgent")
+            .is_none()
+    );
 
     // Ana sees it wait on her, with her moves, and offers another date.
     let waiting: Page<ExpectationView> = get("/api/v1/expectations?waitsOn=ana")
@@ -781,6 +785,64 @@ async fn should_carry_an_expectation_from_asked_to_agreed_over_http() {
 
     let reply = get("/api/v1/expectations/E-9").bearer(&sam).send(app).await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
+
+    // An agent's token sets one in sam's name (decision D-42): the service
+    // says who set it, from the token and the thread the request names,
+    // whatever else the request claims.
+    let by_agent = serde_json::json!({
+        "key": "expect-agent-0001",
+        "thread": "thr_agent-1",
+        "expectation": {
+            "what": "The signer is reviewed.",
+            "expectedOf": {"kind": "person", "login": "ana"},
+            "due": due,
+            "parent": null,
+            "project": null,
+            "setByAgent": null
+        }
+    });
+    let set: FileExpectationResponse = post("/api/v1/expectations")
+        .bearer(&tool)
+        .json(&by_agent)
+        .send(app)
+        .await
+        .json();
+    let held = &set.expectation.expectation;
+    assert_eq!(held.id.as_str(), "E-2");
+    assert_eq!(held.expected_by, login("sam"));
+    assert_eq!(set.expectation.waits_on, Some(login("ana")));
+    let mark = held.set_by_agent.as_ref().unwrap();
+    assert_eq!(mark.computer.as_deref(), Some("decide on Sam's Mac"));
+    assert_eq!(mark.thread.as_ref().unwrap().as_str(), "thr_agent-1");
+    // The same request from sam's own device is sam's own: a thread named
+    // in it marks nothing.
+    let mut own = by_agent.clone();
+    own["key"] = serde_json::json!("expect-own-0001");
+    let own: FileExpectationResponse = post("/api/v1/expectations")
+        .bearer(&sam)
+        .json(&own)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(own.expectation.expectation.set_by_agent, None);
+    // Setting is all the token does: it cannot take back what it set, and
+    // sam can, in one move.
+    let withdraw = serde_json::json!({"version": 1, "move": "withdraw", "reason": null});
+    let reply = post("/api/v1/expectations/E-2/moves")
+        .bearer(&tool)
+        .json(&withdraw)
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert!(reply.error().message.starts_with("An agent's token cannot"));
+    let withdrawn: ExpectationResponse = post("/api/v1/expectations/E-2/moves")
+        .bearer(&sam)
+        .json(&withdraw)
+        .send(app)
+        .await
+        .json();
+    assert_eq!(withdrawn.expectation.expectation.state, State::Withdrawn);
+    assert!(withdrawn.expectation.expectation.set_by_agent.is_some());
     let reply = post("/api/v1/expectations/E-1/moves")
         .bearer(&sam)
         .json(&serde_json::json!({"version": 1, "move": "withdraw"}))

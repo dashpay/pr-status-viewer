@@ -1,127 +1,69 @@
-/* Goals: the area in the bar, "Decide these first", then one card per goal.
-   A card is a stack of parts, so a later line slots in between any two; its
-   header keeps room at its end for buttons. */
-.gl-area { flex: none; width: auto; min-width: 110px; }
+/* Goals: the area and the category in the bar, then one section per version
+   with a line per epic. An epic's line is a decision row's frame; its tasks
+   open under it. */
+.gl-pick { flex: none; width: auto; min-width: 110px; }
 
-.gl-first { border-bottom: 1px solid var(--border); }
-.gl-first__title { margin: 0; padding: 10px 12px 0; font-size: 13px; font-weight: 650; }
-.gl-first__hint { margin: 0; padding: 0 12px 6px; font-size: 11.5px; }
-.gl-first__rows > :last-child { border-bottom: 0; }
+.gl-version { border-bottom: 1px solid var(--border); }
+.gl-version__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 12px 12px 6px; }
+.gl-version__title { margin: 0; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.gl-version__share { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gl-version__epics { font-size: 12px; }
 
-.gl-goal {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 12px 14px;
-  border-bottom: 1px solid var(--border);
-}
-.gl-goal__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.gl-goal__name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-.gl-goal__title { margin: 0; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
-.gl-goal__yours { align-self: center; color: var(--foreground); }
-.gl-goal__actions { flex: none; display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-.gl-goal__areas,
-.gl-goal__summary { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
-.gl-goal__areas { color: var(--dim); }
-
-/* How complete it is: the meter, its share in words, and the two figures. */
-.gl-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; }
-.gl-progress__meter { flex: 0 1 200px; min-width: 80px; }
-.gl-progress__share { font-weight: 600; font-variant-numeric: tabular-nums; }
-.gl-progress__text { color: var(--dim); overflow-wrap: anywhere; }
-
-.gl-part { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.gl-part__title { margin: 0; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); }
-.gl-none { margin: 0; font-size: 12px; }
-
-/* Done: every finished item on one line, wrapping, oldest first. */
-.gl-done { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; padding: 0; list-style: none; }
-.gl-done__item { min-width: 0; max-width: 100%; }
-.gl-chip {
-  appearance: none;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  max-width: 100%;
-  padding: 2px 7px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  color: var(--foreground);
-  font: inherit;
-  font-size: 11.5px;
-  line-height: 1.4;
-  text-align: left;
-  text-decoration: none;
-  cursor: pointer;
-}
-.gl-chip:hover { background: var(--hover); }
-.gl-chip__body { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; max-width: 100%; }
-.gl-chip:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
-.gl-chip__ref { flex: none; color: var(--info); font-size: 11px; }
-.gl-chip__title { min-width: 0; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gl-chip__day { flex: none; color: var(--dim); white-space: nowrap; }
-
-/* Left: the open items epic by epic, then the epics with nothing in them. */
-.gl-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.gl-left__epic { align-self: flex-start; font-size: 12.5px; font-weight: 600; text-align: left; }
-.gl-left__empty { margin: 0; font-size: 12px; font-weight: 600; }
-.gl-left__items { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0 0 0 14px; list-style: none; font-size: 12px; }
-.gl-left__item { min-width: 0; overflow-wrap: anywhere; }
-.gl-left__ref { font-size: 11.5px; }
-.gl-left__state { color: var(--dim); white-space: nowrap; }
-
-/* In its way: one button per kind, and the rows of the kind that is open. */
-.gl-way { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.gl-way__button { font-size: 12px; }
-.gl-way__none { font-size: 12px; color: var(--dim); }
-.gl-way__rows,
-.gl-epics { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: var(--card); }
-.gl-way__rows > :last-child { border-bottom: 0; }
-
-/* The goal's epics: a decision row's frame for the part that opens each,
-   and room beside it for buttons of its own. */
-.gl-epic { display: flex; align-items: stretch; border-bottom: 1px solid var(--border); background: var(--card); }
+.gl-epics { border-top: 1px solid var(--border); }
+.gl-epic { border-bottom: 1px solid var(--border); }
 .gl-epic:last-child { border-bottom: 0; }
-.gl-epic__open { flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr); border-bottom: 0; }
-.gl-epic__way { color: var(--foreground); font-weight: 600; }
-.gl-epic__actions { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 4px; }
-/* An epic's QA line beside its row. */
-.gl-epic__actions .qa-line { max-width: 34ch; font-size: 11.5px; }
+.gl-epic__line { grid-template-columns: minmax(0, 1fr) minmax(0, 260px); border-bottom: 0; }
+.gl-epic__name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.gl-epic__chevron { flex: none; color: var(--dim); transition: transform 0.12s ease; }
+.gl-epic__line[aria-expanded="true"] .gl-epic__chevron { transform: rotate(90deg); }
+.gl-epic__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gl-epic__way { flex: none; font-size: 11px; color: var(--dim); white-space: nowrap; }
 
-:root[data-layout="phone"] .gl-area { min-height: var(--touch); font-size: var(--phone-input-font); }
-:root[data-layout="phone"] .gl-first__title { padding: 14px calc(var(--phone-gutter) + var(--safe-right)) 0 calc(var(--phone-gutter) + var(--safe-left)); font-size: 16px; }
-:root[data-layout="phone"] .gl-first__hint { padding: 0 calc(var(--phone-gutter) + var(--safe-right)) 8px calc(var(--phone-gutter) + var(--safe-left)); font-size: 13px; }
-:root[data-layout="phone"] .gl-goal {
+/* How far it has got: the meter, and the same in words beside it. */
+.gl-epic__progress { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.gl-epic__meter { display: block; flex: 0 1 90px; min-width: 40px; }
+.gl-epic__meter > .fill { display: block; }
+.gl-epic__share { flex: none; min-width: 13ch; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* An opened epic: its tasks part by part, then its buttons. */
+.gl-tasks { display: flex; flex-direction: column; gap: 8px; padding: 6px 12px 12px 28px; background: var(--card); }
+.gl-tasks__note { margin: 0; font-size: 12px; }
+.gl-tasks__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.gl-tasks__version { font-size: 11.5px; }
+
+.gl-part { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.gl-part__title { margin: 0; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); }
+.gl-part__tasks { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.gl-task { min-width: 0; overflow-wrap: anywhere; }
+.gl-task__ref { font-size: 11.5px; }
+/* Where it stands, always in words; the weight only helps the eye. */
+.gl-task__state { color: var(--dim); white-space: nowrap; }
+.gl-task__state.done { font-weight: 600; }
+
+:root[data-layout="phone"] .gl-pick { min-height: var(--touch); font-size: var(--phone-input-font); }
+:root[data-layout="phone"] .gl-version__head {
+  padding: 16px calc(var(--phone-gutter) + var(--safe-right)) 8px calc(var(--phone-gutter) + var(--safe-left));
+}
+:root[data-layout="phone"] .gl-version__title { font-size: 17px; }
+:root[data-layout="phone"] .gl-version__share,
+:root[data-layout="phone"] .gl-version__epics { font-size: 14px; }
+:root[data-layout="phone"] .gl-epic__line { grid-template-columns: minmax(0, 1fr); }
+:root[data-layout="phone"] .gl-epic__name { flex-wrap: wrap; row-gap: 4px; }
+:root[data-layout="phone"] .gl-epic__title { white-space: normal; font-weight: 560; }
+:root[data-layout="phone"] .gl-epic__way { flex-basis: 100%; padding-left: 16px; font-size: 13px; white-space: normal; }
+:root[data-layout="phone"] .gl-epic__progress { justify-content: flex-start; padding-left: 16px; }
+:root[data-layout="phone"] .gl-epic__meter { flex: 1 1 auto; }
+:root[data-layout="phone"] .gl-epic__share { min-width: 0; font-size: 14px; }
+:root[data-layout="phone"] .gl-tasks {
   gap: 12px;
-  padding: 16px calc(var(--phone-gutter) + var(--safe-right)) 18px calc(var(--phone-gutter) + var(--safe-left));
+  padding: 4px calc(var(--phone-gutter) + var(--safe-right)) 14px calc(var(--phone-gutter) + var(--safe-left) + 16px);
 }
-:root[data-layout="phone"] .gl-goal__title { font-size: 17px; }
-:root[data-layout="phone"] .gl-goal__areas,
-:root[data-layout="phone"] .gl-goal__summary,
-:root[data-layout="phone"] .gl-progress,
-:root[data-layout="phone"] .gl-none,
-:root[data-layout="phone"] .gl-left__items,
-:root[data-layout="phone"] .gl-way__none { font-size: 14px; }
+:root[data-layout="phone"] .gl-tasks__note,
+:root[data-layout="phone"] .gl-part__tasks { font-size: 14px; }
 :root[data-layout="phone"] .gl-part__title { font-size: 12px; }
-:root[data-layout="phone"] .gl-progress__meter { flex-basis: 100%; }
-:root[data-layout="phone"] .gl-done { gap: 6px; }
-:root[data-layout="phone"] .gl-chip { min-height: var(--touch); align-items: center; padding: 4px 10px; font-size: 14px; }
-:root[data-layout="phone"] .gl-chip__ref { font-size: 13px; }
-:root[data-layout="phone"] .gl-chip__title { max-width: 22ch; }
-:root[data-layout="phone"] .gl-left__epic { min-height: var(--touch); font-size: 15px; }
-:root[data-layout="phone"] .gl-left__empty { font-size: 14px; }
-:root[data-layout="phone"] .gl-left__items { gap: 0; padding-left: 0; }
-:root[data-layout="phone"] .gl-left__item { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: var(--touch); padding: 2px 0; }
-:root[data-layout="phone"] .gl-left__ref { display: inline-flex; align-items: center; font-size: 13px; }
-:root[data-layout="phone"] .gl-left__title { flex: 1 1 60%; min-width: 0; }
-:root[data-layout="phone"] .gl-way__button { min-height: var(--touch); font-size: 14px; }
-:root[data-layout="phone"] .gl-way__rows,
-:root[data-layout="phone"] .gl-epics {
-  margin: 0 calc(-1 * (var(--phone-gutter) + var(--safe-right))) 0 calc(-1 * (var(--phone-gutter) + var(--safe-left)));
-  border-width: 1px 0;
-  border-radius: 0;
-}
-:root[data-layout="phone"] .gl-epic { flex-wrap: wrap; }
-:root[data-layout="phone"] .gl-epic__actions { flex-basis: 100%; padding: 0 calc(var(--phone-gutter) + var(--safe-right)) 10px calc(var(--phone-gutter) + var(--safe-left)); }
-:root[data-layout="phone"] .gl-epic__actions .qa-line { max-width: none; font-size: 13px; }
+:root[data-layout="phone"] .gl-part__tasks { gap: 0; }
+:root[data-layout="phone"] .gl-task { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: var(--touch); padding: 2px 0; }
+:root[data-layout="phone"] .gl-task__ref { display: inline-flex; align-items: center; font-size: 13px; }
+:root[data-layout="phone"] .gl-task__title { flex: 1 1 60%; min-width: 0; }
+:root[data-layout="phone"] .gl-tasks__foot .btn { min-height: var(--touch); font-size: 15px; }
+:root[data-layout="phone"] .gl-tasks__version { font-size: 13px; }

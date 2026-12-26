@@ -76,6 +76,29 @@ export function betweenText(e: Pick<Expectation, "expectedBy" | "expectedOf">, m
   return `${by} it of ${partyTextFor(e.expectedOf, me)}`;
 }
 
+/** The mark on an expectation an agent set, on a row. */
+export const SET_BY_AGENT_TAG = "Set by an agent";
+
+/** Core's `SetByAgent::label`, with "you" for the viewer: "Set by an agent for sam", "Set by an agent for you". Null when a person set it. */
+export function setByAgentText(e: Pick<Expectation, "expectedBy" | "setByAgent">, me: string | null = null): string | null {
+  if (!e.setByAgent) return null;
+  return `${SET_BY_AGENT_TAG} for ${sameLogin(e.expectedBy, me) ? "you" : e.expectedBy}`;
+}
+
+/** What the mark means, for a tooltip: who did not see it, and that only they can move it. */
+export function setByAgentTitle(e: Pick<Expectation, "expectedBy">, me: string | null = null): string {
+  return sameLogin(e.expectedBy, me)
+    ? "An agent set this in your name. You did not see it before it was sent. Only you can withdraw it."
+    : `An agent set this in ${e.expectedBy}'s name. ${e.expectedBy} did not see it before it was sent.`;
+}
+
+/** Where it came from, as core's `SetByAgent::suffix` and the thread: "An agent, on decide on Sam's Mac, in thread thr_1". */
+export function setByAgentSource(e: Pick<Expectation, "setByAgent">): string | null {
+  const agent = e.setByAgent;
+  if (!agent) return null;
+  return `An agent${agent.computer ? `, on ${agent.computer}` : ""}${agent.thread ? `, in thread ${agent.thread}` : ""}`;
+}
+
 /** A day (`2027-01-20`) as people write it. The day is the same wherever it is read. */
 export function dayText(day: string): string {
   const t = Date.parse(`${day}T00:00:00Z`);

@@ -5,12 +5,14 @@
 //! app's own MCP client: `initialize`, `notifications/initialized`,
 //! `ping`, `tools/list` and `tools/call`. Each tool does what the command
 //! of the same name does, through the same code. No tool answers a
-//! decision, and the tools for expectations, questions and the roadmap
-//! only read. Standard output carries only messages; anything else goes to
-//! standard error.
+//! decision. `expectations_set` sets an expectation in the person's name
+//! and no tool makes any other move on one; otherwise the tools for
+//! expectations, questions and the roadmap only read. Standard output
+//! carries only messages; anything else goes to standard error.
 
 use decisions_core::decision::Visibility;
 use decisions_core::edit::FieldChange;
+use decisions_core::expectation::NewExpectation;
 use decisions_core::ids::{
     CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, Login, QuestionId, Repo,
     RoadmapRunId, TeamName, ThreadId,
@@ -384,7 +386,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "expectations_list",
-            description: "List expectations: what one person expects of another person or of a team by a date, newest first, with how each stands and whose answer it waits on. Read only: you cannot set, agree to or change an expectation. They live only in the team's register.",
+            description: "List expectations: what one person expects of another person or of a team by a date, newest first, with how each stands and whose answer it waits on. Read only: you can set one with expectations_set, and cannot agree to, change or withdraw one. They live only in the team's register.",
             input_schema: involving_arguments(vec![
                 (
                     "team",
@@ -418,6 +420,20 @@ pub fn tools() -> Vec<Tool> {
             name: "expectations_find",
             description: "Look for expectations by a few words of what is expected or why. Read only.",
             input_schema: search_arguments("expectations"),
+        },
+        Tool {
+            name: "expectations_set",
+            description: "Set an expectation of another person, or of a team, in the name of the person you work for: what you expect of them, and by which day. It reaches them at once, at the top of what needs them and as a message, and it is marked as set by an agent, with your thread. Your person has not seen it, so set one only when they asked you to, or when work they gave you waits on that person and nothing else will tell them. Look first with expectations_find. Then put the returned `link` line in your last message. You cannot agree to, counter, confirm, withdraw or otherwise move an expectation: only a person can. Agents may set a small number for one person in a day; a refusal says when there is room again.",
+            input_schema: arguments(
+                vec![(
+                    "key",
+                    text(
+                        "The key to set it under, 8 to 128 letters, digits, `.`, `_`, `:` or `-`. Leave it out: the key is then worked out from your thread, who it is expected of, the day and what is expected, so setting the same one again gives the same expectation.",
+                    ),
+                )],
+                &["expectation"],
+                vec![("expectation", schema::new_expectation_schema())],
+            ),
         },
         Tool {
             name: "questions_list",
@@ -652,6 +668,13 @@ struct DraftArgs {
     key: Option<IdempotencyKey>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExpectationSetArgs {
+    expectation: NewExpectation,
+    key: Option<IdempotencyKey>,
+}
+
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ExpectationListToolArgs {
@@ -878,6 +901,10 @@ pub async fn call_tool(app: &App, name: &str, arguments: Value) -> Option<Outcom
             Ok(args) => app.find_expectations(args.into()).await,
             Err(failure) => Err(failure),
         },
+        "expectations_set" => match read_arguments::<ExpectationSetArgs>(name, arguments) {
+            Ok(args) => app.set_expectation(args.expectation, args.key).await,
+            Err(failure) => Err(failure),
+        },
         "questions_list" => match read_arguments::<QuestionListToolArgs>(name, arguments) {
             Ok(args) => {
                 app.questions(QuestionListArgs {
@@ -1087,7 +1114,7 @@ pub async fn handle(app: &App, line: &str) -> Option<Value> {
                         "title": "Decisions register",
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. Call decisions_guide once before the first filing. The expectations_, questions_, epics_, categories_, runs_ and teams_ tools only read: use epics_find with `item` to see which epic your work belongs to, epics_whats_left for what a person last learned is left of it, and epics_qa for what QA last showed of it.",
+                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. Call decisions_guide once before the first filing. expectations_set sets an expectation of someone in your person's name, marked as set by an agent; no tool makes any other move on one. Otherwise the expectations_, questions_, epics_, categories_, runs_ and teams_ tools only read: use epics_find with `item` to see which epic your work belongs to, epics_whats_left for what a person last learned is left of it, and epics_qa for what QA last showed of it.",
                 }),
             )
         }

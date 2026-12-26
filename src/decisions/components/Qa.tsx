@@ -1,6 +1,6 @@
-// QA runs of the roadmap: "Start QA" on an epic's page, on each category's
-// heading and on each goal's card, and "Test everything" (in the area the
-// screen's drop-down shows) on the Roadmap and on Goals. Each opens the
+// QA runs of the roadmap: "Start QA" on an epic's page and on each category's
+// heading, and "Test everything" (in the area the screen's drop-down shows)
+// on the Roadmap. Each opens the
 // same confirmation (what it tests, on whose computer, with Opus 5.5, that it
 // can take hours and costs model time, the branch and the parts as fields).
 // While a run waits or runs, one status line says where it stands, with Stop
@@ -8,9 +8,7 @@
 // epic ("12 of 14 passed (1 failed, 1 blocked) on a local network, 2 days
 // ago, at platform abc1234", "No network came up, 2 days ago", "Never run",
 // "No check covers this"), and a table of the checks of the latest run, each
-// verdict in words, that can show only the failures. A goal's card has one
-// line for its category ("QA on a local network: 9 of 15 epics covered, …"),
-// from the one read of everything the Goals screen makes.
+// verdict in words, that can show only the failures.
 //
 // The UI decides nothing here: which run is the latest, where it stands, the
 // counts and which epic a check covers are the backend's (core's `QaCoverage`
@@ -26,7 +24,6 @@ import type { EpicId, QaAnswer, QaCheck, QaPart, RoadmapArea, RoadmapRunView, Ru
 import { useOpenEpic } from "../useNav";
 import {
   CHECK_SOURCE_LABEL,
-  PART_QA_LABEL,
   QA_BRANCH_HINT,
   QA_COST,
   QA_NEEDS_SERVICE,
@@ -36,7 +33,6 @@ import {
   VERDICT_LABEL,
   epicQaLine,
   everythingWords,
-  partQaText,
   qaAskLine,
   qaRunLine,
   qaScopeWords,
@@ -512,53 +508,6 @@ export function TestEverything({ area = null }: { area?: RoadmapArea | null }) {
           </div>
         </Dialog>
       )}
-    </>
-  );
-}
-
-/** What QA has shown of a goal's category (or of the epics in none, `category` null), as one line, from the Goals screen's one read of everything in `area`. Reads nothing itself. */
-export function GoalQaLine({ category, area = null }: { category: string | null; area?: RoadmapArea | null }) {
-  const part = useDecisions((s) => s.qaCoverage[runScopeKey(everythingScope(area))]?.coverage?.categories.find((held) => held.category === category));
-  const now = useNow();
-  const text = part ? partQaText(part.rollup, now) : null;
-  if (!part || !text) return null;
-  return (
-    <p className={`qa-line qa-goal ${part.rollup.neverRun === part.rollup.epics ? "neverRun" : "tested"}`} title={exactLocal(part.rollup.lastEndedAt) ?? undefined}>
-      <span className="qa-line__label">{PART_QA_LABEL}</span> {text}
-    </p>
-  );
-}
-
-/** "Start QA" on a goal's card: QA of the category, through the same confirmation, with the branch the Goals screen's read suggests. While the category's run waits or runs, it says so and asks nothing. */
-export function StartQaOnGoal({ category, title, area = null }: { category: string; title: string; area?: RoadmapArea | null }) {
-  const scope: RunScope = { kind: "category", category };
-  const state = useDecisions((s) => s.qaRuns[runScopeKey(scope)]);
-  const suggested = useDecisions(
-    (s) => s.qaCoverage[runScopeKey(everythingScope(area))]?.coverage?.categories.find((held) => held.category === category)?.branch ?? null,
-  );
-  const loadAll = useDecisions((s) => s.loadCategoryQaRuns);
-  const changes = useDecisions((s) => s.roadmapRunChanges);
-  const [asking, setAsking] = useState(false);
-  useEffect(() => {
-    // Every card asks at once: one read answers them all.
-    void loadAll();
-  }, [loadAll, changes]);
-  const latest = state?.runs?.latest;
-  const waiting = latest && latest.state.state !== "done" ? RUN_STATE_LABEL[latest.state.state] : null;
-  return (
-    <>
-      <button
-        type="button"
-        className="btn ghost qa-start"
-        aria-haspopup="dialog"
-        disabled={waiting != null}
-        aria-label={`${START_QA} of the category ${title}${waiting ? `: its QA run is ${waiting.toLowerCase()}` : ""}`}
-        onClick={() => setAsking(true)}
-      >
-        {START_QA}
-        {waiting && <span className="qa-open__state"> · {waiting}</span>}
-      </button>
-      {asking && <StartQaDialog scope={scope} title={title} suggested={suggested} onClose={() => setAsking(false)} />}
     </>
   );
 }

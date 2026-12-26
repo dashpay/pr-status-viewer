@@ -29,11 +29,10 @@
 // pull request lists' filters are; the backend filters by it.
 //
 // Goals is the same roadmap read another way, so it is held apart: `goals`
-// is every epic, with each part's detail (what it has done and has left), in
-// the area the Roadmap screen shows, which the two screens share. Its "Decide
-// these first" (`decideFirst`) is the first open decisions in core's order of
-// what frees the most. Goals reads both again when `roadmapChanges` goes up,
-// as the Roadmap screen does.
+// is every epic laid out by version (`RoadmapView.releases`), in the area the
+// Roadmap screen shows, which the two screens share, and in the category
+// chosen on Goals (`goals.category`, `setGoalsCategory`), when one is. Goals
+// reads it again when `roadmapChanges` goes up, as the Roadmap screen does.
 //
 // Meetings live in the team's service only, and each is its owner's alone:
 // `meetingList` (the Meetings screen), `meetingDrafts` (how many drafts wait
@@ -49,6 +48,7 @@ import type {
   ActionView,
   Answer,
   Category,
+  CategoryName,
   DecisionId,
   DecisionOption,
   DecisionView,
@@ -224,26 +224,18 @@ export interface RoadmapState {
   error: string | null;
 }
 
-/** The Goals screen: every epic, with what each part has done and has left. Its area is `RoadmapState.area`. */
+/** The Goals screen: every epic, laid out by version. Its area is `RoadmapState.area`. */
 export interface GoalsState {
-  /** Every category with its epics and its detail, then the epics in none. null until it is read. */
+  /** Every category with its epics, the epics in none, and all of them by version (`releases`). null until it is read. */
   view: RoadmapView | null;
+  /** The one category whose epics are laid out by version. null for every category. */
+  category: CategoryName | null;
   loading: boolean;
   loaded: boolean;
   /** True when the team's service did not answer: there are no goals without it. */
   unavailable: boolean;
   error: string | null;
 }
-
-/** "Decide these first" on Goals: the open decisions that free the most, as the backend orders them. */
-export interface DecideFirstState {
-  items: DecisionView[];
-  loaded: boolean;
-  error: string | null;
-}
-
-/** How many decisions "Decide these first" shows. */
-export const DECIDE_FIRST_COUNT = 3;
 
 /** The Meetings screen's list: the viewer's own meetings. */
 export interface MeetingListState {
@@ -359,10 +351,8 @@ export interface DecisionsState {
   questionChanges: number;
   /** The Roadmap screen. */
   roadmap: RoadmapState;
-  /** The Goals screen: the roadmap with each part's detail, in `roadmap.area`. */
+  /** The Goals screen: the roadmap by version, in `roadmap.area`. */
   goals: GoalsState;
-  /** "Decide these first" on Goals. */
-  decideFirst: DecideFirstState;
   /** Epics read one by one, by id. */
   epics: Record<EpicId, EpicView>;
   /** Why an epic could not be read, by id. */
@@ -427,10 +417,10 @@ export interface DecisionsState {
   loadRoadmap(show?: "open" | "closed"): Promise<void>;
   /** Shows the roadmap and Goals of one area, or of every area (null): remembered, and each screen that was read is read again. Never rejects. */
   setRoadmapArea(area: RoadmapArea | null): Promise<void>;
-  /** Reads Goals: every epic, with each part's detail, in `roadmap.area`. Never rejects. */
+  /** Reads Goals: every epic by version, in `roadmap.area` and `goals.category`. Never rejects. */
   loadGoals(): Promise<void>;
-  /** Reads "Decide these first": the first open decisions in the order of what frees the most. Never rejects. */
-  loadDecideFirst(): Promise<void>;
+  /** Shows Goals of one category, or of every category (null). The screen reads again because it changed. */
+  setGoalsCategory(category: CategoryName | null): void;
   /** Reads one epic, and the questions and expectations in its way, so its page can show them as rows. Never rejects. */
   loadEpic(id: EpicId): Promise<void>;
   dismissEpicNotice(id: EpicId): void;
@@ -566,8 +556,7 @@ const NOT_READ = { show: "open", items: [], loading: false, loaded: false, unava
 const NO_EXPECTATIONS: ExpectationListState = { ...NOT_READ, items: [] };
 const NO_QUESTIONS: QuestionListState = { ...NOT_READ, items: [] };
 const NO_ROADMAP: RoadmapState = { show: "open", area: null, view: null, loading: false, loaded: false, unavailable: false, error: null };
-const NO_GOALS: GoalsState = { view: null, loading: false, loaded: false, unavailable: false, error: null };
-const NO_DECIDE_FIRST: DecideFirstState = { items: [], loaded: false, error: null };
+const NO_GOALS: GoalsState = { view: null, category: null, loading: false, loaded: false, unavailable: false, error: null };
 
 /** Where the Roadmap screen's area is kept between runs, beside the app's other list filters. */
 export const ROADMAP_AREA_KEY = "pr-status.roadmap-area.v1";
@@ -861,7 +850,6 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
     let categoryQaRunsPending: Promise<void> | null = null;
     const qaCoverageReads = new Map<string, number>();
     let goalsRun = 0;
-    let decideFirstRun = 0;
     /** The latest read of each epic: an answer to an earlier one is dropped. */
     const epicRuns = new Map<EpicId, number>();
 
@@ -873,6 +861,7 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         epics: { ...s.epics, [id]: view },
         epicMissing: without(s.epicMissing, id),
         roadmap: { ...s.roadmap, view: replaceEpic(s.roadmap.view, view) },
+        goals: { ...s.goals, view: replaceEpic(s.goals.view, view) },
       });
     };
 
@@ -892,9 +881,10 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       }
     };
 
-    /** Reads the roadmap again when a screen has read it: an epic may have moved between its sections. */
+    /** Reads the roadmap again when a screen has read it: an epic may have moved between its sections, or to another version. */
     const refreshRoadmap = () => {
       if (get().roadmap.loaded) void get().loadRoadmap();
+      if (get().goals.loaded) void get().loadGoals();
     };
 
     /** The screens that show the roadmap read it again: what is in an epic's way may be different now. */
@@ -1056,7 +1046,6 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       questionChanges: 0,
       roadmap: { ...NO_ROADMAP, area: loadRoadmapArea() },
       goals: NO_GOALS,
-      decideFirst: NO_DECIDE_FIRST,
       epics: {},
       epicMissing: {},
       epicNotices: {},
@@ -1273,27 +1262,24 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         const run = ++goalsRun;
         set({ goals: { ...get().goals, loading: true } });
         const area = get().roadmap.area;
+        const category = get().goals.category;
         let view: RoadmapView | null = null;
         let away = false;
         let error: string | null = null;
         try {
-          view = await api.roadmap(area ? { show: "all", area, detail: true } : { show: "all", detail: true });
+          view = await api.roadmap({ show: "all", releases: true, ...(area ? { area } : {}), ...(category ? { category } : {}) });
         } catch (e) {
           away = needsTheService(e);
           if (!away) error = toDecisionsError(e).message;
         }
-        if (run === goalsRun) set({ goals: { view, loading: false, loaded: true, unavailable: away, error } });
+        // The category chosen meanwhile is kept: only what was read is replaced.
+        if (run === goalsRun) set({ goals: { view, category: get().goals.category, loading: false, loaded: true, unavailable: away, error } });
       },
 
-      async loadDecideFirst() {
-        const run = ++decideFirstRun;
-        try {
-          const page = await api.list({ status: OPEN_STATUS_FILTER, order: "frees", limit: DECIDE_FIRST_COUNT });
-          if (run === decideFirstRun) set({ decideFirst: { items: page.items.slice(0, DECIDE_FIRST_COUNT), loaded: true, error: null } });
-        } catch (e) {
-          // Without the registers there is nothing to decide first; the screen still shows the goals.
-          if (run === decideFirstRun) set({ decideFirst: { items: [], loaded: true, error: needsTheService(e) ? null : toDecisionsError(e).message } });
-        }
+      setGoalsCategory(category) {
+        const goals = get().goals;
+        // The versions shown are another category's until it is read again: the view stays, so the screen does not blink.
+        if (category !== goals.category) set({ goals: { ...goals, category } });
       },
 
       async loadEpic(id) {

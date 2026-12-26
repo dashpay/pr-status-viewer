@@ -80,6 +80,7 @@ async fn epic(bench: &Bench, title: &str) -> EpicId {
                 project: None,
                 anchor: None,
                 areas: Vec::new(),
+                release: None,
             },
         })
         .await

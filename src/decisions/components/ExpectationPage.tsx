@@ -1,4 +1,5 @@
-// One expectation: what is expected and how it stands; the date, with the
+// One expectation: what is expected and how it stands, and "Set by an
+// agent" with where it came from when one set it; the date, with the
 // first date when it moved and by how much it is late; who expects it of
 // whom; why; what it is about, as links; the expectation it serves. Then
 // "Your move", the moves the backend offers the viewer. Below: the exchange,
@@ -22,6 +23,9 @@ import {
   isOpenExpectation,
   lateText,
   partyTextFor,
+  setByAgentSource,
+  setByAgentText,
+  setByAgentTitle,
   stepSentence,
   waitsOnText,
 } from "../lib/expectationText";
@@ -30,7 +34,7 @@ import { exactLocal, relativeAgo } from "../../lib/format";
 import { focusIsBusy, isDialogActive } from "../../lib/keys";
 import { useIsPhone } from "../../lib/layout";
 import { useNow } from "../../lib/useNow";
-import { AnswerOverdueTag, StandingPill } from "./Marks";
+import { AnswerOverdueTag, SetByAgentTag, StandingPill } from "./Marks";
 import { ExpectationRow } from "./ExpectationRow";
 import { YourMove } from "./ExpectationMoves";
 import { PhoneScreen } from "./PhoneScreen";
@@ -139,6 +143,7 @@ function ExpectationBody({
           <span className="mono dl-head__id selectable">{e.id}</span>
           <StandingPill standing={view.standing} />
           {view.responseOverdue && <AnswerOverdueTag />}
+          {e.setByAgent && <SetByAgentTag title={setByAgentTitle(e, me)} />}
         </div>
         <h2 className="dl-head__question selectable">{e.what}</h2>
         {e.why && <p className="dl-head__why selectable">{e.why}</p>}
@@ -147,6 +152,15 @@ function ExpectationBody({
             <dt>Expected by</dt>
             <dd>{sameLogin(e.expectedBy, me) ? `You (${e.expectedBy})` : e.expectedBy}</dd>
           </div>
+          {e.setByAgent && (
+            <div>
+              <dt>Set by</dt>
+              <dd title={setByAgentTitle(e, me)}>
+                {setByAgentSource(e)}
+                <span className="sr-only">. {setByAgentText(e, me)}.</span>
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Expected of</dt>
             <dd>{partyTextFor(e.expectedOf, me)}</dd>

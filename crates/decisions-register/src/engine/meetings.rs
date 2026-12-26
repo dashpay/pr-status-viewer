@@ -227,7 +227,8 @@ impl Register {
                         }
                         DraftFiling::Expectation { filing } => {
                             let all = rows::load_expectations(ctx.conn)?;
-                            let filed = file_expectation_in(ctx, &all, &caller.login, filing)?;
+                            let filed =
+                                file_expectation_in(ctx, &all, &caller.login, filing, None)?;
                             (RecordRef::Expectation { id: filed.id }, None)
                         }
                         DraftFiling::Question { filing } => {

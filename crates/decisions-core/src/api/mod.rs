@@ -73,9 +73,10 @@ pub use questions::{
 pub use roadmap::{
     CategoryResponse, CategoryView, CreateEpicRequest, CreateEpicResponse, EpicFilter,
     EpicIssueReport, EpicItemReport, EpicResponse, EpicView, ItemCounts, JoinEpicRequest,
-    JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery,
+    JoinEpicResponse, LeaveEpicRequest, PutCategoryRequest, ReadRoadmapQuery, ReleaseView,
     ReportEpicIssuesRequest, ReportEpicIssuesResponse, ReportEpicItemsRequest,
     ReportEpicItemsResponse, RoadmapView, RoadmapWorld, UpdateEpicRequest, UpdateEpicResponse,
+    percent_done,
 };
 pub use runs::{
     AskRoadmapRunRequest, AskRoadmapRunResponse, CategoryQa, ClaimRoadmapRunRequest,

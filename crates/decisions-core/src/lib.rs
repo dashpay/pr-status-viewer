@@ -81,7 +81,7 @@ pub use action::{Action, ActionKind, ActionPlan, ActionResult, ActionState, plan
 pub use decision::{Actor, Decision, DecisionOption, Importance, Level, Pick, ReadAt, Visibility};
 pub use edit::{FieldChange, RuleError};
 pub use event::{CommentKind, Event, EventKind};
-pub use expectation::{Expectation, NewExpectation, Team};
+pub use expectation::{Expectation, NewExpectation, SetByAgent, Team};
 pub use filing::NewDecision;
 pub use grading::{
     GraderTier, Grading, GradingDepth, GradingEffort, GradingPlan, GradingReport, Letter, Scores,

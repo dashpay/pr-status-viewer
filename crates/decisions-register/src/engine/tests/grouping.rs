@@ -157,6 +157,7 @@ fn should_hand_a_run_to_a_computer_with_what_its_thread_is_given() {
                     "ana",
                     chrono::NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
                 ),
+                thread: None,
             },
             noon(2026, 12, 16),
         )
@@ -955,6 +956,7 @@ fn should_make_an_epic_with_the_project_a_report_names_and_no_issue() {
                 project: project.map(repo),
                 anchor: None,
                 areas: Vec::new(),
+                release: None,
             },
             rid(number),
             Source::Machine,

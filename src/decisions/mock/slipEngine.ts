@@ -43,7 +43,7 @@ import {
   waitsOn,
 } from "./expectationEngine";
 import { askedPerson, isOpenQuestion, questionNumber, questionResponseOverdue, questionWaitingSince, questionWaitsOn } from "./questionEngine";
-import { decisionIsTied, epicViewOf, expectationIsTied, itemStatesOf, questionIsTied, type RoadmapWorld } from "./roadmapEngine";
+import { decisionIsTied, epicViewOf, expectationIsTied, itemStatesOf, questionIsTied, tasksOf, type RoadmapWorld } from "./roadmapEngine";
 
 // Core's `limits.rs`.
 export const MAX_SLIP_EVENTS = 200;
@@ -458,6 +458,7 @@ export function oneEpicViewOf(epic: Epic, world: RoadmapWorld, now: number): Epi
   return {
     ...epicViewOf(epic, world, now, tree),
     itemStates: itemStatesOf(epic, world),
+    tasks: tasksOf(epic, world),
     slip: epicSlipOf(epic, world, now, tree),
   };
 }

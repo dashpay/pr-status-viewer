@@ -913,11 +913,25 @@ mod tests {
         use crate::expectation::testing::{day, expectation, filing};
 
         let schema = expectation_schema();
-        let record =
-            serde_json::to_value(expectation(1, "sam", "bruno", day(2027, 1, 15))).unwrap();
+        // Every field is written for one an agent set; a person's leaves
+        // out the mark and nothing else.
+        let mut set = expectation(1, "sam", "bruno", day(2027, 1, 15));
+        let by_a_person = keys_of(&serde_json::to_value(&set).unwrap());
+        set.set_by_agent = Some(crate::expectation::SetByAgent {
+            computer: Some("decide on Sam's Mac".to_owned()),
+            thread: None,
+        });
+        let record = serde_json::to_value(&set).unwrap();
         assert_eq!(
             keys_of(&record),
             property_names(schema.as_object().unwrap())
+        );
+        let mut without_the_mark = keys_of(&record);
+        without_the_mark.retain(|key| key != "setByAgent");
+        assert_eq!(by_a_person, without_the_mark);
+        assert_eq!(
+            keys_of(&record["setByAgent"]),
+            property_names(schema["$defs"]["SetByAgent"].as_object().unwrap())
         );
         assert_eq!(
             keys_of(&record["exchange"][0]),

@@ -68,6 +68,7 @@ pub(crate) fn new_epic(title: &str) -> NewEpic {
         project: None,
         anchor: None,
         areas: Vec::new(),
+        release: None,
     }
 }
 
@@ -147,8 +148,7 @@ pub(crate) fn roadmap(register: &Register, show: EpicFilter) -> RoadmapView {
             &person("bob"),
             ReadRoadmapQuery {
                 show: Some(show),
-                area: None,
-                detail: None,
+                ..ReadRoadmapQuery::default()
             },
             noon(2026, 12, 20),
         )
@@ -268,6 +268,7 @@ fn should_refuse_an_epic_core_refuses_and_name_every_problem() {
                     project: None,
                     anchor: Some(issue_ref(7005)),
                     areas: Vec::new(),
+                    release: None,
                 },
             },
             noon(2026, 12, 18),
@@ -383,6 +384,7 @@ fn should_change_an_epic_for_any_person_and_hold_what_they_set() {
             project: true,
             anchor: false,
             areas: false,
+            release: false,
         }
     );
 
@@ -627,6 +629,7 @@ fn should_join_only_decisions_questions_and_expectations_the_register_holds() {
             FileExpectationRequest {
                 key: key("expect-ios-0000"),
                 expectation: new_expectation("ana", NaiveDate::from_ymd_opt(2027, 1, 15).unwrap()),
+                thread: None,
             },
             now,
         )
@@ -724,6 +727,7 @@ fn should_say_what_is_in_the_way_of_an_epic_through_its_github_issue() {
             FileExpectationRequest {
                 key: key("expect-ios-0000"),
                 expectation: expected,
+                thread: None,
             },
             noon(2026, 12, 17),
         )
@@ -765,8 +769,8 @@ fn should_say_what_is_in_the_way_of_an_epic_through_its_github_issue() {
     assert_eq!(slip.decisions.len(), 1);
     assert!(slip.decisions[0].in_the_way);
     assert_eq!(slip.waits.len(), 2);
-    // The roadmap shows the same view, without why it slipped or where
-    // each item stands.
+    // The roadmap shows the same view, without why it slipped, where
+    // each item stands or its tasks.
     let on_the_roadmap = &roadmap(&register, EpicFilter::Open).uncategorized[0];
     assert_eq!(on_the_roadmap.slip, None);
     assert_eq!(
@@ -774,6 +778,7 @@ fn should_say_what_is_in_the_way_of_an_epic_through_its_github_issue() {
         &EpicView {
             slip: None,
             item_states: None,
+            tasks: None,
             ..view.clone()
         }
     );
@@ -1292,7 +1297,7 @@ fn should_hold_the_areas_a_person_sets_and_filter_the_roadmap_by_area() {
                 ReadRoadmapQuery {
                     show: Some(EpicFilter::Open),
                     area,
-                    detail: None,
+                    ..ReadRoadmapQuery::default()
                 },
                 noon(2026, 12, 20),
             )
@@ -1312,6 +1317,91 @@ fn should_hold_the_areas_a_person_sets_and_filter_the_roadmap_by_area() {
     assert_eq!(titles(&only_mobile.categories[0].epics), ["Wallet keys"]);
     assert!(only_mobile.uncategorized.is_empty());
     assert_eq!(only_mobile.uncategorized_rollup.epics.total(), 0);
+}
+
+#[test]
+fn should_hold_the_version_a_person_sets_and_lay_the_roadmap_out_by_version() {
+    let register = team();
+    let sam = person("sam");
+    put_category(&register, "pqai", "PQAI");
+    // Made with a version: held from the start.
+    let mut keys = new_epic("Wallet keys");
+    keys.category = Some(category("pqai"));
+    keys.release = Some(" Platform  v5.2 ".to_owned());
+    let keys = create(&register, &sam, "epic-release-0001", keys);
+    assert_eq!(keys.epic.release.as_deref(), Some("Platform v5.2"));
+    assert!(keys.epic.held.release && !keys.release_guessed);
+    // Imported from an issue in the milestone v5.2: guessed from it.
+    report(
+        &register,
+        vec![seen(7005, "Epic: node keys", true, 0, noon(2026, 12, 18))],
+        noon(2026, 12, 18),
+    );
+    let imported = read(&register, &rid(2));
+    assert_eq!(imported.epic.release, None);
+    assert_eq!(imported.release.as_deref(), Some("Platform v5.2"));
+    assert!(imported.release_guessed);
+    // A person plans a third for another version, and a fourth for none.
+    let witnesses = create(&register, &sam, "epic-release-0003", new_epic("Witnesses"));
+    let changed = change(
+        &register,
+        &sam,
+        &witnesses.epic.id,
+        vec![EpicChange::Release(Some("Core v24".to_owned()))],
+    );
+    assert_eq!(changed.release.as_deref(), Some("Core v24"));
+    assert!(changed.epic.held.release);
+    create(&register, &sam, "epic-release-0004", new_epic("Loose"));
+
+    let read_with = |category: Option<CategoryName>| {
+        register
+            .read_roadmap(
+                &sam,
+                ReadRoadmapQuery {
+                    show: Some(EpicFilter::All),
+                    releases: Some(true),
+                    category,
+                    ..ReadRoadmapQuery::default()
+                },
+                noon(2026, 12, 20),
+            )
+            .unwrap()
+    };
+    let all = read_with(None).releases.unwrap();
+    let laid_out: Vec<(Option<&str>, Vec<String>)> = all
+        .iter()
+        .map(|view| {
+            (
+                view.release.as_deref(),
+                view.epics.iter().map(ToString::to_string).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        laid_out,
+        [
+            (Some("Core v24"), vec!["R-3".to_owned()]),
+            (
+                Some("Platform v5.2"),
+                vec!["R-2".to_owned(), "R-1".to_owned()]
+            ),
+            (None, vec!["R-4".to_owned()]),
+        ]
+    );
+    // Only the category asked for is laid out; the categories stay.
+    let pqai = read_with(Some(category("pqai")));
+    let releases = pqai.releases.unwrap();
+    assert_eq!(releases.len(), 1);
+    assert_eq!(releases[0].epics, vec![rid(1)]);
+    assert_eq!(pqai.uncategorized.len(), 3);
+    // The plain roadmap says nothing by version.
+    assert_eq!(roadmap(&register, EpicFilter::All).releases, None);
+
+    // One epic is answered with its tasks.
+    let joined = join(&register, &sam, &rid(1), issue(7100));
+    let tasks = joined.tasks.unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].item, issue(7100));
 }
 
 #[test]

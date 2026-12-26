@@ -61,6 +61,10 @@ describe("the made-up expectations", () => {
     const all = await everything();
     expect(all["E-4"]).toMatchObject({ standing: "unanswered", waitsOn: MOCK_VIEWER, responseOverdue: true, criticalForMe: true });
     expect(all["E-4"].moves).toEqual(["agree", "counter", "ask", "decline"]);
+    // An agent set E-4 in the lead's name: it is the lead's in every other way, and the only one marked.
+    expect(all["E-4"].expectation).toMatchObject({ expectedBy: MOCK_LEAD, setByAgent: { computer: `decide on ${MOCK_LEAD}'s Mac`, thread: "thr_release-notes" } });
+    expect(all["E-4"].expectation.exchange[0]).toMatchObject({ kind: "proposed", by: MOCK_LEAD });
+    expect(Object.values(all).filter((v) => v.expectation.setByAgent != null).map((v) => v.expectation.id)).toEqual(["E-4"]);
     expect(all["E-5"].expectation.state).toEqual({ state: "countered", due: day(9), agreed: false });
     expect(all["E-5"]).toMatchObject({ waitsOn: MOCK_VIEWER, criticalForMe: true, responseOverdue: false });
     expect(all["E-5"].moves).toEqual(["accept", "hold", "propose", "withdraw"]);
@@ -175,6 +179,8 @@ describe("filing an expectation", () => {
     const seen: DecisionsChange[] = [];
     await api.onChange((c) => seen.push(c));
     const filed = await api.fileExpectation({ key: "ui-key-0001", expectation: filing() });
+    // What a person files from the app carries no agent's mark, as the register writes it.
+    expect("setByAgent" in filed.expectation.expectation).toBe(false);
     expect(filed.alreadyExisted).toBe(false);
     expect(filed.expectation.expectation).toMatchObject({ id: "E-9", expectedBy: MOCK_VIEWER, state: { state: "proposed" }, version: 1 });
     expect(filed.expectation).toMatchObject({ waitsOn: MOCK_LEAD, moves: ["propose", "withdraw"] });

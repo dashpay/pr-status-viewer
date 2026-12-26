@@ -296,7 +296,7 @@ describe("the epic page", () => {
     });
     // What the viewer set by hand is held from now on.
     // The project and the issue were not sent, so they are not held.
-    expect(saved.held).toEqual({ title: true, summary: true, category: true, state: true, project: false, anchor: false, areas: false });
+    expect(saved.held).toEqual({ title: true, summary: true, category: true, state: true, project: false, anchor: false, areas: false, release: false });
     // The page shows it without a reload.
     expect(screen.getByRole("heading", { level: 2, name: "Contract migrations" })).toBeInTheDocument();
     expect(within(screen.getByRole("article", { name: "Epic R-8" })).getByText("Dropped", { selector: ".pill" })).toBeInTheDocument();

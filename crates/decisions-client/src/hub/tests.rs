@@ -505,6 +505,7 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
             project: None,
             anchor: None,
             areas: Vec::new(),
+            release: None,
         },
     };
     let seen = || ReportEpicIssuesRequest {
@@ -611,6 +612,8 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
             show: Some(EpicFilter::All),
             area: None,
             detail: None,
+            releases: None,
+            category: None,
         })
         .await
         .unwrap();
@@ -622,10 +625,30 @@ async fn should_keep_the_roadmap_in_the_teams_service_only() {
             show: Some(EpicFilter::All),
             area: Some(Area::Core),
             detail: None,
+            releases: None,
+            category: None,
         })
         .await
         .unwrap();
     assert!(core.categories.is_empty() && core.uncategorized.is_empty());
+    // So do the layout by version and its category: one epic is in PQAI,
+    // and neither has a version.
+    let by_version = sam
+        .roadmap(ReadRoadmapQuery {
+            show: Some(EpicFilter::All),
+            area: None,
+            detail: None,
+            releases: Some(true),
+            category: Some(pqai.clone()),
+        })
+        .await
+        .unwrap();
+    let releases = by_version.releases.unwrap();
+    assert_eq!(releases.len(), 1);
+    assert_eq!(releases[0].release, None);
+    assert_eq!(releases[0].epics.len(), 1);
+    assert_eq!(by_version.uncategorized.len(), 1);
+    assert_eq!(roadmap.releases, None);
     sam.remove_category(&pqai).await.unwrap();
     assert!(
         sam.roadmap(ReadRoadmapQuery::default())
@@ -864,7 +887,11 @@ async fn should_keep_meetings_in_the_teams_service_for_their_owner_alone() {
             login: login("ana"),
         }),
         who_named: "Ana".to_owned(),
-        due: Some(chrono::NaiveDate::from_ymd_opt(2026, 12, 22).unwrap()),
+        // The service runs on the real clock, and a day that has passed
+        // is refused: a month from today, whenever this runs.
+        due: chrono::Utc::now()
+            .date_naive()
+            .checked_add_days(chrono::Days::new(30)),
         options: Vec::new(),
         project: None,
     };

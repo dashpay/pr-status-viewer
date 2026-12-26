@@ -110,6 +110,8 @@
 .dl-dkind.question { --tone: var(--success); }
 
 .dl-overdue { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+/* Dashed: not a person's own words. The tag says so. */
+.dl-agent { border-style: dashed; color: var(--foreground); }
 
 :root[data-layout="phone"] .dl-tag { font-size: 12px; line-height: 17px; padding: 1px 6px; }
 :root[data-layout="phone"] .dl-letter { min-width: 22px; height: 22px; font-size: 13px; }

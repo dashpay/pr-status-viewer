@@ -7,6 +7,12 @@
 //! headless runner would take, but it can never answer a decision, close
 //! one, or change who may sign in.
 //!
+//! It can also set an expectation in its person's name (decision D-42),
+//! and that is all it can do to one: the record is marked as set by an
+//! agent, at most [`MAX_AGENT_EXPECTATIONS_PER_DAY`] are set for one
+//! person in a day ([`check_expectation_budget`]), and every move on an
+//! expectation stays a person's.
+//!
 //! [`AGENT_ACCESS`] is the one table of which call is open to it. Both
 //! stores refuse by it, through [`check_call`] and [`check_changes`], and a
 //! tool for agents is tested against it.
@@ -16,8 +22,13 @@
 //! it and does nothing else. [`FEED_TOKEN_CALLS`] is everything it may
 //! call.
 
+use chrono::{DateTime, TimeDelta, Utc};
+
 use crate::api::{ApiError, ChangeEvent, DeviceKind, ErrorCode};
 use crate::edit::FieldChange;
+use crate::expectation::Expectation;
+use crate::ids::Login;
+use crate::limits::MAX_AGENT_EXPECTATIONS_PER_DAY;
 use crate::port::{self, Endpoint};
 
 /// What a caller on an agent device may do with one call.
@@ -26,7 +37,8 @@ pub enum AgentAccess {
     /// The call is open to it, as to anyone signed in.
     Allowed,
     /// The call is open to it, but not everything the call can do: see
-    /// [`agent_may_set`].
+    /// [`agent_may_set`] for a decision's fields and
+    /// [`check_expectation_budget`] for setting an expectation.
     Limited,
     /// The call is refused, whatever it asks.
     Denied,
@@ -38,9 +50,10 @@ use AgentAccess::{Allowed, Denied, Limited};
 ///
 /// Denied: answering (an outcome, the "confirm once"), putting a decision
 /// aside or bringing it back, closing one (withdraw, replace, "not a
-/// decision"), settling an inbox draft, expecting something of someone and
-/// every move on an expectation (each is one person's own word to
-/// another), asking a question of someone, every move on one and telling
+/// decision"), settling an inbox draft, every move on an expectation
+/// (agreeing, countering, confirming, withdrawing and the rest: each is
+/// one person's own word to another), asking a question of someone, every
+/// move on one and telling
 /// its threads the answer (only a person asks or answers, and only a
 /// person's own computer acts in T3 Code), every change to the roadmap
 /// (making and changing epics, joining and taking out items, categories,
@@ -64,7 +77,10 @@ use AgentAccess::{Allowed, Denied, Limited};
 /// file: only the owner's own computer hands a meeting in, and only the
 /// owner reads, edits, confirms or discards its drafts),
 /// changing teams, everything about people and devices, and the export. Limited: changing fields, where the decider and
-/// the importance set by hand stay a person's. Everything else is open:
+/// the importance set by hand stay a person's; and setting an expectation
+/// in the person's name (decision D-42), which the register marks as set
+/// by an agent and holds to [`MAX_AGENT_EXPECTATIONS_PER_DAY`] a person a
+/// day. Everything else is open:
 /// filing, finding, reading, describing, commenting, asking for a grading,
 /// and taking and reporting on work.
 ///
@@ -106,7 +122,7 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::ListDrafts::NAME, Allowed),
     (port::ConfirmDraft::NAME, Denied),
     (port::DismissDraft::NAME, Denied),
-    (port::FileExpectation::NAME, Denied),
+    (port::FileExpectation::NAME, Limited),
     (port::ListExpectations::NAME, Allowed),
     (port::ReadExpectation::NAME, Allowed),
     (port::MoveExpectation::NAME, Denied),
@@ -231,8 +247,49 @@ pub fn check_call(kind: DeviceKind, call: &str) -> Result<(), ApiError> {
     }
 }
 
+/// Decides whether agents may set one more expectation in `by`'s name at
+/// `now`: the limit on `fileExpectation`, the second [`Limited`] call.
+///
+/// `all` is every expectation the register holds. Those agents set for
+/// `by` in the last 24 hours are counted, whatever became of them since: a
+/// withdrawn one still reached someone. At
+/// [`MAX_AGENT_EXPECTATIONS_PER_DAY`] the next is refused as
+/// `rate_limited`, with how long until the oldest of them is a day old.
+/// What the person sets themselves is never counted and never refused.
+pub fn check_expectation_budget(
+    all: &[Expectation],
+    by: &Login,
+    now: DateTime<Utc>,
+) -> Result<(), ApiError> {
+    let day = TimeDelta::hours(24);
+    let mut set_at: Vec<DateTime<Utc>> = all
+        .iter()
+        .filter(|expectation| expectation.set_by_agent.is_some() && &expectation.expected_by == by)
+        .map(|expectation| expectation.created_at)
+        .filter(|at| now - *at < day)
+        .collect();
+    if set_at.len() < MAX_AGENT_EXPECTATIONS_PER_DAY {
+        return Ok(());
+    }
+    set_at.sort();
+    // Room opens when the oldest of the last `MAX` leaves the window.
+    let frees_at = set_at[set_at.len() - MAX_AGENT_EXPECTATIONS_PER_DAY] + day;
+    let seconds = (frees_at - now).num_seconds().clamp(1, i64::from(u32::MAX));
+    Err(ApiError {
+        retry_after_seconds: Some(u32::try_from(seconds).unwrap_or(u32::MAX)),
+        ..ApiError::new(
+            ErrorCode::RateLimited,
+            format!(
+                "Agents have already set {MAX_AGENT_EXPECTATIONS_PER_DAY} expectations for {by} \
+                 in the last 24 hours, which is the most they may. {by} can set more in PR \
+                 Status."
+            ),
+        )
+    })
+}
+
 /// Decides whether a caller on a device of this kind may make these
-/// changes to a decision's fields: the limit on the one [`Limited`] call.
+/// changes to a decision's fields: the limit on the first [`Limited`] call.
 pub fn check_changes(kind: DeviceKind, changes: &[FieldChange]) -> Result<(), ApiError> {
     match kind {
         DeviceKind::Person => return Ok(()),
@@ -309,7 +366,7 @@ mod tests {
             | "readQaCoverage"
             | "readFeed"
             | "health" => Allowed,
-            "updateDecision" => Limited,
+            "updateDecision" | "fileExpectation" => Limited,
             "recordOutcome"
             | "confirmPlan"
             | "defer"
@@ -326,7 +383,6 @@ mod tests {
             | "createDevice"
             | "revokeDevice"
             | "export"
-            | "fileExpectation"
             | "moveExpectation"
             | "putTeam"
             | "removeTeam"
@@ -409,6 +465,102 @@ mod tests {
             assert!(error.message.contains("agent"), "{}", error.message);
             assert_eq!(check_call(DeviceKind::Person, call), Ok(()));
         }
+    }
+
+    #[test]
+    fn should_let_an_agent_set_an_expectation_and_make_no_move_on_one() {
+        assert_eq!(agent_access("fileExpectation"), Some(Limited));
+        assert_eq!(check_call(DeviceKind::Agent, "fileExpectation"), Ok(()));
+        // Agreeing, countering, confirming, withdrawing: all one call, and
+        // a person's.
+        let error = check_call(DeviceKind::Agent, "moveExpectation").unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotAllowed);
+        assert!(
+            error.message.contains("moveExpectation"),
+            "{}",
+            error.message
+        );
+        for call in ["putTeam", "removeTeam"] {
+            assert!(check_call(DeviceKind::Agent, call).is_err(), "{call}");
+        }
+        for call in [
+            "listExpectations",
+            "readExpectation",
+            "traceExpectation",
+            "listTeams",
+        ] {
+            assert_eq!(check_call(DeviceKind::Agent, call), Ok(()), "{call}");
+        }
+        // Only these two calls are limited: a third is a change to make
+        // here, by someone who means it.
+        let limited: Vec<&str> = AGENT_ACCESS
+            .iter()
+            .filter(|(_, access)| *access == Limited)
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(limited, ["updateDecision", "fileExpectation"]);
+    }
+
+    #[test]
+    fn should_hold_agents_to_so_many_expectations_a_person_a_day() {
+        use chrono::TimeZone;
+
+        use crate::expectation::SetByAgent;
+        use crate::expectation::testing::{day, expectation};
+
+        let now = Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).unwrap();
+        let mark = || {
+            Some(SetByAgent {
+                computer: Some("decide on Sam's Mac".to_owned()),
+                thread: None,
+            })
+        };
+        // `hours` ago, by `by`, through an agent or not.
+        let made = |number: u64, by: &str, hours: i64, agent: bool| {
+            let mut one = expectation(number, by, "bruno", day(2027, 1, 15));
+            one.created_at = now - TimeDelta::hours(hours);
+            one.set_by_agent = if agent { mark() } else { None };
+            one
+        };
+        let sam = login("sam");
+        assert_eq!(check_expectation_budget(&[], &sam, now), Ok(()));
+
+        // One short of the most, spread over the day: the oldest is 23
+        // hours old, then one for each hour before that.
+        let most = MAX_AGENT_EXPECTATIONS_PER_DAY as u64;
+        let mut all: Vec<Expectation> = (1..most)
+            .map(|n| made(n, "sam", 24 - n as i64, true))
+            .collect();
+        // What does not count: the person's own, another person's agents,
+        // and one an agent set more than a day ago.
+        all.push(made(100, "sam", 1, false));
+        all.push(made(101, "ana", 1, true));
+        all.push(made(102, "sam", 24, true));
+        all.push(made(103, "sam", 400, true));
+        assert_eq!(check_expectation_budget(&all, &sam, now), Ok(()));
+
+        // The last one fills it. A withdrawn one counts: it reached someone.
+        let mut last = made(104, "SAM", 0, true);
+        last.state = crate::expectation::State::Withdrawn;
+        all.push(last);
+        let error = check_expectation_budget(&all, &sam, now).unwrap_err();
+        assert_eq!(error.code, ErrorCode::RateLimited);
+        assert_eq!(
+            error.message,
+            format!(
+                "Agents have already set {most} expectations for sam in the last 24 hours, \
+                 which is the most they may. sam can set more in PR Status."
+            )
+        );
+        // Room opens when the oldest in the window, 23 hours old, is a day
+        // old.
+        assert_eq!(error.retry_after_seconds, Some(3600));
+        assert_eq!(
+            check_expectation_budget(&all, &sam, now + TimeDelta::hours(1)),
+            Ok(())
+        );
+        // Another person's agents have a day of their own.
+        assert_eq!(check_expectation_budget(&all, &login("ana"), now), Ok(()));
     }
 
     #[test]

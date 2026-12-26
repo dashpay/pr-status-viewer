@@ -4,7 +4,7 @@
 //!
 //! | Change | By a person | By the import or the machine |
 //! | --- | --- | --- |
-//! | [`Epic::apply`]: title, summary, category, state, project, GitHub issue, areas | made, and the field is then held | made, unless the field is held: then skipped |
+//! | [`Epic::apply`]: title, summary, category, state, project, GitHub issue, areas, version | made, and the field is then held | made, unless the field is held: then skipped |
 //! | [`Epic::join`] | made; the item is forgotten as taken out | made, unless a person took the item out: then skipped |
 //! | [`Epic::leave`] | made; the item is remembered as taken out (refused when no more can be remembered) | never made: skipped. Only a person takes something out |
 //! | [`Epic::see`] (what an app saw of its GitHub issue) | not a person's | the import's: noted, and nothing else of the epic follows it |
@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Area, Epic, EpicState, IssueRef, Item, Join, Observed, Sighting, Source, area_set, holder_of,
+    release,
 };
 use crate::ids::{CategoryName, EpicId, Repo};
 use crate::limits::{MAX_EPIC_ITEMS, MAX_EPIC_LEFT_OUT};
@@ -56,6 +57,10 @@ pub enum EpicChange {
     /// The areas it is in, each at most once, or none (its area is then
     /// guessed from its project).
     Areas(Vec<Area>),
+    /// The version it is planned for, as people say it ("Platform
+    /// v5.2.0"): one line of at most 60 characters. Or none: its version
+    /// is then guessed from the milestone of its GitHub issue.
+    Release(Option<String>),
 }
 
 impl EpicChange {
@@ -69,6 +74,7 @@ impl EpicChange {
             EpicChange::Anchor(_) => EpicField::Anchor,
             EpicChange::State(_) => EpicField::State,
             EpicChange::Areas(_) => EpicField::Areas,
+            EpicChange::Release(_) => EpicField::Release,
         }
     }
 }
@@ -105,6 +111,8 @@ pub enum EpicField {
     Items,
     /// The areas it is in.
     Areas,
+    /// The version it is planned for.
+    Release,
 }
 
 impl EpicField {
@@ -119,6 +127,7 @@ impl EpicField {
             EpicField::State => "the state",
             EpicField::Items => "what belongs to it",
             EpicField::Areas => "the areas",
+            EpicField::Release => "the version",
         }
     }
 }
@@ -211,6 +220,7 @@ impl Epic {
             EpicField::Project => self.held.project,
             EpicField::Anchor => self.held.anchor,
             EpicField::Areas => self.held.areas,
+            EpicField::Release => self.held.release,
             EpicField::Items => false,
         }
     }
@@ -224,6 +234,7 @@ impl Epic {
             EpicField::Project => self.held.project = true,
             EpicField::Anchor => self.held.anchor = true,
             EpicField::Areas => self.held.areas = true,
+            EpicField::Release => self.held.release = true,
             EpicField::Items => {}
         }
     }
@@ -253,6 +264,9 @@ impl Epic {
             EpicChange::State(StateKind::Done) => self.state = EpicState::Done { at: now },
             EpicChange::State(StateKind::Dropped) => self.state = EpicState::Dropped { at: now },
             EpicChange::Areas(areas) => self.areas = area_set(&areas),
+            EpicChange::Release(text) => {
+                self.release = text.as_deref().and_then(release::clean);
+            }
         }
     }
 
@@ -647,6 +661,7 @@ mod tests {
                 project: true,
                 anchor: true,
                 areas: false,
+                release: false,
             }
         );
 
@@ -1457,6 +1472,96 @@ mod tests {
             serde_json::to_value(EpicChange::Areas(vec![Area::Mobile])).unwrap(),
             serde_json::json!({"field": "areas", "value": ["mobile"]})
         );
+    }
+
+    #[test]
+    fn should_set_the_version_a_person_chose_and_guess_it_from_the_milestone_otherwise() {
+        // Imported from an issue in the milestone v5.2 of dashpay/platform.
+        let mut epic = imported(1, 7005);
+        assert_eq!(epic.release, None);
+        assert_eq!(
+            epic.effective_release(),
+            (Some("Platform v5.2".to_owned()), true)
+        );
+
+        // A person sets it, kept with one space between its words: held.
+        change(
+            &mut epic,
+            &person("sam"),
+            18,
+            vec![EpicChange::Release(Some("  Platform   v5.3.0 ".to_owned()))],
+        )
+        .unwrap();
+        assert_eq!(epic.release.as_deref(), Some("Platform v5.3.0"));
+        assert!(epic.held.release && epic.holds(EpicField::Release));
+        assert_eq!(
+            epic.effective_release(),
+            (Some("Platform v5.3.0".to_owned()), false)
+        );
+        let skipped = change(
+            &mut epic,
+            &Source::Machine,
+            19,
+            vec![EpicChange::Release(Some("Platform v6".to_owned()))],
+        )
+        .unwrap();
+        assert_eq!(
+            skipped,
+            vec![Skipped {
+                field: EpicField::Release,
+                reason: "A person set the version by hand, so it is not changed automatically."
+                    .to_owned(),
+            }]
+        );
+
+        // One that is too long is refused, and nothing changes.
+        let refused = change(
+            &mut epic,
+            &person("sam"),
+            20,
+            vec![EpicChange::Release(Some("v".repeat(61)))],
+        );
+        let Err(EpicError::Invalid(problems)) = refused else {
+            panic!("expected a refusal, got {refused:?}");
+        };
+        assert_eq!(problems[0].field, "release");
+        assert_eq!(epic.release.as_deref(), Some("Platform v5.3.0"));
+
+        // A person says none (nothing but spaces is none too): guessed
+        // from the milestone again, and still held.
+        change(
+            &mut epic,
+            &person("ana"),
+            21,
+            vec![EpicChange::Release(Some("  ".to_owned()))],
+        )
+        .unwrap();
+        assert!(epic.release.is_none() && epic.held.release);
+        assert_eq!(
+            epic.effective_release(),
+            (Some("Platform v5.2".to_owned()), true)
+        );
+
+        // No GitHub issue, or one in no milestone: no version at all.
+        assert_eq!(
+            super::super::testing::epic(2, "sam").effective_release(),
+            (None, false)
+        );
+        let mut unplanned = imported(3, 7006);
+        let mut later = super::super::testing::seen(7006, "Epic: backups", true);
+        later.milestone = None;
+        assert!(unplanned.see(later));
+        assert_eq!(unplanned.effective_release(), (None, false));
+
+        assert_eq!(
+            serde_json::to_value(EpicChange::Release(Some("Core v24".to_owned()))).unwrap(),
+            serde_json::json!({"field": "release", "value": "Core v24"})
+        );
+        assert_eq!(
+            serde_json::from_str::<EpicChange>(r#"{"field":"release","value":null}"#).unwrap(),
+            EpicChange::Release(None)
+        );
+        assert_eq!(EpicField::Release.label(), "the version");
     }
 
     #[test]

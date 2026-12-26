@@ -1,187 +1,115 @@
-// Goals: each category of the roadmap as a goal, and "No category" while it
-// has open epics. Read from the team's register, so it is the same in the
-// desktop app, on a phone and on the service's web page.
+// Goals: the roadmap by version. Read from the team's register, so it is the
+// same in the desktop app, on a phone and on the service's web page.
 //
 // A bar with the area (every area, Mobile, Platform or Core: the choice the
-// Roadmap screen remembers too) and how many goals there are. At the top,
-// "Decide these first": the open decisions that free the most, as the
-// backend orders them. Then one card per goal, in the backend's order: its
-// title, its areas and "Yours" when the viewer decides an open decision in
-// its way; how complete it is ("2 of 4 epics done · 9 of 14 items done") with
-// a meter; "Done", every finished item on one line, oldest first, each with
-// its day; "Left", the open items epic by epic, then the open epics with no
-// work listed yet; "Open decisions: N", "Open questions: N" and "Open
-// expectations: N", each a button that shows those records as their own rows;
-// and the goal's epics as compact rows that open the epic.
+// Roadmap screen remembers too), the category (every category, or one) and how
+// many versions there are. Then one section per version, in the backend's
+// order: its name ("Platform v5.2.0"), how far it has got and how many of its
+// epics are done; and under it one line per epic: its title, where it stands
+// when it is not open, how far it has got with a meter ("62% done · 3 left"),
+// and what is in its way, only when something is. Last, "No version yet": the
+// epics nobody planned for a version.
 //
-// Which items are done or left, and their order, are the backend's
-// `PartDetail`; the figures are its `Rollup`. Nothing here works either out.
-// It is read again whenever the roadmap, a decision, a question or an
-// expectation changes. Without the team's service it says so in one line.
+// A press on an epic's line shows its tasks under it, and hides them again:
+// what is left, then what is done, then what was dropped, each an issue or a
+// pull request that opens on GitHub or a decision, a question or an
+// expectation that opens its page here. Under the tasks: "Open epic" (its page
+// has "What's left?", QA, what is in its way and everything else about it) and
+// "Set version".
 //
-// QA and "What's left?": the bar has "Test everything" in the area it shows;
-// a category's card has "What's left?" and "Start QA" in its header
-// (`actions`; "No category" has neither, as nothing can be asked of it
-// together), and every card one line under its progress, "QA on a local
-// network: 9 of 15 epics covered, …" (`extra`); each epic row says what QA
-// showed of it. All of it is a chunk of its own (`QaLazy.tsx`,
-// `WhatsLeftLazy.tsx`), and what QA has shown is read ONCE for the screen
-// (`loadQaCoverage` of everything in its area), never per card: the counts are
-// core's (`QaRollup`, `CategoryQa`).
+// Nothing here works a figure or an order out. Which version an epic is in,
+// the order of the versions and of their epics, and every share are the
+// backend's (`RoadmapView.releases`, `EpicView.percent`); an epic's tasks and
+// their order are too (`EpicView.tasks`, read when the epic is opened). It is
+// read again whenever the roadmap, a decision, a question or an expectation
+// changes. Without the team's service it says so in one line.
 
-import { memo, useEffect, useId, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNow } from "../../lib/useNow";
 import { GOALS } from "../nav";
 import { ROADMAP_NEEDS_SERVICE, useDecisions } from "../state/store";
-import type { EpicItem, EpicView, InTheWay, PartDetail, PartItem, RoadmapArea, RoadmapView, Rollup } from "../types";
+import type { EpicItem, EpicView, PartItem, ReleaseView, RoadmapArea, RoadmapView } from "../types";
 import { ROADMAP_AREAS } from "../types";
 import { useOpenDecision, useOpenEpic, useOpenExpectation, useOpenQuestion } from "../useNav";
-import { ALL_AREAS_LABEL, ROADMAP_AREA_LABEL, areasText, doneText, itemText, itemUrl } from "../lib/roadmapText";
+import { ALL_AREAS_LABEL, ROADMAP_AREA_LABEL, inTheWayText, itemUrl } from "../lib/roadmapText";
 import {
-  DECIDE_FIRST_HINT,
-  decideFirstErrorText,
-  NOTHING_DONE,
-  NOTHING_IN_THE_WAY,
-  NOTHING_LEFT,
-  NO_CATEGORY_GOAL,
+  ALL_CATEGORIES_LABEL,
+  LOADING_TASKS,
   NO_WORK_LISTED,
-  YOURS_HINT,
-  byEpic,
-  completionText,
-  decisionsInTheWayText,
-  doneItemText,
-  goalCountText,
-  goalProgress,
-  leftStateText,
-  meterValueText,
-  milestoneText,
-  noGoalsText,
-  shareText,
-  shortDayText,
+  TASKS_NOT_SENT,
+  TASK_PART_LABEL,
+  VERSIONS_NOT_SENT,
+  epicProgressText,
+  epicVersionText,
+  noVersionsText,
+  percentText,
   shortItemText,
-  wayButtonText,
-  type WayKind,
+  taskLabel,
+  taskParts,
+  taskStateText,
+  versionCountText,
+  versionEpicsText,
+  versionTitle,
 } from "../lib/goalText";
-import { DecisionRow } from "./DecisionRow";
-import { EpicQaLineLazy, GoalQaLineLazy, StartQaOnGoalLazy, TestEverythingButton } from "./QaLazy";
-import { WhatsLeftOnCategory } from "./WhatsLeftLazy";
-import { ExpectationRow } from "./ExpectationRow";
+import { SetVersionDialog } from "./EpicDialogs";
 import { EmptyLine, onRowKeys, Toolbar } from "./ListParts";
 import { EpicStatePill } from "./Marks";
 import { ExternalLink } from "./PrLine";
-import { QuestionRow } from "./QuestionRow";
 import "./DecisionRow.css";
 import "./Goals.css";
 
-/** One goal as the screen shows it: a category, or the epics in none. */
-interface GoalPart {
-  key: string;
-  /** The category's name; null for the epics in none. */
-  category: string | null;
-  title: string;
-  summary: string | null;
-  epics: EpicView[];
-  rollup: Rollup;
-  detail: PartDetail | undefined;
-}
-
-/** The goals of a roadmap read, in the backend's order: every category, then "No category" while it has open epics. */
-function goalsOf(view: RoadmapView): GoalPart[] {
-  const parts: GoalPart[] = view.categories.map((entry) => ({
-    key: `category:${entry.category.name}`,
-    category: entry.category.name,
-    title: entry.category.title,
-    summary: entry.category.summary,
-    epics: entry.epics,
-    rollup: entry.rollup,
-    detail: entry.detail,
-  }));
-  if (view.uncategorizedRollup.epics.open > 0) {
-    parts.push({
-      key: "uncategorized",
-      category: null,
-      title: NO_CATEGORY_GOAL,
-      summary: null,
-      epics: view.uncategorized,
-      rollup: view.uncategorizedRollup,
-      detail: view.uncategorizedDetail,
-    });
-  }
-  return parts;
+/** Every epic of a roadmap read, by its id: the versions name their epics by id. */
+function epicsById(view: RoadmapView): Map<string, EpicView> {
+  const found = new Map<string, EpicView>();
+  for (const part of view.categories) for (const epic of part.epics) found.set(epic.epic.id, epic);
+  for (const epic of view.uncategorized) found.set(epic.epic.id, epic);
+  return found;
 }
 
 export function Goals() {
   const goals = useDecisions((s) => s.goals);
   const area = useDecisions((s) => s.roadmap.area);
   const load = useDecisions((s) => s.loadGoals);
-  const loadFirst = useDecisions((s) => s.loadDecideFirst);
   const setArea = useDecisions((s) => s.setRoadmapArea);
+  const setCategory = useDecisions((s) => s.setGoalsCategory);
   const changes = useDecisions((s) => s.roadmapChanges);
-  const loadQa = useDecisions((s) => s.loadQaCoverage);
-  const runChanges = useDecisions((s) => s.roadmapRunChanges);
   const areaId = useId();
+  const categoryId = useId();
+  const category = goals.category;
 
-  // Read when the screen opens, and again whenever something it shows may have changed, or the area does.
+  // Read when the screen opens, and again whenever something it shows may have changed, or what it is asked for does.
   useEffect(() => {
     void load();
-  }, [load, changes, area]);
-  useEffect(() => {
-    void loadFirst();
-  }, [loadFirst, changes]);
+  }, [load, changes, area, category]);
 
   const view = goals.view;
-  const parts = view ? goalsOf(view) : [];
+  const epics = useMemo(() => (view ? epicsById(view) : new Map<string, EpicView>()), [view]);
   const shown = view != null && !goals.unavailable && !goals.error;
-
-  // What QA has shown, read once for the whole screen (every card and epic row reads it from the store), in the area shown.
-  useEffect(() => {
-    if (shown) void loadQa(area ? { kind: "everything", area } : { kind: "everything" });
-  }, [loadQa, shown, area, changes, runChanges]);
+  const categories = view?.categories.map((part) => part.category) ?? [];
+  // A category with no epic in the area shown is not listed by the backend: its title is kept from when it was.
+  const titles = useRef(new Map<string, string>());
+  for (const held of categories) titles.current.set(held.name, held.title);
+  const categoryTitle = category ? (titles.current.get(category) ?? category) : null;
+  // The versions other epics are planned for, to choose from when one is set.
+  const known = useMemo(() => (view?.releases ?? []).flatMap((release) => (release.release ? [release.release] : [])), [view]);
 
   let body: ReactNode;
   if (goals.unavailable) body = <EmptyLine>{ROADMAP_NEEDS_SERVICE}</EmptyLine>;
   else if (goals.error) body = <EmptyLine>{goals.error}</EmptyLine>;
   else if (!view) body = <EmptyLine>Loading goals…</EmptyLine>;
-  else
-    body = (
-      <>
-        <DecideFirst />
-        {parts.length === 0 ? (
-          <EmptyLine>{noGoalsText(area)}</EmptyLine>
-        ) : (
-          parts.map((part) => (
-            <GoalCard
-              key={part.key}
-              title={part.title}
-              summary={part.summary}
-              epics={part.epics}
-              rollup={part.rollup}
-              detail={part.detail}
-              actions={
-                part.category != null ? (
-                  <>
-                    <WhatsLeftOnCategory category={part.category} title={part.title} />
-                    <StartQaOnGoalLazy category={part.category} title={part.title} area={area} />
-                  </>
-                ) : undefined
-              }
-              extra={<GoalQaLineLazy category={part.category} area={area} />}
-              epicActions={epicQaLine}
-            />
-          ))
-        )}
-      </>
-    );
+  else if (!view.releases) body = <EmptyLine>{VERSIONS_NOT_SENT}</EmptyLine>;
+  else if (view.releases.length === 0) body = <EmptyLine>{noVersionsText(area, categoryTitle)}</EmptyLine>;
+  else body = view.releases.map((release) => <Version key={release.release ?? ""} release={release} epics={epics} known={known} />);
 
   return (
     <section className="dl-screen" aria-label="Goals" onKeyDown={onRowKeys}>
-      <Toolbar actions={shown ? <TestEverythingButton area={area} /> : undefined}>
+      <Toolbar>
         <label className="sr-only" htmlFor={areaId}>
           Area
         </label>
         <select
           id={areaId}
-          className="input gl-area"
+          className="input gl-pick"
           value={area ?? ""}
           onChange={(event) => void setArea((event.target.value || null) as RoadmapArea | null)}
         >
@@ -192,42 +120,91 @@ export function Goals() {
             </option>
           ))}
         </select>
-        {shown && <span className="dim">{goalCountText(parts.length)}</span>}
+        <label className="sr-only" htmlFor={categoryId}>
+          Category
+        </label>
+        <select id={categoryId} className="input gl-pick" value={category ?? ""} onChange={(event) => setCategory(event.target.value || null)}>
+          <option value="">{ALL_CATEGORIES_LABEL}</option>
+          {/* The one chosen stays when the backend no longer lists it, so it can be changed. */}
+          {category && !categories.some((held) => held.name === category) && <option value={category}>{categoryTitle}</option>}
+          {categories.map((choice) => (
+            <option key={choice.name} value={choice.name}>
+              {choice.title}
+            </option>
+          ))}
+        </select>
+        {shown && view.releases && <span className="dim">{versionCountText(view.releases.filter((release) => release.release != null).length)}</span>}
       </Toolbar>
       {body}
     </section>
   );
 }
 
-/** An epic row's QA line, from the screen's one read. */
-function epicQaLine(view: EpicView): ReactNode {
-  return <EpicQaLineLazy epic={view.epic.id} load={false} />;
-}
-
-/** "Decide these first": the open decisions that free the most, as the backend ordered them. Nothing when there are none. */
-function DecideFirst() {
-  const first = useDecisions((s) => s.decideFirst);
-  const openDecision = useOpenDecision();
-  const now = useNow();
+/** One version: its name, how far it has got, and its epics. */
+function Version({ release, epics, known }: { release: ReleaseView; epics: Map<string, EpicView>; known: string[] }) {
   const titleId = useId();
-  if (first.items.length === 0 && !first.error) return null;
+  // The epics with no version are not one piece of work: only how many of them are done is said.
+  const share = release.release == null ? null : percentText(release.percent);
   return (
-    <section className="gl-first" aria-labelledby={titleId}>
-      <h3 className="gl-first__title" id={titleId}>
-        Decide these first
-      </h3>
-      <p className="gl-first__hint dim">{DECIDE_FIRST_HINT}</p>
-      {first.error && <EmptyLine>{decideFirstErrorText(first.error)}</EmptyLine>}
-      <div className="gl-first__rows">
-        {first.items.map((view) => (
-          <DecisionRow key={view.decision.id} view={view} now={now} onOpen={(id) => openDecision(id, GOALS)} />
-        ))}
+    <section className="gl-version" aria-labelledby={titleId}>
+      <header className="gl-version__head">
+        <h3 className="gl-version__title" id={titleId}>
+          {versionTitle(release)}
+        </h3>
+        {share && <span className="gl-version__share">{share}</span>}
+        <span className="gl-version__epics dim">{versionEpicsText(release)}</span>
+      </header>
+      <div className="gl-epics">
+        {release.epics.map((id) => {
+          const view = epics.get(id);
+          return view ? <EpicLine key={id} view={view} known={known} /> : null;
+        })}
       </div>
     </section>
   );
 }
 
-/** Opens what an item is: an issue or a pull request on GitHub (a link), anything else on its page here. */
+/** One epic: a line that says how far it has got, and its tasks under it once it is pressed. */
+const EpicLine = memo(function EpicLine({ view, known }: { view: EpicView; known: string[] }) {
+  const [open, setOpen] = useState(false);
+  const base = useId();
+  const epic = view.epic;
+  const progress = epicProgressText(view);
+  const way = inTheWayText(view);
+  return (
+    <div className="gl-epic">
+      <button
+        type="button"
+        id={`${base}-line`}
+        className="dl-row gl-epic__line"
+        data-dl-row={epic.id}
+        aria-expanded={open}
+        aria-controls={open ? `${base}-tasks` : undefined}
+        onClick={() => setOpen((was) => !was)}
+      >
+        {/* The spaces between parts keep the line's accessible name readable; the layout ignores them. */}
+        <span className="gl-epic__name">
+          <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" className="gl-epic__chevron">
+            <path d="M3.5 2 L7 5 L3.5 8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span className="gl-epic__title">{epic.title}</span> {epic.state.state !== "open" && <EpicStatePill state={epic.state.state} />}{" "}
+          {way && <span className="gl-epic__way">{way}</span>}
+        </span>{" "}
+        <span className="gl-epic__progress">
+          {view.percent != null && (
+            <span className="meter gl-epic__meter" aria-hidden="true">
+              <span className="fill" style={{ width: `${view.percent}%` }} />
+            </span>
+          )}
+          {progress && <span className={view.percent == null ? "gl-epic__share dim" : "gl-epic__share"}>{progress}</span>}
+        </span>
+      </button>
+      {open && <Tasks id={`${base}-tasks`} labelledBy={`${base}-line`} view={view} known={known} />}
+    </div>
+  );
+});
+
+/** Opens what a task is: a decision, a question or an expectation on its page here. An issue or a pull request is a link. */
 function useOpenItem(): (item: EpicItem) => void {
   const openDecision = useOpenDecision();
   const openQuestion = useOpenQuestion();
@@ -239,340 +216,77 @@ function useOpenItem(): (item: EpicItem) => void {
   };
 }
 
-export interface GoalCardProps {
-  title: string;
-  summary: string | null;
-  /** Every epic of the goal, as the backend ordered them. */
-  epics: EpicView[];
-  rollup: Rollup;
-  /** What it has done and has left. Absent from a service older than it. */
-  detail: PartDetail | undefined;
-  /** Buttons at the end of the card's header ("What's left?", "Start QA"). */
-  actions?: ReactNode;
-  /** One more line under the progress ("QA on a local network: …"). */
-  extra?: ReactNode;
-  /** What goes beside each epic row (its QA line). */
-  epicActions?: (view: EpicView) => ReactNode;
-}
-
-/** One goal: its title, areas and progress, what is done, what is left, what is in its way, and its epics. */
-export function GoalCard({ title, summary, epics, rollup, detail, actions, extra, epicActions }: GoalCardProps) {
-  const titleId = useId();
+/** An opened epic: its tasks as the backend ordered them, then "Open epic" and "Set version". */
+function Tasks({ id, labelledBy, view, known }: { id: string; labelledBy: string; view: EpicView; known: string[] }) {
+  const epic = view.epic;
+  const load = useDecisions((s) => s.loadEpic);
+  const changes = useDecisions((s) => s.roadmapChanges);
+  const one = useDecisions((s) => s.epics[epic.id]);
+  const missing = useDecisions((s) => s.epicMissing[epic.id]);
   const openEpic = useOpenEpic();
-  const progress = goalProgress(rollup);
-  const share = shareText(progress);
-  const go = (id: string) => openEpic(id, GOALS);
+  const [setting, setSetting] = useState(false);
+  const version = epicVersionText(view);
+
+  // Its tasks come with the answer about this one epic: read when it is opened, and again when the roadmap changes.
+  useEffect(() => {
+    void load(epic.id);
+  }, [load, epic.id, changes]);
+
+  let body: ReactNode;
+  if (!one) body = <p className="gl-tasks__note dim">{missing ?? LOADING_TASKS}</p>;
+  else if (!one.tasks) body = <p className="gl-tasks__note dim">{TASKS_NOT_SENT}</p>;
+  else if (one.tasks.length === 0) body = <p className="gl-tasks__note dim">{NO_WORK_LISTED}</p>;
+  else body = taskParts(one.tasks).map(({ part, tasks }, index) => <TaskPartList key={`${part}:${index}`} title={TASK_PART_LABEL[part]} tasks={tasks} />);
+
   return (
-    <section className="gl-goal" aria-labelledby={titleId}>
-      <header className="gl-goal__head">
-        <div className="gl-goal__name">
-          <h3 className="gl-goal__title" id={titleId}>
-            {title}
-          </h3>
-          {detail?.yours && (
-            <span className="dl-tag gl-goal__yours" title={YOURS_HINT}>
-              Yours
-            </span>
-          )}
-        </div>
-        {actions && <div className="gl-goal__actions">{actions}</div>}
-      </header>
-      <p className="gl-goal__areas">{rollup.areas.length > 0 ? areasText(rollup.areas) : "No area yet"}</p>
-      {summary && <p className="gl-goal__summary selectable">{summary}</p>}
-      <div className="gl-progress">
-        {progress.share != null && (
-          <div
-            className="meter gl-progress__meter"
-            role="meter"
-            aria-label={`How complete ${title} is`}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(progress.share * 100)}
-            aria-valuetext={meterValueText(progress) ?? undefined}
-          >
-            <div className="fill" style={{ width: `${Math.round(progress.share * 100)}%` }} />
-          </div>
-        )}
-        {share && <span className="gl-progress__share">{share}</span>}
-        <span className="gl-progress__text">{completionText(progress)}</span>
+    <div id={id} className="gl-tasks" role="region" aria-labelledby={labelledBy}>
+      {body}
+      <div className="gl-tasks__foot">
+        <button type="button" className="btn" onClick={() => openEpic(epic.id, GOALS)}>
+          Open epic
+        </button>
+        <button type="button" className="btn ghost" aria-haspopup="dialog" onClick={() => setSetting(true)}>
+          {version ? "Change version" : "Set version"}
+        </button>
+        {version && view.releaseGuessed && <span className="gl-tasks__version dim">{version}</span>}
       </div>
-      {extra}
-      {detail && (
-        <>
-          <DoneLine done={detail.done} />
-          <LeftList left={detail.left} empty={detail.emptyEpics} epics={epics} onOpenEpic={go} />
-        </>
-      )}
-      <WayButtons way={rollup.inTheWay} />
-      <EpicList epics={epics} onOpen={go} actions={epicActions} />
-    </section>
+      {setting && <SetVersionDialog view={view} known={known} onClose={() => setSetting(false)} />}
+    </div>
   );
 }
 
-/** An item's reference, opening it: an issue or a pull request on GitHub, anything else on its page here. */
-function ItemRef({ item, className, label, children }: { item: EpicItem; className: string; label?: string; children: ReactNode }) {
-  const openItem = useOpenItem();
-  const url = itemUrl(item);
-  if (url) {
-    return (
-      <ExternalLink href={url} className={className}>
-        {label && <span className="sr-only">{label}</span>}
-        <span aria-hidden={label ? true : undefined}>{children}</span>
-      </ExternalLink>
-    );
-  }
-  return (
-    <button type="button" className={className} aria-label={label} onClick={() => openItem(item)}>
-      {children}
-    </button>
-  );
-}
-
-/** Every finished item on one line, oldest first, each with its day. */
-function DoneLine({ done }: { done: PartItem[] }) {
+/** One part of an epic's tasks: "Left 3", then each task. */
+function TaskPartList({ title, tasks }: { title: string; tasks: PartItem[] }) {
   const titleId = useId();
+  const openItem = useOpenItem();
   const now = useNow();
   return (
     <div className="gl-part" role="group" aria-labelledby={titleId}>
       <h4 className="gl-part__title" id={titleId}>
-        Done <span className="dl-fold__count">{done.length}</span>
+        {title} <span className="dl-fold__count">{tasks.length}</span>
       </h4>
-      {done.length === 0 ? (
-        <p className="gl-none dim">{NOTHING_DONE}</p>
-      ) : (
-        <ol className="gl-done">
-          {done.map((entry) => {
-            const day = shortDayText(entry.at, now);
-            const full = doneItemText(entry, now);
-            return (
-              <li key={`${entry.epic}:${itemText(entry.item)}`} className="gl-done__item" title={full}>
-                <ItemRef item={entry.item} className="gl-chip" label={full}>
-                  <span className="gl-chip__body">
-                    <span className="mono gl-chip__ref">{shortItemText(entry.item)}</span>
-                    {entry.title && <span className="gl-chip__title">{entry.title}</span>}
-                    {day && <span className="gl-chip__day">{day}</span>}
-                  </span>
-                </ItemRef>
-              </li>
-            );
-          })}
-        </ol>
-      )}
-    </div>
-  );
-}
-
-/** The open items epic by epic, then the open epics with nothing in them yet. */
-function LeftList({ left, empty, epics, onOpenEpic }: { left: PartItem[]; empty: string[]; epics: EpicView[]; onOpenEpic(id: string): void }) {
-  const titleId = useId();
-  const titleOf = (id: string) => epics.find((view) => view.epic.id === id)?.epic.title ?? id;
-  const groups = byEpic(left);
-  return (
-    <div className="gl-part" role="group" aria-labelledby={titleId}>
-      <h4 className="gl-part__title" id={titleId}>
-        Left <span className="dl-fold__count">{left.length}</span>
-      </h4>
-      {groups.length === 0 && empty.length === 0 && <p className="gl-none dim">{NOTHING_LEFT}</p>}
-      {groups.map((group, index) => (
-        <div key={`${group.epic}:${index}`} className="gl-left">
-          <button type="button" className="dl-textlink gl-left__epic" onClick={() => onOpenEpic(group.epic)}>
-            {titleOf(group.epic)}
-          </button>
-          <ul className="gl-left__items">
-            {group.items.map((entry) => (
-              <li key={itemText(entry.item)} className="gl-left__item">
-                <ItemRef item={entry.item} className="dl-textlink mono gl-left__ref">
-                  {shortItemText(entry.item)}
-                </ItemRef>{" "}
-                {entry.title && <span className="gl-left__title selectable">{entry.title}</span>}{" "}
-                <span className={`gl-left__state ${entry.state}`}>{leftStateText(entry)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-      {empty.length > 0 && (
-        <div className="gl-left">
-          <p className="gl-left__empty">{NO_WORK_LISTED}</p>
-          <ul className="gl-left__items">
-            {empty.map((id) => (
-              <li key={id} className="gl-left__item">
-                <button type="button" className="dl-textlink" onClick={() => onOpenEpic(id)}>
-                  {titleOf(id)}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </div>
-  );
-}
-
-const WAY_KINDS: readonly WayKind[] = ["decisions", "questions", "expectations"];
-
-/** "Open decisions: 2" and the rest, each a button that shows those records as their own rows, and hides them again. */
-function WayButtons({ way }: { way: InTheWay }) {
-  const [open, setOpen] = useState<WayKind | null>(null);
-  const listId = useId();
-  const buttonId = useId();
-  const total = way.decisions.length + way.questions.length + way.expectations.length;
-  const openCount = open ? way[open].length : 0;
-  // A list whose count went down to none closes, so it never comes back open by itself.
-  useEffect(() => {
-    if (open && openCount === 0) setOpen(null);
-  }, [open, openCount]);
-  if (total === 0) return <p className="gl-none dim">{NOTHING_IN_THE_WAY}</p>;
-  return (
-    <div className="gl-part">
-      <div className="gl-way" role="group" aria-label="In its way">
-        {WAY_KINDS.map((kind) => {
-          const count = way[kind].length;
-          if (count === 0) {
-            return (
-              <span key={kind} className="gl-way__none">
-                {wayButtonText(kind, 0)}
-              </span>
-            );
-          }
+      <ul className="gl-part__tasks">
+        {tasks.map((task) => {
+          const url = itemUrl(task.item);
+          const short = shortItemText(task.item);
           return (
-            <button
-              key={kind}
-              id={`${buttonId}-${kind}`}
-              type="button"
-              className="btn gl-way__button"
-              aria-expanded={open === kind}
-              aria-controls={open === kind ? listId : undefined}
-              onClick={() => setOpen((shown) => (shown === kind ? null : kind))}
-            >
-              {wayButtonText(kind, count)}
-            </button>
+            <li key={short} className="gl-task">
+              {url ? (
+                <ExternalLink href={url} className="mono gl-task__ref">
+                  <span className="sr-only">{taskLabel(task)}</span>
+                  <span aria-hidden="true">{short}</span>
+                </ExternalLink>
+              ) : (
+                <button type="button" className="dl-textlink mono gl-task__ref" aria-label={taskLabel(task)} onClick={() => openItem(task.item)}>
+                  {short}
+                </button>
+              )}{" "}
+              {task.title && <span className="gl-task__title selectable">{task.title}</span>}{" "}
+              <span className={`gl-task__state ${task.state}`}>{taskStateText(task, now)}</span>
+            </li>
           );
         })}
-      </div>
-      {open && openCount > 0 && <WayRows id={listId} labelledBy={`${buttonId}-${open}`} kind={open} ids={way[open]} />}
+      </ul>
     </div>
   );
 }
-
-/** A record that is still being read: its id, which already opens it. */
-function PlainRow({ id, onOpen }: { id: string; onOpen(id: string): void }) {
-  return (
-    <button type="button" className="dl-row" data-dl-row={id} onClick={() => onOpen(id)}>
-      <span className="dl-row__main">
-        <span className="dl-row__title">
-          <span className="mono">{id}</span>
-        </span>
-      </span>
-    </button>
-  );
-}
-
-/** The records of one kind in a goal's way, as their own lists draw them. Those not held yet are read. */
-function WayRows({ id, labelledBy, kind, ids }: { id: string; labelledBy: string; kind: WayKind; ids: string[] }) {
-  const views = useDecisions((s) => s.views);
-  const open = useDecisions((s) => s.open);
-  const questions = useDecisions((s) => s.questions);
-  const expectations = useDecisions((s) => s.expectations);
-  const me = useDecisions((s) => s.me?.login ?? null);
-  const load = useDecisions((s) => s.load);
-  const loadQuestion = useDecisions((s) => s.loadQuestion);
-  const loadExpectation = useDecisions((s) => s.loadExpectation);
-  const openDecision = useOpenDecision();
-  const openQuestion = useOpenQuestion();
-  const openExpectation = useOpenExpectation();
-  const now = useNow();
-  const decisionOf = (wanted: string) => views[wanted] ?? open.find((view) => view.decision.id === wanted);
-  const held = (wanted: string) =>
-    kind === "decisions" ? decisionOf(wanted) != null : kind === "questions" ? questions[wanted] != null : expectations[wanted] != null;
-  const missing = ids.filter((wanted) => !held(wanted)).join(",");
-
-  useEffect(() => {
-    for (const wanted of missing.split(",").filter(Boolean)) {
-      if (kind === "decisions") void load(wanted);
-      else if (kind === "questions") void loadQuestion(wanted);
-      else void loadExpectation(wanted);
-    }
-  }, [kind, missing, load, loadQuestion, loadExpectation]);
-
-  const goDecision = (wanted: string) => openDecision(wanted, GOALS);
-  const goQuestion = (wanted: string) => openQuestion(wanted, GOALS);
-  const goExpectation = (wanted: string) => openExpectation(wanted, GOALS);
-  return (
-    <div id={id} className="gl-way__rows" role="region" aria-labelledby={labelledBy}>
-      {ids.map((wanted) => {
-        if (kind === "decisions") {
-          const view = decisionOf(wanted);
-          return view ? <DecisionRow key={wanted} view={view} now={now} onOpen={goDecision} /> : <PlainRow key={wanted} id={wanted} onOpen={goDecision} />;
-        }
-        if (kind === "questions") {
-          const view = questions[wanted];
-          return view ? <QuestionRow key={wanted} view={view} me={me} onOpen={goQuestion} /> : <PlainRow key={wanted} id={wanted} onOpen={goQuestion} />;
-        }
-        const view = expectations[wanted];
-        return view ? (
-          <ExpectationRow key={wanted} view={view} me={me} onOpen={goExpectation} />
-        ) : (
-          <PlainRow key={wanted} id={wanted} onOpen={goExpectation} />
-        );
-      })}
-    </div>
-  );
-}
-
-/** The goal's epics as compact rows. */
-function EpicList({ epics, onOpen, actions }: { epics: EpicView[]; onOpen(id: string): void; actions?: (view: EpicView) => ReactNode }) {
-  const titleId = useId();
-  return (
-    <div className="gl-part" role="group" aria-labelledby={titleId}>
-      <h4 className="gl-part__title" id={titleId}>
-        Epics <span className="dl-fold__count">{epics.length}</span>
-      </h4>
-      {epics.length === 0 ? (
-        <p className="gl-none dim">No epic yet.</p>
-      ) : (
-        <div className="gl-epics">
-          {epics.map((view) => (
-            <GoalEpicRow key={view.epic.id} view={view} onOpen={onOpen} actions={actions?.(view)} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export interface GoalEpicRowProps {
-  view: EpicView;
-  onOpen(id: string): void;
-  /** Buttons beside the row, outside the part that opens the epic ("What's left?", "Start QA"). */
-  actions?: ReactNode;
-}
-
-/** One epic of a goal: where it stands and its title, then its areas, how much is done, its milestone and the decisions in its way. A press opens it. */
-function GoalEpicRowImpl({ view, onOpen, actions }: GoalEpicRowProps) {
-  const epic = view.epic;
-  const areas = view.areas?.length ? areasText(view.areas) : null;
-  const done = view.progress ? (doneText(view.progress.all) ?? NO_WORK_LISTED.toLowerCase()) : null;
-  const milestone = epic.observed?.milestone ?? null;
-  const way = decisionsInTheWayText(view.inTheWay.decisions.length);
-  return (
-    <div className="gl-epic">
-      <button type="button" className="dl-row gl-epic__open" data-dl-row={epic.id} onClick={() => onOpen(epic.id)}>
-        <span className="dl-row__main">
-          {/* The spaces between parts keep the row's accessible name readable; flex layout ignores them. */}
-          <span className="dl-row__title">
-            <EpicStatePill state={epic.state.state} /> <span className="dl-row__question">{epic.title}</span>{" "}
-            {milestone && <span className="dl-tag gl-epic__milestone">{milestoneText(milestone)}</span>}
-          </span>{" "}
-          <span className="dl-row__sub">
-            {[areas, done].filter(Boolean).join(" · ")}
-            {way && <span className="gl-epic__way"> · {way}</span>}
-          </span>
-        </span>
-      </button>
-      {actions && <span className="gl-epic__actions">{actions}</span>}
-    </div>
-  );
-}
-
-export const GoalEpicRow = memo(GoalEpicRowImpl);

@@ -541,13 +541,13 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_roadmap: {
     method: "roadmap",
-    when: "The Roadmap screen (open or closed epics, every area or one), and again after a `roadmap` change event, or a decision, question or expectation change while it shows. Core's `readRoadmap`: every category in title order with its epics and its `rollup`, then the epics in none with `uncategorizedRollup`, each epic as an `EpicView` with its areas and progress. With `area`, only the epics in that area, set or guessed, and only the categories that have one; the rollups count every epic of a part in that area, whatever `show` lists.",
+    when: "The Roadmap screen (open or closed epics, every area or one) and the Goals screen (every epic, with `releases`: the same epics laid out by version, only those of `category` when it names one), and again after a `roadmap` change event, or a decision, question or expectation change while it shows. Core's `readRoadmap`: every category in title order with its epics and its `rollup`, then the epics in none with `uncategorizedRollup`, each epic as an `EpicView` with its areas and progress. With `area`, only the epics in that area, set or guessed, and only the categories that have one; the rollups count every epic of a part in that area, whatever `show` lists.",
     errors: TEAM_READ,
     definedBy: "core",
   },
   decisions_epic: {
     method: "epic",
-    when: "Opening an epic, and again after the same change events. Core's `readEpic`: the `EpicView` with its areas, its progress, where each item stands (`itemStates`) and why it slipped.",
+    when: "Opening an epic, and again after the same change events. Also an epic's line on Goals when it is pressed, for its tasks. Core's `readEpic`: the `EpicView` with its areas, its version, its progress, where each item stands (`itemStates`), its tasks in the order to read them (`tasks`) and why it slipped.",
     errors: TEAM_READ,
     definedBy: "core",
   },
@@ -559,7 +559,7 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_update_epic: {
     method: "updateEpic",
-    when: "\"Edit\" on an epic's page: its title, summary, category, project, state and GitHub issue, at the version the page shows. Core's `updateEpic`. What the viewer sets is held: nothing changes it automatically after.",
+    when: "\"Edit\" on an epic's page: its title, summary, category, project, version, state, GitHub issue and areas, at the change count the page shows; and \"Set version\" on Goals, the version alone. Core's `updateEpic`. What the viewer sets is held: nothing changes it automatically after.",
     errors: [...TEAM_WRITE, "version_conflict"],
     definedBy: "core",
   },
@@ -613,7 +613,7 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_qa_coverage: {
     method: "qaCoverage",
-    when: "An epic's page, a category's QA dialog and \"Test everything\" (and, later, the Goals cards): what QA has shown of each epic of one epic (`epic`), the open epics of a category (`category`) or every open epic (neither), and the branch a QA run of it would test. Core's `readQaCoverage`; read again after a `roadmapRun` change event. Worked out by core: the latest finished QA run that had the epic in scope, and how its checks that cover the epic came out.",
+    when: "An epic's page, a category's QA dialog and \"Test everything\": what QA has shown of each epic of one epic (`epic`), the open epics of a category (`category`) or every open epic (neither), and the branch a QA run of it would test. Core's `readQaCoverage`; read again after a `roadmapRun` change event. Worked out by core: the latest finished QA run that had the epic in scope, and how its checks that cover the epic came out.",
     errors: TEAM_READ,
     definedBy: "core",
   },

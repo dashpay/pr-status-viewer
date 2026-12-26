@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::LastGrouping;
 use crate::decision::Decision;
 use crate::expectation::{Expectation, Standing, Tree};
-use crate::ids::{EpicId, IdempotencyKey, Login, Repo};
+use crate::ids::{CategoryName, EpicId, IdempotencyKey, Login, Repo};
 use crate::limits::{MAX_EPIC_ISSUE_REPORTS, MAX_EPIC_ITEM_REPORTS, MAX_OBSERVED_TEXT_CHARS};
 use crate::question::Question;
 use crate::roadmap::detail::{DetailPart, Records};
@@ -14,8 +14,8 @@ use crate::roadmap::grouping::clean_text;
 use crate::roadmap::progress::{RollupPart, StateIndex};
 use crate::roadmap::{
     Area, Category, Epic, EpicChange, EpicItemState, EpicProgress, EpicSlip, GithubState,
-    GroupingRun, InTheWay, IssueRef, Item, NewEpic, Observed, PartDetail, Rollup, Sighting,
-    Skipped, SubIssues, in_the_way,
+    GroupingRun, InTheWay, IssueRef, Item, NewEpic, Observed, PartDetail, PartItem, Rollup,
+    Sighting, Skipped, StateKind, SubIssues, Tally, in_the_way, release, tasks_of,
 };
 use crate::validate::Problem;
 
@@ -40,6 +40,7 @@ pub struct RoadmapWorld<'a> {
     pub expectations: &'a [Expectation],
     tree: Tree<'a>,
     states: StateIndex<'a>,
+    records: Records<'a>,
 }
 
 impl<'a> RoadmapWorld<'a> {
@@ -55,6 +56,7 @@ impl<'a> RoadmapWorld<'a> {
             expectations,
             tree: Tree::new(expectations),
             states: StateIndex::new(decisions, questions, expectations),
+            records: Records::new(decisions, questions, expectations),
         }
     }
 
@@ -64,10 +66,28 @@ impl<'a> RoadmapWorld<'a> {
     }
 }
 
+/// How far an epic has got, as a share of 100, from where it stands and
+/// the count of its items: 100 for one a person marked done, and none for
+/// a dropped one. For an open one, its done items out of those that still
+/// count (done, open and not seen yet; a dropped item counts in neither),
+/// rounded down, so it says 100 only when every one of them is done. None
+/// for an open epic with nothing that counts: no work is listed yet.
+pub fn percent_done(state: StateKind, items: &Tally) -> Option<u8> {
+    match state {
+        StateKind::Done => Some(100),
+        StateKind::Dropped => None,
+        StateKind::Open => {
+            let counted = u64::from(items.done) + u64::from(items.open) + u64::from(items.unseen);
+            (counted > 0)
+                .then(|| u8::try_from(u64::from(items.done) * 100 / counted).unwrap_or(100))
+        }
+    }
+}
+
 /// An epic with what is worked out about it: what is in its way, how
-/// much belongs to it, the areas it is in, how far it has got, and, in an
-/// answer about this one epic, where each of its items stands and why it
-/// slipped.
+/// much belongs to it, the areas it is in, the version it is planned for,
+/// how far it has got, and, in an answer about this one epic, where each
+/// of its items stands and why it slipped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EpicView {
@@ -87,15 +107,34 @@ pub struct EpicView {
     /// set.
     #[serde(default)]
     pub areas_guessed: bool,
+    /// The version a screen shows for it ([`Epic::effective_release`]):
+    /// the one set, or the one guessed from the milestone of its GitHub
+    /// issue. `None` when there is neither.
+    #[serde(default)]
+    pub release: Option<String>,
+    /// True when `release` was guessed from the milestone of its GitHub
+    /// issue, because none was set.
+    #[serde(default)]
+    pub release_guessed: bool,
     /// Its items by state: done, open, dropped and not seen yet, all kinds
     /// together and by kind.
     #[serde(default)]
     pub progress: EpicProgress,
+    /// How far it has got, 0 to 100 ([`percent_done`]). `None` for a
+    /// dropped epic, and for an open one with no work listed yet.
+    #[serde(default)]
+    pub percent: Option<u8>,
     /// Where each of its items stands, in the order they were joined. Only
     /// in an answer about this one epic, as `slip` is; a list of epics
     /// leaves it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_states: Option<Vec<EpicItemState>>,
+    /// Its tasks: everything that belongs to it, each with its title and
+    /// where it stands, what is left first, then what is done, then what
+    /// was dropped ([`tasks_of`]). Only in an answer about this one epic,
+    /// as `item_states` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<Vec<PartItem>>,
     /// Why it slipped ([`EpicSlip`]). Only in an answer about this one
     /// epic (reading, making or changing it); a list of epics leaves it
     /// out, and so does a register older than it.
@@ -123,6 +162,8 @@ impl EpicView {
             u32::try_from(found).unwrap_or(u32::MAX)
         };
         let (areas, areas_guessed) = epic.effective_areas();
+        let (release, release_guessed) = epic.effective_release();
+        let progress = EpicProgress::of(&world.states.states_of(epic));
         Self {
             in_the_way: way,
             late_expectations: u32::try_from(late).unwrap_or(u32::MAX),
@@ -132,8 +173,12 @@ impl EpicView {
             },
             areas,
             areas_guessed,
-            progress: EpicProgress::of(&world.states.states_of(epic)),
+            release,
+            release_guessed,
+            percent: percent_done(epic.state.kind(), &progress.all),
+            progress,
             item_states: None,
+            tasks: None,
             epic: epic.clone(),
             slip: None,
         }
@@ -143,7 +188,9 @@ impl EpicView {
     /// where each of its items stands and why it slipped.
     pub fn one(epic: &Epic, world: &RoadmapWorld<'_>, now: DateTime<Utc>) -> Self {
         let mut view = Self::of(epic, world, now);
-        view.item_states = Some(world.states.states_of(epic));
+        let states = world.states.states_of(epic);
+        view.tasks = Some(tasks_of(epic, &states, &world.records));
+        view.item_states = Some(states);
         view.slip = Some(EpicSlip::of(
             epic,
             world.decisions,
@@ -176,6 +223,101 @@ pub struct CategoryView {
     pub detail: Option<PartDetail>,
 }
 
+/// One version of the roadmap with its epics, as the Goals screen lists
+/// them: "Platform v5.2.0", then each epic with how far it has got.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseView {
+    /// The version, as people say it: "Platform v5.2.0". `None` for the
+    /// one group of epics with no version, set or guessed.
+    pub release: Option<String>,
+    /// Its epics that the query asked for, by id, in the order to list
+    /// them: open ones first, then by title. Each is among the epics of
+    /// [`RoadmapView::categories`] or [`RoadmapView::uncategorized`].
+    pub epics: Vec<EpicId>,
+    /// What every epic of the version adds up to, whatever `epics` holds
+    /// (only those in the area and the category the query asked for).
+    pub rollup: Rollup,
+    /// How far the version has got, 0 to 100: the mean of its epics'
+    /// shares ([`EpicView::percent`]), each epic weighing the same, an
+    /// open one with no work listed yet counting as 0 and a dropped one
+    /// not at all, rounded down. `None` when every epic of it is dropped.
+    pub percent: Option<u8>,
+}
+
+impl ReleaseView {
+    /// The versions of `views`, which are in the order to list epics in.
+    /// A version is one whatever its case: it is written the way that
+    /// sorts first. Versions with an open epic come first, in the order
+    /// of [`release::order`]; then those with none; last the epics with
+    /// no version, when there are any. One whose every epic `show` hides
+    /// is left out.
+    fn all(views: &[&EpicView], show: EpicFilter, world: &RoadmapWorld<'_>) -> Vec<ReleaseView> {
+        // Each group: the version as written, and its epics.
+        let mut groups: Vec<(Option<String>, Vec<&EpicView>)> = Vec::new();
+        for view in views {
+            let key = view.release.as_deref().map(folded);
+            match groups
+                .iter_mut()
+                .find(|(name, _)| name.as_deref().map(folded) == key)
+            {
+                Some((name, members)) => {
+                    if view.release < *name {
+                        name.clone_from(&view.release);
+                    }
+                    members.push(view);
+                }
+                None => groups.push((view.release.clone(), vec![view])),
+            }
+        }
+        let has_open = |members: &[&EpicView]| members.iter().any(|view| view.epic.is_open());
+        groups.sort_by(|(a, a_members), (b, b_members)| match (a, b) {
+            (Some(a), Some(b)) => has_open(b_members)
+                .cmp(&has_open(a_members))
+                .then_with(|| release::order(a, b)),
+            // The epics with no version are listed last.
+            (a, b) => a.is_none().cmp(&b.is_none()),
+        });
+        groups
+            .into_iter()
+            .filter_map(|(release, members)| {
+                let epics: Vec<EpicId> = members
+                    .iter()
+                    .filter(|view| show.allows(&view.epic))
+                    .map(|view| view.epic.id.clone())
+                    .collect();
+                if epics.is_empty() {
+                    return None;
+                }
+                let parts: Vec<RollupPart<'_>> = members
+                    .iter()
+                    .map(|view| (&view.epic, &view.in_the_way, &view.progress))
+                    .collect();
+                let counted: Vec<u64> = members
+                    .iter()
+                    .filter(|view| view.epic.state.kind() != StateKind::Dropped)
+                    .map(|view| u64::from(view.percent.unwrap_or(0)))
+                    .collect();
+                let percent = u64::try_from(counted.len())
+                    .ok()
+                    .filter(|count| *count > 0)
+                    .and_then(|count| u8::try_from(counted.iter().sum::<u64>() / count).ok());
+                Some(ReleaseView {
+                    release,
+                    epics,
+                    rollup: Rollup::of(
+                        &parts,
+                        world.decisions,
+                        world.questions,
+                        world.expectations,
+                    ),
+                    percent,
+                })
+            })
+            .collect()
+    }
+}
+
 /// The whole roadmap: every category with its epics, then the epics that
 /// are in none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +338,11 @@ pub struct RoadmapView {
     /// [`CategoryView::detail`]. Only in a read that asks for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uncategorized_detail: Option<PartDetail>,
+    /// The same epics laid out by the version each is planned for
+    /// ([`ReleaseView`]). Only in a read that asks for it
+    /// ([`ReadRoadmapQuery::releases`]); left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub releases: Option<Vec<ReleaseView>>,
     /// The latest run of the automatic grouping: where it stands, who ran
     /// it, what it did, and when the next one may start. `None` when the
     /// roadmap was never grouped automatically.
@@ -223,12 +370,24 @@ impl RoadmapView {
         world: &RoadmapWorld<'_>,
         now: DateTime<Utc>,
     ) -> Self {
-        Self::laid_out(categories, epics, show, area, None, world, now)
+        Self::laid_out(
+            categories,
+            epics,
+            &ReadRoadmapQuery {
+                show: Some(show),
+                area,
+                ..ReadRoadmapQuery::default()
+            },
+            None,
+            world,
+            now,
+        )
     }
 
     /// The roadmap a read with `query` answers `viewer` with: [`Self::of`]
-    /// with the query's filters, and each part's detail when the query
-    /// asks for it ([`ReadRoadmapQuery::detail`]).
+    /// with the query's filters, each part's detail when the query asks
+    /// for it ([`ReadRoadmapQuery::detail`]), and the epics by version
+    /// when it asks for that ([`ReadRoadmapQuery::releases`]).
     pub fn read(
         categories: &[Category],
         epics: &[Epic],
@@ -238,26 +397,19 @@ impl RoadmapView {
         now: DateTime<Utc>,
     ) -> Self {
         let detail_for = query.detail.unwrap_or(false).then_some(viewer);
-        Self::laid_out(
-            categories,
-            epics,
-            query.show.unwrap_or_default(),
-            query.area,
-            detail_for,
-            world,
-            now,
-        )
+        Self::laid_out(categories, epics, query, detail_for, world, now)
     }
 
     fn laid_out(
         categories: &[Category],
         epics: &[Epic],
-        show: EpicFilter,
-        area: Option<Area>,
+        query: &ReadRoadmapQuery,
         detail_for: Option<&Login>,
         world: &RoadmapWorld<'_>,
         now: DateTime<Utc>,
     ) -> Self {
+        let show = query.show.unwrap_or_default();
+        let area = query.area;
         let mut ordered: Vec<&Category> = categories.iter().collect();
         ordered.sort_by(|a, b| {
             folded(&a.title)
@@ -281,9 +433,6 @@ impl RoadmapView {
                 .as_ref()
                 .is_some_and(|name| categories.iter().any(|category| &category.name == name))
         };
-        // Only built when a part's detail is asked for.
-        let records =
-            detail_for.map(|_| Records::new(world.decisions, world.questions, world.expectations));
         let part = |wanted: &dyn Fn(&Epic) -> bool| {
             let views: Vec<&EpicView> = counted.iter().filter(|view| wanted(&view.epic)).collect();
             let parts: Vec<RollupPart<'_>> = views
@@ -291,7 +440,7 @@ impl RoadmapView {
                 .map(|view| (&view.epic, &view.in_the_way, &view.progress))
                 .collect();
             let rollup = Rollup::of(&parts, world.decisions, world.questions, world.expectations);
-            let detail = detail_for.zip(records.as_ref()).map(|(viewer, records)| {
+            let detail = detail_for.map(|viewer| {
                 let states: Vec<Vec<EpicItemState>> = views
                     .iter()
                     .map(|view| world.states.states_of(&view.epic))
@@ -301,7 +450,7 @@ impl RoadmapView {
                     .zip(states.iter())
                     .map(|(view, states)| (&view.epic, states.as_slice()))
                     .collect();
-                PartDetail::of(&parts, &rollup.in_the_way, records, viewer)
+                PartDetail::of(&parts, &rollup.in_the_way, &world.records, viewer)
             });
             let shown: Vec<EpicView> = views
                 .into_iter()
@@ -326,11 +475,24 @@ impl RoadmapView {
             .collect();
         let (uncategorized, uncategorized_rollup, uncategorized_detail) =
             part(&|epic: &Epic| !in_a_category(epic));
+        let releases = query.releases.unwrap_or(false).then(|| {
+            let wanted: Vec<&EpicView> = counted
+                .iter()
+                .filter(|view| {
+                    query
+                        .category
+                        .as_ref()
+                        .is_none_or(|name| view.epic.category.as_ref() == Some(name))
+                })
+                .collect();
+            ReleaseView::all(&wanted, show, world)
+        });
         Self {
             categories,
             uncategorized,
             uncategorized_rollup,
             uncategorized_detail,
+            releases,
             last_grouping: None,
         }
     }
@@ -345,7 +507,7 @@ impl RoadmapView {
 
 /// Which epics to show. Sent as a query string. Answers with a
 /// [`RoadmapView`]. Everyone signed in can read the roadmap.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadRoadmapQuery {
     /// Open ones when not given.
@@ -360,6 +522,16 @@ pub struct ReadRoadmapQuery {
     /// roadmap's own list does not, which keeps that answer small.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<bool>,
+    /// With the epics laid out by version ([`RoadmapView::releases`])
+    /// when true. The Goals screen asks for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub releases: Option<bool>,
+    /// Only with `releases`: lay out by version only the epics in this
+    /// category. The categories of the answer and their epics stay as
+    /// they are without it, so a screen can still list every category to
+    /// choose from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<CategoryName>,
 }
 
 /// Which epics a roadmap holds.
@@ -718,10 +890,10 @@ mod tests {
     use crate::expectation::{Move as ExpectationMove, MoveContext};
     use crate::ids::{DecisionId, ExpectationId, QuestionId};
     use crate::roadmap::testing::{
-        category, epic, imported, issue, new_epic, noon, person, pull_request, seen,
+        category, epic, imported, issue, new_epic, noon, person, pull_request, seen, sighting,
     };
     use crate::roadmap::way::testing::{asked, expected, waiting};
-    use crate::roadmap::{EpicChange, Source, StateKind};
+    use crate::roadmap::{EpicChange, ItemState, Source, StateKind};
     use crate::testing::{login, repo};
 
     fn made(number: u64, title: &str, category_name: Option<&str>) -> Epic {
@@ -910,17 +1082,15 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&ReadRoadmapQuery {
                 show: Some(EpicFilter::Closed),
-                area: None,
-                detail: None,
+                ..ReadRoadmapQuery::default()
             })
             .unwrap(),
             r#"{"show":"closed"}"#
         );
         assert_eq!(
             serde_json::to_string(&ReadRoadmapQuery {
-                show: None,
                 area: Some(Area::Mobile),
-                detail: None,
+                ..ReadRoadmapQuery::default()
             })
             .unwrap(),
             r#"{"show":null,"area":"mobile"}"#
@@ -1336,6 +1506,443 @@ mod tests {
                 "There are {} items in this report; the most is {MAX_EPIC_ITEM_REPORTS}.",
                 MAX_EPIC_ITEM_REPORTS + 1
             )
+        );
+    }
+
+    /// `R-<number>` titled `title`, planned for `release` when one is
+    /// given, with one merged pull request for each of `done` and one open
+    /// issue for each of `open`.
+    fn planned(number: u64, title: &str, release: Option<&str>, done: u64, open: u64) -> Epic {
+        let mut epic = made(number, title, None);
+        let sam = person("sam");
+        if let Some(release) = release {
+            let version = epic.version;
+            epic.apply(
+                vec![EpicChange::Release(Some(release.to_owned()))],
+                &sam,
+                version,
+                noon(2026, 12, 17),
+            )
+            .unwrap();
+        }
+        for index in 0..done + open {
+            let item = if index < done {
+                pull_request(number * 100 + index)
+            } else {
+                issue(number * 100 + index)
+            };
+            let version = epic.version;
+            epic.join(item.clone(), &sam, version, noon(2026, 12, 17))
+                .unwrap();
+            let state = if index < done {
+                GithubState::Merged
+            } else {
+                GithubState::Open
+            };
+            assert!(epic.see_item(&item, sighting("A task", state, 19)));
+        }
+        epic
+    }
+
+    fn closed(mut epic: Epic, kind: StateKind) -> Epic {
+        let version = epic.version;
+        epic.apply(
+            vec![EpicChange::State(kind)],
+            &person("sam"),
+            version,
+            noon(2026, 12, 18),
+        )
+        .unwrap();
+        epic
+    }
+
+    fn by_release(epics: &[Epic], query: &ReadRoadmapQuery) -> Vec<ReleaseView> {
+        let categories = [put("pqai", "PQAI")];
+        let world = RoadmapWorld::new(&[], &[], &[]);
+        RoadmapView::read(
+            &categories,
+            epics,
+            query,
+            &login("sam"),
+            &world,
+            noon(2026, 12, 20),
+        )
+        .releases
+        .unwrap()
+    }
+
+    fn all_by_release() -> ReadRoadmapQuery {
+        ReadRoadmapQuery {
+            show: Some(EpicFilter::All),
+            releases: Some(true),
+            ..ReadRoadmapQuery::default()
+        }
+    }
+
+    #[test]
+    fn should_say_how_far_an_epic_has_got_as_a_share_of_a_hundred() {
+        let tally = |done, open, dropped, unseen| Tally {
+            done,
+            open,
+            dropped,
+            unseen,
+        };
+        // A person's word comes first: done is 100, dropped is nothing.
+        assert_eq!(percent_done(StateKind::Done, &tally(0, 3, 0, 0)), Some(100));
+        assert_eq!(percent_done(StateKind::Dropped, &tally(3, 0, 0, 0)), None);
+        // An open one: its done items out of those that still count.
+        assert_eq!(percent_done(StateKind::Open, &tally(1, 1, 0, 0)), Some(50));
+        assert_eq!(percent_done(StateKind::Open, &tally(1, 1, 0, 2)), Some(25));
+        // A dropped item counts in neither.
+        assert_eq!(percent_done(StateKind::Open, &tally(1, 0, 5, 0)), Some(100));
+        // Rounded down: 100 only when every one is done.
+        assert_eq!(
+            percent_done(StateKind::Open, &tally(199, 1, 0, 0)),
+            Some(99)
+        );
+        assert_eq!(percent_done(StateKind::Open, &tally(0, 4, 0, 0)), Some(0));
+        // Nothing that counts: no work is listed yet.
+        assert_eq!(percent_done(StateKind::Open, &tally(0, 0, 0, 0)), None);
+        assert_eq!(percent_done(StateKind::Open, &tally(0, 0, 2, 0)), None);
+    }
+
+    #[test]
+    fn should_give_an_epic_its_version_and_how_far_it_has_got() {
+        let world = RoadmapWorld::new(&[], &[], &[]);
+        let now = noon(2026, 12, 20);
+
+        let set = EpicView::of(&planned(1, "Keys", Some("Core v24"), 1, 3), &world, now);
+        assert_eq!(set.release.as_deref(), Some("Core v24"));
+        assert!(!set.release_guessed);
+        assert_eq!(set.percent, Some(25));
+
+        // Imported from an issue in the milestone v5.2 of dashpay/platform.
+        let guessed = EpicView::of(&imported(2, 7005), &world, now);
+        assert_eq!(guessed.release.as_deref(), Some("Platform v5.2"));
+        assert!(guessed.release_guessed);
+        assert_eq!(guessed.percent, None);
+
+        let none = EpicView::of(&epic(3, "sam"), &world, now);
+        assert_eq!(
+            (none.release.as_deref(), none.release_guessed),
+            (None, false)
+        );
+
+        let json = serde_json::to_value(&set).unwrap();
+        assert_eq!(json["release"], "Core v24");
+        assert_eq!(json["releaseGuessed"], false);
+        assert_eq!(json["percent"], 25);
+        // A list of epics leaves the tasks out.
+        assert!(json.get("tasks").is_none());
+        // An answer from a register older than versions still reads.
+        let mut old = json.clone();
+        for field in ["release", "releaseGuessed", "percent"] {
+            old.as_object_mut().unwrap().remove(field);
+        }
+        let read: EpicView = serde_json::from_value(old).unwrap();
+        assert_eq!((read.release, read.percent), (None, None));
+    }
+
+    #[test]
+    fn should_lay_the_epics_out_by_version_with_those_still_open_first() {
+        let epics = [
+            planned(1, "Zeta", Some("Platform v5.10.0"), 1, 1),
+            planned(2, "Alpha", Some("platform v5.10.0"), 3, 1),
+            planned(3, "Keys", Some("Platform v5.9.0"), 0, 2),
+            closed(
+                planned(4, "Old", Some("Platform v5.1.0"), 1, 0),
+                StateKind::Done,
+            ),
+            planned(5, "Loose", None, 0, 0),
+            planned(6, "Witnesses", Some("Core v24"), 0, 0),
+            closed(
+                planned(7, "Gone", Some("Platform v5.9.0"), 5, 0),
+                StateKind::Dropped,
+            ),
+            closed(
+                planned(8, "Shipped", Some("Platform v5.9.0"), 0, 1),
+                StateKind::Done,
+            ),
+        ];
+        let releases = by_release(&epics, &all_by_release());
+        let names: Vec<Option<&str>> = releases
+            .iter()
+            .map(|view| view.release.as_deref())
+            .collect();
+        // Those with an open epic in the order of their names and
+        // numbers, then the finished one, then the epics with no version.
+        assert_eq!(
+            names,
+            [
+                Some("Core v24"),
+                Some("Platform v5.9.0"),
+                Some("Platform v5.10.0"),
+                Some("Platform v5.1.0"),
+                None,
+            ]
+        );
+        let ids = |view: &ReleaseView| -> Vec<String> {
+            view.epics.iter().map(ToString::to_string).collect()
+        };
+        // One version whatever its case; open epics first, then by title.
+        assert_eq!(ids(&releases[2]), ["R-2", "R-1"]);
+        assert_eq!(ids(&releases[1]), ["R-3", "R-7", "R-8"]);
+        assert_eq!(ids(&releases[4]), ["R-5"]);
+
+        // 75% and 50%: each epic weighs the same.
+        assert_eq!(releases[2].percent, Some(62));
+        assert_eq!(releases[2].rollup.epics.open, 2);
+        assert_eq!(releases[2].rollup.items.done, 4);
+        // An open epic at 0% and a done one at 100%; the dropped one does
+        // not count.
+        assert_eq!(releases[1].percent, Some(50));
+        assert_eq!(releases[1].rollup.epics.dropped, 1);
+        // An open epic with no work listed yet counts as 0.
+        assert_eq!(releases[0].percent, Some(0));
+        assert_eq!(releases[0].rollup.empty_open_epics, 1);
+        assert_eq!(releases[3].percent, Some(100));
+
+        let json = serde_json::to_value(&releases[2]).unwrap();
+        assert_eq!(json["release"], "Platform v5.10.0");
+        assert_eq!(json["epics"], serde_json::json!(["R-2", "R-1"]));
+        assert_eq!(json["percent"], 62);
+        assert_eq!(
+            serde_json::to_value(&releases[4]).unwrap()["release"],
+            serde_json::Value::Null
+        );
+    }
+
+    #[test]
+    fn should_count_every_epic_of_a_version_whatever_is_listed_and_leave_out_a_hidden_one() {
+        let epics = [
+            planned(1, "Keys", Some("Platform v5.9.0"), 0, 2),
+            closed(
+                planned(2, "Shipped", Some("Platform v5.9.0"), 1, 0),
+                StateKind::Done,
+            ),
+            closed(
+                planned(3, "Old", Some("Platform v5.1.0"), 1, 0),
+                StateKind::Done,
+            ),
+            closed(
+                planned(4, "Gone", Some("Core v1"), 0, 0),
+                StateKind::Dropped,
+            ),
+        ];
+        // Only the open ones are listed; the figures still count them all.
+        let open = by_release(
+            &epics,
+            &ReadRoadmapQuery {
+                releases: Some(true),
+                ..ReadRoadmapQuery::default()
+            },
+        );
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].epics, vec![EpicId::numbered(1)]);
+        assert_eq!(open[0].rollup.epics.total(), 2);
+        assert_eq!(open[0].percent, Some(50));
+
+        // A version whose every epic is dropped has no share.
+        let all = by_release(&epics, &all_by_release());
+        let gone = all
+            .iter()
+            .find(|view| view.release.as_deref() == Some("Core v1"))
+            .unwrap();
+        assert_eq!(gone.percent, None);
+
+        // A read that does not ask for the versions leaves them out.
+        let categories = [put("pqai", "PQAI")];
+        let world = RoadmapWorld::new(&[], &[], &[]);
+        let plain = RoadmapView::read(
+            &categories,
+            &epics,
+            &ReadRoadmapQuery::default(),
+            &login("sam"),
+            &world,
+            noon(2026, 12, 20),
+        );
+        assert_eq!(plain.releases, None);
+        assert!(
+            serde_json::to_value(&plain)
+                .unwrap()
+                .get("releases")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn should_lay_out_only_the_epics_of_the_category_and_the_area_asked_for() {
+        let in_pqai = |mut epic: Epic| {
+            let version = epic.version;
+            epic.apply(
+                vec![EpicChange::Category(Some(category("pqai")))],
+                &person("sam"),
+                version,
+                noon(2026, 12, 18),
+            )
+            .unwrap();
+            epic
+        };
+        let in_core = |mut epic: Epic| {
+            let version = epic.version;
+            epic.apply(
+                vec![EpicChange::Areas(vec![Area::Core])],
+                &person("sam"),
+                version,
+                noon(2026, 12, 18),
+            )
+            .unwrap();
+            epic
+        };
+        let epics = [
+            in_pqai(planned(1, "Keys", Some("Platform v5.9.0"), 1, 1)),
+            planned(2, "Backups", Some("Platform v5.9.0"), 0, 1),
+            in_core(in_pqai(planned(3, "Witnesses", Some("Core v24"), 0, 1))),
+        ];
+        let categories = [put("pqai", "PQAI")];
+        let world = RoadmapWorld::new(&[], &[], &[]);
+        let read = |query: &ReadRoadmapQuery| {
+            RoadmapView::read(
+                &categories,
+                &epics,
+                query,
+                &login("sam"),
+                &world,
+                noon(2026, 12, 20),
+            )
+        };
+        let pqai = read(&ReadRoadmapQuery {
+            category: Some(category("pqai")),
+            ..all_by_release()
+        });
+        let releases = pqai.releases.clone().unwrap();
+        assert_eq!(releases.len(), 2);
+        assert_eq!(releases[1].release.as_deref(), Some("Platform v5.9.0"));
+        assert_eq!(releases[1].epics, vec![EpicId::numbered(1)]);
+        assert_eq!(releases[1].percent, Some(50));
+        // The categories and their epics stay as they are without it.
+        assert_eq!(pqai.categories[0].epics.len(), 2);
+        assert_eq!(titles(&pqai.uncategorized), ["Backups"]);
+
+        let core = read(&ReadRoadmapQuery {
+            area: Some(Area::Core),
+            category: Some(category("pqai")),
+            ..all_by_release()
+        });
+        let releases = core.releases.unwrap();
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0].epics, vec![EpicId::numbered(3)]);
+
+        // The category alone is not a filter of the roadmap.
+        let plain = read(&ReadRoadmapQuery {
+            category: Some(category("pqai")),
+            ..ReadRoadmapQuery::default()
+        });
+        assert_eq!(plain.releases, None);
+        assert_eq!(titles(&plain.uncategorized), ["Backups"]);
+        assert_eq!(
+            serde_json::to_string(&ReadRoadmapQuery {
+                releases: Some(true),
+                category: Some(category("pqai")),
+                ..ReadRoadmapQuery::default()
+            })
+            .unwrap(),
+            r#"{"show":null,"releases":true,"category":"pqai"}"#
+        );
+    }
+
+    #[test]
+    fn should_list_the_tasks_of_one_epic_with_what_is_left_first() {
+        let sam = person("sam");
+        let mut epic = made(1, "Keys", None);
+        let decision = Item::Decision {
+            decision: DecisionId::service(1),
+        };
+        for item in [
+            pull_request(6101),
+            issue(7101),
+            issue(7102),
+            decision.clone(),
+            pull_request(6102),
+            issue(7103),
+            issue(7104),
+        ] {
+            let version = epic.version;
+            epic.join(item, &sam, version, noon(2026, 12, 17)).unwrap();
+        }
+        let saw = |epic: &mut Epic, item: Item, title: &str, state: GithubState, day: u32| {
+            let mut seen = sighting(title, state, 20);
+            seen.closed_at = (state != GithubState::Open).then(|| noon(2026, 12, day));
+            assert!(epic.see_item(&item, seen));
+        };
+        saw(
+            &mut epic,
+            pull_request(6101),
+            "Hybrid signer",
+            GithubState::Merged,
+            14,
+        );
+        saw(
+            &mut epic,
+            issue(7101),
+            "Key registry",
+            GithubState::Completed,
+            19,
+        );
+        saw(
+            &mut epic,
+            issue(7102),
+            "Wallet migration",
+            GithubState::Open,
+            0,
+        );
+        saw(
+            &mut epic,
+            pull_request(6102),
+            "A dead end",
+            GithubState::Closed,
+            15,
+        );
+        // Issue 7103 was never read; issue 7104 is open.
+        saw(&mut epic, issue(7104), "Docs", GithubState::Open, 0);
+
+        let decisions = [waiting(1, None)];
+        let world = RoadmapWorld::new(&decisions, &[], &[]);
+        let one = EpicView::one(&epic, &world, noon(2026, 12, 20));
+        let tasks = one.tasks.as_ref().unwrap();
+        let listed: Vec<(String, ItemState)> = tasks
+            .iter()
+            .map(|task| (task.item.describe(), task.state))
+            .collect();
+        // What is left in the order joined, then what is done, newest
+        // first, then what was dropped.
+        assert_eq!(
+            listed,
+            [
+                (issue(7102).describe(), ItemState::Open),
+                (decision.describe(), ItemState::Open),
+                (issue(7103).describe(), ItemState::Unseen),
+                (issue(7104).describe(), ItemState::Open),
+                (issue(7101).describe(), ItemState::Done),
+                (pull_request(6101).describe(), ItemState::Done),
+                (pull_request(6102).describe(), ItemState::Dropped),
+            ]
+        );
+        // An issue has the title an app saw, a decision its question, and
+        // one nobody read has none.
+        assert_eq!(tasks[0].title.as_deref(), Some("Wallet migration"));
+        assert_eq!(
+            tasks[1].title.as_deref(),
+            Some(decisions[0].question.trim())
+        );
+        assert_eq!(tasks[2].title, None);
+        assert_eq!(tasks[4].at, Some(noon(2026, 12, 19)));
+        assert!(tasks.iter().all(|task| task.epic == epic.id));
+        // 2 done of the 6 that count.
+        assert_eq!(one.percent, Some(33));
+        assert_eq!(
+            serde_json::to_value(&one).unwrap()["tasks"][0]["title"],
+            "Wallet migration"
         );
     }
 }

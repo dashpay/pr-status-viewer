@@ -43,6 +43,7 @@ import type {
   Login,
   PartDetail,
   PartItem,
+  ReleaseView,
   RoadmapArea,
   RoadmapSource,
   RoadmapView,
@@ -59,6 +60,7 @@ import { isOpenQuestion } from "./questionEngine";
 // Core's `limits.rs`.
 export const MAX_EPIC_TITLE_CHARS = 120;
 export const MAX_EPIC_SUMMARY_CHARS = 2000;
+export const MAX_EPIC_RELEASE_CHARS = 60;
 export const MAX_EPIC_ITEMS = 500;
 export const MAX_EPIC_LEFT_OUT = 500;
 export const MAX_CATEGORY_TITLE_CHARS = 100;
@@ -160,6 +162,60 @@ export function areaSet(areas: readonly RoadmapArea[]): RoadmapArea[] {
   return ROADMAP_AREAS.filter((area) => areas.includes(area));
 }
 
+// Core's `release.rs`: the version an epic is planned for.
+const PROJECT_LABELS: [string, string][] = [
+  ["dashpay/platform", "Platform"],
+  ["dashpay/dash", "Core"],
+  ["dashpay/dash-evo-tool", "Dash Evo Tool"],
+  ["dashpay/grovedb", "GroveDB"],
+];
+
+/** Core's `release::label`: what people call a project in a version's name; a repository not in the table by its own name. */
+export function releaseLabel(repo: string): string {
+  return PROJECT_LABELS.find(([known]) => same(known, repo))?.[1] ?? repo.slice(repo.lastIndexOf("/") + 1);
+}
+
+/** Core's `release::clean`: one space between its words and none at either end; null for nothing but spaces. */
+export function cleanRelease(text: string): string | null {
+  const words = text.split(/\s+/u).filter(Boolean);
+  return words.length ? words.join(" ") : null;
+}
+
+/** Core's `release::guess`: the project's name and the milestone, or the milestone alone when it names its project already. */
+export function guessRelease(repo: string, milestone: string): string | null {
+  const cleaned = cleanRelease(milestone);
+  if (cleaned == null) return null;
+  const project = releaseLabel(repo);
+  return same(cleaned.slice(0, project.length), project) ? cleaned : `${project} ${cleaned}`;
+}
+
+/** The runs of a version's name as core's `release::order` compares them: digits as a number, anything else without regard to case. */
+function releaseRuns(text: string): (bigint | string)[] {
+  return (text.match(/[0-9]+|[^0-9]+/gu) ?? []).map((run) => (/^[0-9]/u.test(run) ? BigInt(run) : run.toLowerCase()));
+}
+
+/** Core's `release::order`: words without regard to case, numbers as numbers, then the text itself. */
+export function releaseOrder(a: string, b: string): number {
+  const left = releaseRuns(a);
+  const right = releaseRuns(b);
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const x = left[index];
+    const y = right[index];
+    // A number sorts before text, as in core's `Run`.
+    if (typeof x !== typeof y) return typeof x === "bigint" ? -1 : 1;
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return left.length - right.length || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+/** Core's `Epic::effective_release`: the version set, or the one guessed from the milestone of its GitHub issue. */
+export function effectiveRelease(epic: Epic): { release: string | null; guessed: boolean } {
+  if (epic.release != null) return { release: epic.release, guessed: false };
+  const milestone = epic.anchor ? epic.observed?.milestone : null;
+  const guessed = epic.anchor && milestone != null ? guessRelease(epic.anchor.repo, milestone) : null;
+  return { release: guessed, guessed: guessed != null };
+}
+
 /** Core's `Epic::effective_areas`: the areas set, or the one guessed from its project. */
 export function effectiveAreas(epic: Epic): { areas: RoadmapArea[]; guessed: boolean } {
   const stored = epic.areas ?? [];
@@ -215,6 +271,7 @@ export function epicProblems(epic: Epic): Problem[] {
   const problems: Problem[] = [];
   oneLine(problems, "title", "The title", epic.title, MAX_EPIC_TITLE_CHARS);
   tooLong(problems, "summary", "The summary", epic.summary ?? "", MAX_EPIC_SUMMARY_CHARS);
+  if (epic.release != null) oneLine(problems, "release", "The version", epic.release, MAX_EPIC_RELEASE_CHARS);
   if (epic.anchor && epic.anchor.number === 0) problems.push({ field: "anchor.number", message: "The number must be above zero." });
   if (epic.items.length > MAX_EPIC_ITEMS) {
     problems.push({ field: "items", message: `There are ${epic.items.length} items; the most is ${MAX_EPIC_ITEMS}.` });
@@ -311,11 +368,12 @@ export function holderOf(epics: readonly Epic[], item: EpicItem, except: EpicId)
   return epics.find((epic) => epic.id !== except && hasItem(epic, item)) ?? null;
 }
 
-/** Core's `Epic::from_new`: open at version 1 with nothing joined. A person holds the title, and the summary, category, project, GitHub issue and areas they gave. */
+/** Core's `Epic::from_new`: open at version 1 with nothing joined. A person holds the title, and the summary, category, project, GitHub issue, areas and version they gave. */
 export function epicFromNew(fresh: NewEpic, id: EpicId, by: RoadmapSource, now: number): Epic {
   const summary = fresh.summary?.trim() || null;
   const person = isPerson(by);
   const areas = areaSet(fresh.areas ?? []);
+  const release = fresh.release == null ? null : cleanRelease(fresh.release);
   const epic: Epic = {
     id,
     title: fresh.title.trim(),
@@ -323,6 +381,7 @@ export function epicFromNew(fresh: NewEpic, id: EpicId, by: RoadmapSource, now: 
     category: fresh.category ?? null,
     project: fresh.project ?? null,
     areas,
+    release,
     anchor: fresh.anchor ?? null,
     items: [],
     leftOut: [],
@@ -336,6 +395,7 @@ export function epicFromNew(fresh: NewEpic, id: EpicId, by: RoadmapSource, now: 
       project: person && fresh.project != null,
       anchor: person && fresh.anchor != null,
       areas: person && areas.length > 0,
+      release: person && release != null,
     },
     observed: null,
     version: 1,
@@ -364,12 +424,13 @@ export function epicFromIssue(anchor: IssueRef, seen: EpicObserved, id: EpicId, 
     category: null,
     project: anchor.repo,
     areas: [],
+    release: null,
     anchor,
     items: [],
     leftOut: [],
     state: seen.open ? { state: "open" } : { state: "done", at: iso(now) },
     madeBy: { kind: "import" },
-    held: { title: false, summary: false, category: false, state: false, project: false, anchor: false, areas: false },
+    held: { title: false, summary: false, category: false, state: false, project: false, anchor: false, areas: false, release: false },
     observed: seen,
     version: 1,
     createdAt: iso(now),
@@ -390,6 +451,7 @@ export const EPIC_FIELD_LABEL: Record<EpicField, string> = {
   state: "the state",
   items: "what belongs to it",
   areas: "the areas",
+  release: "the version",
 };
 
 /** Core's `Epic::holds`: every field a person can set. What belongs to the epic is not held as a whole. */
@@ -430,6 +492,8 @@ function setField(epic: Epic, change: EpicChange, now: number): Epic {
       return { ...epic, state: change.value === "open" ? { state: "open" } : { state: change.value, at: iso(now) } };
     case "areas":
       return { ...epic, areas: areaSet(change.value) };
+    case "release":
+      return { ...epic, release: change.value == null ? null : cleanRelease(change.value) };
   }
 }
 
@@ -860,6 +924,14 @@ export function rollupOf(views: readonly EpicView[], world: RoadmapWorld): Rollu
   return rollup;
 }
 
+/** Core's `percent_done`: 100 for a done epic, none for a dropped one; for an open one its done items out of those that still count, rounded down. */
+export function percentDone(state: Epic["state"]["state"], items: Tally): number | null {
+  if (state === "done") return 100;
+  if (state === "dropped") return null;
+  const counted = items.done + items.open + items.unseen;
+  return counted > 0 ? Math.floor((items.done * 100) / counted) : null;
+}
+
 /** Core's `EpicView::of`. */
 export function epicViewOf(epic: Epic, world: RoadmapWorld, now: number, tree: Tree = new Tree(world.expectations)): EpicView {
   const today = dayOf(now);
@@ -869,6 +941,8 @@ export function epicViewOf(epic: Epic, world: RoadmapWorld, now: number, tree: T
     return standing === "late" || standing === "atRisk";
   }).length;
   const { areas, guessed } = effectiveAreas(epic);
+  const planned = effectiveRelease(epic);
+  const progress = epicProgressOf(itemStatesOf(epic, world));
   return {
     epic,
     inTheWay: way,
@@ -879,7 +953,10 @@ export function epicViewOf(epic: Epic, world: RoadmapWorld, now: number, tree: T
     },
     areas,
     areasGuessed: guessed,
-    progress: epicProgressOf(itemStatesOf(epic, world)),
+    release: planned.release,
+    releaseGuessed: planned.guessed,
+    progress,
+    percent: percentDone(epic.state.state, progress.all),
   };
 }
 
@@ -897,6 +974,62 @@ function recordTitle(item: EpicItem, world: RoadmapWorld): string | null {
   if (item.kind === "question") return world.questions.find((q) => q.id === item.question)?.question.trim() ?? null;
   if (item.kind === "expectation") return world.expectations.find((e) => e.id === item.expectation)?.what.trim() ?? null;
   return null;
+}
+
+/**
+ * Core's `tasks_of`: everything that belongs to one epic, each with its title
+ * and where it stands. What is left first, in the order joined; then what is
+ * done, newest first and those with no day last; last what was dropped.
+ */
+export function tasksOf(epic: Epic, world: RoadmapWorld): PartItem[] {
+  const states = itemStatesOf(epic, world);
+  const entries = epic.items.map(
+    (join, index): PartItem => ({
+      epic: epic.id,
+      item: join.item,
+      title: join.seen ? join.seen.title : recordTitle(join.item, world),
+      state: states[index].state,
+      at: states[index].at,
+    }),
+  );
+  const key = (entry: PartItem) => (entry.at == null ? Number.NEGATIVE_INFINITY : Date.parse(entry.at));
+  const below = (entry: PartItem) => (entry.at == null ? 0 : subMillisecondNanos(entry.at));
+  const done = entries.filter((entry) => entry.state === "done").sort((a, b) => key(b) - key(a) || below(b) - below(a));
+  return [...entries.filter((entry) => entry.state === "open" || entry.state === "unseen"), ...done, ...entries.filter((entry) => entry.state === "dropped")];
+}
+
+/**
+ * Core's `ReleaseView::all`: `views`, already in the order to list epics in,
+ * laid out by version. A version is one whatever its case, written the way
+ * that sorts first. Those with an open epic come first, in `releaseOrder`;
+ * then those with none; last the epics with no version. One whose every epic
+ * `show` hides is left out.
+ */
+export function releasesOf(views: readonly EpicView[], show: EpicFilter, world: RoadmapWorld): ReleaseView[] {
+  const groups: { release: string | null; members: EpicView[] }[] = [];
+  for (const view of views) {
+    const name = view.release ?? null;
+    const group = groups.find((held) => (held.release == null ? name == null : name != null && folded(held.release) === folded(name)));
+    if (!group) groups.push({ release: name, members: [view] });
+    else {
+      if (name != null && group.release != null && name < group.release) group.release = name;
+      group.members.push(view);
+    }
+  }
+  const hasOpen = (members: EpicView[]) => members.some((view) => isOpenEpic(view.epic));
+  groups.sort((a, b) => {
+    if (a.release == null || b.release == null) return Number(a.release == null) - Number(b.release == null);
+    return Number(hasOpen(b.members)) - Number(hasOpen(a.members)) || releaseOrder(a.release, b.release);
+  });
+  const out: ReleaseView[] = [];
+  for (const { release, members } of groups) {
+    const epics = members.filter((view) => allowsEpic(show, view.epic)).map((view) => view.epic.id);
+    if (epics.length === 0) continue;
+    const counted = members.filter((view) => view.epic.state.state !== "dropped").map((view) => view.percent ?? 0);
+    const percent = counted.length ? Math.floor(counted.reduce((sum, share) => sum + share, 0) / counted.length) : null;
+    out.push({ release, epics, rollup: rollupOf(members, world), percent });
+  }
+  return out;
 }
 
 /**
@@ -944,7 +1077,8 @@ export function partDetailOf(epics: readonly Epic[], inTheWay: InTheWay, world: 
  * epics in `area` when one is given, and then only the categories with one;
  * each part's rollup over every epic of it in that area, whatever `show` lets
  * through; each part's detail for `detailFor` when it is given (a read with
- * `detail`); and the latest run of the automatic grouping as
+ * `detail`); the epics by version when `byRelease` is given (a read with
+ * `releases`); and the latest run of the automatic grouping as
  * `groupingEngine.ts` views it, when there has been one.
  */
 export function roadmapViewOf(
@@ -956,6 +1090,8 @@ export function roadmapViewOf(
   lastGrouping: LastGrouping | null = null,
   area: RoadmapArea | null = null,
   detailFor: Login | null = null,
+  /** A read with `releases`: lay the epics out by version too, only those in `category` when one is given. */
+  byRelease: { category: CategoryName | null } | null = null,
 ): RoadmapView {
   const tree = new Tree(world.expectations);
   const ordered = [...categories].sort((a, b) => byText(folded(a.title), folded(b.title)) || byText(a.name, b.name));
@@ -995,6 +1131,15 @@ export function roadmapViewOf(
     uncategorized: loose.shown,
     uncategorizedRollup: loose.rollup,
     ...(loose.detail ? { uncategorizedDetail: loose.detail } : {}),
+    ...(byRelease
+      ? {
+          releases: releasesOf(
+            counted.filter((view) => byRelease.category == null || view.epic.category === byRelease.category),
+            show,
+            world,
+          ),
+        }
+      : {}),
     lastGrouping,
   };
 }

@@ -1,5 +1,6 @@
 //! Expectations, questions and the roadmap through the tool: it reads them,
-//! finds them, and never changes one.
+//! finds them, and never changes one, but for the one write decision D-42
+//! opened: it sets an expectation in its person's name.
 
 use chrono::{Days, NaiveDate, Utc};
 use decisions_client::ServiceClient;
@@ -101,6 +102,7 @@ pub(super) async fn seed(world: &World) -> (NaiveDate, NaiveDate) {
                     number: 7012,
                 }),
                 areas: Vec::new(),
+                release: None,
             },
         ),
         (
@@ -112,6 +114,7 @@ pub(super) async fn seed(world: &World) -> (NaiveDate, NaiveDate) {
                 project: Some(repo()),
                 anchor: None,
                 areas: Vec::new(),
+                release: None,
             },
         ),
     ] {
@@ -140,6 +143,7 @@ pub(super) async fn seed(world: &World) -> (NaiveDate, NaiveDate) {
                 project: Some(repo()),
                 about: vec![epic_issue()],
             },
+            thread: None,
         },
     )
     .await
@@ -168,6 +172,7 @@ pub(super) async fn seed(world: &World) -> (NaiveDate, NaiveDate) {
                 project: Some(repo()),
                 about: vec![],
             },
+            thread: None,
         },
     )
     .await
@@ -254,6 +259,16 @@ pub(super) async fn read_everything(world: &World) {
         vec!["expectation", "read", "E-1"],
         vec!["expectation", "trace", "E-1"],
         vec!["expectation", "find", "signer"],
+        // The one write: set in sam's name, of ana.
+        vec![
+            "expectation",
+            "set",
+            "--of",
+            "ana",
+            "--due",
+            "2099-01-15",
+            "The review of the signer is done.",
+        ],
         vec!["question", "list"],
         vec!["question", "read", "Q-1"],
         vec!["question", "find", "signer"],
@@ -274,6 +289,14 @@ pub(super) async fn read_everything(world: &World) {
         ("expectations_read", json!({"id": "E-2"})),
         ("expectations_trace", json!({"id": "E-2"})),
         ("expectations_find", json!({"text": "signer"})),
+        (
+            "expectations_set",
+            json!({"expectation": {
+                "what": "The release notes are written.",
+                "expectedOf": {"kind": "team", "team": "mobile"},
+                "due": "2099-02-01",
+            }}),
+        ),
         ("questions_list", json!({"show": "all"})),
         ("questions_read", json!({"id": "Q-2"})),
         ("questions_find", json!({"text": "signer"})),
@@ -815,28 +838,13 @@ async fn should_say_these_records_are_kept_only_in_the_team_register() {
 
 #[tokio::test]
 async fn should_be_refused_by_the_register_if_it_ever_tried_to_write_them() {
-    // The tool has no command that writes these. If it had one, the
-    // register would still refuse: its token is an agent's.
+    // The tool has no command that writes these, but for setting an
+    // expectation. If it had one, the register would still refuse: its
+    // token is an agent's.
     let world = world();
-    let (due, _) = seed(&world).await;
+    seed(&world).await;
     let hub = world.app.hub().await.unwrap();
     let refusals: Vec<HubError> = vec![
-        hub.file_expectation(FileExpectationRequest {
-            key: "agent-expectation-1".parse().unwrap(),
-            expectation: NewExpectation {
-                what: "The review is done.".to_owned(),
-                why: String::new(),
-                expected_of: NewParty::Person {
-                    login: "ana".parse().unwrap(),
-                },
-                due,
-                parent: None,
-                project: None,
-                about: vec![],
-            },
-        })
-        .await
-        .unwrap_err(),
         hub.move_expectation(
             &ExpectationId::numbered(2),
             MoveExpectationRequest {
@@ -1507,4 +1515,499 @@ async fn should_read_a_qa_run_and_what_it_showed_of_an_epic_and_never_ask_or_sto
             .is_err()
         );
     }
+}
+
+// ----------------------------------------------------------------------
+// Setting an expectation in the person's name (decision D-42).
+
+#[tokio::test]
+async fn should_set_an_expectation_in_its_persons_name_and_mark_it() {
+    let world = world();
+    let (due, _) = seed(&world).await;
+    let due = due.to_string();
+    let set = world
+        .ok(&[
+            "expectation",
+            "set",
+            "--of",
+            "ana",
+            "--due",
+            &due,
+            "--why",
+            "The release waits on it.",
+            "--project",
+            "dashpay/platform",
+            "--about",
+            "dashpay/platform#7044",
+            "--about",
+            "epic:dashpay/platform#7012",
+            "The review of",
+            "the signer is done.",
+        ])
+        .await;
+    let link = format!("Expectation E-3: The review of the signer is done. (of ana, by {due})");
+    assert_eq!(
+        lines(&set),
+        vec![
+            "Set E-3 in the team's register, in sam's name. It is marked as set by an agent.",
+            "It waits on ana's answer. Only sam can withdraw it or make any other move on it, in PR Status.",
+            "Put this line in your last message, so sam knows what was set in their name:",
+            link.as_str(),
+        ]
+    );
+    assert_eq!(set.json["set"], true);
+    assert_eq!(set.json["alreadyExisted"], false);
+    assert_eq!(set.json["id"], "E-3");
+    assert_eq!(set.json["link"], link);
+    assert!(
+        set.json["key"]
+            .as_str()
+            .unwrap()
+            .starts_with("decide-expect:")
+    );
+    // It is sam's, of ana, and says who set it: the tool's device, and
+    // the thread the tool runs in.
+    let held = &set.json["expectation"]["expectation"];
+    assert_eq!(held["expectedBy"], "sam");
+    assert_eq!(
+        held["expectedOf"],
+        json!({"kind": "person", "login": "ana"})
+    );
+    assert_eq!(held["state"]["state"], "proposed");
+    assert_eq!(held["why"], "The release waits on it.");
+    assert_eq!(held["about"].as_array().unwrap().len(), 2);
+    assert_eq!(held["about"][0]["kind"], "pullRequest");
+    assert_eq!(held["about"][1]["kind"], "epic");
+    assert_eq!(
+        held["setByAgent"],
+        json!({"computer": "decide on Sam's Mac", "thread": "thr_agent-1"})
+    );
+    assert_eq!(set.json["expectation"]["waitsOn"], "ana");
+    // The tool is offered no move on it.
+    assert_eq!(
+        set.json["expectation"]["moves"],
+        json!(["propose", "withdraw"])
+    );
+
+    // The same again, re-wrapped: the same expectation, and nothing new.
+    let again = world
+        .ok(&[
+            "expectation",
+            "set",
+            "--of",
+            "ana",
+            "--due",
+            &due,
+            "The review of the signer   is done.",
+        ])
+        .await;
+    assert_eq!(again.json["alreadyExisted"], true);
+    assert_eq!(again.json["id"], "E-3");
+    assert!(
+        again
+            .text
+            .starts_with("Already set as E-3: this key set it before")
+    );
+
+    // Reading it says who set it, and the list marks it.
+    let read = world.ok(&["expectation", "read", "E-3"]).await;
+    assert!(
+        lines(&read)
+            .contains(&"Set by an agent for sam on decide on Sam's Mac (thread thr_agent-1)."),
+        "{}",
+        read.text
+    );
+    let listed = world
+        .ok(&["expectation", "list", "--waits-on", "ana"])
+        .await;
+    assert_eq!(
+        lines(&listed),
+        vec![format!(
+            "E-3  Not agreed yet  due {due}  sam expects of ana: The review of the signer is done.  [waits on ana]  [set by an agent]"
+        )]
+    );
+    // One a person set carries no mark.
+    let by_a_person = world.ok(&["expectation", "read", "E-1"]).await;
+    assert!(!by_a_person.text.contains("agent"), "{}", by_a_person.text);
+
+    // ana sees it as a person does, with the mark, and answers it.
+    let ana = person(&world, "ana");
+    let for_ana = ana
+        .call::<port::ReadExpectation>(&ExpectationId::numbered(3), &decisions_core::api::Empty {})
+        .await
+        .unwrap()
+        .expectation;
+    assert!(for_ana.critical_for_me);
+    assert!(for_ana.expectation.set_by_agent.is_some());
+    ana.call::<port::MoveExpectation>(
+        &ExpectationId::numbered(3),
+        &MoveExpectationRequest {
+            version: 1,
+            movement: decisions_core::expectation::Move::Agree,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn should_set_one_of_a_team_through_the_tool_and_from_standard_input() {
+    let world = world();
+    let (due, _) = seed(&world).await;
+    let due = due.to_string();
+    // What is expected on standard input, of the team: its lead answers.
+    let set = world
+        .run_with(
+            &["expectation", "set", "--team", "mobile", "--due", &due, "-"],
+            "The iPad layout is\n  reviewed.\n",
+        )
+        .await
+        .unwrap();
+    let held = &set.json["expectation"]["expectation"];
+    assert_eq!(held["what"], "The iPad layout is reviewed.");
+    assert_eq!(
+        held["expectedOf"],
+        json!({"kind": "team", "team": "mobile", "answers": "ana"})
+    );
+    assert!(
+        set.json["link"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("(of the mobile team (ana), by {due})")),
+        "{}",
+        set.json["link"]
+    );
+
+    // The tool of the same name runs the same code.
+    let by_tool = mcp::call_tool(
+        &world.app,
+        "expectations_set",
+        json!({
+            "expectation": {
+                "what": "The signer is reviewed.",
+                "why": "E-2 waits on it.",
+                "expectedOf": {"kind": "person", "login": "ana"},
+                "due": due,
+                "parent": "E-2",
+            },
+            "key": "my-own-key-0001",
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(by_tool.json["id"], "E-4");
+    assert_eq!(by_tool.json["key"], "my-own-key-0001");
+    // E-2 is expected of sam, so sam's agent may put one under it.
+    assert_eq!(by_tool.json["expectation"]["expectation"]["parent"], "E-2");
+    assert!(by_tool.json["expectation"]["expectation"]["setByAgent"].is_object());
+
+    // The tool's schema is core's schema of a new expectation.
+    let tools = mcp::tools();
+    let tool = tools
+        .iter()
+        .find(|tool| tool.name == "expectations_set")
+        .unwrap();
+    let properties = tool.input_schema["properties"]["expectation"]["properties"]
+        .as_object()
+        .unwrap();
+    for field in [
+        "what",
+        "why",
+        "expectedOf",
+        "due",
+        "parent",
+        "project",
+        "about",
+    ] {
+        assert!(properties.contains_key(field), "{field}");
+    }
+    // Something the tool does not know is refused, not sent.
+    let unknown = mcp::call_tool(
+        &world.app,
+        "expectations_set",
+        json!({"expectation": {"what": "x", "expectedOf": {"kind": "person", "login": "ana"}, "due": due}, "move": "agree"}),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(unknown.exit, Exit::BadInput);
+}
+
+#[tokio::test]
+async fn should_say_what_is_wrong_with_an_expectation_it_cannot_set() {
+    let world = world();
+    let (due, _) = seed(&world).await;
+    let due = due.to_string();
+    // The command line itself refuses what it cannot read.
+    for args in [
+        // Nobody it is expected of.
+        vec![
+            "expectation",
+            "set",
+            "--due",
+            due.as_str(),
+            "The review is done.",
+        ],
+        // Both a person and a team.
+        vec![
+            "expectation",
+            "set",
+            "--of",
+            "ana",
+            "--team",
+            "mobile",
+            "--due",
+            due.as_str(),
+            "x",
+        ],
+        // No day, and a day that is not one.
+        vec!["expectation", "set", "--of", "ana", "The review is done."],
+        vec![
+            "expectation",
+            "set",
+            "--of",
+            "ana",
+            "--due",
+            "friday",
+            "The review is done.",
+        ],
+        // Nothing expected.
+        vec!["expectation", "set", "--of", "ana", "--due", due.as_str()],
+    ] {
+        assert!(
+            <crate::cli::Cli as clap::Parser>::try_parse_from(
+                std::iter::once("decide").chain(args.iter().copied())
+            )
+            .is_err(),
+            "{args:?}"
+        );
+    }
+    // What it is about has to be something an expectation can be about.
+    let failure = world
+        .run(&[
+            "expectation",
+            "set",
+            "--of",
+            "ana",
+            "--due",
+            &due,
+            "--about",
+            "thread:thr_1",
+            "x",
+        ])
+        .await
+        .unwrap_err();
+    assert_eq!(failure.exit, Exit::BadInput);
+    assert!(
+        failure
+            .message
+            .starts_with("An expectation is not about a thread"),
+        "{}",
+        failure.message
+    );
+
+    // The register refuses the rest, as it would a person, and the tool
+    // prints the refusal as it came.
+    for (args, says) in [
+        (
+            vec![
+                "expectation",
+                "set",
+                "--of",
+                "sam",
+                "--due",
+                due.as_str(),
+                "x",
+            ],
+            "An expectation is of someone else.",
+        ),
+        (
+            vec![
+                "expectation",
+                "set",
+                "--of",
+                "zed",
+                "--due",
+                due.as_str(),
+                "x",
+            ],
+            "zed is not on the list of people who may sign in",
+        ),
+        (
+            vec![
+                "expectation",
+                "set",
+                "--team",
+                "core",
+                "--due",
+                due.as_str(),
+                "x",
+            ],
+            "There is no team named core.",
+        ),
+        (
+            vec![
+                "expectation",
+                "set",
+                "--of",
+                "ana",
+                "--due",
+                "2020-01-01",
+                "x",
+            ],
+            "The date has already passed.",
+        ),
+        (
+            // E-1 is expected of ana, not of sam.
+            vec![
+                "expectation",
+                "set",
+                "--of",
+                "ana",
+                "--due",
+                due.as_str(),
+                "--parent",
+                "E-1",
+                "x",
+            ],
+            "Only ana, whom E-1 is expected of, can add a sub-expectation to it.",
+        ),
+    ] {
+        let failure = world.run(&args).await.unwrap_err();
+        assert_eq!(failure.exit, Exit::Refused, "{args:?}");
+        assert!(
+            failure.message.contains(says),
+            "{args:?}: {}",
+            failure.message
+        );
+    }
+    // Nothing was set.
+    assert_eq!(
+        world
+            .ok(&["expectation", "list", "--show", "all"])
+            .await
+            .json["expectations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Without the service nothing is kept here to send later: it says so.
+    world.service.set_reachable(false);
+    let outcome = world
+        .run(&[
+            "expectation",
+            "set",
+            "--of",
+            "ana",
+            "--due",
+            &due,
+            "The review is done.",
+        ])
+        .await;
+    let printed = present(&outcome, true);
+    assert_eq!(printed.exit.code(), 2);
+    let document: Value = serde_json::from_str(&printed.stdout).unwrap();
+    assert!(
+        document["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("kept only in the team's register"),
+        "{document}"
+    );
+    world.service.set_reachable(true);
+    assert_eq!(
+        world
+            .ok(&["expectation", "list", "--show", "all"])
+            .await
+            .json["expectations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn should_stop_at_the_most_agents_may_set_for_one_person_in_a_day() {
+    use decisions_core::limits::MAX_AGENT_EXPECTATIONS_PER_DAY;
+
+    let world = world();
+    let (due, _) = seed(&world).await;
+    let due = due.to_string();
+    for n in 0..MAX_AGENT_EXPECTATIONS_PER_DAY {
+        world
+            .ok(&[
+                "expectation",
+                "set",
+                "--of",
+                "ana",
+                "--due",
+                &due,
+                &format!("Part {n} is reviewed."),
+            ])
+            .await;
+    }
+    let outcome = world
+        .run(&[
+            "expectation",
+            "set",
+            "--of",
+            "ana",
+            "--due",
+            &due,
+            "One more is reviewed.",
+        ])
+        .await;
+    let failure = outcome.clone().unwrap_err();
+    assert_eq!(failure.exit, Exit::Refused);
+    assert_eq!(
+        failure.message,
+        format!(
+            "Agents have already set {MAX_AGENT_EXPECTATIONS_PER_DAY} expectations for sam in the last 24 hours, which is the most they may. sam can set more in PR Status."
+        )
+    );
+    let printed = present(&outcome, true);
+    assert_eq!(printed.exit.code(), 1);
+    let document: Value = serde_json::from_str(&printed.stdout).unwrap();
+    assert_eq!(document["error"]["code"], "rate_limited");
+    assert!(document["error"]["retryAfterSeconds"].as_u64().unwrap() > 23 * 60 * 60);
+    // One already set still answers, and sam sets more themselves.
+    let again = world
+        .ok(&[
+            "expectation",
+            "set",
+            "--of",
+            "ana",
+            "--due",
+            &due,
+            "Part 0 is reviewed.",
+        ])
+        .await;
+    assert_eq!(again.json["alreadyExisted"], true);
+    let sam = person(&world, "sam");
+    let by_sam = sam
+        .call::<port::FileExpectation>(
+            &(),
+            &FileExpectationRequest {
+                key: "sam-own-0001".parse().unwrap(),
+                expectation: NewExpectation {
+                    what: "One more is reviewed.".to_owned(),
+                    why: String::new(),
+                    expected_of: NewParty::Person {
+                        login: "ana".parse().unwrap(),
+                    },
+                    due: due.parse().unwrap(),
+                    parent: None,
+                    project: None,
+                    about: vec![],
+                },
+                thread: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(by_sam.expectation.expectation.set_by_agent, None);
 }

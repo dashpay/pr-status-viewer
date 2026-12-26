@@ -69,6 +69,7 @@ fn expect(register: &Register, by: &str, of: &str, name: &str, now: DateTime<Utc
                     project: None,
                     about: Vec::new(),
                 },
+                thread: None,
             },
             now,
         )

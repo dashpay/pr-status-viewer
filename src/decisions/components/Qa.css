@@ -26,8 +26,6 @@
 .qa-line.neverRun,
 .qa-line.notCovered,
 .qa-line.noNetwork { color: var(--dim); }
-/* A goal's line under its progress ("QA on a local network: …"). */
-.qa-goal { margin: 0; font-size: 12px; }
 
 .qa-part { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .qa-part__title { margin: 4px 0 0; font-size: 12px; font-weight: 650; }
@@ -80,7 +78,6 @@
 :root[data-layout="phone"] .qa-stop,
 :root[data-layout="phone"] .qa-start,
 :root[data-layout="phone"] .qa-everything { min-height: var(--touch); font-size: 15px; }
-:root[data-layout="phone"] .qa-goal { font-size: 14px; }
 :root[data-layout="phone"] .qa-ask__field .input { font-size: var(--phone-input-font); min-height: var(--touch); }
 :root[data-layout="phone"] .qa-ask__parts .dl-check,
 :root[data-layout="phone"] .qa-only { min-height: var(--touch); align-items: center; }

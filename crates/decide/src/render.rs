@@ -6,7 +6,8 @@ use decisions_client::Unavailable;
 use decisions_core::api::{DecisionView, EpicView, ExpectationView, QuestionView, RoadmapRunView};
 use decisions_core::decision::{DecisionOption, OptionEffort, Visibility};
 use decisions_core::expectation::{
-    About, Cause, Step as ExpectationStep, StepKind as ExpectationStepKind, Team, Trace,
+    About, Cause, Expectation, SetByAgent, Step as ExpectationStep,
+    StepKind as ExpectationStepKind, Team, Trace,
 };
 use decisions_core::ids::Login;
 use decisions_core::job::{GradingJob, JobState};
@@ -381,7 +382,38 @@ pub fn expectation_row(view: &ExpectationView) -> String {
         };
         text.push_str(&format!("  [waits on {who}{overdue}]"));
     }
+    if held.set_by_agent.is_some() {
+        text.push_str("  [set by an agent]");
+    }
     text
+}
+
+/// The line an agent puts in its last message after it set an
+/// expectation: `Expectation E-7: <what> (of ana, by 2027-01-15)`.
+pub fn expectation_link_line(view: &ExpectationView) -> String {
+    let held = &view.expectation;
+    format!(
+        "Expectation {}: {} (of {}, by {})",
+        held.id,
+        flat(&held.what),
+        held.expected_of.describe(),
+        held.due
+    )
+}
+
+/// Who set an expectation, when an agent did: "Set by an agent for sam on
+/// decide on Sam's Mac (thread thr_1)."
+fn set_by_line(held: &Expectation) -> Option<String> {
+    let agent = held.set_by_agent.as_ref()?;
+    let thread = match &agent.thread {
+        Some(thread) => format!(" (thread {thread})"),
+        None => String::new(),
+    };
+    Some(format!(
+        "{}{}{thread}.",
+        SetByAgent::label(&held.expected_by),
+        agent.suffix()
+    ))
 }
 
 /// One expectation in full, as `login`, the person the tool works for,
@@ -400,6 +432,7 @@ pub fn expectation(view: &ExpectationView, login: &Login) -> String {
         held.expected_of.describe(),
         held.due
     ));
+    lines.extend(set_by_line(held));
     let mut standing = format!(
         "Standing: {}. State: {}.",
         view.standing.label(),
@@ -799,6 +832,14 @@ pub fn epic(view: &EpicView) -> String {
             "Areas: {}.",
             areas_words(&view.areas, view.areas_guessed)
         ));
+    }
+    if let Some(release) = &view.release {
+        let guessed = if view.release_guessed {
+            " (guessed from the milestone of its GitHub issue)"
+        } else {
+            ""
+        };
+        lines.push(format!("Planned for: {}{guessed}.", flat(release)));
     }
     if let Some(progress) = tally_words(&view.progress.all) {
         lines.push(format!("Progress: {progress}."));
@@ -1384,6 +1425,7 @@ mod tests {
             "Epic R-3: Post-quantum identity keys",
             "State: Done. Category: pqai. Made by the import from GitHub.",
             "Areas: Mobile, Platform.",
+            "Planned for: Platform v5.2.0.",
             "Progress: 2 of 5 done, 3 not read yet.",
             "Its GitHub issue: issue dashpay/platform#7012 (closed on GitHub, milestone v5.2, 6 of 8 sub-issues done) https://github.com/dashpay/platform/issues/7012",
             "Summary: Identity keys that stay safe against a quantum computer.",
@@ -1411,8 +1453,16 @@ mod tests {
         }
         let mut guessed = one.clone();
         guessed.areas_guessed = true;
+        guessed.release_guessed = true;
         assert!(
             epic(&guessed).contains("Areas: Mobile, Platform (guessed from its project)."),
+            "{}",
+            epic(&guessed)
+        );
+        assert!(
+            epic(&guessed).contains(
+                "Planned for: Platform v5.2.0 (guessed from the milestone of its GitHub issue)."
+            ),
             "{}",
             epic(&guessed)
         );

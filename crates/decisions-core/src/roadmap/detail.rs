@@ -21,6 +21,10 @@
 //! the first of them in the part's order that lists it, as the part's
 //! [`super::Rollup`] counts it once. Where each item stands is
 //! [`super::progress`]'s rule, and so is when it was done.
+//!
+//! [`tasks_of`] is the same for one epic: everything that belongs to it,
+//! each with its title, in the order to read them. The Goals screen shows
+//! it when an epic is opened in place.
 
 use std::collections::{HashMap, HashSet};
 
@@ -102,7 +106,7 @@ impl<'a> Records<'a> {
     /// The title of a decision, a question or an expectation the register
     /// holds. `None` for an issue or a pull request, and for a record it
     /// does not hold.
-    fn title_of(&self, item: &Item) -> Option<String> {
+    pub(crate) fn title_of(&self, item: &Item) -> Option<String> {
         let text = match item {
             Item::Issue { .. } | Item::PullRequest { .. } => return None,
             Item::Decision { decision } => self.decisions.get(decision)?.question.as_str(),
@@ -111,6 +115,44 @@ impl<'a> Records<'a> {
         };
         Some(text.trim().to_owned())
     }
+}
+
+/// The tasks of one epic: everything that belongs to it, each with its
+/// title and where it stands, in the order to read them. First what is
+/// left, the open items and those not read yet, in the order they were
+/// joined; then what is done, newest first, those whose day is not known
+/// after those whose day is; last what was dropped, in the order joined.
+/// `states` are the epic's, in the order joined.
+pub fn tasks_of(epic: &Epic, states: &[EpicItemState], records: &Records<'_>) -> Vec<PartItem> {
+    let entries: Vec<PartItem> = epic
+        .items
+        .iter()
+        .zip(states.iter())
+        .map(|(join, state)| PartItem {
+            epic: epic.id.clone(),
+            item: join.item.clone(),
+            title: match &join.seen {
+                Some(seen) => Some(seen.title.clone()),
+                None => records.title_of(&join.item),
+            },
+            state: state.state,
+            at: state.at,
+        })
+        .collect();
+    let of = |wanted: fn(ItemState) -> bool| {
+        entries
+            .iter()
+            .filter(move |entry| wanted(entry.state))
+            .cloned()
+    };
+    let mut done: Vec<PartItem> = of(|state| state == ItemState::Done).collect();
+    // Newest first, those with no day last; the sort is stable, so what is
+    // still equal keeps the order of joining.
+    done.sort_by_key(|entry| (entry.at.is_none(), std::cmp::Reverse(entry.at)));
+    of(|state| matches!(state, ItemState::Open | ItemState::Unseen))
+        .chain(done)
+        .chain(of(|state| state == ItemState::Dropped))
+        .collect()
 }
 
 impl PartDetail {
@@ -441,6 +483,10 @@ mod wire {
     /// signatures", open with nothing in it. In Wallets: "Backups", open,
     /// with an open expectation and an issue not read yet. In none:
     /// "Loose", with an issue closed as not planned. Sam reads it.
+    ///
+    /// By version: "Identity keys" is planned for "Platform v5.2.0" and
+    /// "Segwit" for "platform v5.2.0", which is the same version; "Hybrid
+    /// signatures" for "Core v24"; "Backups" and "Loose" for none.
     fn example() -> Case {
         let sam = person("sam");
         let make = |number: u64, title: &str, name: Option<&str>, areas: Vec<Area>| {
@@ -460,6 +506,16 @@ mod wire {
                 let version = epic.version;
                 epic.join(item, &sam, version, noon(2026, 12, 11)).unwrap();
             }
+        };
+        let plan = |epic: &mut Epic, release: &str| {
+            let version = epic.version;
+            epic.apply(
+                vec![EpicChange::Release(Some(release.to_owned()))],
+                &sam,
+                version,
+                noon(2026, 12, 12),
+            )
+            .unwrap();
         };
         let categories = vec![
             Category::put(
@@ -518,6 +574,7 @@ mod wire {
             &issue(7102),
             seen("Wallet migration", GithubState::Open, None),
         );
+        plan(&mut keys, "Platform v5.2.0");
 
         let mut segwit = make(2, "Segwit", Some("pqai"), Vec::new());
         join(&mut segwit, vec![pull_request(6140), issue(7131)]);
@@ -529,6 +586,7 @@ mod wire {
                 Some(14),
             ),
         );
+        plan(&mut segwit, "platform v5.2.0");
         let version = segwit.version;
         segwit
             .apply(
@@ -539,7 +597,8 @@ mod wire {
             )
             .unwrap();
 
-        let hybrid = make(3, "Hybrid signatures", Some("pqai"), vec![Area::Core]);
+        let mut hybrid = make(3, "Hybrid signatures", Some("pqai"), vec![Area::Core]);
+        plan(&mut hybrid, "Core v24");
 
         let mut backups = make(4, "Backups", Some("wallets"), vec![Area::Mobile]);
         join(
@@ -586,8 +645,9 @@ mod wire {
     fn query() -> ReadRoadmapQuery {
         ReadRoadmapQuery {
             show: Some(EpicFilter::All),
-            area: None,
             detail: Some(true),
+            releases: Some(true),
+            ..ReadRoadmapQuery::default()
         }
     }
 
@@ -784,7 +844,7 @@ mod wire {
         assert!(json.get("uncategorizedDetail").is_none());
         assert_eq!(
             serde_json::to_string(&query()).unwrap(),
-            r#"{"show":"all","detail":true}"#
+            r#"{"show":"all","detail":true,"releases":true}"#
         );
     }
 }
