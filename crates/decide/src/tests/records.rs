@@ -2211,6 +2211,7 @@ async fn should_refuse_every_unused_key_or_argument_before_even_checking_the_tok
         assert!(failure.message.contains(path), "{}", failure.message);
     }
     for args in [
+        json!(["E-2", 1, {"move": "agree"}]),
         json!({"id":"E-2","version":0,"move":{"move":"agree"}}),
         json!({"id":"E-2","version":1,"thread":"wrong","move":{"move":"agree"}}),
     ] {

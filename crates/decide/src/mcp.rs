@@ -956,6 +956,9 @@ pub async fn call_tool(app: &App, name: &str, arguments: Value) -> Option<Outcom
             Ok(args) => app.set_expectation(args.expectation, args.key).await,
             Err(failure) => Err(failure),
         },
+        "expectations_move" if !arguments.is_object() => Err(Failure::bad_input(
+            "The arguments of expectations_move must be an object.",
+        )),
         "expectations_move" => match read_arguments::<ExpectationMoveArgs>(name, arguments)
             .and_then(|args| Ok((args.id, args.version, read_move(args.movement)?)))
         {
