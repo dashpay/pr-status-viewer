@@ -4,13 +4,6 @@
 // the Roadmap shows, which keeps the web page's main chunk under 500 kB. When
 // the chunk cannot be fetched, the epic's page says so in one line and the
 // Roadmap shows no QA button; the rest of the page stays.
-//
-// `EpicQaLineLazy` is the one line of what QA has shown of an epic, for any
-// screen that lists epics (the Goals cards): read `loadQaCoverage` once for
-// the whole list and pass `load={false}`, or let each line read its own.
-// `GoalQaLineLazy` (a category's line) and `StartQaOnGoalLazy` (its "Start
-// QA") read nothing themselves either: the Goals screen reads everything in
-// its area once.
 
 import { lazy, Suspense, useId, type ReactElement } from "react";
 import type { RoadmapArea } from "../types";
@@ -63,38 +56,6 @@ const Everything = lazy(() =>
     () => ({ default: Nothing as (props: EverythingProps) => ReactElement | null }),
   ),
 );
-interface GoalLineProps {
-  category: string | null;
-  area?: RoadmapArea | null;
-}
-const GoalLine = lazy(() =>
-  load().then(
-    (m) => ({ default: m.GoalQaLine as (props: GoalLineProps) => ReactElement | null }),
-    () => ({ default: Nothing as (props: GoalLineProps) => ReactElement | null }),
-  ),
-);
-interface GoalStartProps {
-  category: string;
-  title: string;
-  area?: RoadmapArea | null;
-}
-const GoalStart = lazy(() =>
-  load().then(
-    (m) => ({ default: m.StartQaOnGoal as (props: GoalStartProps) => ReactElement | null }),
-    () => ({ default: Nothing as (props: GoalStartProps) => ReactElement | null }),
-  ),
-);
-interface LineProps {
-  epic: string;
-  load?: boolean;
-}
-const Line = lazy(() =>
-  load().then(
-    (m) => ({ default: m.EpicQaLine as (props: LineProps) => ReactElement | null }),
-    () => ({ default: Nothing as (props: LineProps) => ReactElement | null }),
-  ),
-);
-
 /** "QA" on an epic's page: Start QA, where the latest run stands, and the latest result. */
 export function QaOnEpic({ epic, title, closed }: { epic: string; title: string; closed: boolean }) {
   return (
@@ -113,38 +74,11 @@ export function QaOnCategory({ category, title }: { category: string; title: str
   );
 }
 
-/** "Test everything" in the Roadmap's and Goals' toolbars: QA of every open epic in `area` (every area when null). */
+/** "Test everything" in the Roadmap's toolbar: QA of every open epic in `area` (every area when null). */
 export function TestEverythingButton({ area = null }: EverythingProps) {
   return (
     <Suspense fallback={null}>
       <Everything area={area} />
-    </Suspense>
-  );
-}
-
-/** A goal's QA line ("QA on a local network: …"), from the Goals screen's one read of everything in `area`. */
-export function GoalQaLineLazy({ category, area = null }: GoalLineProps) {
-  return (
-    <Suspense fallback={null}>
-      <GoalLine category={category} area={area} />
-    </Suspense>
-  );
-}
-
-/** "Start QA" of a goal's category. */
-export function StartQaOnGoalLazy({ category, title, area = null }: GoalStartProps) {
-  return (
-    <Suspense fallback={null}>
-      <GoalStart category={category} title={title} area={area} />
-    </Suspense>
-  );
-}
-
-/** What QA has shown of one epic, as one line, for a card or a row. */
-export function EpicQaLineLazy({ epic, load = true }: LineProps) {
-  return (
-    <Suspense fallback={null}>
-      <Line epic={epic} load={load} />
     </Suspense>
   );
 }

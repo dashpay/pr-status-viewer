@@ -460,7 +460,7 @@ describe("applying a report", () => {
     expect(wallet).toMatchObject({ title: "Wallet", madeBy: machine, held: { title: false, summary: false } });
     const backups = done.epics.find((e) => e.id === "R-3")!;
     expect(backups).toMatchObject({ title: "Wallet backups", madeBy: machine, category: "wallet", project: REPO, anchor: null });
-    expect(Object.values(backups.held)).toEqual([false, false, false, false, false, false, false]);
+    expect(Object.values(backups.held)).toEqual([false, false, false, false, false, false, false, false]);
     expect(backups.items.map((j) => j.by)).toEqual([machine, machine, machine]);
     expect(done.epics[0]).toMatchObject({ category: "pqai", held: { category: false } });
     expect(done.epics[0].items[0]).toEqual({ item: issue(7103), by: machine, at: at(18) });

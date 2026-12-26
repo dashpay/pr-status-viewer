@@ -98,6 +98,14 @@
       "default": null,
       "description": "The repository it is mostly about. May be left out."
     },
+    "release": {
+      "default": null,
+      "description": "The version it is planned for, as people say it: \"Platform v5.2.0\". One line of at most 60 characters. May be left out: its version is then guessed from the milestone of its GitHub issue.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "summary": {
       "default": null,
       "description": "More about it. May be left out.",

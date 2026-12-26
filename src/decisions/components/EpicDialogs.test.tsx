@@ -150,7 +150,7 @@ describe("the changes an edit sends", () => {
       state: { state: "open" },
     },
   } as unknown as EpicView;
-  const draft = { title: "Segwit", summary: "", category: "pqai", project: "dashpay/platform", issue: "dashpay/platform#7005" };
+  const draft = { title: "Segwit", summary: "", category: "pqai", project: "dashpay/platform", issue: "dashpay/platform#7005", release: "" };
   const anchor = { repo: "dashpay/platform", number: 7005 };
 
   it("should send nothing when nothing changed, whatever the case of a repository's name", () => {
@@ -169,5 +169,14 @@ describe("the changes an edit sends", () => {
       { field: "anchor", value: null },
       { field: "state", value: "done" },
     ]);
+  });
+
+  it("should send the version when it was set, changed or emptied, and not when it only differs by spaces around it", () => {
+    expect(epicChanges(view, { ...draft, release: " Platform v5.2.0 " }, "open", "dashpay/platform", anchor)).toEqual([{ field: "release", value: "Platform v5.2.0" }]);
+    const planned = { ...view, epic: { ...view.epic, release: "Platform v5.2.0" } } as EpicView;
+    expect(epicChanges(planned, { ...draft, release: "Platform v5.2.0 " }, "open", "dashpay/platform", anchor)).toEqual([]);
+    expect(epicChanges(planned, { ...draft, release: "Core v24" }, "open", "dashpay/platform", anchor)).toEqual([{ field: "release", value: "Core v24" }]);
+    // Emptied: none is set, and the version is guessed from the milestone again.
+    expect(epicChanges(planned, draft, "open", "dashpay/platform", anchor)).toEqual([{ field: "release", value: null }]);
   });
 });

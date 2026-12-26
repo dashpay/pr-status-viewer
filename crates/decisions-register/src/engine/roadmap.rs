@@ -182,7 +182,8 @@ impl Book {
                 | EpicChange::Summary(_)
                 | EpicChange::Project(_)
                 | EpicChange::State(_)
-                | EpicChange::Areas(_) => {}
+                | EpicChange::Areas(_)
+                | EpicChange::Release(_) => {}
             }
         }
         let mut changed = self.epics[at].clone();

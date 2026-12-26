@@ -956,6 +956,7 @@ fn should_make_an_epic_with_the_project_a_report_names_and_no_issue() {
                 project: project.map(repo),
                 anchor: None,
                 areas: Vec::new(),
+                release: None,
             },
             rid(number),
             Source::Machine,

@@ -381,6 +381,8 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
                 show: Some(EpicFilter::All),
                 area: None,
                 detail: None,
+                releases: None,
+                category: None,
             })
             .await
             .map_err(api)?;

@@ -111,6 +111,9 @@ pub const MAX_QUESTION_STEPS: usize = 200;
 pub const QUESTION_RESPONSE_DAYS: i64 = 2;
 /// Longest title of a roadmap epic: one line.
 pub const MAX_EPIC_TITLE_CHARS: usize = 120;
+/// Longest version a roadmap epic is planned for ("Platform v5.2.0"): one
+/// line.
+pub const MAX_EPIC_RELEASE_CHARS: usize = 60;
 /// Longest summary of a roadmap epic.
 pub const MAX_EPIC_SUMMARY_CHARS: usize = 2_000;
 /// Most items (issues, pull requests, decisions, questions and

@@ -44,6 +44,7 @@
         "mobile",
         "platform"
       ],
+      "release": "Platform v5.2.0",
       "anchor": null,
       "items": [
         {
@@ -138,12 +139,13 @@
         "state": false,
         "project": false,
         "anchor": false,
-        "areas": true
+        "areas": true,
+        "release": true
       },
       "observed": null,
-      "version": 6,
+      "version": 7,
       "createdAt": "2026-12-10T12:00:00Z",
-      "updatedAt": "2026-12-11T12:00:00Z"
+      "updatedAt": "2026-12-12T12:00:00Z"
     },
     {
       "id": "R-2",
@@ -152,6 +154,7 @@
       "category": "pqai",
       "project": null,
       "areas": [],
+      "release": "platform v5.2.0",
       "anchor": null,
       "items": [
         {
@@ -201,10 +204,11 @@
         "state": true,
         "project": false,
         "anchor": false,
-        "areas": false
+        "areas": false,
+        "release": true
       },
       "observed": null,
-      "version": 4,
+      "version": 5,
       "createdAt": "2026-12-10T12:00:00Z",
       "updatedAt": "2026-12-15T12:00:00Z"
     },
@@ -217,6 +221,7 @@
       "areas": [
         "core"
       ],
+      "release": "Core v24",
       "anchor": null,
       "items": [],
       "leftOut": [],
@@ -234,12 +239,13 @@
         "state": false,
         "project": false,
         "anchor": false,
-        "areas": true
+        "areas": true,
+        "release": true
       },
       "observed": null,
-      "version": 1,
+      "version": 2,
       "createdAt": "2026-12-10T12:00:00Z",
-      "updatedAt": "2026-12-10T12:00:00Z"
+      "updatedAt": "2026-12-12T12:00:00Z"
     },
     {
       "id": "R-4",
@@ -250,6 +256,7 @@
       "areas": [
         "mobile"
       ],
+      "release": null,
       "anchor": null,
       "items": [
         {
@@ -291,7 +298,8 @@
         "state": false,
         "project": false,
         "anchor": false,
-        "areas": true
+        "areas": true,
+        "release": false
       },
       "observed": null,
       "version": 3,
@@ -305,6 +313,7 @@
       "category": null,
       "project": null,
       "areas": [],
+      "release": null,
       "anchor": null,
       "items": [
         {
@@ -341,7 +350,8 @@
         "state": false,
         "project": false,
         "anchor": false,
-        "areas": false
+        "areas": false,
+        "release": false
       },
       "observed": null,
       "version": 2,
@@ -502,7 +512,8 @@
   ],
   "query": {
     "show": "all",
-    "detail": true
+    "detail": true,
+    "releases": true
   },
   "view": {
     "categories": [
@@ -533,6 +544,7 @@
               "areas": [
                 "core"
               ],
+              "release": "Core v24",
               "anchor": null,
               "items": [],
               "leftOut": [],
@@ -550,12 +562,13 @@
                 "state": false,
                 "project": false,
                 "anchor": false,
-                "areas": true
+                "areas": true,
+                "release": true
               },
               "observed": null,
-              "version": 1,
+              "version": 2,
               "createdAt": "2026-12-10T12:00:00Z",
-              "updatedAt": "2026-12-10T12:00:00Z"
+              "updatedAt": "2026-12-12T12:00:00Z"
             },
             "inTheWay": {
               "decisions": [],
@@ -571,6 +584,8 @@
               "core"
             ],
             "areasGuessed": false,
+            "release": "Core v24",
+            "releaseGuessed": false,
             "progress": {
               "all": {
                 "done": 0,
@@ -608,7 +623,8 @@
                 "dropped": 0,
                 "unseen": 0
               }
-            }
+            },
+            "percent": null
           },
           {
             "epic": {
@@ -621,6 +637,7 @@
                 "mobile",
                 "platform"
               ],
+              "release": "Platform v5.2.0",
               "anchor": null,
               "items": [
                 {
@@ -715,12 +732,13 @@
                 "state": false,
                 "project": false,
                 "anchor": false,
-                "areas": true
+                "areas": true,
+                "release": true
               },
               "observed": null,
-              "version": 6,
+              "version": 7,
               "createdAt": "2026-12-10T12:00:00Z",
-              "updatedAt": "2026-12-11T12:00:00Z"
+              "updatedAt": "2026-12-12T12:00:00Z"
             },
             "inTheWay": {
               "decisions": [
@@ -739,6 +757,8 @@
               "platform"
             ],
             "areasGuessed": false,
+            "release": "Platform v5.2.0",
+            "releaseGuessed": false,
             "progress": {
               "all": {
                 "done": 3,
@@ -776,7 +796,8 @@
                 "dropped": 0,
                 "unseen": 0
               }
-            }
+            },
+            "percent": 60
           },
           {
             "epic": {
@@ -786,6 +807,7 @@
               "category": "pqai",
               "project": null,
               "areas": [],
+              "release": "platform v5.2.0",
               "anchor": null,
               "items": [
                 {
@@ -835,10 +857,11 @@
                 "state": true,
                 "project": false,
                 "anchor": false,
-                "areas": false
+                "areas": false,
+                "release": true
               },
               "observed": null,
-              "version": 4,
+              "version": 5,
               "createdAt": "2026-12-10T12:00:00Z",
               "updatedAt": "2026-12-15T12:00:00Z"
             },
@@ -856,6 +879,8 @@
               "platform"
             ],
             "areasGuessed": true,
+            "release": "platform v5.2.0",
+            "releaseGuessed": false,
             "progress": {
               "all": {
                 "done": 1,
@@ -893,7 +918,8 @@
                 "dropped": 0,
                 "unseen": 0
               }
-            }
+            },
+            "percent": 100
           }
         ],
         "rollup": {
@@ -1024,6 +1050,7 @@
               "areas": [
                 "mobile"
               ],
+              "release": null,
               "anchor": null,
               "items": [
                 {
@@ -1065,7 +1092,8 @@
                 "state": false,
                 "project": false,
                 "anchor": false,
-                "areas": true
+                "areas": true,
+                "release": false
               },
               "observed": null,
               "version": 3,
@@ -1088,6 +1116,8 @@
               "mobile"
             ],
             "areasGuessed": false,
+            "release": null,
+            "releaseGuessed": false,
             "progress": {
               "all": {
                 "done": 0,
@@ -1125,7 +1155,8 @@
                 "dropped": 0,
                 "unseen": 0
               }
-            }
+            },
+            "percent": 0
           }
         ],
         "rollup": {
@@ -1191,6 +1222,7 @@
           "category": null,
           "project": null,
           "areas": [],
+          "release": null,
           "anchor": null,
           "items": [
             {
@@ -1227,7 +1259,8 @@
             "state": false,
             "project": false,
             "anchor": false,
-            "areas": false
+            "areas": false,
+            "release": false
           },
           "observed": null,
           "version": 2,
@@ -1248,6 +1281,8 @@
           "platform"
         ],
         "areasGuessed": true,
+        "release": null,
+        "releaseGuessed": false,
         "progress": {
           "all": {
             "done": 0,
@@ -1285,7 +1320,8 @@
             "dropped": 0,
             "unseen": 0
           }
-        }
+        },
+        "percent": null
       }
     ],
     "uncategorizedRollup": {
@@ -1316,6 +1352,103 @@
       "emptyEpics": [],
       "yours": false
     },
+    "releases": [
+      {
+        "release": "Core v24",
+        "epics": [
+          "R-3"
+        ],
+        "rollup": {
+          "areas": [
+            "core"
+          ],
+          "epics": {
+            "done": 0,
+            "open": 1,
+            "dropped": 0
+          },
+          "items": {
+            "done": 0,
+            "open": 0,
+            "dropped": 0,
+            "unseen": 0
+          },
+          "emptyOpenEpics": 1,
+          "inTheWay": {
+            "decisions": [],
+            "questions": [],
+            "expectations": []
+          }
+        },
+        "percent": 0
+      },
+      {
+        "release": "Platform v5.2.0",
+        "epics": [
+          "R-1",
+          "R-2"
+        ],
+        "rollup": {
+          "areas": [
+            "mobile",
+            "platform"
+          ],
+          "epics": {
+            "done": 1,
+            "open": 1,
+            "dropped": 0
+          },
+          "items": {
+            "done": 4,
+            "open": 2,
+            "dropped": 0,
+            "unseen": 1
+          },
+          "emptyOpenEpics": 0,
+          "inTheWay": {
+            "decisions": [
+              "D-1"
+            ],
+            "questions": [],
+            "expectations": []
+          }
+        },
+        "percent": 80
+      },
+      {
+        "release": null,
+        "epics": [
+          "R-4",
+          "R-5"
+        ],
+        "rollup": {
+          "areas": [
+            "mobile",
+            "platform"
+          ],
+          "epics": {
+            "done": 0,
+            "open": 2,
+            "dropped": 0
+          },
+          "items": {
+            "done": 0,
+            "open": 1,
+            "dropped": 1,
+            "unseen": 1
+          },
+          "emptyOpenEpics": 0,
+          "inTheWay": {
+            "decisions": [],
+            "questions": [],
+            "expectations": [
+              "E-1"
+            ]
+          }
+        },
+        "percent": 0
+      }
+    ],
     "lastGrouping": null
   }
 }

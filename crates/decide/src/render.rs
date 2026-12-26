@@ -800,6 +800,14 @@ pub fn epic(view: &EpicView) -> String {
             areas_words(&view.areas, view.areas_guessed)
         ));
     }
+    if let Some(release) = &view.release {
+        let guessed = if view.release_guessed {
+            " (guessed from the milestone of its GitHub issue)"
+        } else {
+            ""
+        };
+        lines.push(format!("Planned for: {}{guessed}.", flat(release)));
+    }
     if let Some(progress) = tally_words(&view.progress.all) {
         lines.push(format!("Progress: {progress}."));
     }
@@ -1384,6 +1392,7 @@ mod tests {
             "Epic R-3: Post-quantum identity keys",
             "State: Done. Category: pqai. Made by the import from GitHub.",
             "Areas: Mobile, Platform.",
+            "Planned for: Platform v5.2.0.",
             "Progress: 2 of 5 done, 3 not read yet.",
             "Its GitHub issue: issue dashpay/platform#7012 (closed on GitHub, milestone v5.2, 6 of 8 sub-issues done) https://github.com/dashpay/platform/issues/7012",
             "Summary: Identity keys that stay safe against a quantum computer.",
@@ -1411,8 +1420,16 @@ mod tests {
         }
         let mut guessed = one.clone();
         guessed.areas_guessed = true;
+        guessed.release_guessed = true;
         assert!(
             epic(&guessed).contains("Areas: Mobile, Platform (guessed from its project)."),
+            "{}",
+            epic(&guessed)
+        );
+        assert!(
+            epic(&guessed).contains(
+                "Planned for: Platform v5.2.0 (guessed from the milestone of its GitHub issue)."
+            ),
             "{}",
             epic(&guessed)
         );

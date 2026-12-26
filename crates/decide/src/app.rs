@@ -1839,6 +1839,8 @@ impl App {
             show: Some(show.epics()),
             area,
             detail: None,
+            releases: None,
+            category: None,
         })
         .await
         .map_err(team_only)

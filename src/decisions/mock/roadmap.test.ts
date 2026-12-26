@@ -163,7 +163,7 @@ describe("the roadmap's calls", () => {
     });
     expect(changed.skipped).toEqual([]);
     expect(changed.epic.epic).toMatchObject({ title: "Contract migrations", category: "core-platform", version: before.version + 1, state: { state: "dropped" } });
-    expect(changed.epic.epic.held).toEqual({ title: true, summary: false, category: true, state: true, project: false, anchor: false, areas: false });
+    expect(changed.epic.epic.held).toEqual({ title: true, summary: false, category: true, state: true, project: false, anchor: false, areas: false, release: false });
     // Against the version before: refused, with the version it has now.
     expect(await refusal(api.updateEpic(before.id, { version: before.version, changes: [{ field: "title", value: "Later" }] }))).toMatchObject({
       code: "version_conflict",
@@ -451,7 +451,7 @@ describe("the automatic grouping in the mock", () => {
     const after = await everything(api);
     expect(after["R-9"].epic).toMatchObject({ title: "Identity key rotation", category: "pqai", madeBy: { kind: "machine" }, project: REPO, anchor: null });
     expect(after["R-9"].epic.items.map((j) => j.by.kind)).toEqual(["machine", "machine", "machine"]);
-    expect(Object.values(after["R-9"].epic.held)).toEqual([false, false, false, false, false, false, false]);
+    expect(Object.values(after["R-9"].epic.held)).toEqual([false, false, false, false, false, false, false, false]);
     // The token rules had no areas: the machine gave them Platform, and holds nothing.
     expect(before[MOCK_EPICS.tokens].epic.areas).toEqual([]);
     expect(after[MOCK_EPICS.tokens].epic.areas).toEqual(["platform"]);
