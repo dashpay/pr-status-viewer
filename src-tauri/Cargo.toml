@@ -1,6 +1,6 @@
 [package]
 name = "pr-status-viewer"
-version = "0.5.2"
+version = "0.5.3"
 description = "A GitHub pull request viewer that shows review status and time to finish"
 authors = ["QuantumExplorer"]
 license = "MIT"
