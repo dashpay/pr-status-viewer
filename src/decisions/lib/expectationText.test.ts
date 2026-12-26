@@ -17,6 +17,9 @@ import {
   lateText,
   localDay,
   partyText,
+  setByAgentSource,
+  setByAgentText,
+  setByAgentTitle,
   stepSentence,
   subCountText,
   waitsOnText,
@@ -55,6 +58,22 @@ describe("core's words", () => {
 
 describe("words for an expectation", () => {
   const between = { expectedBy: "sam", expectedOf: { kind: "team" as const, team: "mobile", answers: "bruno" } };
+
+  it("should mark one an agent set as SetByAgent::label does, and say nothing of one a person set", () => {
+    // Core's own words: `format!("Set by an agent for {expected_by}")`, then " on <computer>".
+    expect(coreMod).toContain('format!("Set by an agent for {expected_by}")');
+    expect(coreMod).toContain('format!(" on {computer}")');
+    const agent = { computer: "decide on Sam's Mac", thread: "thr_1" };
+    expect(setByAgentText({ expectedBy: "sam", setByAgent: agent })).toBe("Set by an agent for sam");
+    expect(setByAgentText({ expectedBy: "sam", setByAgent: agent }, "SAM")).toBe("Set by an agent for you");
+    expect(setByAgentText({ expectedBy: "sam", setByAgent: null })).toBeNull();
+    expect(setByAgentText({ expectedBy: "sam" })).toBeNull();
+    expect(setByAgentSource({ setByAgent: agent })).toBe("An agent, on decide on Sam's Mac, in thread thr_1");
+    expect(setByAgentSource({ setByAgent: { computer: null, thread: null } })).toBe("An agent");
+    expect(setByAgentSource({})).toBeNull();
+    expect(setByAgentTitle({ expectedBy: "sam" }, "bruno")).toBe("An agent set this in sam's name. sam did not see it before it was sent.");
+    expect(setByAgentTitle({ expectedBy: "sam" }, "sam")).toContain("Only you can withdraw it.");
+  });
 
   it("should say who expects it of whom, and say you for the viewer", () => {
     expect(betweenText(between)).toBe("sam expects it of the mobile team (bruno)");

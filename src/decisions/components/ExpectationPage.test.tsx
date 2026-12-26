@@ -45,6 +45,24 @@ describe("the expectation page", () => {
     expect(fact("Project")).toHaveTextContent("dashpay/platform");
   });
 
+  it("should say when an agent set it, in whose name and from where, and nothing of the kind on one a person set", async () => {
+    await open("E-4");
+    const page = screen.getByRole("article", { name: "Expectation E-4" });
+    expect(within(page).getByText("Set by an agent")).toHaveAttribute("title", "An agent set this in lklimek's name. lklimek did not see it before it was sent.");
+    // It is still lklimek's expectation of the viewer.
+    expect(fact("Expected by")).toHaveTextContent("lklimek");
+    expect(fact("Set by")).toHaveTextContent("An agent, on decide on lklimek's Mac, in thread thr_release-notes");
+    expect(fact("Set by")).toHaveTextContent("Set by an agent for lklimek.");
+    // The viewer answers it as any other.
+    expect(moves()).toEqual(["Agree", "Offer another date", "Ask a follow-up", "Decline"]);
+  });
+
+  it("should not mark an expectation a person set", async () => {
+    await open("E-1");
+    expect(screen.queryByText("Set by an agent")).toBeNull();
+    expect(screen.queryByText("Set by", { selector: "dt" })).toBeNull();
+  });
+
   it("should say by how many days it is late, and name the expectation it serves as a link", async () => {
     const { user, app } = await open("E-3");
     expect(screen.getAllByText("Late").length).toBeGreaterThan(0);

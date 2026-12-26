@@ -627,6 +627,7 @@ fn should_join_only_decisions_questions_and_expectations_the_register_holds() {
             FileExpectationRequest {
                 key: key("expect-ios-0000"),
                 expectation: new_expectation("ana", NaiveDate::from_ymd_opt(2027, 1, 15).unwrap()),
+                thread: None,
             },
             now,
         )
@@ -724,6 +725,7 @@ fn should_say_what_is_in_the_way_of_an_epic_through_its_github_issue() {
             FileExpectationRequest {
                 key: key("expect-ios-0000"),
                 expectation: expected,
+                thread: None,
             },
             noon(2026, 12, 17),
         )

@@ -8,16 +8,22 @@
 //!
 //! Expectations live only in the team's register: one is always between
 //! two parties, so a restricted store on one computer refuses these calls.
+//!
+//! An agent's device may set one in its person's name and make no move on
+//! one (core's `AGENT_ACCESS`). The engine says who set it from the call
+//! itself, never from what was sent, and asks core whether the agents'
+//! day has room.
 
 use chrono::{DateTime, Utc};
+use decisions_core::agent;
 use decisions_core::api::{
     ApiError, Empty, ErrorCode, ExpectationResponse, ExpectationView, FileExpectationRequest,
     FileExpectationResponse, ListExpectationsQuery, MoveExpectationRequest, Page, PutTeamRequest,
     TeamResponse, TeamsResponse,
 };
 use decisions_core::expectation::{
-    About, Cause, Expectation, FilingContext, MoveContext, NewExpectation, NewParty, Team, Trace,
-    Tree,
+    About, Cause, Expectation, FilingContext, MoveContext, NewExpectation, NewParty, SetByAgent,
+    Team, Trace, Tree,
 };
 use decisions_core::ids::{DecisionId, ExpectationId, Login, StoreKind, TeamName};
 use decisions_core::limits::{MAX_TRACE_DEPTH, page_size};
@@ -51,12 +57,16 @@ pub(super) fn not_on_the_list(conn: &Connection, who: &Login, field: &str) -> Ru
 /// Files an expectation by `by` within a call that is already writing:
 /// looks up what core's rules ask about, checks the filing through them,
 /// stores it and announces it. Used by `fileExpectation` and by the
-/// confirmation of a meeting's draft.
+/// confirmation of a meeting's draft. `agent` is the agent that sets it
+/// in `by`'s name, when the call came from an agent's device: the filing
+/// is checked first, so one that is refused takes nothing of the agents'
+/// day.
 pub(super) fn file_expectation_in(
     ctx: &mut Ctx<'_>,
     all: &[Expectation],
     by: &Login,
     filing: NewExpectation,
+    agent: Option<SetByAgent>,
 ) -> Run<Expectation> {
     let now = ctx.now;
     let team = match &filing.expected_of {
@@ -100,14 +110,17 @@ pub(super) fn file_expectation_in(
     if !problems.is_empty() {
         return Err(ApiError::invalid(problems).into());
     }
+    if agent.is_some() {
+        agent::check_expectation_budget(all, by, now)?;
+    }
     let number = rows::next_number(ctx.conn, Numbered::Expectations)?;
-    let expectation = Expectation::from_filing(
-        filing,
-        ExpectationId::numbered(number),
-        by.clone(),
-        &context,
-        now,
-    )
+    let id = ExpectationId::numbered(number);
+    let expectation = match agent {
+        Some(agent) => {
+            Expectation::from_filing_by_agent(filing, id, by.clone(), agent, &context, now)
+        }
+        None => Expectation::from_filing(filing, id, by.clone(), &context, now),
+    }
     .map_err(ApiError::invalid)?;
     rows::insert_expectation(ctx.conn, number, &expectation)?;
     ctx.notify_expectation(&expectation)?;
@@ -128,7 +141,9 @@ impl Register {
 
     /// Files an expectation of another person or of a team. The caller is
     /// who expects it. A retry with the same key answers with the first
-    /// one.
+    /// one. A caller on an agent's device sets it in its person's name:
+    /// the record is marked with that device's name and the thread the
+    /// request gives, and the agents' day is counted.
     pub fn file_expectation(
         &self,
         caller: &Caller,
@@ -161,7 +176,12 @@ impl Register {
                 }
                 None => {}
             }
-            let expectation = file_expectation_in(ctx, &all, &caller.login, request.expectation)?;
+            let agent = caller.is_agent().then(|| SetByAgent {
+                computer: caller.computer.clone(),
+                thread: request.thread,
+            });
+            let expectation =
+                file_expectation_in(ctx, &all, &caller.login, request.expectation, agent)?;
             rows::remember_filing(
                 ctx.conn,
                 &caller.login,

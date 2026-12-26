@@ -681,6 +681,7 @@ async fn should_reach_expectations_and_teams_only_through_the_service() {
                 project: None,
                 about: Vec::new(),
             },
+            thread: None,
         })
         .await
         .unwrap();

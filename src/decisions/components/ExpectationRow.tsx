@@ -1,5 +1,6 @@
 // One expectation in a list: how it stands and what is expected on the
-// first line, with "Answer overdue" when its answer is; its id, who expects
+// first line, with "Answer overdue" when its answer is and "Set by an
+// agent" when one set it; its id, who expects
 // it of whom, whose answer it waits on and how many sub-expectations it has
 // on the second; the date on the right, with the first date when it moved
 // and by how much it is late. A sub-expectation listed under the one it
@@ -8,8 +9,8 @@
 
 import { memo, type CSSProperties } from "react";
 import type { ExpectationView } from "../types";
-import { betweenText, dayText, lateText, subCountText, waitsOnText } from "../lib/expectationText";
-import { AnswerOverdueTag, StandingPill } from "./Marks";
+import { betweenText, dayText, lateText, setByAgentTitle, subCountText, waitsOnText } from "../lib/expectationText";
+import { AnswerOverdueTag, SetByAgentTag, StandingPill } from "./Marks";
 import "./DecisionRow.css";
 import "./ExpectationRow.css";
 
@@ -55,7 +56,7 @@ function ExpectationRowImpl({ view, me, onOpen, depth = 0, parent = null }: Expe
             </>
           )}
           <StandingPill standing={view.standing} /> <span className="dl-row__question">{e.what}</span>{" "}
-          {view.responseOverdue && <AnswerOverdueTag />}
+          {view.responseOverdue && <AnswerOverdueTag />} {e.setByAgent && <SetByAgentTag title={setByAgentTitle(e, me)} />}
         </span>{" "}
         <span className="dl-row__sub">
           <span className="mono">{e.id}</span>

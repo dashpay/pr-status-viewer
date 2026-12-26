@@ -7,7 +7,7 @@ leaving it as a question at the end of a reply.
 | Path | What it is |
 | --- | --- |
 | `rules/decisions.md` | The standing rule, about fifteen lines, for `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Every agent reads it in every thread. |
-| `skills/decide/SKILL.md` | The skill an agent loads when it reaches such a choice: what counts, looking first, a complete filing, team or restricted, what to do after filing and when the answer comes, and reading expectations, questions and the roadmap. |
+| `skills/decide/SKILL.md` | The skill an agent loads when it reaches such a choice: what counts, looking first, a complete filing, team or restricted, what to do after filing and when the answer comes, reading expectations, questions and the roadmap, and setting an expectation in the person's name. |
 | `sweeper/` | A scheduled T3 Code task that reads the last message of recent threads and drafts the choices agents still left in prose. Its README says how to set it up. |
 | `backfill/prompt.md` | A one-time prompt that files the open decisions already written in notes, triage lists and epics. |
 | `install.sh` | Installs the skill for Claude Code (and Codex) and prints the rule to paste. |
@@ -24,8 +24,11 @@ leaving it as a question at the end of a reply.
 3. **`decide`** files, finds and describes decisions. It cannot answer one, so
    no agent can, whatever the text says. It also reads the team's
    expectations, questions and roadmap (`decide epic find --item
-   owner/name#123` says which epic a pull request belongs to), and changes
-   none of them.
+   owner/name#123` says which epic a pull request belongs to). It changes
+   none of them, with one exception: `decide expectation set` sets an
+   expectation of a teammate in the person's name, marked as set by an
+   agent, at most ten for one person in a day. Every move on an expectation
+   stays the person's.
 4. **The sweep** catches what agents still leave in prose, as drafts in PR
    Status's Inbox for the person to confirm or dismiss.
 5. **The backfill** runs once, to move the open decisions already written in

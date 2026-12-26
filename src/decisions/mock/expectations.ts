@@ -9,8 +9,9 @@
 // can only hold what the real register could hold: a chain of three (a
 // feature expected of the mobile team's lead, whose date moved once, a part
 // of it expected of a second person, a part of that expected of a third,
-// which is late), two that wait on the viewer (one of them countered), one
-// the viewer agreed to that is due soon, one met and one declined.
+// which is late), two that wait on the viewer (one of them countered, the
+// other set by an agent in a teammate's name), one the viewer agreed to
+// that is due soon, one met and one declined.
 
 import { DecisionsError, type DecisionsApi } from "../api";
 import type {
@@ -26,6 +27,7 @@ import type {
   Page,
   Person,
   Problem,
+  SetByAgent,
   Team,
 } from "../types";
 import {
@@ -37,6 +39,7 @@ import {
   expectationViewOf,
   filingProblems,
   fromFiling,
+  fromFilingByAgent,
   invalid,
   isDay,
   isOpen,
@@ -73,12 +76,18 @@ export function mockExpectationData(now: number, viewer: Login): MockExpectation
   const all: Expectation[] = [];
   const find = (id: ExpectationId | null) => all.find((e) => e.id === id) ?? null;
 
-  const file = (by: Login, when: number, filing: Pick<NewExpectation, "what" | "expectedOf" | "due"> & Partial<NewExpectation>): ExpectationId => {
+  const file = (
+    by: Login,
+    when: number,
+    filing: Pick<NewExpectation, "what" | "expectedOf" | "due"> & Partial<NewExpectation>,
+    /** The agent that set it in `by`'s name, when one did. */
+    agent: SetByAgent | null = null,
+  ): ExpectationId => {
     const whole: NewExpectation = { why: "", parent: null, project: null, about: [], ...filing };
     const of = whole.expectedOf;
     const context = { parent: find(whole.parent), team: of.kind === "team" ? (teams.find((t) => t.name === of.team) ?? null) : null };
     const id = `E-${all.length + 1}`;
-    all.push(fromFiling(whole, id, by, context, when));
+    all.push(agent ? fromFilingByAgent(whole, id, by, agent, context, when) : fromFiling(whole, id, by, context, when));
     return id;
   };
   const move = (id: ExpectationId, who: Login, when: number, movement: Move) => {
@@ -132,14 +141,20 @@ export function mockExpectationData(now: number, viewer: Login): MockExpectation
     because: { kind: "decision", decision: "D-15" },
   });
 
-  // Waits on the viewer's answer, and has for three days.
-  file(MOCK_LEAD, ago(3), {
-    what: "The 5.2 release notes are reviewed.",
-    why: "They go to translators the week after.",
-    expectedOf: person(viewer),
-    due: day(7),
-    project: "dashpay/platform",
-  });
+  // Waits on the viewer's answer, and has for three days. An agent set it
+  // in the lead's name: the lead did not see it first, and the row says so.
+  file(
+    MOCK_LEAD,
+    ago(3),
+    {
+      what: "The 5.2 release notes are reviewed.",
+      why: "They go to translators the week after.",
+      expectedOf: person(viewer),
+      due: day(7),
+      project: "dashpay/platform",
+    },
+    { computer: `decide on ${MOCK_LEAD}'s Mac`, thread: "thr_release-notes" },
+  );
 
   // The viewer asked; the other side offered a later date. The viewer's move.
   const rename = file(viewer, ago(2), {

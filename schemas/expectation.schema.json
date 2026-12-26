@@ -213,6 +213,30 @@
       "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$",
       "type": "string"
     },
+    "SetByAgent": {
+      "description": "The agent that set an expectation in a person's name: the tool whose token made the call, and the T3 Code thread it ran in. The person never saw the words before they reached whoever it is expected of, which is why every screen and every message says so.",
+      "properties": {
+        "computer": {
+          "description": "The name of the device whose token set it, for people to read, such as \"decide on Sam's Mac\". `None` when the call came without one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The T3 Code thread the agent ran in, when it said. The register takes the agent's word for it."
+        }
+      },
+      "type": "object"
+    },
     "State": {
       "description": "Where an expectation stands between the two parties. In JSON it is an object tagged by `state`, for example `{\"state\":\"agreed\"}` or `{\"state\":\"countered\",\"due\":\"2027-01-20\",\"agreed\":false}`.",
       "oneOf": [
@@ -435,6 +459,11 @@
       "description": "The short name of a team in the register, such as `mobile`: 1 to 39 lower-case letters, digits or hyphens, not starting or ending with a hyphen.",
       "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$",
       "type": "string"
+    },
+    "ThreadId": {
+      "description": "The id of a T3 Code thread, as T3 Code gives it. Not ours to shape: any text of 1 to 200 characters without spaces, control characters or `/`.",
+      "pattern": "^[^\\s/]{1,200}$",
+      "type": "string"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -503,6 +532,17 @@
         }
       ],
       "description": "The repository it is about, when there is one."
+    },
+    "setByAgent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SetByAgent"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The agent that set it in that person's name, when one did. Absent when the person set it themselves, and on every expectation kept before agents could set one. The register fills it in from the call: nothing a caller sends can leave it out."
     },
     "state": {
       "$ref": "#/$defs/State",

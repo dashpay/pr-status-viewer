@@ -864,7 +864,11 @@ async fn should_keep_meetings_in_the_teams_service_for_their_owner_alone() {
             login: login("ana"),
         }),
         who_named: "Ana".to_owned(),
-        due: Some(chrono::NaiveDate::from_ymd_opt(2026, 12, 22).unwrap()),
+        // The service runs on the real clock, and a day that has passed
+        // is refused: a month from today, whenever this runs.
+        due: chrono::Utc::now()
+            .date_naive()
+            .checked_add_days(chrono::Days::new(30)),
         options: Vec::new(),
         project: None,
     };

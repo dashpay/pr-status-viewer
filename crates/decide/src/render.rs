@@ -6,7 +6,8 @@ use decisions_client::Unavailable;
 use decisions_core::api::{DecisionView, EpicView, ExpectationView, QuestionView, RoadmapRunView};
 use decisions_core::decision::{DecisionOption, OptionEffort, Visibility};
 use decisions_core::expectation::{
-    About, Cause, Step as ExpectationStep, StepKind as ExpectationStepKind, Team, Trace,
+    About, Cause, Expectation, SetByAgent, Step as ExpectationStep,
+    StepKind as ExpectationStepKind, Team, Trace,
 };
 use decisions_core::ids::Login;
 use decisions_core::link::{Direction, Effect, Link};
@@ -348,7 +349,38 @@ pub fn expectation_row(view: &ExpectationView) -> String {
         };
         text.push_str(&format!("  [waits on {who}{overdue}]"));
     }
+    if held.set_by_agent.is_some() {
+        text.push_str("  [set by an agent]");
+    }
     text
+}
+
+/// The line an agent puts in its last message after it set an
+/// expectation: `Expectation E-7: <what> (of ana, by 2027-01-15)`.
+pub fn expectation_link_line(view: &ExpectationView) -> String {
+    let held = &view.expectation;
+    format!(
+        "Expectation {}: {} (of {}, by {})",
+        held.id,
+        flat(&held.what),
+        held.expected_of.describe(),
+        held.due
+    )
+}
+
+/// Who set an expectation, when an agent did: "Set by an agent for sam on
+/// decide on Sam's Mac (thread thr_1)."
+fn set_by_line(held: &Expectation) -> Option<String> {
+    let agent = held.set_by_agent.as_ref()?;
+    let thread = match &agent.thread {
+        Some(thread) => format!(" (thread {thread})"),
+        None => String::new(),
+    };
+    Some(format!(
+        "{}{}{thread}.",
+        SetByAgent::label(&held.expected_by),
+        agent.suffix()
+    ))
 }
 
 /// One expectation in full, as `login`, the person the tool works for,
@@ -367,6 +399,7 @@ pub fn expectation(view: &ExpectationView, login: &Login) -> String {
         held.expected_of.describe(),
         held.due
     ));
+    lines.extend(set_by_line(held));
     let mut standing = format!(
         "Standing: {}. State: {}.",
         view.standing.label(),

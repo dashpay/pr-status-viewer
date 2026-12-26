@@ -1837,6 +1837,7 @@ fn should_offer_its_tools_and_none_that_answers_or_writes_for_a_person() {
             "expectations_read",
             "expectations_trace",
             "expectations_find",
+            "expectations_set",
             "questions_list",
             "questions_read",
             "questions_find",
@@ -1852,9 +1853,23 @@ fn should_offer_its_tools_and_none_that_answers_or_writes_for_a_person() {
         ]
     );
     // Expectations, questions and the roadmap: reading only. A tool that
-    // set, asked, moved, joined or made one would be a person's word.
+    // asked, moved, joined or made one would be a person's word. The one
+    // write is setting an expectation in the person's name (decision
+    // D-42), and its tool says what it is.
+    let set = tools
+        .iter()
+        .find(|tool| tool.name == "expectations_set")
+        .unwrap();
+    assert!(!set.description.contains("Read only"));
+    for needed in [
+        "in the name of the person you work for",
+        "marked as set by an agent",
+        "only a person can",
+    ] {
+        assert!(set.description.contains(needed), "{needed}");
+    }
     for tool in &tools {
-        if tool.name.starts_with("decisions_") {
+        if tool.name.starts_with("decisions_") || tool.name == "expectations_set" {
             continue;
         }
         assert!(

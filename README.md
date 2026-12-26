@@ -573,9 +573,29 @@ at roadmap epics, issues, pull requests and decisions; the tasks themselves
 stay on GitHub.
 
 An expectation that waits on your answer comes before every decision. It is
-always a team record: there is no "only on this Mac" form of it, it is not
-graded, and an agent cannot file one or answer one for you. An agent can
-read them with `decide expectation` (see The `decide` tool).
+always a team record: there is no "only on this Mac" form of it, and it is
+not graded.
+
+**An agent can set one in your name, and do nothing else to one.** A thread
+that works for you can expect something of a teammate with
+`decide expectation set` (see The `decide` tool). It goes out at once, as
+yours, without you reading it first. So that nobody mistakes it for your own
+words:
+
+- It is marked **Set by an agent** on its row and its page, with the name of
+  the tool's device and the thread it came from. While it waits on a first
+  answer, the Slack message about it says so too: "ana expects this of you
+  by Fri 15 Jan 2027. An agent set it for ana." The service writes the mark
+  from the token that made the call; nothing a caller sends can leave it
+  out, and what you set yourself never carries it.
+- Agents may set ten for one person in any 24 hours, over all of that
+  person's tools and threads. The eleventh is refused and says when there is
+  room again. What you set yourself is never counted.
+- An agent cannot agree to an expectation, offer another date, report it
+  done, confirm it, or withdraw it, also not one it set. Those stay yours:
+  **Withdraw** on its page takes back one an agent set for you.
+
+An agent reads them with `decide expectation` as well.
 
 In the app, Expectations is in the Decisions group of the sidebar, right
 after Needs me. On the service's web page it is in the bar, at
@@ -1474,7 +1494,9 @@ T3 Code) use to put a decision in the register instead of leaving it as
 prose at the end of a reply. It files decisions and describes them. It can
 never answer one: it has no command for that, and it works with an agent
 token, which the service refuses for an answer anyway. It also reads the
-team's expectations, questions and roadmap, and changes none of them.
+team's expectations, questions and roadmap. It changes none of them, with
+one exception: it can set an expectation in your name
+(`decide expectation set`), marked as set by an agent.
 
 ### Install and set up
 
@@ -1542,6 +1564,7 @@ document, also for an error (`{"error": {...}}`).
 | `expectation read` | Shows one expectation with its exchange (also `show`) | `decide expectation read E-7` |
 | `expectation trace` | Shows why an expectation is late or was not met, down to where it slipped first | `decide expectation trace E-7` |
 | `expectation find` | Looks for expectations by a few words | `decide expectation find "iOS registration"` |
+| `expectation set` | Sets an expectation of a person (`--of`) or a team (`--team`) in your name, due `--due`, marked as set by an agent. Also `--why`, `--parent`, `--project`, `--about` (repeat), `--key`. A single `-` reads what is expected from standard input | `decide expectation set --of ana --due 2027-01-15 "The review is done."` |
 | `question list` | Lists questions, newest first, with the same filters as expectations except `--team` and `--parent` | `decide question list --show all` |
 | `question read` | Shows one question with its answer and its exchange (also `show`) | `decide question read Q-3` |
 | `question find` | Looks for questions by a few words, before raising the same thing | `decide question find "ML-DSA-44" --include-closed` |
@@ -1573,17 +1596,28 @@ The MCP server offers the same as tools: `decisions_find`,
 `decisions_add_option`, `decisions_add_link`, `decisions_comment`,
 `decisions_draft` and `decisions_guide`, and for the other records
 `expectations_list`, `expectations_read`, `expectations_trace`,
-`expectations_find`, `questions_list`, `questions_read`, `questions_find`,
+`expectations_find`, `expectations_set`, `questions_list`, `questions_read`,
+`questions_find`,
 `epics_list`, `epics_read`, `epics_find`, `epics_whats_left`,
 `categories_list`, `categories_whats_left` and `teams_list`.
 
-**Expectations, questions and the roadmap: reading only.** They are kept
-only in the team's register, so these commands need the service: without
-it they exit with 4 (not set up) or 2 (not reachable), and nothing of them
-is kept on this computer or waits in the outbox. Setting an expectation,
-asking or answering a question, a move on either, and every change to the
-roadmap are a person's word to other people. The tool has no command for
-any of them, and the service refuses an agent's token for each. The
+**Expectations, questions and the roadmap: reading, and setting an
+expectation.** They are kept only in the team's register, so these commands
+need the service: without it they exit with 4 (not set up) or 2 (not
+reachable), and nothing of them is kept on this computer or waits in the
+outbox. `expectation set` is the one write: it sets an expectation in the
+name of the person the tool works for, which the service marks as set by an
+agent, with the tool's device and its thread (`T3CODE_THREAD_ID`). Its key
+is worked out from the thread, who it is expected of, the day and what is
+expected, so a retry sets nothing new. Agents may set ten for one person in
+24 hours; past that the service answers `rate_limited` with
+`retryAfterSeconds`, and the tool exits with 1. Nothing waits in the outbox
+for it: an expectation that could not be sent is not sent later. Every move
+on an expectation (agreeing, another date, reporting it done, confirming,
+withdrawing), asking or answering a question, a move on one, and every
+change to the roadmap are a person's word to other people. The tool has no
+command for any of them, and the service refuses an agent's token for each.
+The
 register has no search for these records, so `find` reads them itself, the
 newest 2,000 at most. It takes words as `decide find` does (each word
 matches the start of a word, and any word finds a record), and puts the
