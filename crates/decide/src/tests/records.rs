@@ -2191,6 +2191,10 @@ async fn should_refuse_every_unused_key_or_argument_before_even_checking_the_tok
             "move.because.expectation",
         ),
         (
+            json!(["explain","why",{"kind":"decision","decision":"D-15","expectation":"E-9"}]),
+            "move must be an object",
+        ),
+        (
             json!({"move":"explain","note":"why","because":{"kind":"decision","decision":"L-3"}}),
             "L-3 is kept only on this computer",
         ),

@@ -188,7 +188,7 @@ fn should_make_a_token_for_the_tool_agents_use_and_list_its_kind() {
     assert!(token.starts_with(TOKEN_PREFIX));
     assert_eq!(
         notes,
-        "Made agent device dev_2 for sam (decide on the Mac Studio). This is its token, shown once: give it to `decide setup`. It can file decisions and never answer one.\n"
+        "Made agent device dev_2 for sam (decide on the Mac Studio). This is its token, shown once: give it to `decide setup`. It can file decisions and never answer one. It can also set and move expectations in that person's name.\n"
     );
     assert!(!notes.contains(token));
 

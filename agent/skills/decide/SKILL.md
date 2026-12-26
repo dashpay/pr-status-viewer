@@ -345,7 +345,7 @@ to you.
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | 0 | Done (a queued filing is 0 too) | Carry on. |
-| 1 | A register refused it | Read the refusal. "Only ana" means it is ana's move. For version_conflict, read again before deciding. "An agent's token cannot do this" means only a person can: stop. |
+| 1 | A register refused it | Read the refusal. For a filing, fix what the printed problems name and run it again. "Only ana" means it is ana's move. For version_conflict, read again before deciding. "An agent's token cannot do this" means only a person can: stop. |
 | 2 | The service could not be reached, nothing was queued | Try once more later in the turn. Then write the decision out in full in your last message and say the register could not be reached. |
 | 3 | The input is not usable | Fix the argument or the JSON against `decide schema filing`. |
 | 4 | Not set up, signed out, or the token is not your person's agent token | For a move, stop and tell your person. Do not set it up. If only a `--team` filing failed, file it restricted and say so. Otherwise write the decision out in full in your last message (question, every option with pros and cons, your pick) and say `decide` needs setting up. |

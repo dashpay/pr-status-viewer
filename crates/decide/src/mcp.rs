@@ -709,6 +709,10 @@ fn check_keys(path: &str, given: &Value, parsed: &Value) -> Result<(), Failure> 
 }
 
 fn read_move(value: Value) -> Result<Move, Failure> {
+    // Serde also accepts a sequence, whose keys check_keys cannot see.
+    if !value.is_object() {
+        return Err(Failure::bad_input("The move must be an object."));
+    }
     let movement: Move = serde_json::from_value(value.clone())
         .map_err(|error| Failure::bad_input(format!("Cannot read move: {error}.")))?;
     check_keys("move", &value, &json!(movement))?;
