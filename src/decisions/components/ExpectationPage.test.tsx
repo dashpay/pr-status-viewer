@@ -48,7 +48,7 @@ describe("the expectation page", () => {
   it("should say when an agent set it, in whose name and from where, and nothing of the kind on one a person set", async () => {
     await open("E-4");
     const page = screen.getByRole("article", { name: "Expectation E-4" });
-    expect(within(page).getByText("Set by an agent")).toHaveAttribute("title", "An agent set this in lklimek's name. lklimek did not see it before it was sent.");
+    expect(within(page).getByText("Set by an agent")).toHaveAttribute("title", "An agent set this in lklimek's name. lklimek may not have seen it before it was sent.");
     // It is still lklimek's expectation of the viewer.
     expect(fact("Expected by")).toHaveTextContent("lklimek");
     expect(fact("Set by")).toHaveTextContent("An agent, on decide on lklimek's Mac, in thread thr_release-notes");
@@ -81,6 +81,25 @@ describe("the expectation page", () => {
     expect(within(about).getByRole("link", { name: "dashpay/platform#7005" })).toHaveAttribute("href", "https://github.com/dashpay/platform/issues/7005");
     await user.click(within(about).getByRole("button", { name: "D-15" }));
     expect(app.getState().decisionScreen).toEqual({ kind: "decision", id: "D-15", back: { kind: "expectations" } });
+  });
+
+  it("should name the agent in the exchange and give its source to screen readers", async () => {
+    await open("E-5");
+    const line = screen.getByText(/shumkov, through an agent, offered another date/);
+    const title = "An agent made this move in shumkov's name, on decide on shumkov's Mac, in thread thr_rename.";
+    expect(line).toHaveAttribute("title", title);
+    expect(line.parentElement?.querySelector(".sr-only")).toHaveTextContent(title);
+    expect(line).not.toHaveTextContent("thr_rename");
+    expect(screen.queryByText("Set by an agent")).toBeNull();
+  });
+
+  it("should say when an agent gave the explanation in a trace", async () => {
+    const api = createMockDecisionsApi({ latencyMs: 0 });
+    const trace = await api.traceExpectation("E-1");
+    trace.steps[2].explanations[0].setByAgent = { computer: "decide", thread: null };
+    api.traceExpectation = async () => trace;
+    await open("E-1", { api });
+    expect(await screen.findByText("octo-dev, through an agent")).toBeInTheDocument();
   });
 
   it("should open a pull request it is about on GitHub", async () => {
@@ -285,6 +304,7 @@ describe("the expectation page", () => {
     expect(within(steps[0]).queryByText("It slipped first here")).toBeNull();
     expect(within(steps[1]).queryByText("It slipped first here")).toBeNull();
     // What whoever it is expected of said, and what they named.
+    expect(screen.queryByText(/through an agent/)).toBeNull();
     expect(steps[2]).toHaveTextContent("octo-dev");
     expect(steps[2]).toHaveTextContent("The review waits on the choice of key type. It waited on decision D-15.");
     expect(why).toHaveTextContent("A decision was named as a cause: D-15.");

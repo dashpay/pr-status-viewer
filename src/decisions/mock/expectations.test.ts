@@ -65,6 +65,8 @@ describe("the made-up expectations", () => {
     expect(all["E-4"].expectation).toMatchObject({ expectedBy: MOCK_LEAD, setByAgent: { computer: `decide on ${MOCK_LEAD}'s Mac`, thread: "thr_release-notes" } });
     expect(all["E-4"].expectation.exchange[0]).toMatchObject({ kind: "proposed", by: MOCK_LEAD });
     expect(Object.values(all).filter((v) => v.expectation.setByAgent != null).map((v) => v.expectation.id)).toEqual(["E-4"]);
+    expect(all["E-4"].expectation.exchange[0].setByAgent).toEqual(all["E-4"].expectation.setByAgent);
+    expect(all["E-5"].expectation.exchange[1].setByAgent).toEqual({ computer: "decide on shumkov's Mac", thread: "thr_rename" });
     expect(all["E-5"].expectation.state).toEqual({ state: "countered", due: day(9), agreed: false });
     expect(all["E-5"]).toMatchObject({ waitsOn: MOCK_VIEWER, criticalForMe: true, responseOverdue: false });
     expect(all["E-5"].moves).toEqual(["accept", "hold", "propose", "withdraw"]);
@@ -147,6 +149,11 @@ describe("moving an expectation", () => {
     expect((await moving.expectation("E-1")).moves).toEqual(["confirm", "miss", "withdraw"]);
     const missed = await moving.moveExpectation("E-1", { version: 5, move: "miss", note: "The release went out without it." });
     expect(missed).toMatchObject({ standing: "notMet", daysLate: 1, moves: [] });
+  });
+
+  it("should leave a viewer's move unmarked even with a thread", async () => {
+    const moved = await mock().moveExpectation("E-4", { version: 1, move: "agree", thread: "thr_viewer" });
+    expect(moved.expectation.exchange[1]).not.toHaveProperty("setByAgent");
   });
 
   it("should take an explanation that names a sub-expectation or a decision the register has, and no other", async () => {

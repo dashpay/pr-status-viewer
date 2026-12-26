@@ -74,7 +74,7 @@ describe("the Expectations list", () => {
     expect(waiting).not.toHaveTextContent("First asked for");
     // An agent set it in lklimek's name: the row says so in words, and says whose name on hover.
     const mark = within(waiting).getByText("Set by an agent");
-    expect(mark).toHaveAttribute("title", "An agent set this in lklimek's name. lklimek did not see it before it was sent.");
+    expect(mark).toHaveAttribute("title", "An agent set this in lklimek's name. lklimek may not have seen it before it was sent.");
     // No other row carries the mark.
     expect(screen.getAllByText("Set by an agent")).toHaveLength(1);
     expect(within(feature).queryByText("Set by an agent")).toBeNull();
