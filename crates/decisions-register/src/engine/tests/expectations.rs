@@ -852,7 +852,7 @@ fn should_mark_an_expectation_an_agent_set_and_leave_a_persons_unmarked() {
 }
 
 #[test]
-fn should_hold_an_agent_to_the_rules_of_a_filing_and_to_no_move() {
+fn should_hold_an_agent_to_the_rules_of_a_filing() {
     let register = team();
     let now = noon(2026, 12, 17);
     let agent = tool("sam");
@@ -898,46 +898,20 @@ fn should_hold_an_agent_to_the_rules_of_a_filing_and_to_no_move() {
         now,
     )
     .unwrap();
-    // Setting it is all an agent does: taking it back is sam's own move,
-    // and so is every answer, also on the tool of whoever it is expected
-    // of.
-    for (who, movement) in [
-        ("sam", Move::Withdraw { reason: None }),
-        ("ana", Move::Agree),
-        (
-            "ana",
-            Move::Decline {
-                reason: "No.".to_owned(),
+    let withdrawn = register
+        .move_expectation(
+            &mac("sam"),
+            &filed.expectation.id,
+            MoveExpectationRequest {
+                thread: Some(thread("t-agent")),
+                version: 1,
+                movement: Move::Withdraw { reason: None },
             },
-        ),
-    ] {
-        let error = refused(
-            register.move_expectation(
-                &tool(who),
-                &filed.expectation.id,
-                MoveExpectationRequest {
-                    thread: None,
-                    version: filed.expectation.version,
-                    movement,
-                },
-                now,
-            ),
-            ErrorCode::NotAllowed,
-        );
-        assert!(
-            error.message.starts_with("An agent's token cannot"),
-            "{}",
-            error.message
-        );
-    }
-    // The person takes back what their agent set, in one move.
-    let withdrawn = go(
-        &register,
-        &mac("sam"),
-        &filed.expectation.id,
-        Move::Withdraw { reason: None },
-        now,
-    );
+            now,
+        )
+        .unwrap()
+        .expectation;
+    assert_eq!(withdrawn.expectation.exchange[1].set_by_agent, None);
     assert_eq!(withdrawn.expectation.state, State::Withdrawn);
     assert!(withdrawn.expectation.set_by_agent.is_some());
 
@@ -960,6 +934,70 @@ fn should_hold_an_agent_to_the_rules_of_a_filing_and_to_no_move() {
         ErrorCode::InvalidInput,
     );
     assert_eq!(error.problems[0].field, "parent");
+}
+
+#[test]
+fn should_let_an_agent_make_its_persons_moves_and_mark_each() {
+    let register = team();
+    let now = noon(2026, 12, 17);
+    let filed = file(
+        &register,
+        &person("sam"),
+        "ios",
+        new_expectation("ana", day(2027, 1, 15)),
+    );
+    let changes = register.subscribe();
+    let send = |name, version, movement| {
+        register.move_expectation(
+            &tool(name),
+            &eid(1),
+            MoveExpectationRequest {
+                thread: Some(thread("t-agent")),
+                version,
+                movement,
+            },
+            now,
+        )
+    };
+    let read = || {
+        register
+            .read_expectation(&person("sam"), &eid(1), now)
+            .unwrap()
+            .expectation
+            .expectation
+    };
+    let wrong = refused(send("sam", 1, Move::Agree), ErrorCode::NotAllowed);
+    assert_eq!(
+        wrong.message,
+        "Only ana, whom it is expected of, can do this."
+    );
+    assert_eq!(read(), filed.expectation);
+    assert_eq!(changes.try_iter().count(), 0);
+    for (version, name, movement) in [
+        (1, "ana", Move::Agree),
+        (2, "sam", Move::Withdraw { reason: None }),
+    ] {
+        let moved = send(name, version, movement.clone())
+            .unwrap()
+            .expectation
+            .expectation;
+        let step = &moved.exchange[version as usize];
+        assert_eq!(step.by, login(name));
+        assert_eq!(
+            step.set_by_agent,
+            Some(SetByAgent {
+                computer: Some(format!("{name}'s decide")),
+                thread: Some(thread("t-agent"))
+            })
+        );
+        let events: Vec<_> = changes.try_iter().map(|change| change.event).collect();
+        assert!(
+            matches!(events.as_slice(),[ChangeEvent::Expectation {expectation,version:v,..}] if expectation == &eid(1) && *v == version+1)
+        );
+        refused(send(name, version, movement), ErrorCode::VersionConflict);
+        assert_eq!(read(), moved);
+        assert_eq!(changes.try_iter().count(), 0);
+    }
 }
 
 #[test]
@@ -1022,6 +1060,20 @@ fn should_let_agents_set_only_so_many_for_one_person_in_a_day() {
             "Agents have already set {MAX_AGENT_EXPECTATIONS_PER_DAY} expectations for sam in \
              the last 24 hours, which is the most they may. sam can set more in PR Status."
         )
+    );
+    let moved = go(
+        &register,
+        &agent,
+        &eid(1),
+        Move::Withdraw { reason: None },
+        later,
+    );
+    assert_eq!(
+        moved.expectation.exchange[1].set_by_agent,
+        Some(SetByAgent {
+            computer: Some("sam's decide".into()),
+            thread: None,
+        })
     );
     // Until the first of them is a day old: 22 hours from now.
     assert_eq!(error.retry_after_seconds, Some(22 * 60 * 60));

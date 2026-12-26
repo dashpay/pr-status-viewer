@@ -735,8 +735,7 @@ async fn should_carry_an_expectation_from_asked_to_agreed_over_http() {
         .json();
     assert_eq!(countered.expectation.waits_on, Some(login("sam")));
 
-    // It is not ana's to accept her own date, nor the tool's to accept it
-    // for sam.
+    // Only sam or sam's tool can accept ana's offer.
     let accept = serde_json::json!({"version": 2, "move": "accept"});
     let reply = post("/api/v1/expectations/E-1/moves")
         .bearer(&ana)
@@ -745,19 +744,14 @@ async fn should_carry_an_expectation_from_asked_to_agreed_over_http() {
         .await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert_eq!(reply.error().code, ErrorCode::NotAllowed);
-    let reply = post("/api/v1/expectations/E-1/moves")
-        .bearer(&tool)
-        .json(&accept)
-        .send(app)
-        .await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN);
-
     let agreed: ExpectationResponse = post("/api/v1/expectations/E-1/moves")
-        .bearer(&sam)
+        .bearer(&tool)
         .json(&accept)
         .send(app)
         .await
         .json();
+    let accepted = &agreed.expectation.expectation.exchange[2];
+    assert_eq!(accepted.set_by_agent.as_ref().unwrap().thread, None);
     assert_eq!(agreed.expectation.expectation.state, State::Agreed);
     assert_eq!(agreed.expectation.expectation.due, later);
     assert_eq!(agreed.expectation.standing, Standing::OnTrack);
@@ -825,24 +819,45 @@ async fn should_carry_an_expectation_from_asked_to_agreed_over_http() {
         .await
         .json();
     assert_eq!(own.expectation.expectation.set_by_agent, None);
-    // Setting is all the token does: it cannot take back what it set, and
-    // sam can, in one move.
-    let withdraw = serde_json::json!({"version": 1, "move": "withdraw", "reason": null});
-    let reply = post("/api/v1/expectations/E-2/moves")
+    let reply = call(Method::PUT, "/api/v1/teams/mobile")
         .bearer(&tool)
-        .json(&withdraw)
+        .json(&team)
         .send(app)
         .await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
-    assert!(reply.error().message.starts_with("An agent's token cannot"));
-    let withdrawn: ExpectationResponse = post("/api/v1/expectations/E-2/moves")
-        .bearer(&sam)
-        .json(&withdraw)
+    let mut another = by_agent.clone();
+    another["key"] = serde_json::json!("expect-agent-0002");
+    let another: FileExpectationResponse = post("/api/v1/expectations")
+        .bearer(&tool)
+        .json(&another)
         .send(app)
         .await
         .json();
-    assert_eq!(withdrawn.expectation.expectation.state, State::Withdrawn);
-    assert!(withdrawn.expectation.expectation.set_by_agent.is_some());
+    let fake = serde_json::json!({"computer":"Someone else","thread":"wrong"});
+    for (record, token, claim, marked) in [
+        (held, &tool, serde_json::Value::Null, true),
+        (&another.expectation.expectation, &tool, fake.clone(), true),
+        (&own.expectation.expectation, &sam, fake, false),
+    ] {
+        let withdraw = serde_json::json!({"version":1,"move":"withdraw","thread":"thr_move","setByAgent":claim});
+        let withdrawn: ExpectationResponse =
+            post(&format!("/api/v1/expectations/{}/moves", record.id))
+                .bearer(token)
+                .json(&withdraw)
+                .send(app)
+                .await
+                .json();
+        let moved = withdrawn.expectation.expectation;
+        assert_eq!(moved.state, State::Withdrawn);
+        let step = &moved.exchange[1];
+        if marked {
+            let mark = step.set_by_agent.as_ref().unwrap();
+            assert_eq!(mark.computer.as_deref(), Some("decide on Sam's Mac"));
+            assert_eq!(mark.thread.as_ref().unwrap().as_str(), "thr_move");
+        } else {
+            assert_eq!(step.set_by_agent, None);
+        }
+    }
     let reply = post("/api/v1/expectations/E-1/moves")
         .bearer(&sam)
         .json(&serde_json::json!({"version": 1, "move": "withdraw"}))
