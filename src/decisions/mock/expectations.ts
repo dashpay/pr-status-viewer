@@ -35,6 +35,7 @@ import {
   Tree,
   answers,
   applyMove,
+  applyMoveByAgent,
   dayOf,
   expectationViewOf,
   filingProblems,
@@ -90,13 +91,14 @@ export function mockExpectationData(now: number, viewer: Login): MockExpectation
     all.push(agent ? fromFilingByAgent(whole, id, by, agent, context, when) : fromFiling(whole, id, by, context, when));
     return id;
   };
-  const move = (id: ExpectationId, who: Login, when: number, movement: Move) => {
+  const move = (id: ExpectationId, who: Login, when: number, movement: Move, agent?: SetByAgent) => {
     const at = all.findIndex((e) => e.id === id);
     const context: MoveContext = {
       cause: movement.move === "explain" && movement.because?.kind === "expectation" ? find(movement.because.expectation) : null,
       decisionExists: true,
     };
-    all[at] = applyMove(all[at], movement, who, all[at].version, context, when);
+    const e = all[at];
+    all[at] = agent ? applyMoveByAgent(e, movement, who, agent, e.version, context, when) : applyMove(e, movement, who, e.version, context, when);
   };
   const person = (login: Login) => ({ kind: "person" as const, login });
 
@@ -142,7 +144,7 @@ export function mockExpectationData(now: number, viewer: Login): MockExpectation
   });
 
   // Waits on the viewer's answer, and has for three days. An agent set it
-  // in the lead's name: the lead did not see it first, and the row says so.
+  // in the lead's name: the row says who set it.
   file(
     MOCK_LEAD,
     ago(3),
@@ -164,7 +166,10 @@ export function mockExpectationData(now: number, viewer: Login): MockExpectation
     project: "dashpay/platform",
     about: [{ kind: "pullRequest", repo: "dashpay/platform", number: 6101 }],
   });
-  move(rename, MOCK_SECOND, ago(0, 20), { move: "counter", due: day(9), reason: "The rename waits on the answer to D-12." });
+  move(rename, MOCK_SECOND, ago(0, 20),
+    { move: "counter", due: day(9), reason: "The rename waits on the answer to D-12." },
+    { computer: `decide on ${MOCK_SECOND}'s Mac`, thread: "thr_rename" },
+  );
 
   // Met: reported done a day before its date, then confirmed.
   const survey = file(MOCK_SECOND, ago(20), {
@@ -342,7 +347,7 @@ export function createMockExpectations(deps: MockExpectationsDeps): MockExpectat
       await wait();
       guard();
       const before = find(id);
-      const { version, ...movement } = request;
+      const { version, thread: _thread, ...movement } = request;
       const because = movement.move === "explain" ? movement.because : null;
       const context: MoveContext = {
         cause: because?.kind === "expectation" ? (all.find((e) => e.id === because.expectation) ?? null) : null,

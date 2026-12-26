@@ -165,6 +165,22 @@ fn welcome(settings: &NudgeSettings, origin: Option<&str>) -> String {
     )
 }
 
+/// When the other side accepted a date, the reader gave their word
+/// in the offer that came before it.
+fn agreed_by_agent(e: &Expectation) -> bool {
+    use expectation::StepKind::{Accepted, Agreed, Countered};
+    let mut steps = e.exchange.iter().enumerate().rev();
+    let Some((at, step)) = steps.find(|(_, step)| matches!(step.kind, Agreed | Accepted)) else {
+        return false;
+    };
+    if step.kind == Agreed {
+        return e.agent_at(at).is_some();
+    }
+    steps
+        .find(|(_, step)| step.kind == Countered)
+        .is_some_and(|(at, _)| e.agent_at(at).is_some())
+}
+
 fn expectation_text(
     kind: NudgeKind,
     expectation: &Expectation,
@@ -177,11 +193,24 @@ fn expectation_text(
     let by = &expectation.expected_by;
     let them = expectation.expected_of.answers();
     let due = date(expectation.due);
-    // While it waits on a first answer, the reader is told when the person
-    // who expects it never saw it: an agent set it in their name.
-    let set_by = match &expectation.set_by_agent {
-        Some(_) => format!(" An agent set it for {by}."),
-        None => String::new(),
+    use expectation::StepKind;
+    let turn = super::plan::turn_step(expectation);
+    let marked = turn
+        .filter(|(at, _)| expectation.agent_at(*at).is_some())
+        .map(|(_, step)| step.kind);
+    let speaker = if marked.is_some() {
+        format!("{},", expectation::SetByAgent::through(them))
+    } else {
+        them.to_string()
+    };
+    let set_by = match marked {
+        Some(StepKind::Answered) => format!(" An agent replied for {by}."),
+        Some(StepKind::Held) => format!(" An agent kept the date for {by}."),
+        Some(StepKind::Proposed) if matches!(turn, Some((1.., _))) => {
+            format!(" An agent asked again for {by}.")
+        }
+        _ if expectation.set_by_agent.is_some() => format!(" An agent set it for {by}."),
+        _ => String::new(),
     };
     let situation = match &expectation.state {
         expectation::State::Proposed => format!(
@@ -189,7 +218,7 @@ fn expectation_text(
             you_or_team(&expectation.expected_of)
         ),
         expectation::State::Asked => {
-            format!("{them} asked a follow-up about what you expect of them by {due}.")
+            format!("{speaker} asked a follow-up about what you expect of them by {due}.")
         }
         expectation::State::Countered {
             due: offered,
@@ -201,15 +230,26 @@ fn expectation_text(
                 "offered another date"
             };
             format!(
-                "{them} {verb} for what you expect of them: {} instead of {due}.",
+                "{speaker} {verb} for what you expect of them: {} instead of {due}.",
                 date(*offered)
             )
         }
         expectation::State::Agreed if them == to => {
-            format!("You agreed to deliver this to {by} by {due}.")
+            let who = if agreed_by_agent(expectation) {
+                "An agent agreed for you"
+            } else {
+                "You agreed"
+            };
+            let back = match marked {
+                Some(StepKind::Accepted) => format!(" {by}'s agent accepted the date you offered."),
+                Some(StepKind::Held) => format!(" {by}'s agent kept this date."),
+                Some(StepKind::NotYet) => format!(" {by}'s agent said it is not done yet."),
+                _ => String::new(),
+            };
+            format!("{who} to deliver this to {by} by {due}.{back}")
         }
         expectation::State::Delivered => {
-            format!("{them} reports done what you expected of them by {due}.")
+            format!("{speaker} reports done what you expected of them by {due}.")
         }
         _ => format!(
             "{by} expects this of {} by {due}.",
@@ -229,7 +269,7 @@ fn expectation_text(
         },
         NudgeKind::AnswerOverdue => format!(
             "It has waited on your answer for {}.",
-            days((now - super::plan::turn_since(expectation)).num_days())
+            days((now - turn.map_or(expectation.created_at, |(_, step)| step.at)).num_days())
         ),
         NudgeKind::DueSoon if waits_on_answer => format!(
             "It is due {} and still waits on your answer.",
@@ -251,7 +291,7 @@ fn expectation_text(
     ];
     if detail == Detail::Full {
         lines.push(quote(&expectation.what));
-        let said = expectation.exchange.last().filter(|step| {
+        let said = turn.map(|(_, step)| step).filter(|step| {
             &step.by != to
                 && matches!(
                     step.kind,
@@ -262,12 +302,14 @@ fn expectation_text(
                         | expectation::StepKind::Held
                 )
         });
-        if let Some(note) = said.and_then(|step| step.note.as_deref())
+        if let Some(step) = said
+            && let Some(note) = step.note.as_deref()
             && !note.trim().is_empty()
         {
             lines.push(format!(
-                "{} wrote: \"{}\"",
-                said.map_or(them, |step| &step.by),
+                "{}{} wrote: \"{}\"",
+                step.by,
+                if marked.is_some() { "'s agent" } else { "" },
                 quote(note)
             ));
         }
@@ -621,5 +663,225 @@ mod tests {
         assert_eq!(Detail::parse("everything"), None);
         assert_eq!(Detail::default(), Detail::Full);
         assert_eq!(Detail::Brief.as_str(), "brief");
+    }
+
+    fn moved(mut e: Expectation, movement: Move, agent: bool) -> Expectation {
+        let now = utc(2027, 1, 12, 9, 0);
+        let who = e.person(movement.kind().role()).clone();
+        if agent {
+            let mark = expectation::SetByAgent {
+                computer: Some("private device".into()),
+                thread: Some(crate::ids::ThreadId::parse("private-thread").unwrap()),
+            };
+            e.apply_by_agent(movement, &who, mark, e.version, &NO_CONTEXT, now)
+                .unwrap();
+        } else {
+            e.apply(movement, &who, e.version, &NO_CONTEXT, now)
+                .unwrap();
+        }
+        e
+    }
+
+    fn check(e: &Expectation, to: &str, situation: &str, words: &str) {
+        let kind = if e.state == expectation::State::Agreed {
+            NudgeKind::DueSoon
+        } else {
+            NudgeKind::Arrived
+        };
+        for detail in [Detail::Brief, Detail::Full] {
+            let message = text(
+                kind,
+                Source::Expectation(e),
+                &login(to),
+                detail,
+                None,
+                utc(2027, 1, 12, 9, 0),
+            );
+            let body = match detail {
+                Detail::Full => format!("{}\n{words}", e.what),
+                Detail::Brief => String::new(),
+            };
+            assert_eq!(
+                message,
+                format!("*E-7* · {situation}\n{body}Open E-7 in PR Status.")
+            );
+        }
+    }
+
+    #[test]
+    fn should_name_the_agent_that_passed_the_turn() {
+        let mut e = expectation(7, "ana", "bruno", day(2027, 1, 15));
+        e.set_by_agent = Some(expectation::SetByAgent {
+            computer: Some("private".into()),
+            thread: None,
+        });
+        let proposed = |e: &Expectation, action: &str, words: &str| {
+            check(
+                e,
+                "bruno",
+                &format!(
+                    "ana expects this of you by Fri 15 Jan 2027. An agent {action} for ana. Agree, offer another date, ask, or decline."
+                ),
+                words,
+            );
+        };
+        let asked = moved(
+            e.clone(),
+            Move::Ask {
+                question: "When?".into(),
+            },
+            true,
+        );
+        check(
+            &asked,
+            "ana",
+            "bruno, through an agent, asked a follow-up about what you expect of them by Fri 15 Jan 2027. Reply to it.",
+            "bruno's agent wrote: \"When?\"\n",
+        );
+        let answer = Move::Answer {
+            text: "Now.".into(),
+        };
+        proposed(
+            &moved(asked.clone(), answer.clone(), true),
+            "replied",
+            "ana's agent wrote: \"Now.\"\n",
+        );
+        proposed(
+            &moved(asked.clone(), answer, false),
+            "set it",
+            "ana wrote: \"Now.\"\n",
+        );
+        proposed(
+            &moved(
+                asked,
+                Move::Propose {
+                    due: e.due,
+                    note: None,
+                },
+                true,
+            ),
+            "asked again",
+            "",
+        );
+        let counter = moved(
+            e.clone(),
+            Move::Counter {
+                due: day(2027, 1, 20),
+                reason: None,
+            },
+            true,
+        );
+        check(
+            &counter,
+            "ana",
+            "bruno, through an agent, offered another date for what you expect of them: Wed 20 Jan 2027 instead of Fri 15 Jan 2027. Accept that date or keep yours.",
+            "",
+        );
+        proposed(
+            &moved(
+                counter,
+                Move::Hold {
+                    reason: Some("Too late.".into()),
+                },
+                true,
+            ),
+            "kept the date",
+            "ana's agent wrote: \"Too late.\"\n",
+        );
+        let agreed = moved(e, Move::Agree, false);
+        let done = moved(
+            agreed,
+            Move::Deliver {
+                note: Some("Ready.".into()),
+            },
+            true,
+        );
+        check(
+            &done,
+            "ana",
+            "bruno, through an agent, reports done what you expected of them by Fri 15 Jan 2027. Confirm it was met.",
+            "bruno's agent wrote: \"Ready.\"\n",
+        );
+    }
+
+    #[test]
+    fn should_distinguish_who_committed_to_the_date_and_who_handed_it_back() {
+        let e = expectation(7, "ana", "bruno", day(2027, 1, 15));
+        let counter = |e, agent| {
+            moved(
+                e,
+                Move::Counter {
+                    due: day(2027, 1, 16),
+                    reason: Some("Waiting.".into()),
+                },
+                agent,
+            )
+        };
+        let explain = |e| {
+            moved(
+                e,
+                Move::Explain {
+                    note: "More.".into(),
+                    because: None,
+                },
+                false,
+            )
+        };
+        for (agent, who) in [(false, "You agreed"), (true, "An agent agreed for you")] {
+            let agreed = moved(e.clone(), Move::Agree, agent);
+            let first = format!("{who} to deliver this to ana by Fri 15 Jan 2027.");
+            check(
+                &agreed,
+                "bruno",
+                &format!("{first} It is due in 3 days."),
+                "",
+            );
+            for (accept, extra) in [
+                (false, ""),
+                (true, " ana's agent accepted the date you offered."),
+            ] {
+                let accepted = moved(counter(e.clone(), agent), Move::Accept, accept);
+                let line = format!(
+                    "{who} to deliver this to ana by Sat 16 Jan 2027.{extra} It is due in 4 days."
+                );
+                check(&accepted, "bruno", &line, "");
+                check(&explain(accepted), "bruno", &line, "");
+            }
+            let offered = counter(agreed.clone(), agent);
+            let (name, writer) = if agent {
+                ("bruno, through an agent,", "bruno's agent")
+            } else {
+                ("bruno", "bruno")
+            };
+            let line = format!(
+                "{name} asked to move the agreed date for what you expect of them: Sat 16 Jan 2027 instead of Fri 15 Jan 2027. Accept that date or keep yours."
+            );
+            let words = format!("{writer} wrote: \"Waiting.\"\n");
+            check(&offered, "ana", &line, &words);
+            check(&explain(offered.clone()), "ana", &line, &words);
+            let held = moved(
+                offered,
+                Move::Hold {
+                    reason: Some("Sorry.".into()),
+                },
+                true,
+            );
+            let done = moved(agreed, Move::Deliver { note: None }, false);
+            let back = moved(
+                done,
+                Move::NotYet {
+                    reason: "Tests.".into(),
+                },
+                true,
+            );
+            for (e, action, words) in [
+                (held, "kept this date", "ana's agent wrote: \"Sorry.\"\n"),
+                (back, "said it is not done yet", ""),
+            ] {
+                let line = format!("{first} ana's agent {action}. It is due in 3 days.");
+                check(&e, "bruno", &line, words);
+                check(&explain(e), "bruno", &line, words);
+            }
+        }
     }
 }

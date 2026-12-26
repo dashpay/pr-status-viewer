@@ -4,7 +4,7 @@
 // a rule: how an expectation stands, whose answer it waits on and which moves
 // the viewer has all come from the backend's view.
 
-import type { About, Cause, Expectation, ExpectationView, MoveKind, Party, Standing, State, Step, Trouble } from "../types";
+import type { About, Cause, Expectation, ExpectationView, MoveKind, Party, SetByAgent, Standing, State, Step, Trouble } from "../types";
 import { githubUrl, sameLogin } from "./text";
 
 /** Core's `Standing::label`. */
@@ -85,18 +85,31 @@ export function setByAgentText(e: Pick<Expectation, "expectedBy" | "setByAgent">
   return `${SET_BY_AGENT_TAG} for ${sameLogin(e.expectedBy, me) ? "you" : e.expectedBy}`;
 }
 
-/** What the mark means, for a tooltip: who did not see it, and that only they can move it. */
+/** What the mark means to the viewer. */
 export function setByAgentTitle(e: Pick<Expectation, "expectedBy">, me: string | null = null): string {
   return sameLogin(e.expectedBy, me)
-    ? "An agent set this in your name. You did not see it before it was sent. Only you can withdraw it."
-    : `An agent set this in ${e.expectedBy}'s name. ${e.expectedBy} did not see it before it was sent.`;
+    ? "An agent set this in your name. You may not have seen it before it was sent. You can withdraw it."
+    : `An agent set this in ${e.expectedBy}'s name. ${e.expectedBy} may not have seen it before it was sent.`;
+}
+
+/** Older filings carry the mark on the record alone. */
+export function stepAgent(e: Pick<Expectation, "exchange" | "setByAgent">, index: number): SetByAgent | null {
+  const step = e.exchange[index];
+  if (!step) return null;
+  return step.setByAgent ?? (index === 0 ? e.setByAgent ?? null : null);
+}
+
+function agentSource(agent: SetByAgent): string {
+  return `${agent.computer ? `, on ${agent.computer}` : ""}${agent.thread ? `, in thread ${agent.thread}` : ""}`;
+}
+
+export function stepAgentTitle(step: Step, agent: SetByAgent): string {
+  return `An agent made this move in ${step.by}'s name${agentSource(agent)}.`;
 }
 
 /** Where it came from, as core's `SetByAgent::suffix` and the thread: "An agent, on decide on Sam's Mac, in thread thr_1". */
 export function setByAgentSource(e: Pick<Expectation, "setByAgent">): string | null {
-  const agent = e.setByAgent;
-  if (!agent) return null;
-  return `An agent${agent.computer ? `, on ${agent.computer}` : ""}${agent.thread ? `, in thread ${agent.thread}` : ""}`;
+  return e.setByAgent ? `An agent${agentSource(e.setByAgent)}` : null;
 }
 
 /** A day (`2027-01-20`) as people write it. The day is the same wherever it is read. */
@@ -168,7 +181,7 @@ export function causeText(cause: Cause): string {
  * One step of the exchange as one plain sentence: who, what, the date it
  * names and what they wrote. `first` is true for the proposal that filed it.
  */
-export function stepSentence(step: Step, first: boolean): string {
+export function stepSentence(step: Step, first: boolean, agent = step.setByAgent ?? null): string {
   const date = step.due ? dayText(step.due) : null;
   let what: string;
   switch (step.kind) {
@@ -216,5 +229,6 @@ export function stepSentence(step: Step, first: boolean): string {
       break;
   }
   const note = step.note?.trim();
-  return note ? `${step.by} ${what}: “${note}”` : `${step.by} ${what}.`;
+  const by = agent ? `${step.by}, through an agent,` : step.by;
+  return note ? `${by} ${what}: “${note}”` : `${by} ${what}.`;
 }

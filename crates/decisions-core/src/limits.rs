@@ -80,9 +80,8 @@ pub const EXPECTATION_RESPONSE_DAYS: i64 = 2;
 /// whoever it is expected of.
 pub const EXPECTATION_DUE_SOON_DAYS: i64 = 3;
 /// Most expectations agents may set in one person's name in any 24 hours,
-/// over every tool and thread of theirs. A token in a file can be read by
-/// any program on the computer, so what it can put in front of teammates
-/// in a day is small. The person sets as many as they like themselves.
+/// over every tool and thread of theirs. Moves do not count towards this
+/// limit. They count towards [`MAX_EXPECTATION_STEPS`] on each expectation.
 pub const MAX_AGENT_EXPECTATIONS_PER_DAY: usize = 10;
 /// How deep a chain of sub-expectations is followed when tracing why one
 /// was not met. Deeper ones are left out, and the trace says so.

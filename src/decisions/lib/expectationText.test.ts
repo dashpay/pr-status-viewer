@@ -20,6 +20,8 @@ import {
   setByAgentSource,
   setByAgentText,
   setByAgentTitle,
+  stepAgent,
+  stepAgentTitle,
   stepSentence,
   subCountText,
   waitsOnText,
@@ -71,8 +73,8 @@ describe("words for an expectation", () => {
     expect(setByAgentSource({ setByAgent: agent })).toBe("An agent, on decide on Sam's Mac, in thread thr_1");
     expect(setByAgentSource({ setByAgent: { computer: null, thread: null } })).toBe("An agent");
     expect(setByAgentSource({})).toBeNull();
-    expect(setByAgentTitle({ expectedBy: "sam" }, "bruno")).toBe("An agent set this in sam's name. sam did not see it before it was sent.");
-    expect(setByAgentTitle({ expectedBy: "sam" }, "sam")).toContain("Only you can withdraw it.");
+    expect(setByAgentTitle({ expectedBy: "sam" }, "bruno")).toBe("An agent set this in sam's name. sam may not have seen it before it was sent.");
+    expect(setByAgentTitle({ expectedBy: "sam" }, "sam")).toBe("An agent set this in your name. You may not have seen it before it was sent. You can withdraw it.");
   });
 
   it("should say who expects it of whom, and say you for the viewer", () => {
@@ -124,6 +126,15 @@ describe("words for an expectation", () => {
   it("should say each step of the exchange as one plain sentence", () => {
     const step = (kind: Step["kind"], extra: Partial<Step> = {}): Step => ({ kind, by: "bruno", at: "2026-12-18T12:00:00Z", due: null, note: null, because: null, ...extra });
     const the20th = dayText("2027-01-20");
+    expect(coreMod).toContain('format!("{by}, through an agent")');
+    const agent = { computer: "decide on Bruno's Mac", thread: "thr_1" };
+    const agreed = step("agreed", { due: "2027-01-20", setByAgent: agent });
+    expect(stepSentence(agreed, false)).toBe(`bruno, through an agent, agreed to ${the20th}.`);
+    expect(stepAgentTitle(agreed, agent)).toBe("An agent made this move in bruno's name, on decide on Bruno's Mac, in thread thr_1.");
+    const old = { exchange: [step("proposed"), step("asked"), agreed], setByAgent: { computer: null, thread: null } };
+    expect(stepAgent(old, 0)).toEqual(old.setByAgent);
+    expect(stepAgent(old, 1)).toBeNull();
+    expect(stepAgent(old, 2)).toEqual(agent);
     expect(stepSentence(step("proposed", { by: "sam", due: "2027-01-20" }), true)).toBe(`sam expected this by ${the20th}.`);
     expect(stepSentence(step("proposed", { by: "sam", due: "2027-01-20", note: "Then only the part mobile owns." }), false)).toBe(
       `sam asked again, for ${the20th}: “Then only the part mobile owns.”`,

@@ -9,10 +9,9 @@
 //! Expectations live only in the team's register: one is always between
 //! two parties, so a restricted store on one computer refuses these calls.
 //!
-//! An agent's device may set one in its person's name and make no move on
-//! one (core's `AGENT_ACCESS`). The engine says who set it from the call
-//! itself, never from what was sent, and asks core whether the agents'
-//! day has room.
+//! An agent can set an expectation or make a move in its person's name.
+//! The caller's device determines the mark. Only filings count towards
+//! the agents' daily limit.
 
 use chrono::{DateTime, Utc};
 use decisions_core::agent;
@@ -25,7 +24,7 @@ use decisions_core::expectation::{
     About, Cause, Expectation, FilingContext, MoveContext, NewExpectation, NewParty, SetByAgent,
     Team, Trace, Tree,
 };
-use decisions_core::ids::{DecisionId, ExpectationId, Login, StoreKind, TeamName};
+use decisions_core::ids::{DecisionId, ExpectationId, Login, StoreKind, TeamName, ThreadId};
 use decisions_core::limits::{MAX_TRACE_DEPTH, page_size};
 use decisions_core::port::{self, Endpoint};
 use decisions_core::validate::Problem;
@@ -127,6 +126,14 @@ pub(super) fn file_expectation_in(
     Ok(expectation)
 }
 
+/// Only an agent's device gets a mark, whatever thread the request names.
+fn mark_of(caller: &Caller, thread: Option<ThreadId>) -> Option<SetByAgent> {
+    caller.is_agent().then(|| SetByAgent {
+        computer: caller.computer.clone(),
+        thread,
+    })
+}
+
 impl Register {
     /// Refuses a call about expectations on a restricted local register.
     fn team_only(&self) -> Result<(), ApiError> {
@@ -176,10 +183,7 @@ impl Register {
                 }
                 None => {}
             }
-            let agent = caller.is_agent().then(|| SetByAgent {
-                computer: caller.computer.clone(),
-                thread: request.thread,
-            });
+            let agent = mark_of(caller, request.thread);
             let expectation =
                 file_expectation_in(ctx, &all, &caller.login, request.expectation, agent)?;
             rows::remember_filing(
@@ -287,13 +291,23 @@ impl Register {
                     _ => false,
                 },
             };
-            moved.apply(
-                request.movement,
-                &caller.login,
-                request.version,
-                &context,
-                now,
-            )?;
+            match mark_of(caller, request.thread) {
+                Some(agent) => moved.apply_by_agent(
+                    request.movement,
+                    &caller.login,
+                    agent,
+                    request.version,
+                    &context,
+                    now,
+                ),
+                None => moved.apply(
+                    request.movement,
+                    &caller.login,
+                    request.version,
+                    &context,
+                    now,
+                ),
+            }?;
             rows::update_expectation(ctx.conn, &moved)?;
             ctx.notify_expectation(&moved)?;
             all[at] = moved;

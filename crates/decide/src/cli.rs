@@ -3,14 +3,17 @@
 //! There is no command here that answers a decision, confirms what an
 //! answer runs, puts a decision aside, closes one or settles an inbox
 //! draft, and none may be added: those are a person's. A test walks this
-//! list and fails on a name that sounds like one.
+//! list and fails on a name that sounds like one. Expectation moves are
+//! values of one command, never commands that could answer a decision.
 
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use chrono::NaiveDate;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use decisions_core::api::StatusFilter;
 use decisions_core::decision::OptionEffort;
+use decisions_core::expectation::{Cause, Move};
 use decisions_core::ids::{
     CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, LinkId, Login, OptionId,
     QuestionId, Repo, RoadmapRunId, TeamName, ThreadId,
@@ -28,7 +31,8 @@ Exit codes:
 Start with `decide guide`. This tool files decisions and describes them. It
 cannot answer one: only the decider can, in PR Status or on the web page.
 It can set an expectation in your person's name (`decide expectation set`)
-and make no other move on one. Questions and the roadmap it can only read.";
+or move one when they told you to (`decide expectation move`).
+Questions and the roadmap are read only.";
 
 /// The whole command line.
 #[derive(Debug, Parser)]
@@ -214,7 +218,7 @@ pub enum Command {
     },
     /// Send the filings that wait because the service could not be reached
     Flush,
-    /// Read the expectations people have of each other, or set one in
+    /// Read expectations, or set or move one in
     /// your person's name
     Expectation {
         /// What to do.
@@ -448,6 +452,92 @@ pub struct Search {
     pub limit: Option<u32>,
 }
 
+/// The move to make, in the same order as the app offers them.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum MoveArg {
+    /// The person it is expected of agrees to the date
+    Agree,
+    /// The person it is expected of offers another date
+    Counter,
+    /// The person it is expected of asks a follow-up
+    Ask,
+    /// The person it is expected of declines
+    Decline,
+    /// The person who expects it replies
+    Answer,
+    /// The person who expects it accepts the offer
+    Accept,
+    /// The person who expects it keeps the date
+    Hold,
+    /// The person who expects it asks again
+    Propose,
+    /// The person it is expected of reports it done
+    Deliver,
+    /// The person who expects it confirms it was met
+    Confirm,
+    /// The person who expects it says what is missing
+    #[value(alias = "notYet")]
+    NotYet,
+    /// The person who expects it closes it as not met
+    Miss,
+    /// The person it is expected of says why
+    Explain,
+    /// The person who expects it takes it back
+    Withdraw,
+}
+
+impl MoveArg {
+    pub(crate) fn movement(
+        self,
+        text: Option<String>,
+        due: Option<NaiveDate>,
+        because: Option<Cause>,
+    ) -> Result<Move, String> {
+        if due.is_some() && !matches!(self, Self::Counter | Self::Propose) {
+            return Err("This move does not take --due.".into());
+        }
+        if because.is_some() && !matches!(self, Self::Explain) {
+            return Err("Only explain takes --because.".into());
+        }
+        if text.is_some() && matches!(self, Self::Agree | Self::Accept | Self::Confirm) {
+            return Err("This move does not take text.".into());
+        }
+        let words = |text: Option<String>| text.ok_or("This move needs text.");
+        let date = || due.ok_or("This move needs --due.");
+        Ok(match self {
+            Self::Agree => Move::Agree,
+            Self::Accept => Move::Accept,
+            Self::Confirm => Move::Confirm,
+            Self::Ask => Move::Ask {
+                question: words(text)?,
+            },
+            Self::Answer => Move::Answer { text: words(text)? },
+            Self::Decline => Move::Decline {
+                reason: words(text)?,
+            },
+            Self::NotYet => Move::NotYet {
+                reason: words(text)?,
+            },
+            Self::Explain => Move::Explain {
+                note: words(text)?,
+                because,
+            },
+            Self::Counter => Move::Counter {
+                due: date()?,
+                reason: text,
+            },
+            Self::Propose => Move::Propose {
+                due: date()?,
+                note: text,
+            },
+            Self::Hold => Move::Hold { reason: text },
+            Self::Withdraw => Move::Withdraw { reason: text },
+            Self::Deliver => Move::Deliver { note: text },
+            Self::Miss => Move::Miss { note: text },
+        })
+    }
+}
+
 /// `decide expectation ...`
 #[derive(Debug, Subcommand)]
 pub enum ExpectationCommand {
@@ -520,6 +610,27 @@ pub enum ExpectationCommand {
         /// from standard input
         #[arg(required = true, value_name = "WHAT")]
         what: Vec<String>,
+    },
+    /// Make one move in your person's name, only when they told you to
+    Move {
+        /// The expectation to move
+        #[arg(value_name = "E-N")]
+        id: ExpectationId,
+        /// Whose move it is and what it does
+        #[arg(value_enum, value_name = "MOVE")]
+        action: MoveArg,
+        /// The version you read before making this move
+        #[arg(long, value_name = "N")]
+        version: NonZeroU64,
+        /// The date to offer or ask for, as 2027-01-20
+        #[arg(long, value_name = "DATE")]
+        due: Option<NaiveDate>,
+        /// The sub-expectation or team decision that held it up
+        #[arg(long, value_name = "E-N|D-N")]
+        because: Option<String>,
+        /// The words to send. A single `-` reads standard input
+        #[arg(value_name = "TEXT")]
+        text: Vec<String>,
     },
 }
 
@@ -1146,6 +1257,7 @@ mod tests {
                 "expectation trace",
                 "expectation find",
                 "expectation set",
+                "expectation move",
                 "question list",
                 "question read",
                 "question find",
@@ -1170,12 +1282,9 @@ mod tests {
                 assert!(!name.contains(word), "`decide {name}` sounds like {word}");
             }
         }
-        // Expectations, questions and the roadmap are only read: a person
-        // asks, answers and changes them. The one write is setting an
-        // expectation in the person's name (decision D-42); every move on
-        // one stays the person's.
+        // Only expectations have writes among these records.
         for name in &names {
-            if name == "expectation set" {
+            if name == "expectation set" || name == "expectation move" {
                 continue;
             }
             let mut words = name.split(' ');
@@ -1200,5 +1309,114 @@ mod tests {
             assert!(parse(&[attempt, "D-12"]).is_err(), "{attempt}");
             assert!(parse(&[attempt]).is_err(), "{attempt}");
         }
+    }
+
+    #[test]
+    fn should_take_every_move_with_just_its_own_fields() {
+        use decisions_core::expectation::MoveKind;
+        let due: NaiveDate = "2027-01-20".parse().unwrap();
+        let cause = Cause::Decision {
+            decision: DecisionId::service(15),
+        };
+        let text = || Some("Words".to_owned());
+        let cases = [
+            ("agree", Move::Agree),
+            (
+                "counter",
+                Move::Counter {
+                    due,
+                    reason: text(),
+                },
+            ),
+            (
+                "ask",
+                Move::Ask {
+                    question: "Words".into(),
+                },
+            ),
+            (
+                "decline",
+                Move::Decline {
+                    reason: "Words".into(),
+                },
+            ),
+            (
+                "answer",
+                Move::Answer {
+                    text: "Words".into(),
+                },
+            ),
+            ("accept", Move::Accept),
+            ("hold", Move::Hold { reason: text() }),
+            ("propose", Move::Propose { due, note: text() }),
+            ("deliver", Move::Deliver { note: text() }),
+            ("confirm", Move::Confirm),
+            (
+                "not-yet",
+                Move::NotYet {
+                    reason: "Words".into(),
+                },
+            ),
+            ("miss", Move::Miss { note: text() }),
+            (
+                "explain",
+                Move::Explain {
+                    note: "Words".into(),
+                    because: Some(cause.clone()),
+                },
+            ),
+            ("withdraw", Move::Withdraw { reason: text() }),
+        ];
+        assert_eq!(MoveArg::value_variants().len(), cases.len());
+        for ((name, expected), kind) in cases.into_iter().zip(MoveKind::ALL) {
+            let arg = MoveArg::from_str(name, false).unwrap();
+            let date = matches!(arg, MoveArg::Counter | MoveArg::Propose).then_some(due);
+            let because = matches!(arg, MoveArg::Explain).then_some(cause.clone());
+            let bare = matches!(arg, MoveArg::Agree | MoveArg::Accept | MoveArg::Confirm);
+            let words = if bare { None } else { text() };
+            assert_eq!(
+                arg.movement(words.clone(), date, because.clone()).unwrap(),
+                expected
+            );
+            assert_eq!(expected.kind(), kind);
+            assert_eq!(
+                arg.movement(None, date, None).is_err(),
+                matches!(
+                    arg,
+                    MoveArg::Ask
+                        | MoveArg::Answer
+                        | MoveArg::NotYet
+                        | MoveArg::Explain
+                        | MoveArg::Decline
+                )
+            );
+            assert_eq!(arg.movement(text(), date, None).is_err(), bare);
+            assert_eq!(
+                arg.movement(words.clone(), Some(due), None).is_ok(),
+                date.is_some()
+            );
+            assert_eq!(
+                arg.movement(words.clone(), date, Some(cause.clone()))
+                    .is_ok(),
+                because.is_some()
+            );
+            assert_eq!(arg.movement(words, None, None).is_err(), date.is_some());
+        }
+    }
+
+    #[test]
+    fn should_require_an_expectation_and_its_version() {
+        for name in ["not-yet", "notYet"] {
+            parse(&["expectation", "move", "E-1", name, "--version", "1", "More"]).unwrap();
+        }
+        for id in ["D-12", "L-3", "Q-3"] {
+            assert!(parse(&["expectation", "move", id, "agree", "--version", "1"]).is_err());
+        }
+        assert!(parse(&["expectation", "move", "E-1", "agree"]).is_err());
+        assert!(parse(&["expectation", "move", "E-1", "agree", "--version", "0"]).is_err());
+        assert_eq!(
+            parse(&["--version"]).unwrap_err().kind(),
+            clap::error::ErrorKind::DisplayVersion
+        );
     }
 }

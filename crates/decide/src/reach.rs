@@ -1,8 +1,7 @@
 //! What the tool can reach in a register, written down so that it can be
 //! checked: every call of the contract the tool ever makes. None of them
-//! answers a decision, and none changes a question or the roadmap. Of an
-//! expectation it makes one write: it sets one in its person's name
-//! (decision D-42), and no move on one. A test holds the tool to the list.
+//! answers a decision or changes a question or the roadmap. The tool
+//! can set and move expectations in its person's name.
 
 use decisions_core::port::{self, Endpoint};
 
@@ -27,10 +26,8 @@ pub const REACHES: &[&str] = &[
     port::RequestRegrade::NAME,
     port::CancelGrading::NAME,
     port::ListJobs::NAME,
-    // Setting an expectation in the person's name: the one write on a
-    // record between two people. The register marks it as set by an agent
-    // and holds agents to so many a day.
     port::FileExpectation::NAME,
+    port::MoveExpectation::NAME,
     // Otherwise expectations, questions and the roadmap: reading only.
     port::ListExpectations::NAME,
     port::ReadExpectation::NAME,
@@ -110,9 +107,6 @@ mod tests {
             port::Export::NAME,
             port::CreateDevice::NAME,
             port::AddPerson::NAME,
-            // Every move on an expectation, and every write on a question
-            // or the roadmap, is the person's word to others.
-            port::MoveExpectation::NAME,
             port::PutTeam::NAME,
             port::RemoveTeam::NAME,
             port::FileQuestion::NAME,

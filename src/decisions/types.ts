@@ -509,9 +509,9 @@ export interface Expectation {
   updatedAt: string;
 }
 
-/** The agent that set an expectation in a person's name. The person did not see it before it reached whoever it is expected of. */
+/** The agent that set or moved an expectation in a person's name. The person may not have seen the words before they were sent. */
 export interface SetByAgent {
-  /** The name of the device whose token set it, such as "decide on Sam's Mac". */
+  /** The name of the device whose token made the call, such as "decide on Sam's Mac". */
   computer: string | null;
   /** The T3 Code thread the agent ran in, when it said. */
   thread: ThreadId | null;
@@ -562,6 +562,7 @@ export type Standing =
 
 /** One thing either party said or did. */
 export interface Step {
+  setByAgent?: SetByAgent | null;
   kind: StepKind;
   by: Login;
   at: string;
@@ -660,6 +661,7 @@ export interface TraceStep {
 }
 
 export interface Explanation {
+  setByAgent?: SetByAgent | null;
   by: Login;
   at: string;
   note: string;
@@ -1541,7 +1543,11 @@ export interface ListExpectationsQuery {
 export type ExpectationFilter = "open" | "closed" | "all";
 
 /** The move's own fields sit beside `version`: `{"version":3,"move":"counter","due":"2027-01-20"}`. */
-export type MoveExpectationRequest = { version: number } & Move;
+export type MoveExpectationRequest = {
+  version: number;
+  /** The thread that makes the move, for a call from an agent's device. The app never sends one. */
+  thread?: ThreadId | null;
+} & Move;
 
 export interface ExpectationResponse {
   expectation: ExpectationView;

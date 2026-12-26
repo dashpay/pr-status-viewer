@@ -38,6 +38,7 @@ If answering the question needs anything that is not public, such as a security 
 
 - Never answer the decision yourself, and never act as if it was answered. Only {{ASKED_OF}} answers it.
 - Do not open a pull request. Do not change any code. Do not push, comment, review, or create or edit an issue.
+- Set no expectation and make no move on one.
 - File at most one decision.
 
 ## How to write

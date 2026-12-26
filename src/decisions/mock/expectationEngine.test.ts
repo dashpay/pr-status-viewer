@@ -12,6 +12,8 @@ import {
   NO_MOVE_CONTEXT,
   Tree,
   applyMove,
+  applyMoveByAgent,
+  fromFilingByAgent,
   daysLate,
   expectationViewOf,
   filingProblems,
@@ -74,6 +76,19 @@ function refusal(run: () => unknown): DecisionsError {
 const agreed = (number: number, due: string) => go(expectation(number, "sam", "bruno", due), "bruno", dec(18), { move: "agree" });
 
 describe("whose move it is", () => {
+  it("should mark only the steps made through an agent", () => {
+    const agent = { computer: "decide", thread: null };
+    const e = fromFilingByAgent(filing("bruno", "2027-01-15"), "E-1", "sam", agent, { parent: null, team: null }, dec(17));
+    expect(e.exchange[0].setByAgent).toEqual(agent);
+    const given = agreed(1, "2027-01-15");
+    const movement = { move: "explain", note: "Waiting.", because: null } as const;
+    const person = go(given, "bruno", dec(19), movement);
+    const moved = applyMoveByAgent(given, movement, "bruno", agent, given.version, NO_MOVE_CONTEXT, dec(19));
+    expect(moved).toEqual({ ...person, exchange: [...given.exchange, { ...person.exchange[2], setByAgent: agent }] });
+    expect(new Tree([moved]).trace("E-1", "2027-01-20")!.steps[0].explanations[0].setByAgent).toEqual(agent);
+    expect(given.exchange).toHaveLength(2);
+  });
+
   it("should offer each side only its own moves, in the order a screen offers them", () => {
     const e = expectation(1, "sam", "bruno", "2027-01-15");
     expect(movesFor(e, "bruno", dec(18))).toEqual(["agree", "counter", "ask", "decline"]);

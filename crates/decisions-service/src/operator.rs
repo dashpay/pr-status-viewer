@@ -54,7 +54,8 @@ pub enum DeviceCommand {
         name: String,
         /// Make the token for a tool that agents use and that keeps it in
         /// a file, such as `decide`. Such a token can file decisions and
-        /// describe them, and can never answer one.
+        /// describe them, and can never answer one. It can also set and
+        /// move expectations in that person's name.
         #[arg(long, conflicts_with = "feed")]
         agent: bool,
         /// Make the token for another tool of the team's that reads the
@@ -206,7 +207,7 @@ pub fn run(
                 )?,
                 DeviceKind::Agent => writeln!(
                     notes,
-                    "Made agent device {} for {} ({}). This is its token, shown once: give it to `decide setup`. It can file decisions and never answer one.",
+                    "Made agent device {} for {} ({}). This is its token, shown once: give it to `decide setup`. It can file decisions and never answer one. It can also set and move expectations in that person's name.",
                     made.device.id, made.device.owner, made.device.name
                 )?,
                 DeviceKind::Feed => writeln!(

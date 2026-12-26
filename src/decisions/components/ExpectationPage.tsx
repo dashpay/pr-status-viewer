@@ -12,7 +12,7 @@
 
 import { useEffect, useId } from "react";
 import { TRACED_STANDINGS, useDecisions } from "../state/store";
-import type { About, Cause, ExpectationView, Step, Trace, TraceStep } from "../types";
+import type { About, Cause, Expectation, ExpectationView, Trace, TraceStep } from "../types";
 import {
   ABOUT_KIND_LABEL,
   TROUBLE_LABEL,
@@ -26,6 +26,8 @@ import {
   setByAgentSource,
   setByAgentText,
   setByAgentTitle,
+  stepAgent,
+  stepAgentTitle,
   stepSentence,
   waitsOnText,
 } from "../lib/expectationText";
@@ -223,7 +225,7 @@ function ExpectationBody({
 
       <YourMove view={view} />
 
-      <Exchange steps={e.exchange} now={now} />
+      <Exchange expectation={e} now={now} />
 
       <SubExpectations
         view={view}
@@ -284,7 +286,7 @@ export function AboutPanel({
   );
 }
 
-function Exchange({ steps, now }: { steps: Step[]; now: number }) {
+function Exchange({ expectation, now }: { expectation: Expectation; now: number }) {
   const titleId = useId();
   return (
     <section className="dl-section" aria-labelledby={titleId}>
@@ -292,14 +294,19 @@ function Exchange({ steps, now }: { steps: Step[]; now: number }) {
         The exchange
       </h3>
       <ol className="ex-exchange">
-        {steps.map((step, i) => (
-          <li key={i} className="ex-exchange__step">
-            <span className="ex-exchange__text selectable">{stepSentence(step, i === 0)}</span>{" "}
-            <span className="dim ex-exchange__when" title={exactLocal(step.at) ?? undefined}>
-              {relativeAgo(step.at, now)}
-            </span>
-          </li>
-        ))}
+        {expectation.exchange.map((step, i) => {
+          const agent = stepAgent(expectation, i);
+          const title = agent ? stepAgentTitle(step, agent) : undefined;
+          return (
+            <li key={i} className="ex-exchange__step">
+              <span className="ex-exchange__text selectable" title={title}>{stepSentence(step, i === 0, agent)}</span>{" "}
+              {title && <span className="sr-only">{title}</span>}
+              <span className="dim ex-exchange__when" title={exactLocal(step.at) ?? undefined}>
+                {relativeAgo(step.at, now)}
+              </span>
+            </li>
+          );
+        })}
       </ol>
     </section>
   );
@@ -485,7 +492,7 @@ function TraceLine({
       )}
       {step.explanations.map((said, i) => (
         <p key={i} className="ex-trace__said">
-          <span className="ex-trace__who">{said.by}</span> <span className="dim" title={exactLocal(said.at) ?? undefined}>{relativeAgo(said.at, now)}</span>
+          <span className="ex-trace__who">{said.by}{said.setByAgent && ", through an agent"}</span> <span className="dim" title={exactLocal(said.at) ?? undefined}>{relativeAgo(said.at, now)}</span>
           {": "}
           <span className="selectable">{said.note}</span>
           {said.because && (

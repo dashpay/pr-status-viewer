@@ -11,7 +11,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Cause, Expectation, Party, Standing, State};
+use super::{Cause, Expectation, Party, SetByAgent, Standing, State};
 use crate::ids::{DecisionId, ExpectationId, Login};
 use crate::limits::MAX_TRACE_DEPTH;
 
@@ -120,6 +120,9 @@ pub struct Explanation {
     pub note: String,
     /// What they named as the cause, when they named one.
     pub because: Option<Cause>,
+    /// The agent that made this step in that person's name, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_by_agent: Option<SetByAgent>,
 }
 
 /// A set of expectations, looked at together.
@@ -288,6 +291,7 @@ impl<'a> Tree<'a> {
                     at: step.at,
                     note: step.note.clone().unwrap_or_default(),
                     because: step.because.clone(),
+                    set_by_agent: step.set_by_agent.clone(),
                 }
             })
             .collect();
@@ -485,9 +489,13 @@ mod tests {
             )
             .unwrap();
         // Bruno names a decision too. Sam closes the feature as not met.
+        let agent = SetByAgent {
+            computer: None,
+            thread: None,
+        };
         let v = all[0].version;
         all[0]
-            .apply(
+            .apply_by_agent(
                 Move::Explain {
                     note: "We also waited on the key choice.".to_owned(),
                     because: Some(Cause::Decision {
@@ -495,6 +503,7 @@ mod tests {
                     }),
                 },
                 &bruno,
+                agent.clone(),
                 v,
                 &MoveContext {
                     cause: None,
@@ -510,6 +519,7 @@ mod tests {
 
         let tree = Tree::new(&all);
         let trace = tree.trace(&id(1), day(2027, 1, 20)).unwrap();
+        assert_eq!(trace.steps[0].explanations[0].set_by_agent, Some(agent));
         let path: Vec<_> = trace
             .steps
             .iter()

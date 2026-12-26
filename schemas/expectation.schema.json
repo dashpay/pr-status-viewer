@@ -214,10 +214,10 @@
       "type": "string"
     },
     "SetByAgent": {
-      "description": "The agent that set an expectation in a person's name: the tool whose token made the call, and the T3 Code thread it ran in. The person never saw the words before they reached whoever it is expected of, which is why every screen and every message says so.",
+      "description": "The agent that set an expectation, or made a move on one, in a person's name. The person may not have seen the words before they were sent.",
       "properties": {
         "computer": {
-          "description": "The name of the device whose token set it, for people to read, such as \"decide on Sam's Mac\". `None` when the call came without one.",
+          "description": "The name of the device whose token made the call, for people to read, such as \"decide on Sam's Mac\". `None` when the call came without one.",
           "type": [
             "string",
             "null"
@@ -426,6 +426,17 @@
             "string",
             "null"
           ]
+        },
+        "setByAgent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SetByAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent that made this step in that person's name, when one did. Absent when the person made it themselves, and on every step kept before agents could make one. The register fills it in from the call: nothing a caller sends can leave it out."
         }
       },
       "required": [

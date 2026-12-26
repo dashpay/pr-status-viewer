@@ -337,7 +337,9 @@ export function fromFiling(filing: NewExpectation, id: ExpectationId, by: Login,
  * are a person's, so only its made-up data uses this.
  */
 export function fromFilingByAgent(filing: NewExpectation, id: ExpectationId, by: Login, agent: SetByAgent, context: FilingContext, now: number): Expectation {
-  return { ...fromFiling(filing, id, by, context, now), setByAgent: agent };
+  const made = fromFiling(filing, id, by, context, now);
+  made.exchange[0].setByAgent = agent;
+  return { ...made, setByAgent: agent };
 }
 
 // ---------------------------------------------------------------------------
@@ -437,6 +439,13 @@ export interface MoveContext {
 }
 
 export const NO_MOVE_CONTEXT: MoveContext = { cause: null, decisionExists: false };
+
+/** Core's `apply_by_agent`. Only the newly appended step gets the mark. */
+export function applyMoveByAgent(e: Expectation, move: Move, who: Login, agent: SetByAgent, expectedVersion: number, context: MoveContext, now: number): Expectation {
+  const moved = applyMove(e, move, who, expectedVersion, context, now);
+  moved.exchange[moved.exchange.length - 1].setByAgent = agent;
+  return moved;
+}
 
 /**
  * Core's `Expectation::apply`, with the refusal already as the API says it
@@ -705,7 +714,7 @@ export class Tree {
         const because: Cause | null = step.because;
         if (because?.kind === "expectation") namedBelow.push(because.expectation);
         else if (because?.kind === "decision" && !trace.decisions.includes(because.decision)) trace.decisions.push(because.decision);
-        return { by: step.by, at: step.at, note: step.note ?? "", because };
+        return { by: step.by, at: step.at, note: step.note ?? "", because, ...(step.setByAgent && { setByAgent: step.setByAgent }) };
       });
     const step: TraceStep = {
       expectation: e.id,

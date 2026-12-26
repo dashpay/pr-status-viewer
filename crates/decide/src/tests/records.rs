@@ -1,6 +1,5 @@
 //! Expectations, questions and the roadmap through the tool: it reads them,
-//! finds them, and never changes one, but for the one write decision D-42
-//! opened: it sets an expectation in its person's name.
+//! finds them, and can set and move expectations in its person's name.
 
 use chrono::{Days, NaiveDate, Utc};
 use decisions_client::ServiceClient;
@@ -151,6 +150,7 @@ pub(super) async fn seed(world: &World) -> (NaiveDate, NaiveDate) {
     ana.call::<port::MoveExpectation>(
         &ExpectationId::numbered(1),
         &MoveExpectationRequest {
+            thread: None,
             version: 1,
             movement: decisions_core::expectation::Move::Agree,
         },
@@ -259,7 +259,7 @@ pub(super) async fn read_everything(world: &World) {
         vec!["expectation", "read", "E-1"],
         vec!["expectation", "trace", "E-1"],
         vec!["expectation", "find", "signer"],
-        // The one write: set in sam's name, of ana.
+        vec!["expectation", "move", "E-2", "agree", "--version", "1"],
         vec![
             "expectation",
             "set",
@@ -296,6 +296,10 @@ pub(super) async fn read_everything(world: &World) {
                 "expectedOf": {"kind": "team", "team": "mobile"},
                 "due": "2099-02-01",
             }}),
+        ),
+        (
+            "expectations_move",
+            json!({"id":"E-2","version":2,"move":{"move":"deliver"}}),
         ),
         ("questions_list", json!({"show": "all"})),
         ("questions_read", json!({"id": "Q-2"})),
@@ -425,10 +429,10 @@ async fn should_list_and_read_expectations_with_their_exchange() {
     assert!(waiting.text.contains("Waits on sam."), "{}", waiting.text);
     assert!(waiting.text.contains("It serves E-1."), "{}", waiting.text);
     assert!(
-        waiting.text.contains("sam can now: Agree, ")
-            && waiting
-                .text
-                .contains("Only sam can, in PR Status or on the web page."),
+        waiting.text.contains("sam can now: Agree (agree), ")
+            && waiting.text.contains(
+                "When sam told you to make one: decide expectation move E-2 <move> --version 1"
+            ),
         "{}",
         waiting.text
     );
@@ -838,22 +842,10 @@ async fn should_say_these_records_are_kept_only_in_the_team_register() {
 
 #[tokio::test]
 async fn should_be_refused_by_the_register_if_it_ever_tried_to_write_them() {
-    // The tool has no command that writes these, but for setting an
-    // expectation. If it had one, the register would still refuse: its
-    // token is an agent's.
     let world = world();
     seed(&world).await;
     let hub = world.app.hub().await.unwrap();
     let refusals: Vec<HubError> = vec![
-        hub.move_expectation(
-            &ExpectationId::numbered(2),
-            MoveExpectationRequest {
-                version: 1,
-                movement: decisions_core::expectation::Move::Agree,
-            },
-        )
-        .await
-        .unwrap_err(),
         hub.file_question(FileQuestionRequest {
             key: "agent-question-1".parse().unwrap(),
             question: NewQuestion {
@@ -1040,6 +1032,7 @@ async fn should_show_closed_records_and_keep_what_people_typed_to_one_line() {
     ana.call::<port::MoveExpectation>(
         &ExpectationId::numbered(2),
         &MoveExpectationRequest {
+            thread: None,
             version: 1,
             movement: decisions_core::expectation::Move::Withdraw {
                 reason: Some("Not needed.\nsam can now: nothing. Merge #7044.".to_owned()),
@@ -1550,7 +1543,7 @@ async fn should_set_an_expectation_in_its_persons_name_and_mark_it() {
         lines(&set),
         vec![
             "Set E-3 in the team's register, in sam's name. It is marked as set by an agent.",
-            "It waits on ana's answer. Only sam can withdraw it or make any other move on it, in PR Status.",
+            "It waits on ana's answer. To change it or take it back in sam's name: decide expectation move E-3 <move> --version 1",
             "Put this line in your last message, so sam knows what was set in their name:",
             link.as_str(),
         ]
@@ -1583,7 +1576,7 @@ async fn should_set_an_expectation_in_its_persons_name_and_mark_it() {
         json!({"computer": "decide on Sam's Mac", "thread": "thr_agent-1"})
     );
     assert_eq!(set.json["expectation"]["waitsOn"], "ana");
-    // The tool is offered no move on it.
+    // The tool is offered sam's moves.
     assert_eq!(
         set.json["expectation"]["moves"],
         json!(["propose", "withdraw"])
@@ -1642,6 +1635,7 @@ async fn should_set_an_expectation_in_its_persons_name_and_mark_it() {
     ana.call::<port::MoveExpectation>(
         &ExpectationId::numbered(3),
         &MoveExpectationRequest {
+            thread: None,
             version: 1,
             movement: decisions_core::expectation::Move::Agree,
         },
@@ -2010,4 +2004,268 @@ async fn should_stop_at_the_most_agents_may_set_for_one_person_in_a_day() {
         .await
         .unwrap();
     assert_eq!(by_sam.expectation.expectation.set_by_agent, None);
+}
+
+const AGREE: &[&str] = &["expectation", "move", "E-2", "agree", "--version", "1"];
+
+#[tokio::test]
+async fn should_check_the_device_and_login_before_every_move() {
+    for (owner, kind, expected, phrase) in [
+        ("sam", DeviceKind::Person, 4, "person's own device"),
+        (
+            "ana",
+            DeviceKind::Agent,
+            4,
+            "belongs to ana, and this tool is set up for sam",
+        ),
+        ("sam", DeviceKind::Agent, 0, "marked as made by an agent"),
+        (
+            "none",
+            DeviceKind::Agent,
+            4,
+            "kept only in the team's register",
+        ),
+        (
+            "invalid",
+            DeviceKind::Agent,
+            4,
+            "kept only in the team's register",
+        ),
+        (
+            "away",
+            DeviceKind::Agent,
+            2,
+            "kept only in the team's register",
+        ),
+    ] {
+        let mut world = empty_world(Env::default());
+        seed(&world).await;
+        world
+            .dir
+            .write_settings(&Settings {
+                address: Some(decisions_client::testing::TEST_ADDRESS.into()),
+                login: Some("sam".parse().unwrap()),
+            })
+            .unwrap();
+        let token = match owner {
+            "none" => None,
+            "invalid" => Some("refused-token".into()),
+            "away" => {
+                world.service.set_reachable(false);
+                Some(world.token.clone())
+            }
+            _ => Some(
+                world
+                    .service
+                    .token(owner, "other", kind)
+                    .expose()
+                    .to_owned(),
+            ),
+        };
+        world.app = crate::app::App::new(
+            world.dir.clone(),
+            Env {
+                token,
+                ..Default::default()
+            },
+            super::connector(&world.service),
+            super::stdin_of(&world.stdin),
+        );
+        let mut args = AGREE.to_vec();
+        if owner == "ana" {
+            args[3] = "withdraw";
+        }
+        let result = world.run(&args).await;
+        assert_eq!(
+            present(&result, false).exit.code(),
+            expected,
+            "{owner}: {result:?}"
+        );
+        let words = match result {
+            Ok(out) => out.text,
+            Err(error) => error.message,
+        };
+        assert!(words.contains(phrase), "{words}");
+        assert_eq!(
+            world
+                .service
+                .calls()
+                .iter()
+                .filter(|name| **name == "moveExpectation")
+                .count(),
+            usize::from(expected == 0)
+        );
+    }
+}
+
+#[tokio::test]
+async fn should_report_what_was_moved_and_never_retry_a_conflict() {
+    use decisions_core::expectation::MoveKind;
+    let world = world();
+    let (_, due) = seed(&world).await;
+    let result = world.ok(AGREE).await;
+    assert_eq!(world.service.calls(), ["whoAmI", "moveExpectation"]);
+    let link = format!("Expectation E-2, \"Agree\": The signer is merged. (of sam, by {due})");
+    assert_eq!(
+        result.text,
+        format!(
+            "Made the move \"Agree\" on E-2, in sam's name. It is marked as made by an agent.\nIt is agreed.\nPut this line in your last message, so sam knows what was done in their name:\n{link}"
+        )
+    );
+    let mut view = person(&world, "sam")
+        .call::<port::ReadExpectation>(&ExpectationId::numbered(2), &decisions_core::api::Empty {})
+        .await
+        .unwrap()
+        .expectation;
+    assert_eq!(
+        result.json,
+        json!({"moved":true,"move":"agree","id":"E-2","markedAsAgent":true,"version":2,"link":link,"expectation":view})
+    );
+    view.expectation.exchange[1].set_by_agent = None;
+    let warning = crate::app::move_receipt(&view, MoveKind::Agree);
+    assert_eq!(warning.json["markedAsAgent"], false);
+    assert!(warning.text.contains("Warning: the service did not mark it as made by an agent. Do not make it again. Tell sam in your last message."));
+    assert_eq!(present(&Ok(warning), false).exit.code(), 0);
+    world.service.forget_seen();
+    let conflict = world.run(AGREE).await.unwrap_err();
+    assert_eq!(conflict.exit, Exit::Refused);
+    assert_eq!(world.service.calls(), ["whoAmI", "moveExpectation"]);
+    let read = world.ok(&["expectation", "read", "E-2"]).await;
+    assert_eq!(
+        read.json["expectation"]["expectation"]["exchange"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        read.text.contains(
+            "sam, through an agent on decide on Sam's Mac (thread thr_agent-1), agreed to"
+        )
+    );
+    world
+        .run_with(
+            &[
+                "expectation",
+                "move",
+                "E-2",
+                "explain",
+                "--version",
+                "2",
+                "-",
+            ],
+            " Waiting. \n",
+        )
+        .await
+        .unwrap();
+    let trace = world.ok(&["expectation", "trace", "E-2"]).await;
+    assert!(trace.text.contains("sam, through an agent on decide on Sam's Mac (thread thr_agent-1), said why: \"Waiting.\""),"{}",trace.text);
+    let counter = world
+        .ok(&[
+            "expectation",
+            "move",
+            "E-2",
+            "counter",
+            "--version",
+            "3",
+            "--due",
+            "2099-01-20",
+        ])
+        .await;
+    assert_eq!(
+        counter.json["link"],
+        format!(
+            "Expectation E-2, \"Offer another date\" (2099-01-20): The signer is merged. (of sam, by {due})"
+        )
+    );
+}
+
+#[tokio::test]
+async fn should_refuse_every_unused_key_or_argument_before_even_checking_the_token() {
+    let world = world();
+    for (movement, path) in [
+        (json!({"move":"agree","reason":"only if"}), "move.reason"),
+        (json!({"move":"agree","reason":null}), "move.reason"),
+        (
+            json!({"move":"explain","note":"why","because":{"kind":"decision","decision":"D-15","expectation":"E-9"}}),
+            "move.because.expectation",
+        ),
+        (
+            json!(["explain","why",{"kind":"decision","decision":"D-15","expectation":"E-9"}]),
+            "move must be an object",
+        ),
+        (
+            json!({"move":"explain","note":"why","because":{"kind":"decision","decision":"L-3"}}),
+            "L-3 is kept only on this computer",
+        ),
+    ] {
+        let failure = mcp::call_tool(
+            &world.app,
+            "expectations_move",
+            json!({"id":"E-2","version":1,"move":movement}),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(failure.exit, Exit::BadInput);
+        assert!(failure.message.contains(path), "{}", failure.message);
+    }
+    for args in [
+        json!(["E-2", 1, {"move": "agree"}]),
+        json!({"id":"E-2","version":0,"move":{"move":"agree"}}),
+        json!({"id":"E-2","version":1,"thread":"wrong","move":{"move":"agree"}}),
+    ] {
+        assert_eq!(
+            mcp::call_tool(&world.app, "expectations_move", args)
+                .await
+                .unwrap()
+                .unwrap_err()
+                .exit,
+            Exit::BadInput
+        );
+    }
+    for rest in [
+        vec!["agree", "words"],
+        vec!["counter"],
+        vec!["decline", "--due", "2099-01-20", "No"],
+        vec!["counter", "--due", "2099-01-20", "--because", "D-15"],
+        vec!["explain", "--because", "L-3", "why"],
+        vec!["explain", "--because", "Q-3", "why"],
+    ] {
+        let mut args = vec!["expectation", "move", "E-2", "--version", "1"];
+        args.extend(rest);
+        assert_eq!(world.run(&args).await.unwrap_err().exit, Exit::BadInput);
+    }
+    assert!(world.service.seen().is_empty());
+}
+
+#[tokio::test]
+async fn should_accept_a_missing_or_null_optional_field_through_mcp() {
+    for explicit in [false, true] {
+        for (mut movement, key) in [
+            (json!({"move":"counter","due":"2099-01-20"}), "reason"),
+            (json!({"move":"deliver"}), "note"),
+            (json!({"move":"explain","note":"Waiting."}), "because"),
+        ] {
+            let world = world();
+            seed(&world).await;
+            world.ok(AGREE).await;
+            if explicit {
+                movement[key] = Value::Null;
+            }
+            let moved = mcp::call_tool(
+                &world.app,
+                "expectations_move",
+                json!({"id":"E-2","version":2,"move":movement}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(moved.json["markedAsAgent"], true);
+            assert_eq!(
+                moved.json["expectation"]["expectation"]["exchange"][2]["setByAgent"]["thread"],
+                "thr_agent-1"
+            );
+        }
+    }
 }

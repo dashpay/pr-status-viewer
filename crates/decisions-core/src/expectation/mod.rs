@@ -24,10 +24,9 @@
 //! service. And nothing here is graded. It is one person's statement to
 //! another, and both answer for their own words.
 //!
-//! An agent may set one in its person's name (decision D-42), and nothing
-//! more: the record then says so ([`Expectation::set_by_agent`]), and
-//! every move stays a person's. [`crate::agent`] holds what an agent's
-//! token may do and how many it may set in a day.
+//! An agent may set one or make a move in its person's name. Each such
+//! step says so, as does the record when an agent set it. [`crate::agent`]
+//! holds what an agent's token may do and how many it may set in a day.
 
 use chrono::{DateTime, NaiveDate, Utc};
 use schemars::JsonSchema;
@@ -98,14 +97,12 @@ pub struct Expectation {
     pub updated_at: DateTime<Utc>,
 }
 
-/// The agent that set an expectation in a person's name: the tool whose
-/// token made the call, and the T3 Code thread it ran in. The person never
-/// saw the words before they reached whoever it is expected of, which is
-/// why every screen and every message says so.
+/// The agent that set an expectation, or made a move on one, in a person's
+/// name. The person may not have seen the words before they were sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SetByAgent {
-    /// The name of the device whose token set it, for people to read, such
+    /// The name of the device whose token made the call, for people to read, such
     /// as "decide on Sam's Mac". `None` when the call came without one.
     pub computer: Option<String>,
     /// The T3 Code thread the agent ran in, when it said. The register
@@ -114,6 +111,11 @@ pub struct SetByAgent {
 }
 
 impl SetByAgent {
+    /// Who a step is from when an agent made it.
+    pub fn through(by: &Login) -> String {
+        format!("{by}, through an agent")
+    }
+
     /// The mark in words, for whoever reads the expectation: "Set by an
     /// agent for sam".
     pub fn label(expected_by: &Login) -> String {
@@ -419,6 +421,12 @@ pub struct Step {
     pub note: Option<String>,
     /// What an explanation points at as the cause, when it names one.
     pub because: Option<Cause>,
+    /// The agent that made this step in that person's name, when one did.
+    /// Absent when the person made it themselves, and on every step kept
+    /// before agents could make one. The register fills it in from the
+    /// call: nothing a caller sends can leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_by_agent: Option<SetByAgent>,
 }
 
 /// What a step of the exchange was.
@@ -660,11 +668,24 @@ impl Expectation {
                 due: Some(filing.due),
                 note: None,
                 because: None,
+                set_by_agent: None,
             }],
             version: 1,
             created_at: now,
             updated_at: now,
         })
+    }
+
+    /// The first step of an expectation an agent set can lack a mark of
+    /// its own in older records. The record's mark stands for it.
+    pub fn agent_at(&self, at: usize) -> Option<&SetByAgent> {
+        let step = self.exchange.get(at)?;
+        let filing = if at == 0 {
+            self.set_by_agent.as_ref()
+        } else {
+            None
+        };
+        step.set_by_agent.as_ref().or(filing)
     }
 
     /// Makes the stored expectation from a filing an agent sent in `by`'s
@@ -679,6 +700,7 @@ impl Expectation {
         now: DateTime<Utc>,
     ) -> Result<Expectation, Vec<Problem>> {
         let mut made = Self::from_filing(filing, id, by, context, now)?;
+        made.exchange[0].set_by_agent = Some(agent.clone());
         made.set_by_agent = Some(agent);
         Ok(made)
     }
@@ -980,6 +1002,7 @@ mod tests {
         // waits on bruno.
         assert_eq!(by_agent.expected_by, login("sam"));
         assert_eq!(by_agent.exchange[0].by, login("sam"));
+        assert_eq!(by_agent.exchange[0].set_by_agent, Some(agent.clone()));
         assert_eq!(by_agent.state, State::Proposed);
         assert_eq!(by_agent.waits_on(), Some(&login("bruno")));
         assert_eq!(by_agent.set_by_agent, Some(agent.clone()));
@@ -1016,6 +1039,22 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn should_read_the_agent_behind_a_first_step_kept_without_a_mark() {
+        let mut old = expectation(1, "sam", "bruno", day(2027, 1, 15));
+        old.set_by_agent = Some(SetByAgent {
+            computer: None,
+            thread: None,
+        });
+        let wire = serde_json::to_value(&old).unwrap();
+        assert!(wire["exchange"][0].get("setByAgent").is_none());
+        let read: Expectation = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(read.exchange[0].set_by_agent, None);
+        assert_eq!(serde_json::to_value(&read).unwrap(), wire);
+        assert_eq!(read.agent_at(0), old.set_by_agent.as_ref());
+        assert_eq!(read.agent_at(1), None);
     }
 
     #[test]

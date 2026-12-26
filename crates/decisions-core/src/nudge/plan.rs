@@ -163,17 +163,19 @@ pub fn welcome_key(settings: &NudgeSettings) -> Option<String> {
     ))
 }
 
-/// Since when an expectation has waited on whoever's turn it is: the time
-/// of the last step that passed the turn. An explanation of why it is late
-/// passes nothing on, so it does not start the turn again (as context does
-/// not for a question).
-pub(crate) fn turn_since(expectation: &Expectation) -> DateTime<Utc> {
+/// The step that passed the turn. Saying why it is late leaves the turn
+/// where it was.
+pub(crate) fn turn_step(expectation: &Expectation) -> Option<(usize, &expectation::Step)> {
     expectation
         .exchange
         .iter()
+        .enumerate()
         .rev()
-        .find(|step| step.kind != expectation::StepKind::Explained)
-        .map_or(expectation.created_at, |step| step.at)
+        .find(|(_, step)| step.kind != expectation::StepKind::Explained)
+}
+
+fn turn_since(expectation: &Expectation) -> DateTime<Utc> {
+    turn_step(expectation).map_or(expectation.created_at, |(_, step)| step.at)
 }
 
 fn key(id: &str, kind: NudgeKind, to: &Login, marker: &str) -> String {
