@@ -69,7 +69,7 @@ pub const EVERYTHING_TITLE: &str = "Everything";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum QaPart {
-    /// The Platform test suite (`packages/platform-test-suite`).
+    /// The Platform test suite shipped by the tested commit.
     TestSuite,
     /// The Swift example app's test plan
     /// (`packages/swift-sdk/SwiftExampleApp/TEST_PLAN.md`), on a simulator.
@@ -470,8 +470,8 @@ pub enum QaNetworkKind {
     Local,
 }
 
-/// Where a check comes from: `testSuite` (a test of the Platform test
-/// suite, `packages/platform-test-suite`), `swiftPlan` (a row of the Swift
+/// Where a check comes from: `testSuite` (a `platform-e2e` case or a test
+/// of the legacy JavaScript suite), `swiftPlan` (a row of the Swift
 /// example app's `TEST_PLAN.md`), `kotlinPlan` (a row of the Kotlin example
 /// app's `TEST_PLAN.md`) or `other` (anything else you checked, such as the
 /// network's health; say what in its title).
@@ -581,8 +581,7 @@ pub struct QaNetworkReport {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QaCheckReport {
     /// The check's id: a test plan's row id, such as `CORE-05`, or a test's
-    /// full name as the test suite prints it, such as `Platform Identity
-    /// should be able to create an identity`. One line of at most 200
+    /// JUnit case name or full Mocha title. One line of at most 200
     /// characters. Each check is named once.
     pub id: String,
     /// What the check checks, as one short plain line of at most 200
