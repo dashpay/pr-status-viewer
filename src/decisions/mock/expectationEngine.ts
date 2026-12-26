@@ -24,6 +24,7 @@ import type {
   NewExpectation,
   Problem,
   Role,
+  SetByAgent,
   Standing,
   State,
   Step,
@@ -327,6 +328,16 @@ export function fromFiling(filing: NewExpectation, id: ExpectationId, by: Login,
     createdAt: at,
     updatedAt: at,
   };
+}
+
+/**
+ * Core's `Expectation::from_filing_by_agent`: the same expectation in every
+ * way, with the mark of the agent that set it in `by`'s name. The register
+ * makes it only for a call from an agent's device; the mock's own calls
+ * are a person's, so only its made-up data uses this.
+ */
+export function fromFilingByAgent(filing: NewExpectation, id: ExpectationId, by: Login, agent: SetByAgent, context: FilingContext, now: number): Expectation {
+  return { ...fromFiling(filing, id, by, context, now), setByAgent: agent };
 }
 
 // ---------------------------------------------------------------------------

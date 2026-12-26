@@ -157,6 +157,7 @@ fn should_hand_a_run_to_a_computer_with_what_its_thread_is_given() {
                     "ana",
                     chrono::NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
                 ),
+                thread: None,
             },
             noon(2026, 12, 16),
         )

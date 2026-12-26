@@ -11,6 +11,7 @@
 //! Work that has not started is not written this way: it is a brief in a
 //! JSON file.
 
+use decisions_core::expectation::About;
 use decisions_core::ids::{
     CardId, DecisionId, ExpectationId, OptionId, QuestionId, Repo, ThreadId,
 };
@@ -161,6 +162,29 @@ pub fn describe(target: &LinkTarget) -> String {
     }
 }
 
+const ABOUT_FORMS: &str = "Write it as owner/name#123 (a pull request), issue:owner/name#123, epic:owner/name#123, a GitHub address, or a decision such as D-12.";
+
+/// Reads what an expectation is about, as `decide expectation set --about`
+/// takes it: a pull request, an issue, an epic's issue or a decision in
+/// the team's register.
+pub fn parse_about(text: &str) -> Result<About, String> {
+    match parse_target(text, EpicFlags::default()) {
+        Ok(LinkTarget::PullRequest { repo, number, .. }) => Ok(About::PullRequest { repo, number }),
+        Ok(LinkTarget::Issue { repo, number }) => Ok(About::Issue { repo, number }),
+        Ok(LinkTarget::Epic { repo, number, .. }) => Ok(About::Epic { repo, number }),
+        Ok(LinkTarget::Decision { decision }) => Ok(About::Decision { decision }),
+        Ok(
+            LinkTarget::Thread { .. } | LinkTarget::QuestionCard { .. } | LinkTarget::Work { .. },
+        ) => Err(format!(
+            "An expectation is not about a thread: name its pull request. {ABOUT_FORMS}"
+        )),
+        Err(_) => Err(format!(
+            "\"{}\" is not something an expectation can be about. {ABOUT_FORMS}",
+            text.trim()
+        )),
+    }
+}
+
 /// What `decide epic find --item` looks for: something that can belong to
 /// an epic, or be in its way.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,6 +281,55 @@ mod tests {
 
     fn target(text: &str) -> LinkTarget {
         parse_target(text, EpicFlags::default()).unwrap_or_else(|error| panic!("{text}: {error}"))
+    }
+
+    #[test]
+    fn should_read_what_an_expectation_is_about() {
+        let platform = repo("dashpay/platform");
+        assert_eq!(
+            parse_about("dashpay/platform#7044"),
+            Ok(About::PullRequest {
+                repo: platform.clone(),
+                number: 7044
+            })
+        );
+        assert_eq!(
+            parse_about("https://github.com/dashpay/platform/pull/7044"),
+            Ok(About::PullRequest {
+                repo: platform.clone(),
+                number: 7044
+            })
+        );
+        assert_eq!(
+            parse_about("issue:dashpay/platform#7041"),
+            Ok(About::Issue {
+                repo: platform.clone(),
+                number: 7041
+            })
+        );
+        assert_eq!(
+            parse_about("epic:dashpay/platform#7012"),
+            Ok(About::Epic {
+                repo: platform,
+                number: 7012
+            })
+        );
+        assert_eq!(
+            parse_about(" D-12 "),
+            Ok(About::Decision {
+                decision: "D-12".parse().unwrap()
+            })
+        );
+        let thread = parse_about("thread:thr_1").unwrap_err();
+        assert!(
+            thread.starts_with("An expectation is not about a thread"),
+            "{thread}"
+        );
+        let nothing = parse_about("the review").unwrap_err();
+        assert!(
+            nothing.starts_with("\"the review\" is not something an expectation can be about."),
+            "{nothing}"
+        );
     }
 
     #[test]

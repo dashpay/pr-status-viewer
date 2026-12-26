@@ -425,8 +425,21 @@ owns:
   sub-expectations, "at risk", and the trace from one that is late or was
   not met down to where it slipped first. An expectation is never
   restricted and never graded: it is one person's word to another, so it
-  lives only in the team's service, and an agent's device can read one
-  but never file or move one. A team expectation is addressed to the
+  lives only in the team's service. An agent's device can read one and
+  can set one in its person's name (decision D-42, option H), and nothing
+  more: `Expectation::from_filing_by_agent` makes it with the mark
+  `set_by_agent` (a `SetByAgent`: the device's name and the thread; left
+  out of the JSON of one a person set, so older records and the fixture
+  read as before), `agent::check_expectation_budget` holds agents to
+  `MAX_AGENT_EXPECTATIONS_PER_DAY` (10) for one person in 24 hours, over
+  all their devices and whatever became of the ones set, and every move
+  (`moveExpectation`) stays denied to an agent, withdrawing its own
+  included. `fileExpectation` is `Limited` in `AGENT_ACCESS`, the second
+  such call beside `updateDecision`; a test names both, so a third is a
+  change someone means. The nudge about one that still waits on its first
+  answer says "An agent set it for <login>." (`nudge/message.rs`). Do not
+  open another write on an expectation, a question or the roadmap to an
+  agent without a decision of its own. A team expectation is addressed to the
   team's lead at filing and stays with that person. Whose answer one waits
   on comes first, above every decision (`is_critical_for`). Its JSON is
   pinned by `tests/fixtures/expectation.json`, which `expectation/wire.rs`
@@ -710,8 +723,9 @@ owns:
 - **Agent devices** (`agent.rs`): a device is a person's own, an agent's,
   or a feed token (`DeviceKind`). `AGENT_ACCESS` is the one table of what
   a token of an agent's device may do with each call: file and describe,
-  take work, and never answer, close, settle a draft, manage people or
-  devices, or export. A call that is added must get a row; tests in core
+  take work, set an expectation in its person's name (`Limited`, see
+  Expectations above), and never answer, close, settle a draft, move an
+  expectation, manage people or devices, or export. A call that is added must get a row; tests in core
   and in the register fail until it has one. `FEED_TOKEN_CALLS` is
   everything a feed token may call: `readFeed`, and nothing else (not
   `whoAmI`, not the stream). Do not add to it without a decision.
@@ -815,7 +829,14 @@ Rules that must not be broken:
   (`Register::team_only`). The engine looks up what core's rules ask about
   (the parent, the team, the cause an explanation names, whether whoever
   it is expected of can sign in) and changes an expectation only through
-  `Expectation::from_filing` and `Expectation::apply`. A filing or a move
+  `Expectation::from_filing`, `Expectation::from_filing_by_agent` and
+  `Expectation::apply`. Who set it is taken from the call, never from the
+  request: a caller on an agent's device (`Caller::is_agent`) gets the
+  mark with its device's name and the request's `thread`, after the
+  filing passed core's checks and `check_expectation_budget` (so a
+  refused filing takes nothing of the day, and a retry of a key answers
+  before either); any other caller gets none, whatever `thread` it sends,
+  and so does a meeting's draft, which its owner confirms. A filing or a move
   adds a change that names the expectation (`ChangeEvent::Expectation`),
   not a line of the team log: its own `exchange` is its history. Teams are
   an admin's to make and remove.
@@ -948,7 +969,9 @@ Rules that must not be broken:
 - **Every call begins with `caller.gate(<the endpoint's name>)`.** That is
   where a caller on an agent's device or a feed token (`Caller::kind`) is
   refused what core's `agent::check_call` refuses. `update_decision` also calls
-  `agent::check_changes`. The engine holds no list of its own: a new call
+  `agent::check_changes`, and `file_expectation` calls
+  `agent::check_expectation_budget` for a caller on an agent's device:
+  the two `Limited` calls. The engine holds no list of its own: a new call
   gets its row in core's table and its arm in `engine/tests/agent.rs`,
   which walks every endpoint.
 - No `unwrap`, `expect` or `panic!` outside tests. Its errors are the
@@ -1181,7 +1204,19 @@ Rules that must not be broken:
   person's device. `reach::REACHES` lists every call it makes; a test runs
   every command and every tool and fails when the tool reaches a call that
   is not listed, or one core's table denies an agent.
-- **Expectations, questions and the roadmap are read only.** The
+- **Expectations, questions and the roadmap are read only, but for
+  setting an expectation.** `expectation set` (`expectations_set`,
+  `App::set_expectation`) sets one in the name of the person the tool
+  works for: one `fileExpectation` with the thread, a key worked out from
+  the thread, the party, the day and the words (`keys::expectation_key`),
+  never the outbox. The register marks it as set by an agent and holds
+  agents to ten a person a day; the tool prints the refusal as it came.
+  The guide and the skill tell an agent when it may: only when its person
+  asked, or when work they gave it waits on that person. There is no
+  command, tool or code path for a move on an expectation, and none may
+  be added: `reach::REACHES` holds `fileExpectation` and no
+  `moveExpectation`, and the tests of names let through `expectation set`
+  and `expectations_set` by name only. Otherwise the
   `expectation`, `question`, `epic`, `category` and `team` commands and
   their MCP tools (`expectations_*`, `questions_*`, `epics_*`,
   `categories_list`, `categories_whats_left`, `teams_list`) only list,
@@ -1194,12 +1229,13 @@ Rules that must not be broken:
   run: where it stands and its answer; the coordinator thread of a QA run
   reads its own with it between steps, and stops when it says stopped.
   Nothing in the tool asks for, takes or stops a run.
-  Nothing in the tool sets an expectation, asks or answers a question,
-  moves either, or changes the roadmap, and `reach::REACHES` holds only
-  their read calls; tests fail on a command or tool of those groups that
-  is not a read. Whether an agent may ever do more is decision D-42: do
-  not add a write before it is answered, and then through core's
-  `AGENT_ACCESS` first. They are the team's service's only: a failure
+  Nothing in the tool asks or answers a question, moves a question or an
+  expectation, or changes the roadmap, and `reach::REACHES` holds only
+  their read calls beside `fileExpectation`; tests fail on a command or
+  tool of those groups that is not a read or that one. What an agent may
+  do here was decision D-42, answered with option H (expectations only,
+  directly, marked and capped): any further write is a new decision, and
+  then through core's `AGENT_ACCESS` first. They are the team's service's only: a failure
   says so, and nothing of them is kept here or waits in the outbox. The
   register has no search for them, so `find` reads at most
   `app::FIND_PAGES` pages of 200 and matches words as the register's
@@ -1580,7 +1616,7 @@ Rules that must not be broken:
 - The mock (`mock/`) is the backend in a browser and in tests. Its `engine.ts` copies core's rules; only the mock may use it. The UI shows what the backend's `DecisionView` says and never works out importance, order, letters, next statuses or a plan's summary itself.
 - State lives in `state/store.ts` (`useDecisions`); without a `DecisionsProvider` the hooks read an inert store, so screens and tests that do not wire the area in see nothing of it. Every edit passes the version the person was looking at; on `version_conflict` the store reads the decision again and keeps one sentence in `notices`.
 - Navigation is `decisionScreen` in the app store (`nav.ts`); the web page mirrors it into the hash (`#/needs-me`, `#/expectations`, `#/questions`, `#/roadmap`, `#/meetings`, `#/goals`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`, `#/m/M-4`, `#/log`, `#/inbox`).
-- Expectations: `types.ts` mirrors core's `expectation/` and `api/expectations.rs` name for name. The mock's rules are `mock/expectationEngine.ts`, a port of core's filing, `moves.rs`, `trace.rs` and `ExpectationView::of`; its test replays core's fixture move by move, so change it together with core. `mock/expectations.ts` holds the made-up data (built through those rules) and the calls; `mockApi.ts` loads it on first use, which keeps it out of the main chunk. The screens show the backend's `ExpectationView` as it is sent: `standing`, `waitsOn`, `criticalForMe`, `moves` and the trace are never worked out in the UI.
+- Expectations: `types.ts` mirrors core's `expectation/` and `api/expectations.rs` name for name (`Expectation.setByAgent`, a `SetByAgent`, is absent on one a person set). One an agent set shows "Set by an agent" (`SetByAgentTag` in `Marks.tsx`, on `ExpectationRow` and in the head of `ExpectationPage`, whose facts add "Set by" with the device and the thread); the words are `setByAgentText`, `setByAgentTitle` and `setByAgentSource` in `lib/expectationText.ts`, held to core's `SetByAgent::label` by its test. The app never sets one as an agent and sends no `thread`; the mock's made-up E-4 is set by an agent (`fromFilingByAgent`, core's `from_filing_by_agent`). The mock's rules are `mock/expectationEngine.ts`, a port of core's filing, `moves.rs`, `trace.rs` and `ExpectationView::of`; its test replays core's fixture move by move, so change it together with core. `mock/expectations.ts` holds the made-up data (built through those rules) and the calls; `mockApi.ts` loads it on first use, which keeps it out of the main chunk. The screens show the backend's `ExpectationView` as it is sent: `standing`, `waitsOn`, `criticalForMe`, `moves` and the trace are never worked out in the UI.
 - Expectation screens: `components/Expectations.tsx` (the list; its sections and the ↳ nesting are `lib/expectationList.ts`), `ExpectationRow.tsx`, `ExpectationPage.tsx`, `ExpectationMoves.tsx` ("Your move" and the form of each move that carries text or a date), `NewExpectationDialog.tsx`, "Expectations that need you" at the top of `NeedsMe.tsx`, and Teams in `SettingsDialog.tsx`. Their words are `lib/expectationText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `expectationList`, `needsMeExpectations`, `expectations`, `subExpectations`, `traces`; an `expectation` change event reads them again. When the team's service does not answer, the screens show the one line `EXPECTATIONS_NEED_SERVICE`, never a dialog.
 - Questions: `types.ts` mirrors core's `question/` and `api/questions.rs`, with `Question` in front of the names an expectation also has (`QuestionState`, `QuestionStep`, `QuestionMove`) and `QuestionAnswer` for core's `question::Answer`. The mock's rules are `mock/questionEngine.ts`, a port of core's asking, `moves.rs`, `notice.rs` and `QuestionView::of`; its test replays core's fixture move by move, so change it together with core. `mock/questions.ts` holds the made-up data and the calls, and `mockApi.ts` loads it on first use. The screens show the backend's `QuestionView` as it is sent: `waitsOn`, `needsMe` and `moves` are never worked out in the UI.
 - Question screens: `components/AskedQuestions.tsx` (the list; its sections are `lib/questionList.ts`), `QuestionRow.tsx`, `QuestionPage.tsx`, `QuestionMoves.tsx` ("Your move": one button per choice, and the forms), `AskQuestionDialog.tsx`, and "Questions for you" on `NeedsMe.tsx`, below the expectations and above the decisions. Their words are `lib/questionText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `questionList`, `needsMeQuestions`, `questions`; a `question` change event reads them again. Without the team's service the screens show the one line `QUESTIONS_NEED_SERVICE`. These are not "Ask the grader" (`components/Questions.tsx`, below), which is a question put to a grading thread: do not merge or rename the two.

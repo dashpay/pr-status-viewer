@@ -485,6 +485,8 @@ export interface Expectation {
   /** Why, or what "complete" means here. May be empty. */
   why: string;
   expectedBy: Login;
+  /** The agent that set it in that person's name, when one did. Absent when the person set it themselves. */
+  setByAgent?: SetByAgent | null;
   expectedOf: Party;
   /** The date in force: the one asked for until the two agree, then the one agreed. */
   due: string;
@@ -500,6 +502,14 @@ export interface Expectation {
   version: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** The agent that set an expectation in a person's name. The person did not see it before it reached whoever it is expected of. */
+export interface SetByAgent {
+  /** The name of the device whose token set it, such as "decide on Sam's Mac". */
+  computer: string | null;
+  /** The T3 Code thread the agent ran in, when it said. */
+  thread: ThreadId | null;
 }
 
 /** Who an expectation is of. For a team, `answers` is its lead when it was filed. */
@@ -1491,6 +1501,8 @@ export interface ExpectationView {
 export interface FileExpectationRequest {
   key: IdempotencyKey;
   expectation: NewExpectation;
+  /** The thread that sets it, for a call from an agent's device. The app never sends one. */
+  thread?: ThreadId | null;
 }
 
 export interface FileExpectationResponse {

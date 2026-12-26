@@ -23,12 +23,17 @@
 //! it is always between two parties, so it lives only in the team's
 //! service. And nothing here is graded. It is one person's statement to
 //! another, and both answer for their own words.
+//!
+//! An agent may set one in its person's name (decision D-42), and nothing
+//! more: the record then says so ([`Expectation::set_by_agent`]), and
+//! every move stays a person's. [`crate::agent`] holds what an agent's
+//! token may do and how many it may set in a day.
 
 use chrono::{DateTime, NaiveDate, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{DecisionId, ExpectationId, Login, Repo, TeamName};
+use crate::ids::{DecisionId, ExpectationId, Login, Repo, TeamName, ThreadId};
 use crate::limits::{
     EXPECTATION_DUE_SOON_DAYS, EXPECTATION_RESPONSE_DAYS, MAX_EXPECTATION_ABOUT,
     MAX_EXPECTATION_CHARS, MAX_EXPECTATION_TEXT_CHARS, MAX_NAME_CHARS, MAX_TEAM_MEMBERS,
@@ -56,6 +61,12 @@ pub struct Expectation {
     pub why: String,
     /// Who expects it.
     pub expected_by: Login,
+    /// The agent that set it in that person's name, when one did. Absent
+    /// when the person set it themselves, and on every expectation kept
+    /// before agents could set one. The register fills it in from the
+    /// call: nothing a caller sends can leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_by_agent: Option<SetByAgent>,
     /// Who it is expected of.
     pub expected_of: Party,
     /// The date in force: the one asked for until the two agree, then the
@@ -85,6 +96,38 @@ pub struct Expectation {
     pub created_at: DateTime<Utc>,
     /// When it last changed.
     pub updated_at: DateTime<Utc>,
+}
+
+/// The agent that set an expectation in a person's name: the tool whose
+/// token made the call, and the T3 Code thread it ran in. The person never
+/// saw the words before they reached whoever it is expected of, which is
+/// why every screen and every message says so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SetByAgent {
+    /// The name of the device whose token set it, for people to read, such
+    /// as "decide on Sam's Mac". `None` when the call came without one.
+    pub computer: Option<String>,
+    /// The T3 Code thread the agent ran in, when it said. The register
+    /// takes the agent's word for it.
+    pub thread: Option<ThreadId>,
+}
+
+impl SetByAgent {
+    /// The mark in words, for whoever reads the expectation: "Set by an
+    /// agent for sam".
+    pub fn label(expected_by: &Login) -> String {
+        format!("Set by an agent for {expected_by}")
+    }
+
+    /// Where it came from, after the mark: " on decide on Sam's Mac", or
+    /// nothing without a computer.
+    pub fn suffix(&self) -> String {
+        match &self.computer {
+            Some(computer) => format!(" on {computer}"),
+            None => String::new(),
+        }
+    }
 }
 
 /// Who an expectation is of. In JSON it is an object tagged by `kind`.
@@ -602,6 +645,7 @@ impl Expectation {
             what: filing.what.trim().to_owned(),
             why: filing.why.trim().to_owned(),
             expected_by: by.clone(),
+            set_by_agent: None,
             expected_of,
             due: filing.due,
             first_due: filing.due,
@@ -621,6 +665,22 @@ impl Expectation {
             created_at: now,
             updated_at: now,
         })
+    }
+
+    /// Makes the stored expectation from a filing an agent sent in `by`'s
+    /// name. It is [`Expectation::from_filing`] in every way, and carries
+    /// the mark of the agent that set it.
+    pub fn from_filing_by_agent(
+        filing: NewExpectation,
+        id: ExpectationId,
+        by: Login,
+        agent: SetByAgent,
+        context: &FilingContext<'_>,
+        now: DateTime<Utc>,
+    ) -> Result<Expectation, Vec<Problem>> {
+        let mut made = Self::from_filing(filing, id, by, context, now)?;
+        made.set_by_agent = Some(agent);
+        Ok(made)
     }
 
     /// True while the expectation is still between the two: asked for,
@@ -890,6 +950,72 @@ mod tests {
         assert_eq!(made.waits_on(), Some(&login("bruno")));
         assert!(made.is_open());
         assert!(!made.is_commitment());
+    }
+
+    #[test]
+    fn should_carry_the_mark_of_the_agent_that_set_it_and_none_otherwise() {
+        let by_sam = expectation(1, "sam", "bruno", day(2027, 1, 15));
+        assert_eq!(by_sam.set_by_agent, None);
+        // One a person set is written as it always was.
+        assert!(
+            !serde_json::to_string(&by_sam)
+                .unwrap()
+                .contains("setByAgent")
+        );
+
+        let agent = SetByAgent {
+            computer: Some("decide on Sam's Mac".to_owned()),
+            thread: Some(ThreadId::parse("thread-7").unwrap()),
+        };
+        let by_agent = Expectation::from_filing_by_agent(
+            filing("bruno", day(2027, 1, 15)),
+            id(2),
+            login("sam"),
+            agent.clone(),
+            &FilingContext::default(),
+            noon(2026, 12, 17),
+        )
+        .unwrap();
+        // The same expectation in every other way: it is sam's, and it
+        // waits on bruno.
+        assert_eq!(by_agent.expected_by, login("sam"));
+        assert_eq!(by_agent.exchange[0].by, login("sam"));
+        assert_eq!(by_agent.state, State::Proposed);
+        assert_eq!(by_agent.waits_on(), Some(&login("bruno")));
+        assert_eq!(by_agent.set_by_agent, Some(agent.clone()));
+        assert_eq!(
+            SetByAgent::label(&by_agent.expected_by),
+            "Set by an agent for sam"
+        );
+        assert_eq!(agent.suffix(), " on decide on Sam's Mac");
+        assert_eq!(
+            SetByAgent {
+                computer: None,
+                thread: None
+            }
+            .suffix(),
+            ""
+        );
+
+        let json = serde_json::to_value(&by_agent).unwrap();
+        assert_eq!(json["setByAgent"]["computer"], "decide on Sam's Mac");
+        assert_eq!(json["setByAgent"]["thread"], "thread-7");
+        let read: Expectation = serde_json::from_value(json).unwrap();
+        assert_eq!(read, by_agent);
+
+        // A filing an agent could not have made as a person is refused the
+        // same way.
+        assert!(
+            Expectation::from_filing_by_agent(
+                filing("sam", day(2027, 1, 15)),
+                id(3),
+                login("sam"),
+                agent,
+                &FilingContext::default(),
+                noon(2026, 12, 17),
+            )
+            .is_err()
+        );
     }
 
     #[test]

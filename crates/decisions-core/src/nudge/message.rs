@@ -177,9 +177,15 @@ fn expectation_text(
     let by = &expectation.expected_by;
     let them = expectation.expected_of.answers();
     let due = date(expectation.due);
+    // While it waits on a first answer, the reader is told when the person
+    // who expects it never saw it: an agent set it in their name.
+    let set_by = match &expectation.set_by_agent {
+        Some(_) => format!(" An agent set it for {by}."),
+        None => String::new(),
+    };
     let situation = match &expectation.state {
         expectation::State::Proposed => format!(
-            "{by} expects this of {} by {due}.",
+            "{by} expects this of {} by {due}.{set_by}",
             you_or_team(&expectation.expected_of)
         ),
         expectation::State::Asked => {
@@ -391,6 +397,62 @@ mod tests {
             "*E-7* · ana expects this of you by Fri 15 Jan 2027. Agree, offer another date, ask, or decline.\n\
              Open E-7 in PR Status."
         );
+    }
+
+    #[test]
+    fn should_say_that_an_agent_set_it_while_it_waits_on_a_first_answer() {
+        let mut e7 = expectation(7, "ana", "bruno", day(2027, 1, 15));
+        e7.set_by_agent = Some(expectation::SetByAgent {
+            computer: Some("decide on Ana's Mac".to_owned()),
+            thread: None,
+        });
+        let now = utc(2026, 12, 17, 13, 0);
+        // With the words of the record or without: the mark is not the
+        // record's words.
+        for (detail, origin, rest) in [
+            (
+                Detail::Full,
+                ORIGIN,
+                "Post-quantum identity registration is complete on iOS.\n\
+                 Open it: https://decisions.example.org/#/e/E-7",
+            ),
+            (Detail::Brief, None, "Open E-7 in PR Status."),
+        ] {
+            assert_eq!(
+                text(
+                    NudgeKind::Arrived,
+                    Source::Expectation(&e7),
+                    &login("bruno"),
+                    detail,
+                    origin,
+                    now,
+                ),
+                format!(
+                    "*E-7* · ana expects this of you by Fri 15 Jan 2027. An agent set it for \
+                     ana. Agree, offer another date, ask, or decline.\n{rest}"
+                )
+            );
+        }
+        // Once bruno has answered it is between the two of them: the mark
+        // stays on the record and leaves the messages.
+        let version = e7.version;
+        e7.apply(
+            Move::Agree,
+            &login("bruno"),
+            version,
+            &NO_CONTEXT,
+            utc(2026, 12, 17, 14, 0),
+        )
+        .unwrap();
+        let later = text(
+            NudgeKind::DueSoon,
+            Source::Expectation(&e7),
+            &login("bruno"),
+            Detail::Brief,
+            None,
+            utc(2027, 1, 13, 9, 0),
+        );
+        assert!(!later.contains("agent"), "{later}");
     }
 
     #[test]

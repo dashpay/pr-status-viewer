@@ -2,14 +2,16 @@
 //! moves between the two, sub-expectations and the trace of a miss.
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use decisions_core::api::DeviceKind;
 use decisions_core::api::{
     ChangeEvent, ErrorCode, ExpectationFilter, ExpectationView, FileExpectationRequest,
     ListExpectationsQuery, MoveExpectationRequest, PutTeamRequest,
 };
 use decisions_core::expectation::{
-    About, Cause, Move, MoveKind, NewExpectation, NewParty, Standing, State, Trouble,
+    About, Cause, Move, MoveKind, NewExpectation, NewParty, SetByAgent, Standing, State, Trouble,
 };
 use decisions_core::ids::{ExpectationId, TeamName};
+use decisions_core::limits::MAX_AGENT_EXPECTATIONS_PER_DAY;
 use pretty_assertions::assert_eq;
 
 use super::refused;
@@ -53,6 +55,7 @@ fn file(register: &Register, by: &Caller, name: &str, new: NewExpectation) -> Ex
             FileExpectationRequest {
                 key: key(&format!("expect-{name}-0000")),
                 expectation: new,
+                thread: None,
             },
             noon(2026, 12, 17),
         )
@@ -104,6 +107,7 @@ fn should_file_an_expectation_once_and_show_it_to_both_sides() {
             FileExpectationRequest {
                 key: key("expect-ios-0000"),
                 expectation: new_expectation("bob", day(2027, 2, 1)),
+                thread: None,
             },
             noon(2026, 12, 17),
         )
@@ -142,6 +146,7 @@ fn should_refuse_a_filing_core_refuses_and_one_nobody_could_answer() {
     let request = |new| FileExpectationRequest {
         key: key("expect-bad-0000"),
         expectation: new,
+        thread: None,
     };
     // Of oneself, and already past.
     let error = refused(
@@ -276,6 +281,7 @@ fn should_address_a_team_expectation_to_its_lead() {
             FileExpectationRequest {
                 key: key("expect-core-0000"),
                 expectation: of_team,
+                thread: None,
             },
             noon(2026, 12, 18),
         ),
@@ -401,6 +407,7 @@ fn should_trace_a_miss_down_its_sub_expectations() {
             FileExpectationRequest {
                 key: key("expect-signer-sam-0000"),
                 expectation: signer.clone(),
+                thread: None,
             },
             noon(2026, 12, 18),
         ),
@@ -666,6 +673,7 @@ fn should_keep_expectations_out_of_a_restricted_local_register() {
             FileExpectationRequest {
                 key: key("expect-local-0000"),
                 expectation: new_expectation("ana", day(2027, 1, 15)),
+                thread: None,
             },
             now,
         ),
@@ -707,4 +715,367 @@ fn should_carry_expectations_and_teams_in_the_export() {
     assert_eq!(export.expectations.len(), 1);
     assert_eq!(export.expectations[0].id, eid(1));
     assert_eq!(export.teams[0].name, mobile());
+}
+
+/// `name` on the tool an agent uses, with a token of the agent kind.
+fn tool(name: &str) -> Caller {
+    on(name, "decide").with_kind(DeviceKind::Agent)
+}
+
+/// Sets one as `by` at `now`, under a key of its own.
+fn set(
+    register: &Register,
+    by: &Caller,
+    name: &str,
+    new: NewExpectation,
+    now: DateTime<Utc>,
+) -> Result<ExpectationView, decisions_core::api::ApiError> {
+    register
+        .file_expectation(
+            by,
+            FileExpectationRequest {
+                key: key(&format!("agent-{name}-0000")),
+                expectation: new,
+                thread: Some(thread("t-agent")),
+            },
+            now,
+        )
+        .map(|filed| filed.expectation)
+}
+
+#[test]
+fn should_mark_an_expectation_an_agent_set_and_leave_a_persons_unmarked() {
+    let register = team();
+    let changes = register.subscribe();
+    let now = noon(2026, 12, 17);
+    let by_agent = set(
+        &register,
+        &tool("sam"),
+        "ios",
+        new_expectation("ana", day(2027, 1, 15)),
+        now,
+    )
+    .unwrap();
+    // It is sam's expectation of ana in every way, and says who set it:
+    // the device's name from the call, and the thread the agent gave.
+    assert_eq!(by_agent.expectation.id, eid(1));
+    assert_eq!(by_agent.expectation.expected_by, login("sam"));
+    assert_eq!(by_agent.expectation.exchange[0].by, login("sam"));
+    assert_eq!(by_agent.expectation.state, State::Proposed);
+    assert_eq!(by_agent.waits_on, Some(login("ana")));
+    assert_eq!(
+        by_agent.expectation.set_by_agent,
+        Some(SetByAgent {
+            computer: Some("sam's decide".to_owned()),
+            thread: Some(thread("t-agent")),
+        })
+    );
+    // It is announced like any other, so it reaches ana at once.
+    let announced: Vec<ChangeEvent> = changes.try_iter().map(|change| change.event).collect();
+    assert!(
+        matches!(
+            announced.as_slice(),
+            [ChangeEvent::Expectation { expectation, .. }] if expectation == &eid(1)
+        ),
+        "{announced:?}"
+    );
+    // The mark is kept: ana reads it, with her moves, at the top of what
+    // needs her.
+    let for_ana = register
+        .read_expectation(&person("ana"), &eid(1), now)
+        .unwrap()
+        .expectation;
+    assert_eq!(
+        for_ana.expectation.set_by_agent,
+        by_agent.expectation.set_by_agent
+    );
+    assert!(for_ana.critical_for_me);
+    assert_eq!(
+        for_ana.moves,
+        [
+            MoveKind::Agree,
+            MoveKind::Counter,
+            MoveKind::Ask,
+            MoveKind::Decline
+        ]
+    );
+    // A retry with the same key answers with the first one.
+    let again = register
+        .file_expectation(
+            &tool("sam"),
+            FileExpectationRequest {
+                key: key("agent-ios-0000"),
+                expectation: new_expectation("bob", day(2027, 2, 1)),
+                thread: Some(thread("t-other")),
+            },
+            now,
+        )
+        .unwrap();
+    assert!(again.already_existed);
+    assert_eq!(again.expectation.expectation, by_agent.expectation);
+
+    // What sam sets on a device of their own carries no mark, even when
+    // the request names a thread: only the kind of the device decides.
+    let by_sam = set(
+        &register,
+        &mac("sam"),
+        "android",
+        new_expectation("ana", day(2027, 1, 20)),
+        now,
+    )
+    .unwrap();
+    assert_eq!(by_sam.expectation.set_by_agent, None);
+    let from_a_browser = set(
+        &register,
+        &person("sam"),
+        "web",
+        new_expectation("bob", day(2027, 1, 20)),
+        now,
+    )
+    .unwrap();
+    assert_eq!(from_a_browser.expectation.set_by_agent, None);
+}
+
+#[test]
+fn should_hold_an_agent_to_the_rules_of_a_filing_and_to_no_move() {
+    let register = team();
+    let now = noon(2026, 12, 17);
+    let agent = tool("sam");
+    // Of the person it works for, of someone who could never answer, with
+    // a date that has passed: refused as a person's would be.
+    let error = refused(
+        set(
+            &register,
+            &agent,
+            "self",
+            new_expectation("sam", day(2027, 1, 15)),
+            now,
+        ),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(error.problems[0].field, "expectedOf");
+    refused(
+        set(
+            &register,
+            &agent,
+            "nobody",
+            new_expectation("zed", day(2027, 1, 15)),
+            now,
+        ),
+        ErrorCode::InvalidInput,
+    );
+    refused(
+        set(
+            &register,
+            &agent,
+            "past",
+            new_expectation("ana", day(2026, 12, 1)),
+            now,
+        ),
+        ErrorCode::InvalidInput,
+    );
+
+    let filed = set(
+        &register,
+        &agent,
+        "ios",
+        new_expectation("ana", day(2027, 1, 15)),
+        now,
+    )
+    .unwrap();
+    // Setting it is all an agent does: taking it back is sam's own move,
+    // and so is every answer, also on the tool of whoever it is expected
+    // of.
+    for (who, movement) in [
+        ("sam", Move::Withdraw { reason: None }),
+        ("ana", Move::Agree),
+        (
+            "ana",
+            Move::Decline {
+                reason: "No.".to_owned(),
+            },
+        ),
+    ] {
+        let error = refused(
+            register.move_expectation(
+                &tool(who),
+                &filed.expectation.id,
+                MoveExpectationRequest {
+                    version: filed.expectation.version,
+                    movement,
+                },
+                now,
+            ),
+            ErrorCode::NotAllowed,
+        );
+        assert!(
+            error.message.starts_with("An agent's token cannot"),
+            "{}",
+            error.message
+        );
+    }
+    // The person takes back what their agent set, in one move.
+    let withdrawn = go(
+        &register,
+        &mac("sam"),
+        &filed.expectation.id,
+        Move::Withdraw { reason: None },
+        now,
+    );
+    assert_eq!(withdrawn.expectation.state, State::Withdrawn);
+    assert!(withdrawn.expectation.set_by_agent.is_some());
+
+    // An agent sets a sub-expectation only where its person could: under
+    // one that is expected of them.
+    let of_sam = file(
+        &register,
+        &person("ana"),
+        "parent",
+        new_expectation("sam", day(2027, 1, 30)),
+    );
+    let mut under = new_expectation("bob", day(2027, 1, 10));
+    under.parent = Some(of_sam.expectation.id.clone());
+    let sub = set(&register, &agent, "sub", under.clone(), now).unwrap();
+    assert_eq!(sub.expectation.parent, Some(of_sam.expectation.id.clone()));
+    assert!(sub.expectation.set_by_agent.is_some());
+    // ana expects the parent; it is not expected of her.
+    let error = refused(
+        set(&register, &tool("ana"), "not-theirs", under, now),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(error.problems[0].field, "parent");
+}
+
+#[test]
+fn should_let_agents_set_only_so_many_for_one_person_in_a_day() {
+    let register = team();
+    let start = noon(2026, 12, 17);
+    let agent = tool("sam");
+    let due = day(2027, 1, 15);
+    // What sam sets and what ana's agent sets take nothing of sam's day.
+    file(&register, &mac("sam"), "own", new_expectation("ana", due));
+    set(
+        &register,
+        &tool("ana"),
+        "ana",
+        new_expectation("bob", due),
+        start,
+    )
+    .unwrap();
+    // Nor does a filing that is refused.
+    refused(
+        set(
+            &register,
+            &agent,
+            "refused",
+            new_expectation("sam", due),
+            start,
+        ),
+        ErrorCode::InvalidInput,
+    );
+
+    // One each minute, from two tools of sam's: the day is the person's,
+    // not the device's.
+    let other_tool = on("sam", "laptop-decide").with_kind(DeviceKind::Agent);
+    for n in 0..MAX_AGENT_EXPECTATIONS_PER_DAY {
+        let by = if n % 2 == 0 { &agent } else { &other_tool };
+        let minute = start + chrono::TimeDelta::minutes(n as i64);
+        set(
+            &register,
+            by,
+            &format!("n{n}"),
+            new_expectation("ana", due),
+            minute,
+        )
+        .unwrap();
+    }
+    let later = start + chrono::TimeDelta::hours(2);
+    let error = refused(
+        set(
+            &register,
+            &agent,
+            "over",
+            new_expectation("ana", due),
+            later,
+        ),
+        ErrorCode::RateLimited,
+    );
+    assert_eq!(
+        error.message,
+        format!(
+            "Agents have already set {MAX_AGENT_EXPECTATIONS_PER_DAY} expectations for sam in \
+             the last 24 hours, which is the most they may. sam can set more in PR Status."
+        )
+    );
+    // Until the first of them is a day old: 22 hours from now.
+    assert_eq!(error.retry_after_seconds, Some(22 * 60 * 60));
+    // Nothing was stored for it, and a retry of one already set still
+    // answers.
+    let all = register
+        .list_expectations(
+            &person("sam"),
+            ListExpectationsQuery {
+                show: Some(ExpectationFilter::All),
+                limit: Some(200),
+                ..Default::default()
+            },
+            later,
+        )
+        .unwrap()
+        .items;
+    assert_eq!(all.len(), MAX_AGENT_EXPECTATIONS_PER_DAY + 2);
+    assert!(
+        register
+            .file_expectation(
+                &agent,
+                FileExpectationRequest {
+                    key: key("agent-n0-0000"),
+                    expectation: new_expectation("ana", due),
+                    thread: None,
+                },
+                later,
+            )
+            .unwrap()
+            .already_existed
+    );
+    // sam is never held to it, and ana's agent has a day of its own.
+    register
+        .file_expectation(
+            &mac("sam"),
+            FileExpectationRequest {
+                key: key("expect-more-0000"),
+                expectation: new_expectation("bob", due),
+                thread: None,
+            },
+            later,
+        )
+        .unwrap();
+    set(
+        &register,
+        &tool("ana"),
+        "ana-2",
+        new_expectation("bob", due),
+        later,
+    )
+    .unwrap();
+    // A day after the first, there is room for one more, and then none.
+    let next_day = start + chrono::TimeDelta::hours(24);
+    set(
+        &register,
+        &agent,
+        "next",
+        new_expectation("ana", due),
+        next_day,
+    )
+    .unwrap();
+    refused(
+        set(
+            &register,
+            &agent,
+            "next-over",
+            new_expectation("ana", due),
+            next_day,
+        ),
+        ErrorCode::RateLimited,
+    );
 }

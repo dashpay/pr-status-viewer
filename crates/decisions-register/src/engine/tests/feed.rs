@@ -68,6 +68,7 @@ fn register_with_records() -> Register {
                     "bob",
                     chrono::NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
                 ),
+                thread: None,
             },
             noon(2026, 12, 17),
         )

@@ -386,6 +386,7 @@ fn attempt(
                         "ana",
                         chrono::NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
                     ),
+                    thread: None,
                 },
                 now,
             )

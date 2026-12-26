@@ -3,7 +3,7 @@
 
 import type { DraftKind, EpicStateKind, Level, QuestionState, RoadmapSource, Standing, Status } from "../types";
 import { LEVEL_LABEL, RESTRICTED_LABEL, statusText } from "../lib/text";
-import { STANDING_LABEL } from "../lib/expectationText";
+import { SET_BY_AGENT_TAG, STANDING_LABEL } from "../lib/expectationText";
 import { QUESTION_STATE_LABEL } from "../lib/questionText";
 import { DRAFT_KIND_LABEL } from "../lib/meetingText";
 import { EPIC_STATE_LABEL, sourceTag } from "../lib/roadmapText";
@@ -62,6 +62,15 @@ export function AnswerOverdueTag() {
   return (
     <span className="dl-tag dl-overdue" title="It has waited on an answer for two days or more">
       Answer overdue
+    </span>
+  );
+}
+
+/** "Set by an agent": the person it is from did not write or see it. `title` says whose name it was set in. */
+export function SetByAgentTag({ title }: { title: string }) {
+  return (
+    <span className="dl-tag dl-agent" title={title}>
+      {SET_BY_AGENT_TAG}
     </span>
   );
 }

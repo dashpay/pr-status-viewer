@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::expectation::{Expectation, Move, MoveKind, NewExpectation, Standing, Team, Tree};
-use crate::ids::{ExpectationId, IdempotencyKey, Login, TeamName};
+use crate::ids::{ExpectationId, IdempotencyKey, Login, TeamName, ThreadId};
 
 /// An expectation with what is worked out about it for the caller: how it
 /// is doing, what it waits on and what the caller can do.
@@ -58,7 +58,11 @@ impl ExpectationView {
     }
 }
 
-/// Files an expectation. The caller is who expects it.
+/// Files an expectation. The caller is who expects it. When the call
+/// comes from an agent's device, the expectation is set in that person's
+/// name and marked as set by an agent ([`crate::expectation::SetByAgent`]),
+/// and it counts against the agents' day
+/// ([`crate::agent::check_expectation_budget`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileExpectationRequest {
@@ -67,6 +71,11 @@ pub struct FileExpectationRequest {
     pub key: IdempotencyKey,
     /// What is expected, of whom and by when.
     pub expectation: NewExpectation,
+    /// The T3 Code thread that sets it for the caller, when an agent does.
+    /// It is kept only for a call from an agent's device: a person's own
+    /// device sets nothing through a thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
 }
 
 /// The answer to filing an expectation.

@@ -67,6 +67,7 @@ fn expect(register: &Register, by: &str, new: NewExpectation, name: &str, now: D
             FileExpectationRequest {
                 key: key(&format!("expect-{name}-0000")),
                 expectation: new,
+                thread: None,
             },
             now,
         )
