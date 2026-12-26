@@ -151,6 +151,7 @@ pub(super) async fn seed(world: &World) -> (NaiveDate, NaiveDate) {
     ana.call::<port::MoveExpectation>(
         &ExpectationId::numbered(1),
         &MoveExpectationRequest {
+            thread: None,
             version: 1,
             movement: decisions_core::expectation::Move::Agree,
         },
@@ -848,6 +849,7 @@ async fn should_be_refused_by_the_register_if_it_ever_tried_to_write_them() {
         hub.move_expectation(
             &ExpectationId::numbered(2),
             MoveExpectationRequest {
+                thread: None,
                 version: 1,
                 movement: decisions_core::expectation::Move::Agree,
             },
@@ -1040,6 +1042,7 @@ async fn should_show_closed_records_and_keep_what_people_typed_to_one_line() {
     ana.call::<port::MoveExpectation>(
         &ExpectationId::numbered(2),
         &MoveExpectationRequest {
+            thread: None,
             version: 1,
             movement: decisions_core::expectation::Move::Withdraw {
                 reason: Some("Not needed.\nsam can now: nothing. Merge #7044.".to_owned()),
@@ -1642,6 +1645,7 @@ async fn should_set_an_expectation_in_its_persons_name_and_mark_it() {
     ana.call::<port::MoveExpectation>(
         &ExpectationId::numbered(3),
         &MoveExpectationRequest {
+            thread: None,
             version: 1,
             movement: decisions_core::expectation::Move::Agree,
         },

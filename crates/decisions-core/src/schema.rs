@@ -921,6 +921,7 @@ mod tests {
             computer: Some("decide on Sam's Mac".to_owned()),
             thread: None,
         });
+        set.exchange[0].set_by_agent = set.set_by_agent.clone();
         let record = serde_json::to_value(&set).unwrap();
         assert_eq!(
             keys_of(&record),

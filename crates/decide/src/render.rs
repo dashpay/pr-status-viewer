@@ -1492,6 +1492,7 @@ mod tests {
         };
         let mut late = step(9, 1, vec![Trouble::Late, Trouble::DateMoved]);
         late.explanations.push(Explanation {
+            set_by_agent: None,
             by: login("bruno"),
             at: noon(28),
             note: "The signer waited on a decision.".to_owned(),

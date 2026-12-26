@@ -25,7 +25,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Cause, Expectation, State, Step, StepKind};
+use super::{Cause, Expectation, SetByAgent, State, Step, StepKind};
 use crate::ids::Login;
 use crate::limits::{MAX_EXPECTATION_STEPS, MAX_EXPECTATION_TEXT_CHARS};
 use crate::validate::{Problem, Problems};
@@ -99,7 +99,7 @@ pub enum Move {
         /// What happened. Needed.
         note: String,
         /// What it was waiting on, when that is one thing: one of its
-        /// sub-expectations, or a decision.
+        /// sub-expectations, or a decision in the team's register, such as `D-15`.
         because: Option<Cause>,
     },
     /// Take it back.
@@ -371,6 +371,23 @@ impl Expectation {
         !matches!(self.state, State::Met { on } if on <= self.due)
     }
 
+    /// Makes one move an agent sent in `who`'s name.
+    pub fn apply_by_agent(
+        &mut self,
+        movement: Move,
+        who: &Login,
+        agent: SetByAgent,
+        expected_version: u64,
+        context: &MoveContext<'_>,
+        now: DateTime<Utc>,
+    ) -> Result<(), MoveError> {
+        self.apply(movement, who, expected_version, context, now)?;
+        if let Some(step) = self.exchange.last_mut() {
+            step.set_by_agent = Some(agent);
+        }
+        Ok(())
+    }
+
     /// Makes one move, if `who` may make it now. On success the state is
     /// the new one, the step is at the end of the exchange and the version
     /// is one higher. On a refusal nothing has changed.
@@ -432,6 +449,7 @@ impl Expectation {
             due: None,
             note: None,
             because: None,
+            set_by_agent: None,
         };
         let mut due = self.due;
         let state = match movement {
@@ -1164,5 +1182,100 @@ mod tests {
             serde_json::to_string(&Move::Agree).unwrap(),
             r#"{"move":"agree"}"#
         );
+    }
+
+    #[test]
+    fn should_mark_the_step_of_every_move_an_agent_makes() {
+        let due = day(2027, 1, 20);
+        let counter = || Move::Counter { due, reason: None };
+        for kind in MoveKind::ALL {
+            let mut e = expectation(1, "sam", "bruno", day(2026, 12, 20));
+            if !kind.fits(&e.state) {
+                let first = match kind {
+                    MoveKind::Accept | MoveKind::Hold => counter(),
+                    MoveKind::Answer => Move::Ask {
+                        question: "Where?".into(),
+                    },
+                    _ => Move::Agree,
+                };
+                go(&mut e, "bruno", 18, first).unwrap();
+                if kind == MoveKind::NotYet {
+                    go(&mut e, "bruno", 19, Move::Deliver { note: None }).unwrap();
+                }
+            }
+            let movement = match kind {
+                MoveKind::Agree => Move::Agree,
+                MoveKind::Counter => counter(),
+                MoveKind::Ask => Move::Ask {
+                    question: "Where?".into(),
+                },
+                MoveKind::Decline => Move::Decline {
+                    reason: "Too late".into(),
+                },
+                MoveKind::Answer => Move::Answer {
+                    text: "Here".into(),
+                },
+                MoveKind::Accept => Move::Accept,
+                MoveKind::Hold => Move::Hold { reason: None },
+                MoveKind::Propose => Move::Propose { due, note: None },
+                MoveKind::Deliver => Move::Deliver { note: None },
+                MoveKind::Confirm => Move::Confirm,
+                MoveKind::NotYet => Move::NotYet {
+                    reason: "Missing tests".into(),
+                },
+                MoveKind::Miss => Move::Miss { note: None },
+                MoveKind::Explain => Move::Explain {
+                    note: "Waiting".into(),
+                    because: None,
+                },
+                MoveKind::Withdraw => Move::Withdraw { reason: None },
+            };
+            let agent = SetByAgent {
+                computer: Some("decide".into()),
+                thread: None,
+            };
+            let who = e.person(kind.role()).clone();
+            let now = noon(2026, 12, 21);
+            let mut person = e.clone();
+            person
+                .apply(movement.clone(), &who, e.version, &NONE, now)
+                .unwrap();
+            e.apply_by_agent(movement, &who, agent.clone(), e.version, &NONE, now)
+                .unwrap();
+            assert_eq!(e.agent_at(e.exchange.len() - 1), Some(&agent));
+            assert_eq!(
+                e.exchange.last_mut().unwrap().set_by_agent.take(),
+                Some(agent)
+            );
+            assert_eq!(e, person);
+        }
+    }
+
+    #[test]
+    fn should_change_nothing_when_an_agents_move_is_refused() {
+        let mut e = expectation(1, "sam", "bruno", day(2027, 1, 15));
+        let before = e.clone();
+        for (movement, who, v) in [
+            (Move::Agree, "bruno", 2),
+            (Move::Agree, "sam", 1),
+            (Move::Confirm, "sam", 1),
+            (
+                Move::Ask {
+                    question: " ".into(),
+                },
+                "bruno",
+                1,
+            ),
+        ] {
+            let agent = SetByAgent {
+                computer: None,
+                thread: None,
+            };
+            assert!(
+                e.apply_by_agent(movement, &login(who), agent, v, &NONE, noon(2026, 12, 18))
+                    .is_err()
+            );
+            assert_eq!(e, before);
+        }
     }
 }

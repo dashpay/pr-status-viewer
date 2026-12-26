@@ -406,6 +406,7 @@ fn attempt(
                 caller,
                 &"E-1".parse().unwrap(),
                 decisions_core::api::MoveExpectationRequest {
+                    thread: None,
                     version: 1,
                     movement: decisions_core::expectation::Move::Agree,
                 },

@@ -165,6 +165,10 @@ impl ListExpectationsQuery {
 pub struct MoveExpectationRequest {
     /// The version of the expectation the move was made against.
     pub version: u64,
+    /// The T3 Code thread that makes the move for the caller, when an agent
+    /// does. It is kept only for a call from an agent's device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
     /// The move.
     #[serde(flatten)]
     pub movement: Move,
@@ -220,6 +224,10 @@ mod tests {
     fn should_read_a_move_with_its_fields_beside_the_version() {
         let request: MoveExpectationRequest =
             serde_json::from_str(r#"{"version":3,"move":"counter","due":"2027-01-20"}"#).unwrap();
+        let wire = r#"{"version":1,"thread":"thr_1","move":"agree"}"#;
+        let marked: MoveExpectationRequest = serde_json::from_str(wire).unwrap();
+        assert_eq!(serde_json::to_string(&marked).unwrap(), wire);
+        assert_eq!(request.thread, None);
         assert_eq!(request.version, 3);
         assert_eq!(
             request.movement,
@@ -230,6 +238,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_string(&MoveExpectationRequest {
+                thread: None,
                 version: 1,
                 movement: Move::Agree
             })

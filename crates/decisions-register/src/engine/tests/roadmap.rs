@@ -737,6 +737,7 @@ fn should_say_what_is_in_the_way_of_an_epic_through_its_github_issue() {
             &person("ana"),
             &ExpectationId::numbered(1),
             MoveExpectationRequest {
+                thread: None,
                 version: 1,
                 movement: ExpectationMove::Agree,
             },

@@ -713,6 +713,7 @@ async fn should_reach_expectations_and_teams_only_through_the_service() {
         .move_expectation(
             id.clone(),
             MoveExpectationRequest {
+                thread: None,
                 version: 1,
                 movement: Move::Agree,
             },
@@ -729,6 +730,7 @@ async fn should_reach_expectations_and_teams_only_through_the_service() {
         .move_expectation(
             id.clone(),
             MoveExpectationRequest {
+                thread: None,
                 version: 9,
                 movement: Move::Withdraw { reason: None },
             },
@@ -743,6 +745,7 @@ async fn should_reach_expectations_and_teams_only_through_the_service() {
         .move_expectation(
             id.clone(),
             MoveExpectationRequest {
+                thread: None,
                 version: 1,
                 movement: Move::Withdraw { reason: None },
             },

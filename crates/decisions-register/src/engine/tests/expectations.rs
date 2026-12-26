@@ -78,7 +78,16 @@ fn go(
         .expectation
         .version;
     register
-        .move_expectation(who, id, MoveExpectationRequest { version, movement }, now)
+        .move_expectation(
+            who,
+            id,
+            MoveExpectationRequest {
+                thread: None,
+                version,
+                movement,
+            },
+            now,
+        )
         .unwrap()
         .expectation
 }
@@ -310,6 +319,7 @@ fn should_agree_on_a_countered_date_and_refuse_the_wrong_side() {
 
     // Not sam's to agree to, and nobody else's at all.
     let agree = || MoveExpectationRequest {
+        thread: None,
         version: 1,
         movement: Move::Agree,
     };
@@ -345,6 +355,7 @@ fn should_agree_on_a_countered_date_and_refuse_the_wrong_side() {
             &sam,
             &eid(1),
             MoveExpectationRequest {
+                thread: None,
                 version: 1,
                 movement: Move::Accept,
             },
@@ -368,6 +379,7 @@ fn should_agree_on_a_countered_date_and_refuse_the_wrong_side() {
             &ana,
             &eid(1),
             MoveExpectationRequest {
+                thread: None,
                 version,
                 movement: Move::Decline {
                     reason: "No.".to_owned(),
@@ -454,6 +466,7 @@ fn should_trace_a_miss_down_its_sub_expectations() {
             &ana,
             &eid(1),
             MoveExpectationRequest {
+                thread: None,
                 version,
                 movement: explain(3),
             },
@@ -479,6 +492,7 @@ fn should_trace_a_miss_down_its_sub_expectations() {
             &sam,
             &eid(1),
             MoveExpectationRequest {
+                thread: None,
                 version,
                 movement: Move::Miss { note: None },
             },
@@ -652,6 +666,7 @@ fn should_announce_every_filing_and_move_to_everyone() {
             &sam,
             &eid(1),
             MoveExpectationRequest {
+                thread: None,
                 version: 2,
                 movement: Move::Agree,
             },
@@ -901,6 +916,7 @@ fn should_hold_an_agent_to_the_rules_of_a_filing_and_to_no_move() {
                 &tool(who),
                 &filed.expectation.id,
                 MoveExpectationRequest {
+                    thread: None,
                     version: filed.expectation.version,
                     movement,
                 },

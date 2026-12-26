@@ -7,11 +7,9 @@
 //! headless runner would take, but it can never answer a decision, close
 //! one, or change who may sign in.
 //!
-//! It can also set an expectation in its person's name (decision D-42),
-//! and that is all it can do to one: the record is marked as set by an
-//! agent, at most [`MAX_AGENT_EXPECTATIONS_PER_DAY`] are set for one
-//! person in a day ([`check_expectation_budget`]), and every move on an
-//! expectation stays a person's.
+//! An agent may set an expectation or make a move in its person's name.
+//! Each step says so. Agents may set at most [`MAX_AGENT_EXPECTATIONS_PER_DAY`]
+//! for one person in a day ([`check_expectation_budget`]).
 //!
 //! [`AGENT_ACCESS`] is the one table of which call is open to it. Both
 //! stores refuse by it, through [`check_call`] and [`check_changes`], and a
@@ -50,10 +48,8 @@ use AgentAccess::{Allowed, Denied, Limited};
 ///
 /// Denied: answering (an outcome, the "confirm once"), putting a decision
 /// aside or bringing it back, closing one (withdraw, replace, "not a
-/// decision"), settling an inbox draft, every move on an expectation
-/// (agreeing, countering, confirming, withdrawing and the rest: each is
-/// one person's own word to another), asking a question of someone, every
-/// move on one and telling
+/// decision"), settling an inbox draft, asking a question of someone,
+/// every move on one and telling
 /// its threads the answer (only a person asks or answers, and only a
 /// person's own computer acts in T3 Code), every change to the roadmap
 /// (making and changing epics, joining and taking out items, categories,
@@ -125,7 +121,7 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::FileExpectation::NAME, Limited),
     (port::ListExpectations::NAME, Allowed),
     (port::ReadExpectation::NAME, Allowed),
-    (port::MoveExpectation::NAME, Denied),
+    (port::MoveExpectation::NAME, Allowed),
     (port::TraceExpectation::NAME, Allowed),
     (port::ListTeams::NAME, Allowed),
     (port::PutTeam::NAME, Denied),
@@ -353,6 +349,7 @@ mod tests {
             | "listEvents"
             | "changeStream"
             | "whoAmI"
+            | "moveExpectation"
             | "listExpectations"
             | "readExpectation"
             | "traceExpectation"
@@ -383,7 +380,6 @@ mod tests {
             | "createDevice"
             | "revokeDevice"
             | "export"
-            | "moveExpectation"
             | "putTeam"
             | "removeTeam"
             | "fileQuestion"
@@ -468,18 +464,11 @@ mod tests {
     }
 
     #[test]
-    fn should_let_an_agent_set_an_expectation_and_make_no_move_on_one() {
+    fn should_let_an_agent_set_and_move_an_expectation() {
         assert_eq!(agent_access("fileExpectation"), Some(Limited));
         assert_eq!(check_call(DeviceKind::Agent, "fileExpectation"), Ok(()));
-        // Agreeing, countering, confirming, withdrawing: all one call, and
-        // a person's.
-        let error = check_call(DeviceKind::Agent, "moveExpectation").unwrap_err();
-        assert_eq!(error.code, ErrorCode::NotAllowed);
-        assert!(
-            error.message.contains("moveExpectation"),
-            "{}",
-            error.message
-        );
+        assert_eq!(agent_access("moveExpectation"), Some(Allowed));
+        assert_eq!(check_call(DeviceKind::Agent, "moveExpectation"), Ok(()));
         for call in ["putTeam", "removeTeam"] {
             assert!(check_call(DeviceKind::Agent, call).is_err(), "{call}");
         }
