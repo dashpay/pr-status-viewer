@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use chrono::Utc;
 use decisions_core::api::{
-    AddCommentRequest, AddOptionRequest, ApiError, ChangeEvent, ChangeKind, ClaimRequest,
-    CompleteJobRequest, DecisionView, DeviceKind, DeviceToken, DraftFilter, ErrorCode,
-    FileDecisionRequest, FileDraftRequest, FindDecisionsQuery, ListDecisionsQuery, ListDraftsQuery,
-    ListEventsQuery, ListJobsQuery, ListOrder, NotADecisionRequest, RecordOutcomeRequest,
-    RegradeRequest, ReplaceRequest, ReportPullRequestsRequest, StatusFilter, UpdateDecisionRequest,
-    WithdrawRequest,
+    AddCommentRequest, AddOptionRequest, ApiError, ChangeEvent, ChangeKind, ChangeTypeRequest,
+    ClaimRequest, CompleteJobRequest, DecisionView, DeviceKind, DeviceToken, DraftFilter,
+    ErrorCode, FileDecisionRequest, FileDraftRequest, FindDecisionsQuery, ListDecisionsQuery,
+    ListDraftsQuery, ListEventsQuery, ListJobsQuery, ListOrder, NotADecisionRequest,
+    RecordOutcomeRequest, RegradeRequest, ReplaceRequest, ReportPullRequestsRequest, StatusFilter,
+    UpdateDecisionRequest, WithdrawRequest,
 };
 use decisions_core::decision::Visibility;
 use decisions_core::edit::FieldChange;
@@ -27,10 +27,12 @@ use pretty_assertions::assert_eq;
 
 use super::team::move_key;
 use super::*;
+use crate::fake::FakeTransport;
 use crate::fixtures::{
     asking, at, filing_for, kept_local, key, login, option, option_id, report_for, thread,
 };
 use crate::testing::{self, TestService};
+use crate::transport::{HttpRequest, HttpResponse};
 
 /// A hub for `who` on their own computer: signed in to `service` with a
 /// token of `kind`, with a local register in memory.
@@ -131,7 +133,7 @@ fn should_hand_out_futures_that_can_move_between_threads(hub: &Hub) {
     sendable(hub.find(FindDecisionsQuery::default()));
     sendable(hub.read(&id));
     sendable(hub.file(file_request("x", filing_for("sam"))));
-    sendable(hub.move_to_team(&id, 1));
+    sendable(hub.move_to_team(&id, 1, Visibility::Team));
     sendable(hub.move_to_team_by_agent(&id, 1, AgentMove::default()));
     sendable(hub.preview_move_to_team(&id));
     sendable(hub.list_jobs(true));
@@ -1623,7 +1625,7 @@ async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
         .decision;
     service.forget_seen();
     let error = api(hub
-        .move_to_team(&local.id, local.version)
+        .move_to_team(&local.id, local.version, Visibility::Team)
         .await
         .unwrap_err());
     assert_eq!(error.code, ErrorCode::NotAllowed);
@@ -1742,7 +1744,7 @@ async fn should_move_a_local_decision_to_the_team_register() {
     assert_eq!(local_id, DecisionId::local(2));
 
     let moved = hub
-        .move_to_team(&local_id, local.decision.version)
+        .move_to_team(&local_id, local.decision.version, Visibility::Team)
         .await
         .unwrap()
         .decision
@@ -1799,7 +1801,7 @@ async fn should_move_a_local_decision_to_the_team_register() {
     // Asked again, with the version the person had: the same team
     // decision, and nothing new anywhere.
     let again = hub
-        .move_to_team(&local_id, local.decision.version)
+        .move_to_team(&local_id, local.decision.version, Visibility::Team)
         .await
         .unwrap();
     assert_eq!(again.decision.decision.id, DecisionId::service(1));
@@ -1837,7 +1839,7 @@ async fn should_file_once_when_a_move_is_tried_again_after_it_stopped_half_way()
 
     // Tried again: the same team decision, not a second one.
     let moved = hub
-        .move_to_team(&local_id, local.decision.version)
+        .move_to_team(&local_id, local.decision.version, Visibility::Team)
         .await
         .unwrap();
     assert_eq!(moved.decision.decision.id, filed.decision.decision.id);
@@ -1860,6 +1862,251 @@ async fn should_file_once_when_a_move_is_tried_again_after_it_stopped_half_way()
     assert_eq!(move_key(&edited).unwrap(), key);
 }
 
+fn change(expected_version: u64, visibility: Visibility) -> ChangeTypeRequest {
+    ChangeTypeRequest {
+        expected_version,
+        visibility,
+    }
+}
+
+#[tokio::test]
+async fn should_move_a_local_decision_to_its_readers_only() {
+    let service = TestService::new(&["sam", "ana"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Person);
+    // Another restricted one, which this one may go on naming.
+    let mut other = filing_for("sam");
+    other.visibility = Visibility::Restricted;
+    let other = file(&hub, "other", other).await.decision.id;
+    let here = file(&hub, "here", kept_local(filing_for("sam"))).await;
+    let mut filing = kept_local(filing_for("sam"));
+    filing.linked_decisions = vec![other.clone(), here.decision.id.clone()];
+    let local = waiting(&service, &hub, "local", filing).await.decision;
+
+    let moved = hub
+        .change_decision_type(&local.id, change(local.version, Visibility::Restricted))
+        .await
+        .unwrap()
+        .decision
+        .decision;
+    assert_eq!(moved.id.as_str(), "S-2");
+    assert_eq!(moved.visibility, Visibility::Restricted);
+    assert_eq!(moved.linked_decisions, vec![other]);
+    assert_eq!(
+        hub.read(&local.id).await.unwrap().decision.decision.status,
+        Status::Replaced {
+            by: moved.id.clone()
+        }
+    );
+    // Ana is not one of its readers.
+    let ana = hub_of(&service, "ana", DeviceKind::Person);
+    assert_eq!(
+        api(ana.read(&moved.id).await.unwrap_err()).code,
+        ErrorCode::NotFound
+    );
+}
+
+#[tokio::test]
+async fn should_file_it_for_the_readers_named_last_when_a_move_stopped_half_way() {
+    let service = TestService::new(&["sam"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Person);
+    let local = waiting(&service, &hub, "local", kept_local(filing_for("sam"))).await;
+    let held = &local.decision;
+    // The first try filed it for the whole team and got no further.
+    let first = FileDecisionRequest {
+        key: move_key(held).unwrap(),
+        filing: team_filing(held),
+        thread: None,
+        moved: None,
+    };
+    hub.team::<port::FileDecision>(&(), &first).await.unwrap();
+    let moved = hub
+        .change_decision_type(&held.id, change(held.version, Visibility::Restricted))
+        .await
+        .unwrap()
+        .decision
+        .decision;
+    assert_eq!(moved.id.as_str(), "S-1");
+    assert_eq!(service.decisions().len(), 1);
+    assert_eq!(service.decisions()[0].visibility, Visibility::Restricted);
+}
+
+#[tokio::test]
+async fn should_take_a_decision_off_the_teams_register_and_erase_nothing_there() {
+    let service = TestService::new(&["sam", "ana"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Person);
+    let ana = hub_of(&service, "ana", DeviceKind::Person);
+    let mut filing = filing_for("sam");
+    filing.links = blocking_pull_requests(1);
+    filing.links.push(NewLink::blocks(LinkTarget::Thread {
+        thread: thread("t-ana"),
+    }));
+    // Ana filed it for sam, so its links are hers: her thread is on her
+    // computer.
+    let team = file(&ana, "team", filing).await.decision;
+    let kept = hub
+        .change_decision_type(&team.id, change(team.version, Visibility::Local))
+        .await
+        .unwrap()
+        .decision
+        .decision;
+    assert_eq!(kept.id, DecisionId::local(1));
+    assert_eq!(kept.visibility, Visibility::Local);
+    assert_eq!(kept.status, Status::NeedsYou);
+    assert_eq!(kept.question, team.question);
+    assert_eq!(kept.options, team.options);
+    assert_eq!(kept.links.len(), 1);
+    assert!(matches!(
+        kept.links[0].target,
+        LinkTarget::PullRequest { .. }
+    ));
+    // Whoever could read the other one still can. It is closed, and says why.
+    let left = ana.read(&team.id).await.unwrap().decision.decision;
+    assert_eq!(left.status, Status::Withdrawn);
+    assert_eq!(left.question, team.question);
+    assert_eq!(service.decisions().len(), 1);
+
+    // And back again: it is a decision of its own by now.
+    let back = hub
+        .change_decision_type(&kept.id, change(kept.version, Visibility::Restricted))
+        .await
+        .unwrap()
+        .decision
+        .decision;
+    assert_eq!(back.id.as_str(), "S-2");
+}
+
+#[tokio::test]
+async fn should_never_leave_two_open_ones_when_the_service_refuses_to_close_its_own() {
+    let service = TestService::new(&["sam"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Person);
+    let team = file(&hub, "team", filing_for("sam")).await.decision;
+    let request = || change(team.version, Visibility::Local);
+    let open_here = || async {
+        let mut open = Vec::new();
+        for view in hub.needs_me().await.unwrap().value {
+            if view.decision.store() == StoreKind::Local {
+                open.push(view.decision.id);
+            }
+        }
+        open
+    };
+
+    // Lost on its way back: it was closed, and the hub finds that out.
+    service.lose_answers_of(&["withdraw"]);
+    let kept = hub.change_decision_type(&team.id, request()).await.unwrap();
+    service.lose_answers_of(&[]);
+    assert_eq!(kept.decision.decision.id, DecisionId::local(1));
+    assert_eq!(open_here().await, vec![DecisionId::local(1)]);
+
+    // The service cannot answer just now: the copy stays, and the same step
+    // made again finishes with that one.
+    let team = file(&hub, "second", filing_for("sam")).await.decision;
+    let request = || change(team.version, Visibility::Local);
+    service.set_busy(&["withdraw"]);
+    assert!(hub.change_decision_type(&team.id, request()).await.is_err());
+    service.set_busy(&[]);
+    let kept = hub.change_decision_type(&team.id, request()).await.unwrap();
+    assert_eq!(kept.decision.decision.id, DecisionId::local(2));
+    assert_eq!(
+        open_here().await,
+        vec![DecisionId::local(1), DecisionId::local(2)]
+    );
+}
+
+#[tokio::test]
+async fn should_close_its_copy_when_the_service_refuses_and_make_a_new_one_next_time() {
+    // A decision as the service would answer with it.
+    let service = TestService::new(&["sam"]);
+    let real = hub_of(&service, "sam", DeviceKind::Person);
+    let team = file(&real, "team", filing_for("sam")).await;
+    let (id, version) = (team.decision.id.clone(), team.decision.version);
+    let read = serde_json::to_string(&DecisionResponse { decision: team }).unwrap();
+
+    // It lets the decision be read, and refuses to close it.
+    let answer = |status: u16, body: String| {
+        move |_: &HttpRequest| {
+            Ok(HttpResponse {
+                status,
+                body: body.clone(),
+            })
+        }
+    };
+    let refusal = ApiError::new(ErrorCode::VersionConflict, "It changed meanwhile.");
+    let refusal = serde_json::to_string(&refusal).unwrap();
+    let fake = Arc::new(FakeTransport::new());
+    let path = port::ReadDecision::path(&id);
+    fake.on(Method::Get, &path, answer(200, read));
+    fake.on(
+        Method::Post,
+        &port::Withdraw::path(&id),
+        answer(409, refusal),
+    );
+    let client = ServiceClient::with_transport(
+        ServiceAddress::parse("https://decisions.example.org").unwrap(),
+        DeviceToken::new("dcs_test-token-0123456789".to_owned()),
+        fake.clone(),
+    )
+    .unwrap();
+    let hub = Hub::new(
+        Service::Ready(client),
+        Some(LocalRegister::in_memory(login("sam"), DeviceKind::Person).unwrap()),
+        Outbox::in_memory().unwrap(),
+        login("sam"),
+    );
+    // Each try leaves its copy closed, and the next one makes its own: one
+    // that found the closed copy again would keep nothing open here.
+    for number in 1..=2 {
+        let request = change(version, Visibility::Local);
+        let error = api(hub.change_decision_type(&id, request).await.unwrap_err());
+        assert_eq!(error.code, ErrorCode::VersionConflict);
+        let copy = hub.read(&DecisionId::local(number)).await.unwrap();
+        assert_eq!(copy.decision.decision.status, Status::Withdrawn);
+    }
+}
+
+#[tokio::test]
+async fn should_refuse_to_take_off_the_register_what_is_not_the_persons_to_take() {
+    let service = TestService::new(&["sam", "ana"]);
+    let sam = hub_of(&service, "sam", DeviceKind::Person);
+    let ana = hub_of(&service, "ana", DeviceKind::Person);
+    let agent = hub_of(&service, "sam", DeviceKind::Agent);
+    // Filed by ana, for sam to decide.
+    let team = file(&ana, "team", filing_for("sam")).await.decision;
+    let refused = |hub: Hub, version: u64| {
+        let id = team.id.clone();
+        async move {
+            let request = change(version, Visibility::Local);
+            api(hub.change_decision_type(&id, request).await.unwrap_err()).code
+        }
+    };
+    assert_eq!(
+        refused(ana.clone(), team.version).await,
+        ErrorCode::NotTheDecider
+    );
+    assert_eq!(refused(agent, team.version).await, ErrorCode::NotAllowed);
+    assert_eq!(refused(sam.clone(), 9).await, ErrorCode::VersionConflict);
+    // Once closed there is nothing to take.
+    let closed = sam.withdraw(&team.id, withdrawal(team.version)).await;
+    let version = closed.unwrap().decision.decision.version;
+    assert_eq!(
+        refused(sam.clone(), version).await,
+        ErrorCode::InvalidTransition
+    );
+    for hub in [&sam, &ana] {
+        let query = ListDecisionsQuery::default();
+        let all = hub.list(query).await.unwrap().value.items;
+        assert_eq!(ids(&all), vec!["D-1"], "nothing was copied");
+    }
+}
+
+fn withdrawal(expected_version: u64) -> WithdrawRequest {
+    WithdrawRequest {
+        expected_version,
+        reason: None,
+        thread: None,
+    }
+}
+
 #[tokio::test]
 async fn should_change_nothing_when_a_move_cannot_go_through() {
     let service = TestService::new(&["sam", "ana"]);
@@ -1872,19 +2119,25 @@ async fn should_change_nothing_when_a_move_cannot_go_through() {
 
     // A team decision is already where it would go.
     let team = file(&hub, "team", filing_for("sam")).await;
-    let error = api(hub.move_to_team(&team.decision.id, 1).await.unwrap_err());
+    let error = api(hub
+        .move_to_team(&team.decision.id, 1, Visibility::Team)
+        .await
+        .unwrap_err());
     assert_eq!(error.code, ErrorCode::InvalidTransition);
     let before = service.decisions().len();
 
     // The version the person was looking at is no longer the latest.
-    let error = api(hub.move_to_team(&id, 1).await.unwrap_err());
+    let error = api(hub
+        .move_to_team(&id, 1, Visibility::Team)
+        .await
+        .unwrap_err());
     assert_eq!(error.code, ErrorCode::VersionConflict);
     assert_eq!(error.current_version, Some(local.decision.version));
 
     // The service cannot be reached: nothing is queued, nothing changes.
     service.set_reachable(false);
     let missing = unavailable(
-        hub.move_to_team(&id, local.decision.version)
+        hub.move_to_team(&id, local.decision.version, Visibility::Team)
             .await
             .unwrap_err(),
     );
@@ -1898,7 +2151,7 @@ async fn should_change_nothing_when_a_move_cannot_go_through() {
     let anas = file(&hub, "anas", kept_local(filing_for("ana"))).await;
     service.forget_seen();
     let error = api(hub
-        .move_to_team(&anas.decision.id, anas.decision.version)
+        .move_to_team(&anas.decision.id, anas.decision.version, Visibility::Team)
         .await
         .unwrap_err());
     assert_eq!(error.code, ErrorCode::NotTheDecider);
@@ -1924,7 +2177,11 @@ async fn should_change_nothing_when_a_move_cannot_go_through() {
         .await
         .unwrap();
     let error = api(hub
-        .move_to_team(&closed.decision.id, withdrawn.decision.decision.version)
+        .move_to_team(
+            &closed.decision.id,
+            withdrawn.decision.decision.version,
+            Visibility::Team,
+        )
         .await
         .unwrap_err());
     assert_eq!(error.code, ErrorCode::InvalidTransition);
@@ -2327,7 +2584,11 @@ async fn should_say_where_it_is_when_the_one_here_could_not_be_marked() {
         .decision
         .decision;
     let stopped = hub
-        .carry_to_team(&held.decision, Some((&as_agent(), "this computer")))
+        .carry_to_team(
+            &held.decision,
+            Visibility::Team,
+            Some((&as_agent(), "this computer")),
+        )
         .await
         .unwrap_err();
     assert_eq!(stopped.reach, MoveReach::Filed(DecisionId::service(1)));
@@ -2368,7 +2629,12 @@ async fn should_say_that_a_move_is_done_when_only_the_last_look_fails() {
                 .unwrap()
                 .decision
                 .unwrap(),
-            _ => hub.move_to_team(&id, version).await.unwrap().decision,
+            _ => {
+                hub.move_to_team(&id, version, Visibility::Team)
+                    .await
+                    .unwrap()
+                    .decision
+            }
         };
         service.set_busy(&[]);
         assert_eq!(there.decision.question, held.decision.question);

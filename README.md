@@ -485,7 +485,8 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 - **Goals** (the roadmap by version: each version's epics, how far each has got, and an epic's tasks on a press; see below), **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
 - **Restricted** (`S-12`): kept in the team's register, and only DCG team members, its decider and whoever filed it can read it. It is never commented on GitHub and never shows in the roadmap or the feed.
-- **Only on this Mac** (`L-3`): local decisions are kept on this computer, never sent to the team's service, unless you move one to the team register or tell an agent to move it (below).
+- **Only on this Mac** (`L-3`): local decisions are kept on this computer, never sent to the team's service, unless you move one there or tell an agent to move it (below).
+- **Change who can read it…** (under "More…", for the decider): the whole team, restricted, or only on this Mac. Between the first two a decision keeps its number, at any time and on any device. To or from this Mac it is moved while it is open, and gets a new number. Taking one off the server erases nothing there: the one on the server is withdrawn, and whoever can read it still can.
 - **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer", "Draft from meetings on this computer", "Answer “What's left?” on this computer" and "Run QA on this computer" under it (off by default too), Google Meet, people and devices.
 
 **An agent can close a decision for you, when you asked for it.** Tell a thread that works for you which of your decisions no longer matter, and it can withdraw them, mark them "not a decision", or say which decision took their place (`decide withdraw`, `decide not-a-decision`, `decide replace`). It cannot answer one: if you told it your answer in chat, record the answer in PR Status yourself.
@@ -1601,9 +1602,10 @@ settings, "People who may sign in", or with `person add <login> --dcg true`
 on the server. Until then a restricted decision is read by its decider and
 its filer only.
 
-Its decider can change a decision between team and restricted in PR Status
-("Make it restricted", "Show it to the whole team"). It keeps its number:
-`D-57` becomes `S-57`, and the old id still opens it. The server stores a restricted decision readably, so
+Its decider can change the type in PR Status ("Change who can read it…").
+Between team and restricted it keeps its number: `D-57` becomes `S-57`, and
+the old id still opens it. To or from one computer it is moved and gets a
+new number. The server stores a restricted decision readably, so
 whoever runs it or holds a backup can read it too.
 
 Up to version 0.5.4, `--restricted` was the name of what is now `--local`.

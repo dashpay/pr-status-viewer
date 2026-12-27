@@ -217,7 +217,6 @@ pub fn run() {
             decisions::commands::decisions_change_type,
             decisions::commands::decisions_ask_follow_up,
             decisions::commands::decisions_comment,
-            decisions::commands::decisions_move_to_team,
             decisions::commands::decisions_events,
             decisions::commands::decisions_inbox,
             decisions::commands::decisions_confirm_draft,

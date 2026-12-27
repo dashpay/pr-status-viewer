@@ -164,13 +164,6 @@ pub struct PrepareQuestionResponse {
     pub thread: ThreadId,
 }
 
-/// The body of `decisions_move_to_team`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MoveToTeamRequest {
-    pub expected_version: u64,
-}
-
 /// The query of `decisions_events`: core's, plus the `area` filter the UI
 /// defines, which is applied here after the registers answered.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]

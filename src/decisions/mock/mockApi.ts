@@ -806,7 +806,21 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       const d = find(id);
       requireDecider(d);
       checkVersion(d, request.expectedVersion);
-      if (d.id.startsWith("L-")) throw fail("invalid_transition", `${d.id} is kept on one computer. Move it to the team's register instead.`);
+      const here = d.id.startsWith("L-");
+      if (here && request.visibility === "local") throw fail("invalid_transition", `${d.id} is on this computer already.`);
+      if (here || request.visibility === "local") {
+        // Moved: a copy with a number of the other register, and the one it was, closed.
+        if (mode !== "app") throw fail("not_allowed", "Only a computer that keeps decisions can move one.");
+        if (!isOpenStatus(d.status)) throw fail("invalid_transition", `${d.id} is not open any longer.`);
+        const movedId = nextId(here ? (request.visibility === "team" ? "D-" : "S-") : "L-");
+        const copy: Decision = { ...d, id: movedId, visibility: request.visibility, grading: null, status: { state: "needsYou" }, version: 1, createdAt: iso(), updatedAt: iso() };
+        const closed: Status = here ? { state: "replaced", by: movedId } : { state: "withdrawn" };
+        decisions = [...decisions.map((x) => (x.id === d.id ? { ...x, status: closed, version: x.version + 1, updatedAt: iso() } : x)), copy];
+        record(movedId, "filed", here ? `Moved here from a local decision (${d.id}).` : `Kept here instead of in the team's register, where it was ${d.id}.`);
+        changed(find(d.id), "statusChanged");
+        changed(copy, "filed");
+        return view(copy);
+      }
       if (d.visibility === request.visibility) {
         const message = request.visibility === "team" ? "The whole team can read it already." : "It is restricted already.";
         throw fail("invalid_input", `visibility: ${message}`, { problems: [{ field: "visibility", message }] });
@@ -934,21 +948,6 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       const e = record(d.id, "commented", text.length > 300 ? `${text.slice(0, 297).trimEnd()}...` : text, { text });
       changed(d, "commented");
       return e;
-    },
-    async moveToTeam(id, request) {
-      await wait();
-      if (mode !== "app") throw fail("not_allowed", "Moving a decision to the team register is only in the PR Status app.");
-      guardService();
-      const d = find(id);
-      checkVersion(d, request.expectedVersion);
-      requireDecider(d);
-      if (!d.id.startsWith("L-")) throw fail("invalid_transition", "This decision is already in the team register.");
-      const teamId = nextId("D-");
-      const team: Decision = { ...d, id: teamId, visibility: "team", version: 1, updatedAt: iso() };
-      decisions = [...decisions.map((x) => (x.id === id ? { ...x, status: { state: "replaced", by: teamId } as Status, version: x.version + 1 } : x)), team];
-      record(teamId, "filed", `Moved from the local store (${id}) to the team register.`);
-      changed(team, "filed");
-      return view(team);
     },
     async events(query) {
       await wait();

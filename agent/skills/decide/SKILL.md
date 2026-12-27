@@ -302,8 +302,9 @@ If you think one belongs with the team, say so in your last message and leave it
 What is refused: a decision somebody else decides, one that is answered or closed,
 and one that changed since you read it. Both decisions say that an agent moved it,
 with your thread. No grading is asked for: do not ask for one yourself. As MCP
-tools they are `decisions_move_preview` and `decisions_move`. Nothing moves from
-the team back to this computer.
+tools they are `decisions_move_preview` and `decisions_move`. You cannot
+move one from the team back to this computer, or change who can read it: only the
+person can, in PR Status.
 
 ## 10. Grading threads
 
