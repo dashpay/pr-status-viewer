@@ -43,7 +43,7 @@ describe("the web page", () => {
       "#/inbox",
     ]);
     expect(nav.getByRole("link", { name: /^Needs me/ })).toHaveAttribute("aria-current", "page");
-    // No restricted decisions and no runner. Goals is the roadmap's, so the page has it.
+    // No local decisions and no runner. Goals is the roadmap's, so the page has it.
     expect(document.querySelector("[data-dl-row='L-3']")).toBeNull();
     expect(screen.queryByText("Only on this Mac")).toBeNull();
     expect(nav.getByRole("link", { name: "Goals" })).toHaveAttribute("href", "#/goals");

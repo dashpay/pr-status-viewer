@@ -51,7 +51,7 @@ export interface MockDecisionsOptions {
   latencyMs?: number;
   /** The clock the made-up data is built around, read again at every call. Default: now. */
   now?: number;
-  /** `app`: the desktop app's backend (restricted decisions, the runner). `web`: the decisions service's own page. */
+  /** `app`: the desktop app's backend (local decisions, the runner). `web`: the decisions service's own page. */
   mode?: "app" | "web";
   /** Start in one of these states (`?decisionsState=` in a browser). */
   state?: MockDecisionsState;
@@ -82,7 +82,7 @@ export const MOCK_QUEUED_REASON = "dashpay/platform has 5 open pull requests of 
 export const MOCK_BAD_TOKEN = "bad-token";
 
 const APP_FEATURES: DecisionsFeatures = {
-  restricted: true,
+  local: true,
   followUp: true,
   runner: true,
   connectionSettings: true,
@@ -95,7 +95,7 @@ const APP_FEATURES: DecisionsFeatures = {
   bringInMeeting: true,
 };
 const WEB_FEATURES: DecisionsFeatures = {
-  restricted: false,
+  local: false,
   followUp: false,
   runner: false,
   connectionSettings: false,
@@ -151,7 +151,7 @@ export function filingProblems(filing: NewDecision): Problem[] {
       add(`links[${i}].target.number`, "Issue and pull request numbers start at 1.");
     }
     if (t.kind === "decision" && filing.visibility === "team" && t.decision.startsWith("L-")) {
-      add(`links[${i}].target.decision`, `A team decision cannot name the restricted decision ${t.decision}.`);
+      add(`links[${i}].target.decision`, `A team decision cannot name the local decision ${t.decision}.`);
     }
   });
   return problems;
@@ -352,10 +352,10 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     if (problems.length) {
       throw fail("invalid_input", problems.length === 1 ? `${problems[0].field}: ${problems[0].message}` : `${problems.length} things need fixing. The first: ${problems[0].field}: ${problems[0].message}`, { problems });
     }
-    const restricted = filing.visibility === "restricted";
-    if (restricted && mode !== "app") throw fail("invalid_input", "A restricted decision is kept only on its decider's computer.");
-    if (!restricted) guardService();
-    const id = nextId(restricted ? "L-" : "D-");
+    const local = filing.visibility === "local";
+    if (local && mode !== "app") throw fail("invalid_input", "A local decision is kept only on its decider's computer.");
+    if (!local) guardService();
+    const id = nextId(local ? "L-" : "D-");
     const d: Decision = {
       id,
       question: filing.question.trim(),
@@ -671,8 +671,8 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
         throw fail("invalid_input", "Issue and pull request numbers start at 1.", { problems: [{ field: "link.target.number", message: "Issue and pull request numbers start at 1." }] });
       }
       if (t.kind === "decision" && d.visibility === "team" && t.decision.startsWith("L-")) {
-        throw fail("invalid_input", `A team decision cannot name the restricted decision ${t.decision}.`, {
-          problems: [{ field: "link.target.decision", message: `A team decision cannot name the restricted decision ${t.decision}.` }],
+        throw fail("invalid_input", `A team decision cannot name the local decision ${t.decision}.`, {
+          problems: [{ field: "link.target.decision", message: `A team decision cannot name the local decision ${t.decision}.` }],
         });
       }
       const linkId = String(Math.max(0, ...d.links.map((l) => Number(l.id) || 0)) + 1);
@@ -788,7 +788,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       await wait();
       guardWeb();
       if (request.by === id) throw fail("invalid_transition", "A decision cannot replace itself.");
-      if (id.startsWith("D-") && request.by.startsWith("L-")) throw fail("invalid_transition", "A decision in the team register cannot be replaced by a restricted one.");
+      if (id.startsWith("D-") && request.by.startsWith("L-")) throw fail("invalid_transition", "A decision in the team register cannot be replaced by a local one.");
       return move(id, request.expectedVersion, { state: "replaced", by: request.by }, "replaced", `Replaced by ${request.by}.`);
     },
     async notADecision(id, request) {
@@ -920,7 +920,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       const teamId = nextId("D-");
       const team: Decision = { ...d, id: teamId, visibility: "team", version: 1, updatedAt: iso() };
       decisions = [...decisions.map((x) => (x.id === id ? { ...x, status: { state: "replaced", by: teamId } as Status, version: x.version + 1 } : x)), team];
-      record(teamId, "filed", `Moved from the restricted store (${id}) to the team register.`);
+      record(teamId, "filed", `Moved from the local store (${id}) to the team register.`);
       changed(team, "filed");
       return view(team);
     },

@@ -7,7 +7,7 @@
 //! allowed and announces the change.
 //!
 //! Expectations live only in the team's register: one is always between
-//! two parties, so a restricted store on one computer refuses these calls.
+//! two parties, so a local store on one computer refuses these calls.
 //!
 //! An agent can set an expectation or make a move in its person's name.
 //! The caller's device determines the mark. Only filings count towards
@@ -135,7 +135,7 @@ fn mark_of(caller: &Caller, thread: Option<ThreadId>) -> Option<SetByAgent> {
 }
 
 impl Register {
-    /// Refuses a call about expectations on a restricted local register.
+    /// Refuses a call about expectations on a local register.
     fn team_only(&self) -> Result<(), ApiError> {
         match self.kind {
             StoreKind::Service => Ok(()),
@@ -159,7 +159,7 @@ impl Register {
     ) -> Result<FileExpectationResponse, ApiError> {
         caller.gate(port::FileExpectation::NAME)?;
         self.team_only()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let mut all = rows::load_expectations(ctx.conn)?;
             match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
                 Some(Filed::Expectation(id)) => {
@@ -272,7 +272,7 @@ impl Register {
     ) -> Result<ExpectationResponse, ApiError> {
         caller.gate(port::MoveExpectation::NAME)?;
         self.team_only()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let mut all = rows::load_expectations(ctx.conn)?;
             let at = all
                 .iter()
@@ -403,13 +403,19 @@ impl Ctx<'_> {
     /// What is wrong with naming `decision` from an expectation or a
     /// question, if anything: it has to be a decision this register holds.
     pub(super) fn decision_problem(&self, decision: &DecisionId) -> Option<String> {
+        if decision.says_restricted() {
+            return Some(format!(
+                "{decision} is a restricted decision, which not everyone can read. Only a team \
+                 decision can be named here."
+            ));
+        }
         if decision.store() != self.kind {
             return Some(format!(
-                "{decision} is a restricted decision on one computer. Only a decision in the \
+                "{decision} is a local decision, kept on one computer. Only a decision in the \
                  team's register can be named here."
             ));
         }
-        if self.world.iter().any(|found| &found.id == decision) {
+        if self.find(decision).is_ok() {
             None
         } else {
             Some(format!("There is no decision {decision}."))

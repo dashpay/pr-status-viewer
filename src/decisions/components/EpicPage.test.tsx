@@ -249,7 +249,7 @@ describe("the epic page", () => {
     await user.clear(field);
     await user.type(field, "L-3");
     await user.click(within(add).getByRole("button", { name: "Add" }));
-    await waitFor(() => expect(within(add).getByRole("alert")).toHaveTextContent("L-3 is a restricted decision on one computer."));
+    await waitFor(() => expect(within(add).getByRole("alert")).toHaveTextContent("L-3 is a local decision, kept on one computer."));
     // Nothing of it offers a move: these are not in another epic.
     expect(within(add).queryByRole("button", { name: "Move it here" })).toBeNull();
   });

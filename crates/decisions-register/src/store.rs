@@ -325,6 +325,25 @@ const MIGRATIONS: &[&str] = &[
         record TEXT NOT NULL
     );
     ",
+    // 11: a decision kept on one computer is `local`. It was called
+    // `restricted`, a word the team's register needs for something else.
+    // Only a local register ever held one, so the team's is left as it is.
+    "
+    UPDATE decisions
+        SET visibility = 'local', record = json_set(record, '$.visibility', 'local')
+        WHERE visibility = 'restricted'
+          AND EXISTS (SELECT 1 FROM meta WHERE key = 'store_kind' AND value = 'local');
+    UPDATE drafts
+        SET record = json_set(record, '$.filing.visibility', 'local')
+        WHERE json_extract(record, '$.filing.visibility') = 'restricted'
+          AND EXISTS (SELECT 1 FROM meta WHERE key = 'store_kind' AND value = 'local');
+    ",
+    // 12: who is a DCG team member, and so reads every restricted decision.
+    // Nobody is until an admin says so. A decision's rows stay under the id
+    // `D-<number>` whatever its type is; `visibility` says which it is.
+    "
+    ALTER TABLE people ADD COLUMN dcg INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 /// Why a store could not be opened, pinned to a kind, or copied.
@@ -491,7 +510,7 @@ impl SqliteStore {
 fn kind_name(kind: StoreKind) -> (&'static str, &'static str) {
     match kind {
         StoreKind::Service => ("service", "the team's register"),
-        StoreKind::Local => ("local", "a restricted local register"),
+        StoreKind::Local => ("local", "a local register"),
     }
 }
 
@@ -712,6 +731,70 @@ mod tests {
         assert!(!table_names(&store).contains(&"more".to_owned()));
     }
 
+    /// A file as version 10 left it: `kind`'s register with one decision
+    /// and one draft, each with the visibility `word`.
+    fn version_10(path: &Path, kind: &str, id: &str, word: &str) {
+        let store = SqliteStore::open_with(path, &MIGRATIONS[..10]).unwrap();
+        store
+            .conn
+            .execute_batch(&format!(
+                r#"INSERT INTO meta (key, value) VALUES ('store_kind', '{kind}');
+                INSERT INTO decisions (number, id, decider, filer, status, question, visibility,
+                    version, created_at, updated_at, record)
+                VALUES (3, '{id}', 'sam', 'sam', 'needsYou', 'Which?', '{word}', 7, 'then',
+                    'then', '{{"id":"{id}","visibility":"{word}","version":7,"dueAt":null}}');
+                INSERT INTO drafts (number, id, owner, state, found_at, record)
+                VALUES (1, 'i_1', 'sam', 'waiting', 'then',
+                    '{{"id":"i_1","filing":{{"question":"Which?","visibility":"{word}"}}}}');
+                INSERT INTO drafts (number, id, owner, state, found_at, record)
+                VALUES (2, 'i_2', 'sam', 'waiting', 'then',
+                    '{{"id":"i_2","filing":{{"question":"Which?"}}}}');"#
+            ))
+            .unwrap();
+    }
+
+    fn texts(store: &SqliteStore, sql: &str) -> Vec<String> {
+        let mut statement = store.conn.prepare(sql).unwrap();
+        statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn should_say_local_for_what_a_local_register_called_restricted() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("register.sqlite3");
+        version_10(&path, "local", "L-3", "restricted");
+        let store = SqliteStore::open(&path).unwrap();
+        assert_eq!(texts(&store, "SELECT visibility FROM decisions"), ["local"]);
+        // Nothing else of the record moves, not even its version.
+        assert_eq!(
+            texts(&store, "SELECT record FROM decisions"),
+            [r#"{"id":"L-3","visibility":"local","version":7,"dueAt":null}"#]
+        );
+        assert_eq!(
+            texts(&store, "SELECT record FROM drafts ORDER BY number"),
+            [
+                r#"{"id":"i_1","filing":{"question":"Which?","visibility":"local"}}"#,
+                r#"{"id":"i_2","filing":{"question":"Which?"}}"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn should_leave_the_teams_register_as_it_is_when_the_word_changes() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("register.sqlite3");
+        version_10(&path, "service", "D-3", "team");
+        let store = SqliteStore::open(&path).unwrap();
+        assert_eq!(
+            texts(&store, "SELECT record FROM decisions"),
+            [r#"{"id":"D-3","visibility":"team","version":7,"dueAt":null}"#]
+        );
+    }
+
     #[test]
     fn should_refuse_a_file_written_by_a_newer_build() {
         let folder = tempfile::tempdir().unwrap();
@@ -740,7 +823,7 @@ mod tests {
         assert!(matches!(error, StoreError::WrongKind { .. }), "{error}");
         assert_eq!(
             error.to_string(),
-            "this database holds the team's register, so it cannot be opened as a restricted local register"
+            "this database holds the team's register, so it cannot be opened as a local register"
         );
     }
 

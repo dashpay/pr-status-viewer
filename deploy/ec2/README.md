@@ -194,6 +194,10 @@ sudo docker exec decisions decisions-service person list
 Then that person signs in at `https://decisions.example.org` and adds the
 others from the page, or with `person add <login>` as above.
 
+Mark each DCG team member with `person add <login> --dcg true`. Only they,
+its decider and whoever filed it can read a restricted decision (`S-`), and
+nobody is marked until you do it, admins included.
+
 ## Device tokens
 
 A device token lets the PR Status app or the `decide` tool in. Each

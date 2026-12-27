@@ -615,7 +615,7 @@ describe("the HTTP implementation", () => {
     expect(api.signInUrl).toBe("/auth/login");
     // Expectations, questions and the roadmap are the service's own, so its page has them. Nothing of it acts in T3 Code.
     expect(api.features).toEqual({
-      restricted: false,
+      local: false,
       followUp: false,
       runner: false,
       connectionSettings: false,

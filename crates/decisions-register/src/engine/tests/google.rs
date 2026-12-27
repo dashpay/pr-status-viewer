@@ -59,7 +59,7 @@ fn should_answer_with_no_client_when_the_service_was_given_none() {
 }
 
 #[test]
-fn should_refuse_the_call_on_a_restricted_local_register() {
+fn should_refuse_the_call_on_a_local_register() {
     let register = local();
     register.set_google_client(Some(client()));
     refused(

@@ -1,6 +1,6 @@
 // Made-up decisions for the mock backend: every status, every importance
 // level and every kind of link; graded and not; one where the author and the
-// grader disagree, one with a grading out of date, one restricted, one
+// grader disagree, one with a grading out of date, one local, one
 // deferred, one with actions waiting for confirmation, one with actions
 // running; answers by other people for the team log; inbox drafts.
 // Pull request numbers match the mock pull requests in `src/mock/snapshot.ts`
@@ -371,7 +371,7 @@ export function mockData(now: number): MockData {
     { state: "needsYou" },
     10,
     {
-      visibility: "restricted",
+      visibility: "local",
       area: "drive-abci",
       options: [
         option("A", "Fix it in 5.2 only", "Leave 5.1 as it is.", "A pull request against v5.2-dev.", "small", ["5.1 stays set."], ["5.1 keeps the gap."]),
@@ -586,7 +586,7 @@ export function mockData(now: number): MockData {
     { state: "decided" },
     24 * 4,
     {
-      visibility: "restricted",
+      visibility: "local",
       area: "drive",
       options: [
         option("A", "Fix before 5.2", "A pull request in 5.2.", "One pull request.", "small"),

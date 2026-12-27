@@ -1,6 +1,6 @@
-//! Moving a restricted decision to the team's register.
+//! Moving a local decision to the team's register.
 //!
-//! It is the one way the text of a restricted decision leaves this
+//! It is the one way the text of a local decision leaves this
 //! computer. A person takes the step in the app ([`Hub::move_to_team`]). A
 //! tool for agents takes it for its person, who asked for that decision to
 //! be moved ([`Hub::move_to_team_by_agent`]), within the limits core sets
@@ -31,7 +31,7 @@ use super::{ConnectionState, Hub, HubError};
 /// step.
 const MOVE_TO_TEAM: &str = "moveToTeam";
 
-/// The key the team filing of a restricted decision is made with: the
+/// The key the team filing of a local decision is made with: the
 /// same for every retry of the same move, and different for any other
 /// decision, also one with the same `L-` id on another computer. It is
 /// made from what never changes about the decision: its id, the moment it
@@ -164,7 +164,7 @@ fn text_differs(held: &Decision, filed: &Decision) -> bool {
 }
 
 impl Hub {
-    /// Moves the restricted decision `id` to the team's register: files
+    /// Moves the local decision `id` to the team's register: files
     /// it in the service as a team decision (a new `D-` id), then marks the
     /// one on this computer as replaced by it. Answers with the team
     /// decision. Its grading stays on this computer, and none is asked for
@@ -174,9 +174,9 @@ impl Hub {
     /// refused, and has [`Hub::move_to_team_by_agent`].
     ///
     /// Only the decider may, as for any replacement. `expected_version`
-    /// is the version of the restricted decision the person was looking
+    /// is the version of the local decision the person was looking
     /// at. The step can be tried again after any failure: the team filing
-    /// carries a key made from the restricted decision, so it is filed
+    /// carries a key made from the local decision, so it is filed
     /// once however often this runs, and a move that already finished
     /// answers with the same team decision. When the service cannot be
     /// reached nothing is queued and nothing changes.
@@ -217,7 +217,7 @@ impl Hub {
         }
     }
 
-    /// Moves the restricted decision `id` to the team's register for the
+    /// Moves the local decision `id` to the team's register for the
     /// person an agent works for, who asked for this one to be moved. It
     /// does what [`Hub::move_to_team`] does, can be made again in the same
     /// way, and both decisions say that an agent did it, with the device

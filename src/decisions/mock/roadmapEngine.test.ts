@@ -613,7 +613,7 @@ describe("what is in an epic's way", () => {
     expect(inTheWay(join(anchored, sam, { kind: "decision", decision: "D-1" }).epic, decisions, [], []).decisions).toEqual(["D-1"]);
   });
 
-  it("should leave out what is no longer open, what only waits on the epic, and every restricted decision", () => {
+  it("should leave out what is no longer open, what only waits on the epic, and every local decision", () => {
     const e = imported(1, 7005);
     const decided: Decision = { ...waiting("D-1", 7005), status: { state: "done" } as Decision["status"] };
     const answered = applyQuestionMove(asked(1, 7005), { move: "answer", choice: 0, text: null }, "petra", 1, dec(18));

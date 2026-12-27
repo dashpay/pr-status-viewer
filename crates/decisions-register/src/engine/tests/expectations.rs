@@ -183,7 +183,7 @@ fn should_refuse_a_filing_core_refuses_and_one_nobody_could_answer() {
         "stranger is not on the list of people who may sign in, so could never answer."
     );
 
-    // About a decision the register does not hold, and a restricted one.
+    // About a decision the register does not hold, and a local one.
     let mut about = new_expectation("ana", day(2027, 1, 15));
     about.about = vec![
         About::Decision {
@@ -201,7 +201,7 @@ fn should_refuse_a_filing_core_refuses_and_one_nobody_could_answer() {
     assert!(
         error.problems[1]
             .message
-            .starts_with("L-1 is a restricted decision")
+            .starts_with("L-1 is a local decision")
     );
 
     // Nothing was stored by any of them.
@@ -678,7 +678,7 @@ fn should_announce_every_filing_and_move_to_everyone() {
 }
 
 #[test]
-fn should_keep_expectations_out_of_a_restricted_local_register() {
+fn should_keep_expectations_out_of_a_local_register() {
     let register = local();
     let sam = person("sam");
     let now = noon(2026, 12, 17);

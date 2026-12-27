@@ -3,7 +3,7 @@ import coreDecision from "../../../crates/decisions-core/src/decision.rs?raw";
 import coreGrading from "../../../crates/decisions-core/src/grading.rs?raw";
 import { mockViews } from "../mock/mockApi";
 import type { ActionView, DecisionView, EventKind, LogEntry } from "../types";
-import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isRestricted, movedByAgentSource, movedByAgentText, SCORE_NAMES, SCORE_WEIGHT, scoreGroups, staleText, statusText, WAITING_FOR_SLOT } from "./text";
+import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isLocal, movedByAgentSource, movedByAgentText, SCORE_NAMES, SCORE_WEIGHT, scoreGroups, staleText, statusText, WAITING_FOR_SLOT } from "./text";
 
 const byId = (id: string): DecisionView => mockViews().find((v) => v.decision.id === id)!;
 
@@ -85,11 +85,11 @@ describe("a decision an agent moved to the team", () => {
   });
 });
 
-describe("isRestricted", () => {
-  it("should treat an L- id or restricted visibility as only on this Mac", () => {
-    expect(isRestricted({ id: "L-3", visibility: "team" })).toBe(true);
-    expect(isRestricted({ id: "D-3", visibility: "restricted" })).toBe(true);
-    expect(isRestricted({ id: "D-3", visibility: "team" })).toBe(false);
+describe("isLocal", () => {
+  it("should treat an L- id or local visibility as only on this Mac", () => {
+    expect(isLocal({ id: "L-3", visibility: "team" })).toBe(true);
+    expect(isLocal({ id: "D-3", visibility: "local" })).toBe(true);
+    expect(isLocal({ id: "D-3", visibility: "team" })).toBe(false);
   });
 });
 

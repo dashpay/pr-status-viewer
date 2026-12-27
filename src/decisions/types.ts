@@ -18,7 +18,10 @@
 // Ids (ids.rs). Checked strings in core; plain strings here.
 // ---------------------------------------------------------------------------
 
-/** `D-<number>` in the team's service, `L-<number>` in the restricted store on one computer. */
+/**
+ * `D-<number>` for a team decision and `S-<number>` for a restricted one, both in the team's service and numbered
+ * together (a decision keeps its number when its type changes); `L-<number>` in the local store on one computer.
+ */
 export type DecisionId = string;
 /** A GitHub login. Compare without regard to letter case. */
 export type Login = string;
@@ -150,7 +153,7 @@ export type ReadAt =
   | { kind: "commit"; repo: Repo; commit: CommitSha }
   | { kind: "pullRequest"; repo: Repo; number: number; head: CommitSha };
 
-export type Visibility = "team" | "restricted";
+export type Visibility = "team" | "restricted" | "local";
 
 // ---------------------------------------------------------------------------
 // Status (status.rs).
@@ -1260,7 +1263,7 @@ export interface ListDecisionsQuery {
   limit?: number | null;
 }
 
-/** `importance`: the team's decisions before the restricted ones, then the higher level, then the lower number. `frees`: what frees the most first, then as `importance`; "Decide these first" on Goals is the first few open decisions in it. */
+/** `importance`: the team's decisions before the local ones, then the higher level, then the lower number. `frees`: what frees the most first, then as `importance`; "Decide these first" on Goals is the first few open decisions in it. */
 export type ListOrder = "importance" | "recent" | "frees";
 
 export type FieldChange =
@@ -1483,12 +1486,16 @@ export interface CommentResponse {
 export interface MeResponse {
   login: Login;
   admin: boolean;
+  /** A DCG team member, who reads every restricted decision. A service from before there were any leaves it out. */
+  dcg?: boolean;
   device: Device | null;
 }
 
 export interface Person {
   login: Login;
   admin: boolean;
+  /** A DCG team member, who reads every restricted decision. A service from before there were any leaves it out. */
+  dcg?: boolean;
   addedBy: Login | null;
   addedAt: string;
 }
@@ -1499,6 +1506,8 @@ export interface PeopleResponse {
 
 export interface AddPersonRequest {
   login: Login;
+  /** Whether they are a DCG team member. Not given: as they are, and no for someone new. */
+  dcg?: boolean;
 }
 
 export interface PersonResponse {
@@ -2253,7 +2262,7 @@ export interface MoveToTeamRequest {
  * Defined by the UI. How the app reaches the team's decisions service.
  * `connected`: signed in and answering. `signedOut`: no device token, or
  * the service refused it. `unreachable`: the address did not answer.
- * `notSetUp`: no address yet. Restricted decisions work in every state.
+ * `notSetUp`: no address yet. Local decisions work in every state.
  */
 export type ConnectionState = "connected" | "signedOut" | "unreachable" | "notSetUp";
 
@@ -2357,7 +2366,7 @@ export interface GoogleMeetStatus {
 
 /**
  * Defined by the UI. The payload of the Tauri event `decisions-changed`:
- * core's `ChangeEvent` (for the team's service and the restricted store
+ * core's `ChangeEvent` (for the team's service and the local store
  * alike), or a change of the connection.
  */
 export type DecisionsChange = ChangeEvent | { subject: "connection"; connection: DecisionsConnection };

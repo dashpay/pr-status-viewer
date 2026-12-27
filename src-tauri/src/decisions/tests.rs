@@ -5,7 +5,7 @@
 
 use chrono::{Days, Utc};
 use decisions_client::Hub;
-use decisions_client::fixtures::{asking, filing_for, key, login, restricted};
+use decisions_client::fixtures::{asking, filing_for, kept_local, key, login};
 use decisions_core::Action;
 use decisions_core::action::{ActionKind, ActionState};
 use decisions_core::api::{
@@ -229,7 +229,7 @@ async fn should_say_who_the_viewer_is_with_and_without_a_service() {
     });
     assert_eq!(
         serde_json::to_value(alone.area.who_am_i().await.unwrap()).unwrap(),
-        json!({"login": VIEWER, "admin": false, "device": null})
+        json!({"login": VIEWER, "admin": false, "dcg": false, "device": null})
     );
     // Nothing was asked of any service.
     assert!(alone.service.seen().is_empty());
@@ -239,13 +239,13 @@ async fn should_say_who_the_viewer_is_with_and_without_a_service() {
 // Routing.
 
 #[tokio::test]
-async fn should_keep_a_restricted_decision_on_this_computer_and_route_by_id() {
+async fn should_keep_a_local_decision_on_this_computer_and_route_by_id() {
     let world = World::signed_in();
     let secret = asking(
-        restricted(World::filing()),
+        kept_local(World::filing()),
         "Should the unannounced finding be fixed before the release?",
     );
-    let local = world.file("restricted", secret).await;
+    let local = world.file("local", secret).await;
     assert_eq!(local.decision.id, DecisionId::local(1));
     // Nothing of it reached the service: no call at all was made.
     assert!(
@@ -275,7 +275,7 @@ async fn should_keep_a_restricted_decision_on_this_computer_and_route_by_id() {
             .unwrap();
         assert_eq!(&commented.event.decision, id);
     }
-    // The restricted one's text never reached the service.
+    // The local one's text never reached the service.
     let calls = world.service.calls();
     assert!(calls.contains(&"readDecision") && calls.contains(&"addComment"));
     assert_eq!(world.service.decisions().len(), 1);
@@ -298,9 +298,7 @@ async fn should_keep_a_restricted_decision_on_this_computer_and_route_by_id() {
 #[tokio::test]
 async fn should_answer_this_computers_part_when_the_service_is_away_and_say_why() {
     let world = World::signed_in();
-    let local = world
-        .waiting("restricted", restricted(World::filing()))
-        .await;
+    let local = world.waiting("local", kept_local(World::filing())).await;
     let team = world.waiting("team", World::filing()).await;
     let both = world.area.needs_me().await.unwrap();
     assert_eq!(both.len(), 2);
@@ -411,7 +409,7 @@ async fn should_filter_the_log_by_area_after_the_registers_answered() {
     world
         .file(
             "local",
-            restricted(in_area("SDK", "Is the SDK finding public yet?")),
+            kept_local(in_area("SDK", "Is the SDK finding public yet?")),
         )
         .await;
 
@@ -2642,8 +2640,8 @@ async fn should_refuse_on_a_phone_what_is_desktop_only_and_keep_no_register_ther
             phone
                 .area
                 .file(FileDecisionRequest {
-                    key: key("restricted"),
-                    filing: restricted(World::filing()),
+                    key: key("local"),
+                    filing: kept_local(World::filing()),
                     thread: None,
                     moved: None,
                 })
@@ -2654,11 +2652,9 @@ async fn should_refuse_on_a_phone_what_is_desktop_only_and_keep_no_register_ther
 }
 
 #[tokio::test]
-async fn should_move_a_restricted_decision_to_the_team_on_the_desktop() {
+async fn should_move_a_local_decision_to_the_team_on_the_desktop() {
     let world = World::signed_in();
-    let local = world
-        .waiting("restricted", restricted(World::filing()))
-        .await;
+    let local = world.waiting("local", kept_local(World::filing())).await;
     let moved = world
         .area
         .move_to_team(
@@ -3190,7 +3186,7 @@ async fn should_emit_every_change_of_both_registers_and_end_the_feed_of_a_hub_re
     settle().await;
 
     world.file("team", World::filing()).await;
-    world.file("local", restricted(World::filing())).await;
+    world.file("local", kept_local(World::filing())).await;
     settle().await;
     let changes = world.events.decision_changes();
     assert!(
@@ -3246,11 +3242,9 @@ async fn should_emit_every_change_of_both_registers_and_end_the_feed_of_a_hub_re
 }
 
 #[tokio::test]
-async fn should_bring_back_a_deferred_restricted_decision_when_its_date_has_come() {
+async fn should_bring_back_a_deferred_local_decision_when_its_date_has_come() {
     let world = World::signed_in();
-    let local = world
-        .waiting("restricted", restricted(World::filing()))
-        .await;
+    let local = world.waiting("local", kept_local(World::filing())).await;
     let id = local.decision.id.clone();
     // Put aside until a moment from now.
     let until = chrono::Utc::now() + chrono::TimeDelta::milliseconds(300);

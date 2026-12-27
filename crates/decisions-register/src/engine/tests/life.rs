@@ -466,8 +466,8 @@ fn should_keep_each_kind_of_decision_in_its_own_store() {
         service.file_decision(
             &mac("ana"),
             FileDecisionRequest {
-                key: key("restricted-1"),
-                filing: restricted_filing(),
+                key: key("local-filing-1"),
+                filing: local_filing(),
                 thread: None,
                 moved: None,
             },
@@ -495,17 +495,17 @@ fn should_keep_each_kind_of_decision_in_its_own_store() {
     assert_eq!(error.problems[0].field, "visibility");
 
     // The same engine, with local ids. Nobody is on a list there.
-    let mut restricted = restricted_filing();
-    restricted.links = vec![NewLink::blocks(LinkTarget::pull_request(
+    let mut kept_local = local_filing();
+    kept_local.links = vec![NewLink::blocks(LinkTarget::pull_request(
         repo("dashpay/platform"),
         9,
     ))];
-    let filed = file(&on_the_mac, &mac("sam"), "secret", restricted, 0);
+    let filed = file(&on_the_mac, &mac("sam"), "secret", kept_local, 0);
     assert_eq!(filed.decision.id.as_str(), "L-1");
-    assert_eq!(filed.decision.visibility, Visibility::Restricted);
+    assert_eq!(filed.decision.visibility, Visibility::Local);
     let graded = grade(&on_the_mac, &mac("sam"), &filed.decision.id, 5);
     assert_eq!(graded.decision.status, Status::NeedsYou);
-    // A restricted decision never plans a comment.
+    // A local decision never plans a comment.
     let actions = decide(&on_the_mac, &graded, "A", 6);
     assert!(actions.is_empty());
     let jobs = on_the_mac

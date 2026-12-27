@@ -192,8 +192,8 @@ fn moving_arguments(preview: bool) -> Value {
 fn visibility_property() -> Value {
     json!({
         "type": "string",
-        "enum": ["team", "restricted"],
-        "description": "Who may see it. `restricted` keeps it on this computer only: use it for anything that touches a finding that is not public. `team` sends it to the team's register. When you cannot tell, leave it out or say `restricted`: without this, the filing's own `visibility` is used, and without that it is restricted.",
+        "enum": ["team", "local"],
+        "description": "Who may see it. `local` keeps it on this computer only: use it for anything that touches a finding that is not public. `team` sends it to the team's register. When you cannot tell, leave it out or say `local`: without this, the filing's own `visibility` is used, and without that it is local.",
     })
 }
 
@@ -475,7 +475,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "decisions_guide",
-            description: "When to file a decision and when not to, how to file one well, when to keep it restricted, and what to do after filing. Read it once before the first filing.",
+            description: "When to file a decision and when not to, how to file one well, when to keep it local, and what to do after filing. Read it once before the first filing.",
             input_schema: arguments(vec![], &[], vec![]),
         },
         Tool {

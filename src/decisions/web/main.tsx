@@ -1,6 +1,6 @@
 // The Decisions web page: the area alone, on the HTTP backend of the
 // decisions service that serves it, signed in with the service's cookie.
-// No pull request lists, no runner switch, no restricted decisions. In a
+// No pull request lists, no runner switch, no local decisions. In a
 // development browser, `decisions.html?mock=1` uses the mock backend instead
 // (`&decisionsState=signedOut` and the rest work there too).
 

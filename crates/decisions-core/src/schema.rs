@@ -1691,7 +1691,7 @@ mod tests {
             schema["$defs"]["Visibility"]["oneOf"]
                 .as_array()
                 .map(Vec::len),
-            Some(2)
+            Some(3)
         );
         // How much thought grading needs is one of three plain words, and
         // a filing that leaves it out means `full`.
@@ -1757,7 +1757,7 @@ mod tests {
         let schema = decision_schema();
         assert_eq!(
             schema["$defs"]["DecisionId"]["pattern"],
-            "^[DL]-[1-9][0-9]*$"
+            "^[DSL]-[1-9][0-9]*$"
         );
         assert_eq!(
             schema["$defs"]["Scores"]["properties"]["fit"]["maximum"],

@@ -336,9 +336,21 @@ owns:
 
 - **The record**: `Decision` and its options, links, outcome and latest
   grading (`decision.rs`, `link.rs`, `outcome.rs`, `filing.rs`), and the
-  checked ids (`ids.rs`). `D-<number>` is a decision in the team's service,
-  `L-<number>` one in a restricted store on one computer; a restricted
-  decision never gets a `D-` id and never produces a comment.
+  checked ids (`ids.rs`). The letter says who can read it (`Visibility`):
+  `D-<number>` is a team decision and `S-<number>` a restricted one, both
+  in the team's service and numbered in one row; `L-<number>` is one in a
+  local store on one computer. A decision keeps its number whatever its
+  type, so two ids are equal when store and number are (`D-57 == S-57`);
+  `DecisionId::typed` writes the letter, and `DecisionId::key` is the one
+  spelling a store files its rows under. Only a team decision
+  (`Decision::is_the_teams`) ever produces a comment on GitHub or shows in
+  the roadmap or the feed, and it never names a restricted or a local one.
+- **Who may read a decision**: `Decision::may_read` is the one rule. A
+  restricted one is read by DCG team members (`Person::dcg`, which an admin
+  sets), its decider and whoever filed it. To anyone else there is none:
+  every call answers "not found", in the words of one never filed. A
+  program says which types it can read in the header `TYPES_HEADER`; one
+  that does not send it is answered as if there were no restricted ones.
 - **The status rules**: `status::check_transition` is the one table of
   moves, `Decision::check_move` adds who may make each (only the decider
   records an outcome), and `edit.rs` holds every way a stored decision
@@ -373,7 +385,7 @@ owns:
   counted through the decisions that wait on it; the level that follows; and
   the order of "Needs me". `ListOrder::compare` (`api/decisions.rs`) is
   every order a list of decisions can have: `importance` (Needs me's,
-  `compare_ranked`: the team's decisions before the restricted `L-` ones,
+  `compare_ranked`: the team's decisions before the local `L-` ones,
   then the higher level, then the lower number; what a decision frees and
   its date count only through the level),
   `recent`, and `frees` (the most work freed first, then Needs me's). The
@@ -787,7 +799,7 @@ owns:
   mention nobody and hide no link behind other words (a bare web address
   still shows as one). `Detail::Brief` leaves every word of the record
   out. Only the
-  team's service sends nudges, and nothing of a restricted decision is
+  team's service sends nudges, and nothing of a local decision is
   ever in one. Its JSON is pinned by `tests/fixtures/nudge-settings.json`,
   which `nudge/wire.rs` builds through the rules.
 - **Agent devices** (`agent.rs`): a device is a person's own, an agent's,
@@ -812,7 +824,7 @@ owns:
   for the level as of now, the `closed_at` of a question and of an
   expectation, and `roadmap::way`'s `*_is_tied`, which `in_the_way`
   also uses): open ones, and closed ones
-  for `closedWithinDays` (14, at most 90). A restricted decision is never
+  for `closedWithinDays` (14, at most 90). A local decision is never
   in it, whatever store it is built from. GitHub things are keyed
   `owner/name#number` in lower case, to join with the roadmap tool and PR
   Hygiene. It carries no option, grading, note on an answer, history,
@@ -842,7 +854,7 @@ owns:
   started, and there is no nudge about a decision. Closed is final: do not
   add a way back, and do not let an agent answer, defer or resume, without
   a decision of its own.
-- **Moving by an agent** (`moving.rs`): a restricted decision (`L-`) goes
+- **Moving by an agent** (`moving.rs`): a local decision (`L-`) goes
   to the team's register (`D-`) as a copy (`team_filing`), and the one on
   the computer is closed as replaced by it. To the service that is a filing
   like any other, so it cannot hold an agent to a limit: the program that
@@ -856,7 +868,9 @@ owns:
   (`moved_reason`), never in the team's register. `texts` lists every text a
   filing holds and takes it apart by name, so a field added to `NewDecision`
   has to be placed there; the preview and the signs are built on it.
-  `StaysBehind` is what does not go along. The register marks the copy with
+  `StaysBehind` is what does not go along: among it every link to a decision
+  the whole team may not read, a local or a restricted one
+  (`is_not_the_teams`), which a team decision may not name. The register marks the copy with
   `Decision::moved_by_agent` (a `MovedByAgent`: the `L-` id, the device, the
   thread) when `FileDecisionRequest::moved` is set and an agent's device
   makes the call; it is left out of the JSON otherwise, and a person's move
@@ -902,7 +916,7 @@ with the types, and on purpose.
 `crates/decisions-register` is the engine of the decisions register: every
 call of `decisions_core::port`, over one SQLite file, with no HTTP in it.
 Two things use it and so behave the same: the team's web service (ids
-`D-<number>`), and a person's own computer for restricted decisions that
+`D-<number>`), and a person's own computer for local decisions that
 never leave it (ids `L-<number>`), where a command line tool and the app
 call it directly. One engine, two transports.
 
@@ -930,9 +944,21 @@ Rules that must not be broken:
   here: call it.
 - **No clock, no HTTP, no async runtime.** The current time is a parameter
   of every call, so tests run on a fixed clock.
+- **A caller sees only what core lets them read.** `Register::read` and
+  `write` take the caller, and `Ctx` leaves out what they may not read:
+  `Ctx::find` and `Ctx::index` are what an answer is made from. `Ctx::held`
+  and `Ctx::world` see everything and are for the register's own work,
+  never for an answer. What everyone looks at (the roadmap, the feed,
+  expectations, questions, runs) goes through `read_team` and `write_team`,
+  where only team decisions exist. What is kept about a decision (its
+  level, its plan, what its grader is given) is counted with
+  `Ctx::index_around`. A read that goes straight to SQL filters by itself:
+  the log (`rows::events`), the change stream (`Change::restricted_to`),
+  work and the export. `engine/tests/restricted.rs` makes every call as an
+  outsider: add a new call there.
 - **Each kind of decision stays in its store.** A team register refuses a
-  restricted filing, and a restricted draft too, so the text of a
-  restricted decision never reaches the service. A local register refuses
+  local filing, and a local draft too, so the text of a
+  local decision never reaches the service. A local register refuses
   team ones.
 - **Expectations are the team register's only.** `engine/expectations.rs`
   refuses every expectation and team call on a local register
@@ -1217,17 +1243,17 @@ the app and by the `decide` tool so the two cannot drift apart. It owns:
   to this computer, a `.local` name or a Tailscale address. It is a copy
   of the rule in `src-tauri/src/t3/remote/address.rs`, without the private
   LAN ranges.
-- `local.rs`: `LocalRegister`, the restricted register on this computer:
+- `local.rs`: `LocalRegister`, the local register on this computer:
   `decisions_register::Register` with `StoreKind::Local`, each call on a
   blocking thread. It acts as one login, on a device of one kind.
 - `outbox.rs`: `Outbox`, a SQLite file of the filings the service could
   not be reached for. `flush` sends them oldest first.
 - `hub/`: `Hub`, the one object the app and the tool use. It routes by id
-  and visibility (`L-` and `restricted` to this computer, `D-` and `team`
+  and visibility (`L-` and `local` to this computer, `D-` and `team`
   to the service; job, action and draft ids that start with `lj_`, `la_`,
   `li_` to this computer), merges lists from both stores (`hub/merge.rs`
   documents the cursor of a merged list), follows changes in both
-  (`hub/changes.rs`), and moves a restricted decision to the team
+  (`hub/changes.rs`), and moves a local decision to the team
   (`hub/team.rs`).
 - `paths.rs`: where the files are (`decisions/` in the app's config
   folder: `local.sqlite3`, `outbox.sqlite3`, `settings.json`,
@@ -1239,14 +1265,14 @@ the app and by the `decide` tool so the two cannot drift apart. It owns:
 
 Rules that must not be broken:
 
-- **The text of a restricted decision never reaches the service.** A
+- **The text of a local decision never reaches the service.** A
   filing goes where its visibility says, an `L-` id is only ever asked of
   this computer's register, and the one way out is moving it: a person's
   hub runs `Hub::move_to_team` (an agent's is refused by `check_person`),
   an agent's runs `Hub::move_to_team_by_agent`, which asks core's
   `check_move_by_agent` and then asks the service whose token it is, both
   before a word is sent. The two share `carry_to_team`: the filing carries a
-  key made from the restricted decision, so a retry files it once and
+  key made from the local decision, so a retry files it once and
   finishes one that stopped half way. `MoveStopped::reach` says whether the
   team may be able to read it already: never report a lost answer as "not
   moved", and never say of a refused one that the team cannot read it (an
@@ -1395,9 +1421,10 @@ Rules that must not be broken:
   register has no search for them, so `find` reads at most
   `app::FIND_PAGES` pages of 200 and matches words as the register's
   `findDecisions` does (`search.rs`), never as a rule about a record.
-- **Unsure means restricted.** `--team` and `--restricted` win; without
+- **Unsure means local.** `--team` and `--local` (`--restricted` is its old
+  name, and still works, as `restricted` does in a filing) win; without
   them the filing's own `visibility` is used; a filing that does not say
-  is restricted, which is `NewDecision`'s own default. Do not add a
+  is local, which is `NewDecision`'s own default. Do not add a
   default that sends a filing to the team.
 - **A retry files nothing new.** The key is worked out from the thread
   (`T3CODE_THREAD_ID`) and the question unless `--key` is given.
@@ -1846,7 +1873,7 @@ Rules that must not be broken:
 - Meetings: `types.ts` mirrors core's `meeting/` and `api/meetings.rs` (with `MeetingDraftState` for core's draft state, `DraftKind`, `DraftProposal`, `DraftFiling`), and defines `BringInMeetingRequest`, `MeetingQueue`, `MeetingQueueEntry`, `GoogleMeetStatus` and `GoogleReadingSettings` under "Defined by the UI" (mirrored in Rust's `types.rs`). The mock's rules are `mock/meetingEngine.ts`, a port of core's `meeting/mod.rs` (`from_filing`, `check_open`, `filing_for`, `edit`, `confirm`, `discard`, `expire`, `DraftProposal::filing`, `MeetingView::of`); its test rebuilds core's `meeting.json` change by change, so change it together with core. `mock/meetings.ts` holds the made-up data and calls, loaded on first use. Words are in `lib/meetingText.ts`; a test reads core's `label` functions of `MeetingSource`, `DraftKind` and `MeetingDraftState`. The screens show the backend's `MeetingView` as sent: whether a draft can be confirmed as it stands is the backend's `invalid_input`, never worked out in the UI, except that a decision always opens the completion form ("Complete and confirm") and is filed with `visibility: "team"`.
 - Meeting screens: `components/Meetings.tsx` (the list, "Waiting for you" and all; on the desktop "Bring in a meeting" and "On this computer", the queue in `MeetingQueue.tsx`, read again every 10 seconds while it shows), `MeetingRow.tsx`, `MeetingPage.tsx` (the drafting thread's notes as plain text, never markup), `MeetingDraftCard.tsx` (the kind in words, the proposal, the quote, Confirm or "Complete and confirm", Edit, Discard; a settled draft shows only where it ended), `DraftEditForm.tsx`, `CompleteDraftDialog.tsx` (builds the whole filing from the proposal), `BringInMeetingDialog.tsx`, and `GoogleMeetSettings.tsx` in Settings. Navigation `meetings` and `meeting` (`#/meetings`, `#/m/M-4`). In the store: `meetingList`, `meetingDrafts` (the sidebar count), `meetings`, `meetingNotices`, `meetingQueue`; a `meeting` change event reads them again. `features.meetings` shows the screens; `features.bringInMeeting` (desktop app only, never on a phone or the web page) shows bringing in, the queue and Google. Without the team's service the list shows the one line `MEETINGS_NEED_SERVICE`; on the desktop the queue stays below it, because it is on this computer.
 - Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
-- `L-` ids and `visibility: "restricted"` are "Only on this Mac": never offered for sharing, except "Move to the team register" on the desktop.
+- `L-` ids and `visibility: "local"` are "Only on this Mac": never offered for sharing, except "Move to the team register" on the desktop.
 - On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, a question's threads to tell, "Group now", and bringing a meeting in, the meetings on this computer and Google Meet.
 - "Ask the grader" (`components/Questions.tsx`) is read from the history: a comment whose `detail.kind` is `question` or `reply` (core's `CommentKind`). The runner sends the question to the grading's thread and then records it; the grader replies with `decide comment <id> --reply -`. A register refuses a `question` from an agent's tool, and `decide` has no way to post one. The history shows one line for each and keeps their text in the panel.
 - The screens and dialogs are loaded lazily from `App.tsx`; keep the main chunk under 500 kB. The web page loads its dialogs the same way (`web/WebApp.tsx`: `DecisionsDialogs` is a chunk of its own, fetched as the page opens, which keeps the page's main chunk under 500 kB); when that chunk cannot be fetched, a dialog that is asked for says so in one line and the rest of the page stays (`WebApp.notLoaded.test.tsx`). The mock is loaded lazily too: `backend.ts` hands the app a stand-in that loads `mock/mockApi.ts` on its first call (`createLazyMockDecisionsApi`), so nothing in the app's own code may import `mock/` directly. Tests build the mock themselves.

@@ -1,5 +1,5 @@
 //! Edits: every way a stored decision changes, with the rules for who may
-//! make each change and when. The team's service and the restricted local
+//! make each change and when. The team's service and the local
 //! store both change decisions only through these, so they cannot differ.
 //!
 //! An edit either applies completely or leaves the decision untouched. An

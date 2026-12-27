@@ -1,4 +1,4 @@
-//! A copy of a restricted decision that is moved to the team's register:
+//! A copy of a local decision that is moved to the team's register:
 //! what the record and the history say of who moved it, and what filing one
 //! does not set off.
 

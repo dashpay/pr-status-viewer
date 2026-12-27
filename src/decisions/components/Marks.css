@@ -36,7 +36,7 @@
   border-color: color-mix(in srgb, var(--destructive) 45%, transparent);
 }
 /* Dotted, like the other "stays here" marks; the words say it. */
-.dl-restricted { border-style: dotted; color: var(--foreground); }
+.dl-local { border-style: dotted; color: var(--foreground); }
 
 /* A grade: the letter in a small square. */
 .dl-letter {

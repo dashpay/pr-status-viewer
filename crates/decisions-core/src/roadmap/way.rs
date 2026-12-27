@@ -14,7 +14,7 @@
 //! closed ones too, see [`super::slip`]). Only open ones are in its way: a
 //! decision that still waits for its answer, a question that still waits
 //! on one of the two, an expectation that is still between the two. A
-//! restricted decision (an `L-` id) is never tied: the team's register
+//! local decision (an `L-` id) is never tied: the team's register
 //! does not hold it.
 
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::{Epic, IssueRef, Item};
 use crate::decision::Decision;
 use crate::expectation::{About, Expectation};
-use crate::ids::{DecisionId, ExpectationId, QuestionId, StoreKind};
+use crate::ids::{DecisionId, ExpectationId, QuestionId};
 use crate::link::{Direction, LinkTarget};
 use crate::question::Question;
 
@@ -72,10 +72,11 @@ fn blocks(decision: &Decision, anchor: Option<&IssueRef>) -> bool {
     })
 }
 
-/// True when `decision` is tied to `epic`, open or not: a decision of the
-/// team's register that was joined to the epic or blocks its GitHub issue.
+/// True when `decision` is tied to `epic`, open or not: a team decision
+/// that was joined to the epic or blocks its GitHub issue. Everyone reads
+/// the roadmap, so a restricted decision is never tied to one.
 pub fn decision_is_tied(epic: &Epic, decision: &Decision) -> bool {
-    decision.id.store() == StoreKind::Service
+    decision.is_the_teams()
         && (epic.has(&Item::Decision {
             decision: decision.id.clone(),
         }) || blocks(decision, epic.anchor.as_ref()))
@@ -381,9 +382,9 @@ mod tests {
     }
 
     #[test]
-    fn should_never_show_a_restricted_decision() {
-        let mut restricted = waiting(1, Some(7005));
-        restricted.id = DecisionId::local(1);
+    fn should_never_show_a_local_decision() {
+        let mut kept_local = waiting(1, Some(7005));
+        kept_local.id = DecisionId::local(1);
         let mut epic = imported(1, 7005);
         // Even one that somehow got among the items.
         epic.items.push(super::super::Join {
@@ -394,6 +395,11 @@ mod tests {
             at: noon(2026, 12, 18),
             seen: None,
         });
+        assert!(in_the_way(&epic, &[kept_local], &[], &[]).is_empty());
+        // Nor one the service keeps for some people only.
+        let mut restricted = waiting(1, Some(7005));
+        restricted.id = DecisionId::restricted(1);
+        restricted.visibility = crate::decision::Visibility::Restricted;
         assert!(in_the_way(&epic, &[restricted], &[], &[]).is_empty());
     }
 }

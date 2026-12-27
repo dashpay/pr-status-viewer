@@ -116,8 +116,8 @@
       "type": "string"
     },
     "DecisionId": {
-      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a restricted store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
-      "pattern": "^[DL]-[1-9][0-9]*$",
+      "description": "The id of a decision. The letter says who can read it: `D-<number>` is a team decision and `S-<number>` a restricted one, both kept in the team's service, and `L-<number>` is kept in a local store on one person's computer. The number starts at 1 and has no leading zeros. The service numbers its decisions in one row, whatever their type, so `D-57` and `S-57` name the same decision.",
+      "pattern": "^[DSL]-[1-9][0-9]*$",
       "type": "string"
     },
     "DecisionOption": {
@@ -237,7 +237,7 @@
       ]
     },
     "Effect": {
-      "description": "What happens to a link's target for one option.\n\nWithout an entry, a target gets what its kind gets by default. A waiting thread is messaged, a question card is answered, another decision is released, and an issue, epic or pull request gets a comment (never for a restricted decision). Work that has not started is the exception: it is started only for the options that say `run`.",
+      "description": "What happens to a link's target for one option.\n\nWithout an entry, a target gets what its kind gets by default. A waiting thread is messaged, a question card is answered, another decision is released, and an issue, epic or pull request gets a comment (never for a local decision). Work that has not started is the exception: it is started only for the options that say `run`.",
       "oneOf": [
         {
           "description": "Leave the target alone for this option.",
@@ -1375,6 +1375,11 @@
         },
         {
           "const": "restricted",
+          "description": "DCG team members, its decider and whoever filed it. Kept in the team's service, which shows it to nobody else.",
+          "type": "string"
+        },
+        {
+          "const": "local",
           "description": "Only its decider, on their own computer. Never sent to the service. This is the default, so a filing that does not say is kept private.",
           "type": "string"
         }
@@ -1499,7 +1504,7 @@
     },
     "id": {
       "$ref": "#/$defs/DecisionId",
-      "description": "`D-<number>` in the team's service, `L-<number>` in a restricted store on one computer."
+      "description": "`D-<number>` for a team decision and `S-<number>` for a restricted one, both in the team's service; `L-<number>` in a local store on one computer."
     },
     "importance": {
       "$ref": "#/$defs/Importance",

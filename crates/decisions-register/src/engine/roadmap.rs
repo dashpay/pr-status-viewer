@@ -11,7 +11,7 @@
 //! announces the change.
 //!
 //! The roadmap lives only in the team's register: it is the team's shared
-//! plan, so a restricted store on one computer refuses these calls.
+//! plan, so a local store on one computer refuses these calls.
 //! Nothing here reads GitHub or writes to it. What is known of an epic's
 //! issue is what an app reported ([`Register::report_epic_issues`]), and so
 //! is what is known of the issues and pull requests in it
@@ -256,7 +256,7 @@ impl Book {
 }
 
 impl Register {
-    /// Refuses a call about the roadmap on a restricted local register.
+    /// Refuses a call about the roadmap on a local register.
     pub(super) fn roadmap_is_the_teams(&self) -> Result<(), ApiError> {
         match self.kind {
             StoreKind::Service => Ok(()),
@@ -279,7 +279,7 @@ impl Register {
     ) -> Result<RoadmapView, ApiError> {
         caller.gate(port::ReadRoadmap::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.read(now, |ctx| {
+        self.read_team(now, |ctx| {
             let book = Book::load(ctx)?;
             let latest = rows::latest_grouping_run(ctx.conn)?;
             Ok(RoadmapView::read(
@@ -303,7 +303,7 @@ impl Register {
     ) -> Result<EpicResponse, ApiError> {
         caller.gate(port::ReadEpic::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.read(now, |ctx| {
+        self.read_team(now, |ctx| {
             Ok(EpicResponse {
                 epic: Book::load(ctx)?.view(ctx, id)?,
             })
@@ -320,7 +320,7 @@ impl Register {
     ) -> Result<CreateEpicResponse, ApiError> {
         caller.gate(port::CreateEpic::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let mut book = Book::load(ctx)?;
             match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
                 Some(Filed::Epic(id)) => {
@@ -364,7 +364,7 @@ impl Register {
     ) -> Result<UpdateEpicResponse, ApiError> {
         caller.gate(port::UpdateEpic::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let mut book = Book::load(ctx)?;
             let by = Source::person(caller.login.clone());
             let skipped = book.change(ctx, id, request.changes, &by, request.version)?;
@@ -387,7 +387,7 @@ impl Register {
     ) -> Result<JoinEpicResponse, ApiError> {
         caller.gate(port::JoinEpic::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let mut book = Book::load(ctx)?;
             let by = Source::person(caller.login.clone());
             let joined = book.join(
@@ -417,7 +417,7 @@ impl Register {
     ) -> Result<EpicResponse, ApiError> {
         caller.gate(port::LeaveEpic::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let mut book = Book::load(ctx)?;
             let by = Source::person(caller.login.clone());
             book.leave(ctx, id, &request.item, &by, request.version)?;
@@ -438,7 +438,7 @@ impl Register {
     ) -> Result<CategoryResponse, ApiError> {
         caller.gate(port::PutCategory::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let known = rows::categories(ctx.conn)?;
             let category = Category::put(
                 known.iter().find(|category| &category.name == name),
@@ -465,7 +465,7 @@ impl Register {
     ) -> Result<Empty, ApiError> {
         caller.gate(port::RemoveCategory::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             if !rows::remove_category(ctx.conn, name)? {
                 return Err(Fail::not_found(format!("category named {name}")));
             }
@@ -497,7 +497,7 @@ impl Register {
     ) -> Result<ReportEpicIssuesResponse, ApiError> {
         caller.gate(port::ReportEpicIssues::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let problems = request.problems();
             if !problems.is_empty() {
                 return Err(ApiError::invalid(problems).into());
@@ -561,7 +561,7 @@ impl Register {
     ) -> Result<ReportEpicItemsResponse, ApiError> {
         caller.gate(port::ReportEpicItems::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let problems = request.problems();
             if !problems.is_empty() {
                 return Err(ApiError::invalid(problems).into());

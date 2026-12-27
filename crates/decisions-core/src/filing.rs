@@ -55,7 +55,7 @@ pub struct NewDecision {
     pub read_at: Vec<ReadAt>,
     /// When an answer is needed by, if there is a date.
     pub due_at: Option<DateTime<Utc>>,
-    /// Who may see it. Restricted when the filing does not say, so that a
+    /// Who may see it. Local when the filing does not say, so that a
     /// filer who is unsure keeps it private.
     #[serde(default)]
     pub visibility: Visibility,
@@ -99,7 +99,8 @@ impl Decision {
             .map(|(link, number)| link.into_link(LinkId::numbered(number), filed_by.login.clone()))
             .collect();
         let mut decision = Decision {
-            id,
+            // The store gives the number; the type gives the letter.
+            id: id.typed(filing.visibility),
             question: filing.question.trim().to_owned(),
             why_it_matters: filing.why_it_matters.trim().to_owned(),
             decider,
@@ -205,9 +206,9 @@ mod tests {
     }
 
     #[test]
-    fn should_refuse_a_restricted_filing_in_the_service_and_a_team_one_locally() {
+    fn should_refuse_a_local_filing_in_the_service_and_a_team_one_locally() {
         let mut new = filing();
-        new.visibility = Visibility::Restricted;
+        new.visibility = Visibility::Local;
         let problems =
             Decision::from_filing(new.clone(), DecisionId::service(1), filer(), at(0)).unwrap_err();
         assert_eq!(problems.len(), 1);
@@ -216,6 +217,18 @@ mod tests {
 
         let team = filing();
         assert!(Decision::from_filing(team, DecisionId::local(2), filer(), at(0)).is_err());
+    }
+
+    #[test]
+    fn should_write_a_restricted_filing_with_its_own_letter_and_keep_the_number() {
+        let mut new = filing();
+        new.visibility = Visibility::Restricted;
+        let record =
+            Decision::from_filing(new.clone(), DecisionId::service(7), filer(), at(0)).unwrap();
+        assert_eq!(record.id.as_str(), "S-7");
+        let problems =
+            Decision::from_filing(new, DecisionId::local(7), filer(), at(0)).unwrap_err();
+        assert_eq!(problems[0].field, "visibility");
     }
 
     #[test]
@@ -234,7 +247,7 @@ mod tests {
             }"#,
         )
         .unwrap();
-        assert_eq!(new.visibility, Visibility::Restricted);
+        assert_eq!(new.visibility, Visibility::Local);
         assert!(!new.cannot_be_undone);
         assert_eq!(new.grading_depth, GradingDepth::Full);
         assert!(new.links.is_empty());

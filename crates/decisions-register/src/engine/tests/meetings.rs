@@ -269,8 +269,8 @@ fn should_confirm_a_question_and_a_completed_decision() {
 fn should_keep_the_draft_when_its_record_is_refused() {
     let register = team();
     let meeting = hand_in(&register, &mac("sam"), "standup").meeting;
-    let mut restricted = filing();
-    restricted.visibility = decisions_core::Visibility::Restricted;
+    let mut kept_local = filing();
+    kept_local.visibility = decisions_core::Visibility::Local;
     refused(
         register.confirm_meeting_draft(
             &mac("sam"),
@@ -278,7 +278,7 @@ fn should_keep_the_draft_when_its_record_is_refused() {
             &d(3),
             ConfirmMeetingDraftRequest {
                 expected_version: 1,
-                filing: Some(DraftFiling::Decision { filing: restricted }),
+                filing: Some(DraftFiling::Decision { filing: kept_local }),
             },
             december(19),
         ),

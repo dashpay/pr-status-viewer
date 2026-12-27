@@ -193,7 +193,7 @@ export function candidateItem(candidate: GroupingCandidate): EpicItem | null {
       return found ? { kind: candidate.kind, ...found } : null;
     }
     case "decision":
-      return /^[DL]-[1-9][0-9]*$/.test(candidate.ref) ? { kind: "decision", decision: candidate.ref } : null;
+      return /^[DSL]-[1-9][0-9]*$/.test(candidate.ref) ? { kind: "decision", decision: candidate.ref } : null;
     case "question":
       return /^Q-[1-9][0-9]*$/.test(candidate.ref) ? { kind: "question", question: candidate.ref } : null;
     case "expectation":

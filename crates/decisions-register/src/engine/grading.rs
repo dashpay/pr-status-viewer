@@ -59,7 +59,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
         caller.gate(port::SubmitGrading::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             ctx.find(decision)?;
             check_grading_envelope(&request.model, request.read_at.len())?;
             let grading = Grading {
@@ -94,7 +94,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<RegradeResponse, ApiError> {
         caller.gate(port::RequestRegrade::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             ctx.find(decision)?;
             let reason = short_reason(request.reason.as_deref())?;
             let job = ctx.ask_for_grading(decision, &caller.actor(), reason)?;
@@ -120,7 +120,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
         caller.gate(port::CancelGrading::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let decider = ctx.find(decision)?.decider.clone();
             let reason = short_reason(request.reason.as_deref())?;
             let jobs: Vec<GradingJob> = rows::work_of(ctx.conn, decision)?;

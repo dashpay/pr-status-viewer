@@ -198,18 +198,20 @@ pub fn validate_decision(decision: &Decision) -> Vec<Problem> {
 }
 
 /// The problem with keeping a decision of this visibility under this id, if
-/// there is one: a restricted decision lives only in a local store (`L-`
-/// ids) and a team decision only in the service (`D-` ids).
+/// there is one: a local decision lives only in a local store (`L-`
+/// ids), a team decision (`D-`) and a restricted one (`S-`) only in the
+/// service.
 pub fn store_problem(id: &DecisionId, visibility: Visibility) -> Option<Problem> {
     if id.store() == visibility.store() {
         return None;
     }
     let message = match visibility {
-        Visibility::Restricted => {
-            "A restricted decision is kept only on its decider's computer, never in the team's service."
+        Visibility::Local => {
+            "A local decision is kept only on its decider's computer, never in the team's service."
         }
-        Visibility::Team => {
-            "A team decision is kept in the team's service, not in a restricted local store."
+        Visibility::Team => "A team decision is kept in the team's service, not in a local store.",
+        Visibility::Restricted => {
+            "A restricted decision is kept in the team's service, not in a local store."
         }
     };
     Some(Problem::new("visibility", message))
@@ -466,7 +468,7 @@ fn check_target(field: &str, target: &LinkTarget, content: &Content<'_>, problem
 }
 
 /// A decision may not point at itself, and a team decision may not point at
-/// a restricted one: its id would tell the team that the restricted
+/// a local one: its id would tell the team that the local
 /// decision exists.
 fn check_other_decision(
     field: &str,
@@ -477,12 +479,17 @@ fn check_other_decision(
     if content.id == Some(other) {
         problems.add(field, "A decision cannot be linked to itself.");
     }
-    if content.visibility == Visibility::Team && other.store() == StoreKind::Local {
-        problems.add(
-            field,
-            format!("A team decision cannot name the restricted decision {other}."),
-        );
-    }
+    let (this, other_is) = match content.visibility {
+        Visibility::Local => return,
+        Visibility::Team if other.says_restricted() => ("team", "restricted"),
+        Visibility::Team if other.store() == StoreKind::Local => ("team", "local"),
+        Visibility::Restricted if other.store() == StoreKind::Local => ("restricted", "local"),
+        _ => return,
+    };
+    problems.add(
+        field,
+        format!("A {this} decision cannot name the {other_is} decision {other}."),
+    );
 }
 
 /// Checks a prepared brief: every field is needed to start the thread.
@@ -760,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_restricted_ids_out_of_team_decisions() {
+    fn should_keep_local_ids_out_of_team_decisions() {
         let mut new = filing();
         new.visibility = Visibility::Team;
         new.linked_decisions = vec![DecisionId::local(3), DecisionId::service(4)];
@@ -771,8 +778,24 @@ mod tests {
             fields(&validate_filing(&new)),
             vec!["links[0].target.decision", "linkedDecisions[0]"]
         );
-        // A restricted decision may name both kinds.
-        new.visibility = Visibility::Restricted;
+        // A restricted one is on the server too, and named by its letter.
+        let mut other = filing();
+        other.linked_decisions = vec![DecisionId::restricted(3)];
+        assert_eq!(
+            validate_filing(&other)[0].message,
+            "A team decision cannot name the restricted decision S-3."
+        );
+        other.visibility = Visibility::Restricted;
+        assert_eq!(validate_filing(&other), Vec::new());
+        other.linked_decisions = vec![DecisionId::local(3), DecisionId::service(4)];
+        let problems = validate_filing(&other);
+        assert_eq!(problems.len(), 1);
+        assert_eq!(
+            problems[0].message,
+            "A restricted decision cannot name the local decision L-3."
+        );
+        // A local decision may name both kinds.
+        new.visibility = Visibility::Local;
         assert_eq!(validate_filing(&new), Vec::new());
     }
 
@@ -794,7 +817,7 @@ mod tests {
     fn should_tie_the_id_to_the_visibility() {
         let mut record = decision(1);
         assert_eq!(validate_decision(&record), Vec::new());
-        record.visibility = Visibility::Restricted;
+        record.visibility = Visibility::Local;
         assert_eq!(fields(&validate_decision(&record)), vec!["visibility"]);
         record.id = DecisionId::local(1);
         assert_eq!(validate_decision(&record), Vec::new());

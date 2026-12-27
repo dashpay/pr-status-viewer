@@ -194,7 +194,7 @@ describe("the decision page", () => {
     expect(screen.getByRole("button", { name: "Grade on my computer" })).toBeInTheDocument();
   });
 
-  it("should mark a restricted decision and offer to move it to the team register on a desktop", async () => {
+  it("should mark a local decision and offer to move it to the team register on a desktop", async () => {
     const user = userEvent.setup();
     await open("L-3");
     expect(screen.getAllByText("Only on this Mac").length).toBeGreaterThan(0);

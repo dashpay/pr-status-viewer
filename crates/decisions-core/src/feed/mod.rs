@@ -13,7 +13,7 @@
 //! of this crate already holds ([`Decision::waits_on`],
 //! [`Question::waits_on`], [`Expectation::waits_on`], [`Tree::standing`],
 //! [`crate::roadmap::way`]), never stored. Only the team's records are in
-//! it: a restricted decision (an `L-` id) never is, whatever store it is
+//! it: a local decision (an `L-` id) never is, whatever store it is
 //! built from.
 //!
 //! The format is versioned by [`FEED_VERSION`] and pinned by
@@ -426,8 +426,8 @@ impl FeedTarget {
     }
 
     fn decision(id: &DecisionId) -> Option<Self> {
-        // A team record never points a reader at a restricted one.
-        (id.store() == StoreKind::Service).then(|| FeedTarget::Decision {
+        // A team record never points a reader at one they cannot read.
+        (id.store() == StoreKind::Service && !id.says_restricted()).then(|| FeedTarget::Decision {
             id: id.clone(),
             url: None,
         })
@@ -599,22 +599,20 @@ impl FeedFilter {
 /// Every item of the feed that `filter` allows, in the feed's order:
 /// decisions, then questions, then expectations, each by number. `world`
 /// holds every decision, question and expectation of the register, and
-/// `epics` every epic. A restricted decision is left out whatever store
-/// it comes from.
+/// `epics` every epic. A restricted or a local decision is left out,
+/// whatever store it comes from, and counts for nothing in the others.
 pub fn items(
     world: &RoadmapWorld<'_>,
     epics: &[Epic],
     filter: &FeedFilter,
     now: DateTime<Utc>,
 ) -> Vec<FeedItem> {
-    let ranking = importance::Register::new(world.decisions);
+    let ranking =
+        importance::Register::of(world.decisions.iter().filter(|held| held.is_the_teams()));
     let decisions = world
         .decisions
         .iter()
-        .filter(|decision| {
-            decision.store() == StoreKind::Service
-                && decision.visibility.store() == StoreKind::Service
-        })
+        .filter(|decision| decision.is_the_teams())
         .map(|decision| of_decision(decision, &ranking, epics, now));
     let questions = world
         .questions
@@ -944,11 +942,11 @@ pub(crate) mod testing {
         made
     }
 
-    /// L-4, a restricted decision: never in the feed.
-    pub(crate) fn restricted_decision() -> Decision {
+    /// L-4, a local decision: never in the feed.
+    pub(crate) fn local_decision() -> Decision {
         let mut made = decision(4);
         made.id = DecisionId::local(4);
-        made.visibility = Visibility::Restricted;
+        made.visibility = Visibility::Local;
         made
     }
 
@@ -1004,13 +1002,29 @@ pub(crate) mod testing {
         made
     }
 
+    /// S-37, a restricted decision like D-35, which D-35 also waits on:
+    /// never in the feed, and nothing in it counts it.
+    pub(crate) fn restricted_decision() -> Decision {
+        let mut made = waiting_decision();
+        made.id = DecisionId::restricted(37);
+        made.visibility = Visibility::Restricted;
+        made.question = "Is this one ever shown?".to_owned();
+        let link = NewLink::blocks(LinkTarget::Decision {
+            decision: DecisionId::service(35),
+        });
+        let id = made.next_link_id();
+        made.links.push(link.into_link(id, made.decider.clone()));
+        made
+    }
+
     /// Everything above, as a register holds it.
     pub(crate) fn records() -> (Vec<Decision>, Vec<Question>, Vec<Expectation>, Vec<Epic>) {
         (
             vec![
-                restricted_decision(),
+                local_decision(),
                 waiting_decision(),
                 answered_decision(),
+                restricted_decision(),
             ],
             vec![open_question(), answered_question()],
             vec![late_expectation()],
@@ -1047,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn should_hold_the_open_and_the_recently_closed_and_never_a_restricted_decision() {
+    fn should_hold_the_open_and_the_recently_closed_and_never_a_restricted_or_local_decision() {
         let all = read(ReadFeedQuery::default());
         assert_eq!(ids(&all), vec!["D-35", "D-36", "Q-3", "Q-4", "E-7"]);
         let open = read(ReadFeedQuery {

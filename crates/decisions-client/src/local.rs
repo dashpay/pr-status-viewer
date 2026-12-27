@@ -1,4 +1,4 @@
-//! The restricted register on this computer: the same engine the service
+//! The local register on this computer: the same engine the service
 //! runs, over a SQLite file that never leaves the computer.
 //!
 //! The engine is synchronous and does file I/O, so every call runs on a
@@ -17,12 +17,12 @@ use decisions_core::port::{self, Endpoint};
 use decisions_register::{Caller, Register, SqliteStore, StoreError, TickReport};
 use tokio::sync::Notify;
 
-/// The id every program on this computer acts under in the restricted
+/// The id every program on this computer acts under in the local
 /// register, so that the limits that count per computer (two gradings at a
 /// time) count the app and the tool together.
 const THIS_COMPUTER: &str = "this-computer";
 
-/// A call of the contract that the restricted register answers, by running
+/// A call of the contract that the local register answers, by running
 /// the engine.
 pub trait LocalCall:
     Endpoint<Path: Send + 'static, Request: Send + 'static, Response: Send + 'static> + 'static
@@ -60,7 +60,7 @@ macro_rules! local {
             }
         )*
 
-        /// The name of every call the restricted register answers.
+        /// The name of every call the local register answers.
         pub const LOCAL_CALLS: &[&str] = &[$(port::$endpoint::NAME),*];
     };
 }
@@ -111,7 +111,7 @@ local! {
     WhoAmI => |r, c, (), _, _now| r.who_am_i(c);
 }
 
-/// The calls of the contract that the restricted register does not answer,
+/// The calls of the contract that the local register does not answer,
 /// and why: it has no transport, and it belongs to one person.
 pub const NOT_LOCAL: &[&str] = &[
     // The transport's own: there is no service to ask after, and changes
@@ -174,7 +174,7 @@ pub const NOT_LOCAL: &[&str] = &[
     port::StopRoadmapRun::NAME,
     port::ReadQaCoverage::NAME,
     // The feed is what other tools of the team's read of the team's
-    // register. A restricted register has none: nothing of it may reach
+    // register. A local register has none: nothing of it may reach
     // another tool.
     port::ReadFeed::NAME,
     // Slack nudges are sent by the team's service, about expectations and
@@ -195,7 +195,7 @@ pub const NOT_LOCAL: &[&str] = &[
     port::DiscardMeetingDraft::NAME,
 ];
 
-/// The restricted register on this computer.
+/// The local register on this computer.
 #[derive(Debug, Clone)]
 pub struct LocalRegister {
     register: Arc<Register>,
@@ -208,19 +208,19 @@ pub struct LocalRegister {
 fn unavailable(what: impl std::fmt::Display) -> ApiError {
     ApiError::new(
         ErrorCode::Unavailable,
-        format!("The restricted register on this computer could not answer: {what}."),
+        format!("The local register on this computer could not answer: {what}."),
     )
 }
 
 impl LocalRegister {
-    /// Opens the restricted register in the SQLite file at `path`,
+    /// Opens the local register in the SQLite file at `path`,
     /// creating the file (readable by its owner only) when it is not
     /// there. Every call is made as `login`, on a device of `kind`.
     pub fn open(path: &Path, login: Login, kind: DeviceKind) -> Result<Self, StoreError> {
         Self::over(SqliteStore::open(path)?, login, kind)
     }
 
-    /// A restricted register in memory, gone when it is dropped. For
+    /// A local register in memory, gone when it is dropped. For
     /// tests.
     pub fn in_memory(login: Login, kind: DeviceKind) -> Result<Self, StoreError> {
         Self::over(SqliteStore::in_memory()?, login, kind)
@@ -336,7 +336,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::fixtures::{at, filing_for, key, login, restricted};
+    use crate::fixtures::{at, filing_for, kept_local, key, login};
 
     #[test]
     fn should_answer_every_call_of_the_contract_or_say_why_not() {
@@ -347,7 +347,7 @@ mod tests {
         for endpoint in ENDPOINTS {
             assert!(
                 seen.contains(endpoint.name),
-                "{} is neither answered by the restricted register nor listed as not local",
+                "{} is neither answered by the local register nor listed as not local",
                 endpoint.name
             );
         }
@@ -355,7 +355,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_keep_a_restricted_decision_in_its_file() {
+    async fn should_keep_a_local_decision_in_its_file() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("local.sqlite3");
         let filed = {
@@ -366,7 +366,7 @@ mod tests {
                     (),
                     FileDecisionRequest {
                         key: key("first"),
-                        filing: restricted(filing_for("sam")),
+                        filing: kept_local(filing_for("sam")),
                         thread: None,
                         moved: None,
                     },
@@ -436,7 +436,7 @@ mod tests {
                 (),
                 FileDecisionRequest {
                     key: key("first"),
-                    filing: restricted(filing_for("sam")),
+                    filing: kept_local(filing_for("sam")),
                     thread: None,
                     moved: None,
                 },
@@ -492,7 +492,7 @@ mod tests {
             (),
             FileDecisionRequest {
                 key: key("from-the-tool"),
-                filing: restricted(filing_for("sam")),
+                filing: kept_local(filing_for("sam")),
                 thread: None,
                 moved: None,
             },

@@ -222,7 +222,7 @@ export function parseItemInput(text: string, shortIs: "issue" | "pullRequest" = 
   const value = text.trim();
   if (!value) return "Enter what to add: an issue or pull request, or an id such as D-12.";
   const id = value.toUpperCase();
-  if (/^[DL]-[1-9][0-9]*$/.test(id)) return { kind: "decision", decision: id };
+  if (/^[DSL]-[1-9][0-9]*$/.test(id)) return { kind: "decision", decision: id };
   if (/^Q-[1-9][0-9]*$/.test(id)) return { kind: "question", question: id };
   if (/^E-[1-9][0-9]*$/.test(id)) return { kind: "expectation", expectation: id };
   if (/^R-[1-9][0-9]*$/.test(id)) return "An epic cannot belong to another epic.";

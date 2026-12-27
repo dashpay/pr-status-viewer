@@ -314,9 +314,12 @@ pub enum TransitionError {
     /// A decision cannot replace itself.
     #[error("a decision cannot replace itself")]
     ReplacedByItself,
-    /// A team decision cannot point at a restricted one.
-    #[error("a decision in the team register cannot be replaced by a restricted one")]
+    /// A team decision cannot point at a local one.
+    #[error("a decision in the team register cannot be replaced by a local one")]
     ReplacedAcrossStores,
+    /// A team decision cannot point at a restricted one.
+    #[error("a team decision cannot be replaced by a restricted one, which not everyone can read")]
+    ReplacedByRestricted,
 }
 
 /// True when the table of moves has a row from `from` to `to`.
@@ -416,7 +419,7 @@ impl Decision {
     /// On top of [`check_transition`] it checks who is asking (see
     /// [`required_role`]; logins compare without regard to case), that a
     /// decision does not replace itself or point from the team register at
-    /// a restricted decision. A decision goes to its decider as it is: no
+    /// a local decision. A decision goes to its decider as it is: no
     /// grading is needed first.
     pub fn check_move(&self, to: &Status, who: &Login) -> Result<(), TransitionError> {
         check_transition(&self.status, to)?;
@@ -439,6 +442,9 @@ impl Decision {
             }
             if self.store() == StoreKind::Service && by.store() == StoreKind::Local {
                 return Err(TransitionError::ReplacedAcrossStores);
+            }
+            if self.is_the_teams() && by.says_restricted() {
+                return Err(TransitionError::ReplacedByRestricted);
             }
         }
         Ok(())
@@ -772,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn should_refuse_a_decision_replacing_itself_or_pointing_at_a_restricted_one() {
+    fn should_refuse_a_decision_replacing_itself_or_pointing_at_a_local_one() {
         let record = decision(1);
         assert_eq!(
             record.check_move(
@@ -804,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn should_let_a_restricted_decision_be_replaced_by_a_team_one() {
+    fn should_let_a_local_decision_be_replaced_by_a_team_one() {
         let mut record = decision(1);
         record.id = DecisionId::local(1);
         assert_eq!(

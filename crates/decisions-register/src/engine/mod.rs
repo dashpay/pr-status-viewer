@@ -25,6 +25,7 @@ mod runs;
 mod tests;
 mod work;
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -34,7 +35,9 @@ use chrono::{DateTime, Utc};
 use decisions_core::action::Action;
 use decisions_core::agent::{check_call, sees_change};
 use decisions_core::api::{ApiError, ChangeEvent, ChangeKind, DecisionView, DeviceKind, ErrorCode};
-use decisions_core::decision::{Actor, ClosedByAgent, Decision, Level, MovedByAgent, ReadAt};
+use decisions_core::decision::{
+    Actor, ClosedByAgent, Decision, Level, MovedByAgent, ReadAt, Visibility,
+};
 use decisions_core::edit::FieldChange;
 use decisions_core::event::{Event, EventKind};
 use decisions_core::expectation::Expectation;
@@ -79,6 +82,13 @@ pub struct Caller {
     pub kind: DeviceKind,
     /// True when the caller may add and remove people.
     pub admin: bool,
+    /// True when the caller is a DCG team member, who reads every
+    /// restricted decision.
+    pub dcg: bool,
+    /// False for a program from before there were restricted decisions: it
+    /// could not read one, so it is answered as if there were none, also
+    /// about its own person's.
+    pub knows_restricted: bool,
 }
 
 impl Caller {
@@ -90,6 +100,8 @@ impl Caller {
             computer: None,
             kind: DeviceKind::Person,
             admin: false,
+            dcg: false,
+            knows_restricted: true,
         }
     }
 
@@ -101,6 +113,8 @@ impl Caller {
             computer: Some(computer.into()),
             kind: DeviceKind::Person,
             admin: false,
+            dcg: false,
+            knows_restricted: true,
         }
     }
 
@@ -123,6 +137,27 @@ impl Caller {
     pub fn with_admin(mut self) -> Self {
         self.admin = true;
         self
+    }
+
+    /// The same caller as a DCG team member.
+    pub fn with_dcg(mut self) -> Self {
+        self.dcg = true;
+        self
+    }
+
+    /// The same caller through a program that can read restricted decisions,
+    /// or one that cannot.
+    pub fn knowing_restricted(mut self, knows: bool) -> Self {
+        self.knows_restricted = knows;
+        self
+    }
+
+    /// True when the caller may read `decision`, and so learn that it
+    /// exists: core's rule ([`Decision::may_read`]), for a program that can
+    /// read its type at all.
+    pub(crate) fn may_read(&self, decision: &Decision) -> bool {
+        (self.knows_restricted || decision.visibility != Visibility::Restricted)
+            && decision.may_read(&self.login, self.dcg)
     }
 
     /// True when the caller is on a device a tool for agents holds.
@@ -175,6 +210,15 @@ pub struct Change {
     pub event: ChangeEvent,
     /// Set for a change to one person's inbox: only they are told.
     pub only_for: Option<Login>,
+    /// Set for a change to a restricted decision: its decider and whoever
+    /// filed it. They and DCG team members are told, and nobody else.
+    pub restricted_to: Option<[Login; 2]>,
+}
+
+/// Who is told of a change to `decision`, when that is not everyone.
+fn restricted_to(decision: &Decision) -> Option<[Login; 2]> {
+    (decision.visibility == Visibility::Restricted)
+        .then(|| [decision.decider.clone(), decision.filed_by.login.clone()])
 }
 
 impl Change {
@@ -191,7 +235,10 @@ impl Change {
     /// True when `caller` may be told about this change: it is for them,
     /// and core lets a caller on their kind of device see it.
     pub fn visible_to_caller(&self, caller: &Caller) -> bool {
-        self.visible_to(&caller.login) && sees_change(caller.kind, &self.event)
+        let may_read = self.restricted_to.as_ref().is_none_or(|people| {
+            caller.knows_restricted && (caller.dcg || people.contains(&caller.login))
+        });
+        may_read && self.visible_to(&caller.login) && sees_change(caller.kind, &self.event)
     }
 }
 
@@ -232,7 +279,7 @@ impl Register {
     /// A register over `store`. `kind` says which ids it hands out and
     /// which decisions it takes: [`StoreKind::Service`] is the team's
     /// register (`D-` ids, team decisions only), [`StoreKind::Local`] a
-    /// restricted one on a person's computer (`L-` ids, restricted
+    /// local one on a person's computer (`L-` ids, local
     /// decisions only). The kind is noted in the file the first time, and a
     /// file of the other kind is refused.
     pub fn new(mut store: SqliteStore, kind: StoreKind) -> Result<Self, StoreError> {
@@ -302,11 +349,43 @@ impl Register {
         });
     }
 
-    /// Runs a change to decisions as one transaction. Either everything
-    /// `step` did is kept and its changes are sent to subscribers, in
-    /// order, or nothing is.
+    /// Runs a change `caller` makes to decisions as one transaction. Either
+    /// everything `step` did is kept and its changes are sent to
+    /// subscribers, in order, or nothing is. A decision the caller may not
+    /// read is not there for them ([`Ctx::find`]), and counts for nothing
+    /// in what they are answered.
     fn write<T>(
         &self,
+        caller: &Caller,
+        now: DateTime<Utc>,
+        step: impl FnOnce(&mut Ctx<'_>) -> Run<T>,
+    ) -> Result<T, ApiError> {
+        self.transact(Eyes::Caller(caller), now, step)
+    }
+
+    /// The same for a change to what everyone on the team reads (the
+    /// roadmap, expectations, questions): only team decisions are there,
+    /// whoever is calling.
+    fn write_team<T>(
+        &self,
+        now: DateTime<Utc>,
+        step: impl FnOnce(&mut Ctx<'_>) -> Run<T>,
+    ) -> Result<T, ApiError> {
+        self.transact(Eyes::Team, now, step)
+    }
+
+    /// The same for what the register does by itself, over every decision.
+    fn write_as_register<T>(
+        &self,
+        now: DateTime<Utc>,
+        step: impl FnOnce(&mut Ctx<'_>) -> Run<T>,
+    ) -> Result<T, ApiError> {
+        self.transact(Eyes::Register, now, step)
+    }
+
+    fn transact<T>(
+        &self,
+        eyes: Eyes<'_>,
         now: DateTime<Utc>,
         step: impl FnOnce(&mut Ctx<'_>) -> Run<T>,
     ) -> Result<T, ApiError> {
@@ -316,7 +395,12 @@ impl Register {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(Fail::from)?;
         let (out, changes) = {
-            let mut ctx = Ctx::load(&tx, self.kind, now)?;
+            let mut ctx = Ctx::load(&tx, self.kind, now, eyes)?;
+            if matches!(eyes, Eyes::Team) {
+                // No such change stores a decision, so none has to be
+                // counted, and none can slip into an answer.
+                ctx.leave_out_hidden();
+            }
             let out = step(&mut ctx)?;
             ctx.refresh_levels(false)?;
             (out, ctx.changes)
@@ -328,15 +412,37 @@ impl Register {
         Ok(out)
     }
 
-    /// Runs a read over every decision, on one consistent view of the file.
+    /// Runs a read over every decision `caller` may read, on one consistent
+    /// view of the file. The others are not loaded into it at all.
     fn read<T>(
         &self,
+        caller: &Caller,
+        now: DateTime<Utc>,
+        step: impl FnOnce(&Ctx<'_>) -> Run<T>,
+    ) -> Result<T, ApiError> {
+        self.look(Eyes::Caller(caller), now, step)
+    }
+
+    /// The same for what everyone on the team reads (the roadmap, the
+    /// feed): over the team decisions only, whoever is calling.
+    fn read_team<T>(
+        &self,
+        now: DateTime<Utc>,
+        step: impl FnOnce(&Ctx<'_>) -> Run<T>,
+    ) -> Result<T, ApiError> {
+        self.look(Eyes::Team, now, step)
+    }
+
+    fn look<T>(
+        &self,
+        eyes: Eyes<'_>,
         now: DateTime<Utc>,
         step: impl FnOnce(&Ctx<'_>) -> Run<T>,
     ) -> Result<T, ApiError> {
         let store = self.lock();
         let tx = store.conn.unchecked_transaction().map_err(Fail::from)?;
-        let ctx = Ctx::load(&tx, self.kind, now)?;
+        let mut ctx = Ctx::load(&tx, self.kind, now, eyes)?;
+        ctx.leave_out_hidden();
         Ok(step(&ctx)?)
     }
 
@@ -360,14 +466,34 @@ impl Register {
     }
 }
 
+/// Whose view of the decisions a call has.
+#[derive(Clone, Copy)]
+enum Eyes<'a> {
+    /// The register's own: every decision.
+    Register,
+    /// Everyone's: the team decisions.
+    Team,
+    /// One caller's: those they may read.
+    Caller(&'a Caller),
+}
+
 /// One call in progress: the connection (inside a transaction), every
 /// decision as it stands, and the changes to announce once it is kept.
 pub(crate) struct Ctx<'c> {
     pub(crate) conn: &'c Connection,
     pub(crate) kind: StoreKind,
     pub(crate) now: DateTime<Utc>,
-    /// Every decision, as stored plus what this call has changed.
+    /// Every decision, as stored plus what this call has changed: only
+    /// those the call may see, except in a change a caller makes to
+    /// decisions. That one also has those in `hidden`, because the levels
+    /// are counted over all of them, so it reads through [`Ctx::find`] and
+    /// [`Ctx::index`], never from here, whatever it answers.
     pub(crate) world: Vec<Decision>,
+    /// The decisions of `world` that whoever is calling may not read. To
+    /// them there are none, so nothing in an answer may come from one.
+    hidden: HashSet<DecisionId>,
+    /// False when the calling program cannot read a restricted decision.
+    knows_restricted: bool,
     pub(crate) changes: Vec<Change>,
     next_seq: Option<u64>,
     /// True once this call has stored a decision.
@@ -379,24 +505,82 @@ pub(crate) struct Ctx<'c> {
 const REGISTER_DEVICE: &str = "register";
 
 impl<'c> Ctx<'c> {
-    fn load(conn: &'c Connection, kind: StoreKind, now: DateTime<Utc>) -> Run<Self> {
+    fn load(
+        conn: &'c Connection,
+        kind: StoreKind,
+        now: DateTime<Utc>,
+        eyes: Eyes<'_>,
+    ) -> Run<Self> {
+        let world = rows::load_decisions(conn)?;
+        let sees = |decision: &Decision| match eyes {
+            Eyes::Register => true,
+            Eyes::Team => decision.is_the_teams(),
+            Eyes::Caller(caller) => caller.may_read(decision),
+        };
+        let hidden = world
+            .iter()
+            .filter(|decision| !sees(decision))
+            .map(|decision| decision.id.clone())
+            .collect();
         Ok(Self {
             conn,
             kind,
             now,
-            world: rows::load_decisions(conn)?,
+            world,
+            hidden,
+            knows_restricted: match eyes {
+                Eyes::Caller(caller) => caller.knows_restricted,
+                Eyes::Register | Eyes::Team => true,
+            },
             changes: Vec::new(),
             next_seq: None,
             touched: false,
         })
     }
 
-    /// Every decision, indexed for questions across them.
-    pub(crate) fn index(&self) -> Index<'_> {
-        Index::new(&self.world)
+    /// Forgets the decisions the call may not see, as if there were none.
+    fn leave_out_hidden(&mut self) {
+        let hidden = std::mem::take(&mut self.hidden);
+        self.world.retain(|held| !hidden.contains(&held.id));
     }
 
+    /// Every decision the caller may read, indexed for questions across
+    /// them.
+    pub(crate) fn index(&self) -> Index<'_> {
+        Index::of(
+            self.world
+                .iter()
+                .filter(|decision| !self.hidden.contains(&decision.id)),
+        )
+    }
+
+    /// The index for what is worked out about `decision` and then kept, or
+    /// handed to someone else: the plan of its answer, what its grader is
+    /// given. More people read those than the one calling now, so only what
+    /// all of them may read counts there: around a team decision the other
+    /// team decisions, around a restricted one also those its decider and
+    /// its filer may both read.
+    pub(crate) fn index_around(&self, decision: &Decision) -> Index<'_> {
+        let owners = [&decision.decider, &decision.filed_by.login];
+        Index::of(self.world.iter().filter(|other| {
+            other.is_the_teams()
+                || (!decision.is_the_teams()
+                    && owners.iter().all(|owner| other.may_read(owner, false)))
+        }))
+    }
+
+    /// The decision a caller named. One they may not read is not found, in
+    /// the same words as one that was never filed.
     pub(crate) fn find(&self, id: &DecisionId) -> Run<&Decision> {
+        if self.hidden.contains(id) {
+            return Err(Fail::not_found(format!("decision {id}")));
+        }
+        self.held(id)
+    }
+
+    /// A decision by its id, whoever is calling: for the register's own
+    /// work, never for an answer.
+    pub(crate) fn held(&self, id: &DecisionId) -> Run<&Decision> {
         self.world
             .iter()
             .find(|decision| &decision.id == id)
@@ -459,8 +643,13 @@ impl<'c> Ctx<'c> {
         make: impl FnOnce(EventId) -> Event,
     ) -> Run<Event> {
         let seq = self.next_seq()?;
-        let event = make(self.new_id("e", seq, EventId::parse)?);
-        let version = self.find(id)?.version;
+        let mut event = make(self.new_id("e", seq, EventId::parse)?);
+        let held = self.held(id)?;
+        let version = held.version;
+        let restricted_to = restricted_to(held);
+        // As it is written now, however the caller wrote it.
+        let id = &held.id.clone();
+        event.decision = id.clone();
         rows::insert_event(
             self.conn,
             &NewEvent {
@@ -489,6 +678,7 @@ impl<'c> Ctx<'c> {
                 change,
             },
             only_for: None,
+            restricted_to,
         });
         Ok(event)
     }
@@ -496,7 +686,10 @@ impl<'c> Ctx<'c> {
     /// Announces a change to a decision that is not a line of history.
     pub(crate) fn notify(&mut self, id: &DecisionId, change: ChangeKind) -> Run<()> {
         let seq = self.next_seq()?;
-        let version = self.find(id)?.version;
+        let held = self.held(id)?;
+        let version = held.version;
+        let restricted_to = restricted_to(held);
+        let id = &held.id.clone();
         rows::insert_event(
             self.conn,
             &NewEvent {
@@ -525,6 +718,7 @@ impl<'c> Ctx<'c> {
                 change,
             },
             only_for: None,
+            restricted_to,
         });
         Ok(())
     }
@@ -558,6 +752,7 @@ impl<'c> Ctx<'c> {
                 draft: draft.clone(),
             },
             only_for: Some(owner.clone()),
+            restricted_to: None,
         });
         Ok(())
     }
@@ -592,6 +787,7 @@ impl<'c> Ctx<'c> {
                 version: expectation.version,
             },
             only_for: None,
+            restricted_to: None,
         });
         Ok(())
     }
@@ -627,6 +823,7 @@ impl<'c> Ctx<'c> {
                 version: question.version,
             },
             only_for: None,
+            restricted_to: None,
         });
         Ok(())
     }
@@ -678,6 +875,7 @@ impl<'c> Ctx<'c> {
                 epic: epic.cloned(),
             },
             only_for: None,
+            restricted_to: None,
         });
         Ok(())
     }
@@ -713,6 +911,7 @@ impl<'c> Ctx<'c> {
                 run: run.clone(),
             },
             only_for: None,
+            restricted_to: None,
         });
         Ok(())
     }
@@ -747,6 +946,7 @@ impl<'c> Ctx<'c> {
                 meeting: meeting.clone(),
             },
             only_for: Some(owner.clone()),
+            restricted_to: None,
         });
         Ok(())
     }
@@ -780,6 +980,12 @@ impl<'c> Ctx<'c> {
         filing: NewDecision,
         moved: Option<MovedByAgent>,
     ) -> Run<DecisionId> {
+        if filing.visibility == Visibility::Restricted && !self.knows_restricted {
+            return Err(Fail::refused(
+                ErrorCode::NotAllowed,
+                "This program is too old to read a restricted decision, so it cannot file one. Update it first.",
+            ));
+        }
         let number = rows::next_number(self.conn, Numbered::Decisions)?;
         let id = match self.kind {
             StoreKind::Service => DecisionId::service(number),
@@ -800,13 +1006,45 @@ impl<'c> Ctx<'c> {
             }
         };
         decision.moved_by_agent = moved;
+        self.check_names(&decision)?;
         self.put(decision)?;
-        let filed = self.find(&id)?.clone();
+        let filed = self.held(&id)?.clone();
+        let id = filed.id.clone();
         self.history(&id, ChangeKind::Filed, |event| Event::filed(event, &filed))?;
         // The level counts through every other decision, and the effort of
         // a grading asked for later follows from it.
         self.refresh_levels(true)?;
         Ok(id)
+    }
+
+    /// Refuses a team decision that names a restricted one, however its id
+    /// is written: the team would learn that there is one. One the caller
+    /// may not read is let through as any id that names nothing, so that
+    /// nobody finds one by trying numbers.
+    pub(crate) fn check_names(&self, decision: &Decision) -> Run<()> {
+        if !decision.is_the_teams() {
+            return Ok(());
+        }
+        let linked = decision
+            .linked_decisions
+            .iter()
+            .map(|named| ("linkedDecisions", named));
+        let links = decision.links.iter().filter_map(|link| match &link.target {
+            LinkTarget::Decision { decision } => Some(("links", decision)),
+            _ => None,
+        });
+        for (field, named) in linked.chain(links) {
+            if self
+                .find(named)
+                .is_ok_and(|held| held.visibility == Visibility::Restricted)
+            {
+                return Err(Fail::invalid(
+                    field,
+                    format!("A team decision cannot name the restricted decision {named}."),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Moves a decision to another status through core's rules, with a
@@ -819,7 +1057,7 @@ impl<'c> Ctx<'c> {
         why: Option<&str>,
     ) -> Run<()> {
         let now = self.now;
-        let mut decision = self.find(id)?.clone();
+        let mut decision = self.held(id)?.clone();
         let from = decision.status.clone();
         decision.move_to(to.clone(), &actor.login, now)?;
         self.put(decision)?;
@@ -844,7 +1082,7 @@ impl<'c> Ctx<'c> {
         agent: ClosedByAgent,
     ) -> Run<()> {
         let now = self.now;
-        let mut decision = self.find(id)?.clone();
+        let mut decision = self.held(id)?.clone();
         let from = decision.status.clone();
         let agent = decision.close_by_agent(to.clone(), who, agent, now)?;
         self.put(decision)?;
@@ -872,7 +1110,7 @@ impl<'c> Ctx<'c> {
         actor: &Actor,
         why: Option<&str>,
     ) -> Run<GradingJob> {
-        let decision = self.find(id)?;
+        let decision = self.held(id)?;
         match decision.status {
             Status::Draft | Status::Grading | Status::NeedsYou => {}
             Status::Deferred { .. } => {
@@ -932,7 +1170,7 @@ impl<'c> Ctx<'c> {
     /// straight to its decider are ever in either. A grading job it has
     /// stays and runs.
     pub(crate) fn hand_to_decider(&mut self, id: &DecisionId, actor: &Actor) -> Run<()> {
-        if matches!(self.find(id)?.status, Status::Draft | Status::Grading) {
+        if matches!(self.held(id)?.status, Status::Draft | Status::Grading) {
             self.move_status(id, Status::NeedsYou, actor, None)?;
         }
         Ok(())
@@ -948,7 +1186,7 @@ impl<'c> Ctx<'c> {
         let number = rows::next_number(self.conn, Numbered::Jobs)?;
         let job = GradingJob::for_decision(
             self.new_id("j", number, JobId::parse)?,
-            self.find(id)?,
+            self.held(id)?,
             run_by,
             self.now,
         );
@@ -978,7 +1216,7 @@ impl<'c> Ctx<'c> {
     /// other (the version goes up), made by the store as the decider.
     pub(crate) fn sync_read_at(&mut self, id: &DecisionId, actor: &Actor) -> Run<bool> {
         let now = self.now;
-        let decision = self.find(id)?;
+        let decision = self.held(id)?;
         if !decision.is_open() {
             return Ok(false);
         }
@@ -1038,7 +1276,7 @@ impl<'c> Ctx<'c> {
         actor: &Actor,
     ) -> Run<()> {
         let now = self.now;
-        let mut decision = self.find(id)?.clone();
+        let mut decision = self.held(id)?.clone();
         decision.accept_grading(grading.clone(), now)?;
         self.put(decision)?;
         rows::insert_grading(self.conn, id, &grading)?;
@@ -1054,7 +1292,7 @@ impl<'c> Ctx<'c> {
     /// actions has run, and on to "done" when nothing it blocks is left.
     /// Called only after the plan was confirmed.
     pub(crate) fn carry_out_if_finished(&mut self, id: &DecisionId, actor: &Actor) -> Run<()> {
-        if self.find(id)?.status != Status::Decided {
+        if self.held(id)?.status != Status::Decided {
             return Ok(());
         }
         let actions: Vec<Action> = rows::work_of(self.conn, id)?;
@@ -1068,7 +1306,7 @@ impl<'c> Ctx<'c> {
     /// Moves a carried-out decision to "done" when every pull request it
     /// blocks has been seen merged or closed, or it blocks none.
     pub(crate) fn finish_if_landed(&mut self, id: &DecisionId, actor: &Actor) -> Run<()> {
-        let decision = self.find(id)?;
+        let decision = self.held(id)?;
         let landed = decision
             .links
             .iter()
@@ -1091,12 +1329,16 @@ impl<'c> Ctx<'c> {
         if !self.touched && !force {
             return Ok(Vec::new());
         }
-        let index = self.index();
+        // Everyone reads a team decision's level, so only team decisions
+        // count in it.
+        let team = Index::of(self.world.iter().filter(|held| held.is_the_teams()));
+        let all = Index::new(&self.world);
         let changed: Vec<(usize, Level)> = self
             .world
             .iter()
             .enumerate()
             .filter_map(|(position, decision)| {
+                let index = if decision.is_the_teams() { &team } else { &all };
                 let level = index.computed_level(&decision.id, self.now);
                 (level != decision.importance.level).then_some((position, level))
             })

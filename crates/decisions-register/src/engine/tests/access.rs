@@ -45,6 +45,7 @@ fn should_make_the_first_person_an_admin_and_keep_one_admin_always() {
     // Only an admin changes the list.
     let add = |login_text: &str| AddPersonRequest {
         login: login(login_text),
+        dcg: None,
     };
     refused(
         register.add_person(&person("ana"), add("eve"), at(1)),
@@ -83,7 +84,7 @@ fn should_make_the_first_person_an_admin_and_keep_one_admin_always() {
     );
     // With a second admin, the first can go.
     let promoted = register
-        .operator_add_person(&login("ana"), true, at(5))
+        .operator_add_person(&login("ana"), true, None, at(5))
         .unwrap();
     assert!(promoted.admin);
     register
@@ -139,6 +140,8 @@ fn should_hand_out_a_token_once_and_know_its_device_by_it() {
             computer: Some("Ana's Mac Studio".to_owned()),
             kind: DeviceKind::Person,
             admin: false,
+            dcg: false,
+            knows_restricted: true,
         }
     );
     let me = register.who_am_i(&caller).unwrap();
@@ -304,6 +307,7 @@ fn should_shut_a_removed_person_out_everywhere_at_once() {
             &admin(),
             AddPersonRequest {
                 login: login("bob"),
+                dcg: None,
             },
             at(4),
         )

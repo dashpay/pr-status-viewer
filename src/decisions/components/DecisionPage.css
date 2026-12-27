@@ -36,7 +36,7 @@
 .dl-head__facts > div { display: flex; gap: 4px; min-width: 0; }
 .dl-head__facts dt { color: var(--dim); white-space: nowrap; }
 .dl-head__facts dd { margin: 0; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-.dl-head__restricted { margin: 0; font-size: 11.5px; }
+.dl-head__local { margin: 0; font-size: 11.5px; }
 
 /* The actions the viewer may take. */
 .dl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -118,7 +118,7 @@
 }
 :root[data-layout="phone"] .dl-head__facts > div { display: grid; grid-template-columns: 8em minmax(0, 1fr); gap: 10px; }
 :root[data-layout="phone"] .dl-head__facts dt { white-space: normal; }
-:root[data-layout="phone"] .dl-head__restricted,
+:root[data-layout="phone"] .dl-head__local,
 :root[data-layout="phone"] .dl-head__rules,
 :root[data-layout="phone"] .dl-head__depth { font-size: 13px; }
 :root[data-layout="phone"] .dl-notice,

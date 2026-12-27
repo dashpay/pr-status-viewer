@@ -7,10 +7,10 @@
 //!
 //! - [`decision`], [`link`], [`outcome`], [`filing`]: the record.
 //! - [`ids`]: checked identifiers. A decision id says which store it
-//!   belongs to (`D-` the team's service, `L-` a restricted local store).
+//!   belongs to (`D-` the team's service, `L-` a local store).
 //! - [`status`]: the statuses and the one table of allowed moves.
 //! - [`edit`]: every way a stored decision changes, and who may change it.
-//! - [`moving`]: moving a restricted decision to the team's register: what
+//! - [`moving`]: moving a local decision to the team's register: what
 //!   goes along, what stays behind, and which ones an agent may move.
 //! - [`validate`], [`limits`]: what a filing must hold, and the size limits.
 //! - [`importance`]: what a decision holds up, its level, and the order of

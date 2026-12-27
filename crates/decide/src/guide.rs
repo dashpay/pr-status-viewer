@@ -221,7 +221,7 @@ pub fn example_filing() -> Value {
             }
         ],
         "dueAt": null,
-        "visibility": "restricted"
+        "visibility": "local"
     })
 }
 
@@ -254,8 +254,8 @@ mod tests {
         assert!(filing.links.len() >= 2);
         assert!(filing.links.iter().any(|link| !link.on_choice.is_empty()));
         assert!(!filing.read_at.is_empty());
-        // When unsure, restricted: the example says so itself.
-        assert_eq!(filing.visibility, Visibility::Restricted);
+        // When unsure, local: the example says so itself.
+        assert_eq!(filing.visibility, Visibility::Local);
         // Written back, it is the same document: no field is misspelled
         // and silently dropped.
         let written = serde_json::to_value(&filing).unwrap();

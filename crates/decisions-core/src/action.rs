@@ -7,10 +7,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::claim::{Claim, ClaimError, Claimant, Slot, Taking, check_claim, check_holder};
-use crate::decision::{Decision, Visibility};
-use crate::ids::{
-    ActionId, CardId, DecisionId, DeviceId, LinkId, Login, Repo, StoreKind, ThreadId,
-};
+use crate::decision::Decision;
+use crate::ids::{ActionId, CardId, DecisionId, DeviceId, LinkId, Login, Repo, ThreadId};
 use crate::importance::Register;
 use crate::limits::MAX_FAILURE_CHARS;
 use crate::link::{Direction, Effect, LinkTarget, WorkBrief};
@@ -72,7 +70,7 @@ pub enum ActionKind {
         brief: WorkBrief,
     },
     /// Comment on an issue or a pull request, as the decider. Never made
-    /// for a restricted decision.
+    /// for a local decision.
     Comment {
         /// The repository.
         repo: Repo,
@@ -374,7 +372,7 @@ impl ActionPlan {
 /// waiting thread is messaged and a question card is answered, unless the
 /// link says to skip the chosen option. Prepared work is started only when
 /// the link says to run it for the chosen option, and never twice. An
-/// issue, epic or pull request gets a comment, but never for a restricted
+/// issue, epic or pull request gets a comment, but never for a local
 /// decision. Every open decision waiting on this one is released, whichever
 /// of the two the link is written on (`register` supplies the others).
 /// Nothing is planned twice for the same thread, card, issue or decision.
@@ -389,8 +387,7 @@ pub fn plan_actions(
     register: &Register<'_>,
 ) -> ActionPlan {
     let chosen = answer.option_id();
-    let may_comment =
-        decision.visibility == Visibility::Team && decision.store() == StoreKind::Service;
+    let may_comment = decision.is_the_teams();
     let decider = &decision.decider;
     let mut actions: Vec<PlannedAction> = Vec::new();
     let mut releases: Vec<DecisionId> = Vec::new();
@@ -567,6 +564,12 @@ pub fn thread_message(
         lines.push(format!("For this thread: {extra}"));
     }
     lines.push(String::new());
+    if !decision.is_the_teams() {
+        lines.push(format!(
+            "Not everyone may read {id}. Do not name or quote it in a pull request, an issue, a commit or a team decision.",
+            id = decision.id
+        ));
+    }
     lines.push("This thread was waiting on that answer and can carry on.".to_owned());
     lines.join("\n")
 }
@@ -589,6 +592,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::decision::Visibility;
     use crate::link::{NewLink, OnChoice};
     use crate::status::Status;
     use crate::testing::{at, brief, card, decision, device, login, option_id, repo, thread};
@@ -767,7 +771,7 @@ mod tests {
     }
 
     #[test]
-    fn should_never_comment_for_a_restricted_decision() {
+    fn should_never_comment_for_a_local_decision() {
         let links = || {
             vec![
                 waiting_thread("t1"),
@@ -787,10 +791,10 @@ mod tests {
         let team = with_links(1, links());
         assert_eq!(plan(&team, "A").counts().comments, 3);
 
-        let mut restricted = with_links(1, links());
-        restricted.id = DecisionId::local(1);
-        restricted.visibility = Visibility::Restricted;
-        let planned = plan(&restricted, "A");
+        let mut kept_local = with_links(1, links());
+        kept_local.id = DecisionId::local(1);
+        kept_local.visibility = Visibility::Local;
+        let planned = plan(&kept_local, "A");
         assert_eq!(planned.counts().comments, 0);
         assert_eq!(planned.counts().messages, 1);
         assert!(
@@ -800,13 +804,35 @@ mod tests {
                 .any(|action| matches!(action.kind, ActionKind::Comment { .. }))
         );
 
-        // Either sign of a restricted decision is enough.
+        // Either sign of a local decision is enough.
         let mut marked = with_links(1, links());
-        marked.visibility = Visibility::Restricted;
+        marked.visibility = Visibility::Local;
         assert_eq!(plan(&marked, "A").counts().comments, 0);
         let mut local = with_links(1, links());
         local.id = DecisionId::local(1);
         assert_eq!(plan(&local, "A").counts().comments, 0);
+        // A restricted one is on the server, and is as private on GitHub.
+        let mut restricted = with_links(1, links());
+        restricted.id = DecisionId::restricted(1);
+        restricted.visibility = Visibility::Restricted;
+        assert_eq!(plan(&restricted, "A").counts().comments, 0);
+        assert_eq!(plan(&restricted, "A").counts().messages, 1);
+    }
+
+    #[test]
+    fn should_warn_a_thread_that_not_everyone_may_read_the_decision() {
+        let warning = |record: &Decision| {
+            let text = thread_message(record, &Answer::option(option_id("A")), None, None);
+            text.contains("Do not name or quote it in a pull request")
+        };
+        let mut record = decision(1);
+        assert!(!warning(&record));
+        record.id = DecisionId::restricted(1);
+        record.visibility = Visibility::Restricted;
+        assert!(warning(&record));
+        record.id = DecisionId::local(1);
+        record.visibility = Visibility::Local;
+        assert!(warning(&record));
     }
 
     #[test]

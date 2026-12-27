@@ -213,7 +213,7 @@ describe("the roadmap's calls", () => {
     const tryJoin = (item: EpicItem) => refusal(api.joinEpic(segwit.id, { version: segwit.version, item }));
     expect(await tryJoin({ kind: "decision", decision: "D-999" })).toMatchObject({ problems: [{ field: "item", message: "There is no decision D-999." }] });
     expect(await tryJoin({ kind: "decision", decision: "L-3" })).toMatchObject({
-      problems: [{ field: "item", message: "L-3 is a restricted decision on one computer. Only a decision in the team's register can be named here." }],
+      problems: [{ field: "item", message: "L-3 is a local decision, kept on one computer. Only a decision in the team's register can be named here." }],
     });
     expect(await tryJoin({ kind: "question", question: "Q-99" })).toMatchObject({ problems: [{ message: "There is no question Q-99." }] });
     expect(await tryJoin({ kind: "expectation", expectation: "E-99" })).toMatchObject({ problems: [{ message: "There is no expectation E-99." }] });

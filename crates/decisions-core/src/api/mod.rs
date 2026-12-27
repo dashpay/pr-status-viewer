@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 pub use access::{
     AddPersonRequest, CreateDeviceRequest, CreateDeviceResponse, Device, DeviceKind, DeviceToken,
     DevicesResponse, EpicImport, ExportResponse, GradingRecord, HealthResponse, ListDevicesQuery,
-    MeResponse, PeopleResponse, Person, PersonResponse,
+    MeResponse, PeopleResponse, Person, PersonResponse, TYPES, TYPES_HEADER, knows_restricted,
 };
 pub use decisions::{
     AddLinkRequest, AddLinkResponse, AddOptionRequest, CancelGradingRequest, DecisionResponse,

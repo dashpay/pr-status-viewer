@@ -10,7 +10,7 @@
 //! change.
 //!
 //! Questions live only in the team's register: one is always between two
-//! people, so a restricted store on one computer refuses these calls.
+//! people, so a local store on one computer refuses these calls.
 //!
 //! [`NewQuestion::problems`]: decisions_core::question::NewQuestion::problems
 
@@ -100,7 +100,7 @@ pub(super) fn file_question_in(
 }
 
 impl Register {
-    /// Refuses a call about questions on a restricted local register.
+    /// Refuses a call about questions on a local register.
     fn questions_are_the_teams(&self) -> Result<(), ApiError> {
         match self.kind {
             StoreKind::Service => Ok(()),
@@ -121,7 +121,7 @@ impl Register {
     ) -> Result<FileQuestionResponse, ApiError> {
         caller.gate(port::FileQuestion::NAME)?;
         self.questions_are_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
                 Some(Filed::Question(id)) => {
                     let all = rows::load_questions(ctx.conn)?;
@@ -230,7 +230,7 @@ impl Register {
     ) -> Result<QuestionResponse, ApiError> {
         caller.gate(port::MoveQuestion::NAME)?;
         self.questions_are_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let (moved, ()) = change_question(ctx, id, |question| {
                 Ok(question.apply(request.movement, &caller.login, request.version, now)?)
             })?;
@@ -252,7 +252,7 @@ impl Register {
     ) -> Result<ClaimQuestionNoticeResponse, ApiError> {
         caller.gate(port::ClaimQuestionNotice::NAME)?;
         self.questions_are_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let (device, _) = caller.computer()?;
             let (taken, message) = change_question(ctx, id, |question| {
                 Ok(question.claim_notice(&caller.login, device, now)?)
@@ -274,7 +274,7 @@ impl Register {
     ) -> Result<QuestionResponse, ApiError> {
         caller.gate(port::ReleaseQuestionNotice::NAME)?;
         self.questions_are_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let (device, _) = caller.computer()?;
             let (given_back, ()) = change_question(ctx, id, |question| {
                 Ok(question.release_notice(&caller.login, device)?)

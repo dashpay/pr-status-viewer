@@ -4,7 +4,7 @@
 //! Every rule is core's: which records are in it, what each says and in
 //! what order ([`decisions_core::feed`]). The engine loads the records and
 //! the epics on one consistent view of the file, asks core, and pages the
-//! answer. The feed lives only in the team's register: a restricted store
+//! answer. The feed lives only in the team's register: a local store
 //! on one computer refuses the call, so nothing of one ever reaches it.
 
 use chrono::{DateTime, Utc};
@@ -67,7 +67,7 @@ impl Register {
             Some(_) => return Err(Cursor::refused().into()),
         };
         let limit = page_size(query.limit) as usize;
-        self.read(now, |ctx| {
+        self.read_team(now, |ctx| {
             let questions = rows::load_questions(ctx.conn)?;
             let expectations = rows::load_expectations(ctx.conn)?;
             let epics = rows::load_epics(ctx.conn)?;

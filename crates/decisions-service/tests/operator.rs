@@ -27,6 +27,7 @@ fn add(name: &str, admin: bool) -> Operator {
     Operator::Person(PersonCommand::Add {
         login: login(name),
         admin,
+        dcg: None,
     })
 }
 
@@ -48,8 +49,29 @@ fn should_manage_people_from_the_command_line() {
     let (out, _) = command(&db, Operator::Person(PersonCommand::List)).unwrap();
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 2);
-    assert!(lines[0].starts_with("sam\tadmin\tadded "), "{out}");
-    assert!(lines[1].starts_with("ana\tmember\tadded "), "{out}");
+    assert!(lines[0].starts_with("sam\tadmin\t-\tadded "), "{out}");
+    assert!(lines[1].starts_with("ana\tmember\t-\tadded "), "{out}");
+
+    // Who reads every restricted decision is said for each person, and
+    // stays as it was said until it is said again.
+    let dcg = |dcg| {
+        Operator::Person(PersonCommand::Add {
+            login: login("ana"),
+            admin: false,
+            dcg,
+        })
+    };
+    for asked in [Some(true), None] {
+        let (_, notes) = command(&db, dcg(asked)).unwrap();
+        assert_eq!(
+            notes,
+            "ana is on the list and a DCG team member, who reads every restricted decision.\n"
+        );
+    }
+    let (out, _) = command(&db, Operator::Person(PersonCommand::List)).unwrap();
+    assert!(out.contains("ana\tmember\tdcg\tadded "), "{out}");
+    let (_, notes) = command(&db, dcg(Some(false))).unwrap();
+    assert_eq!(notes, "ana is on the list.\n");
 
     // The last admin stays.
     let error = command(

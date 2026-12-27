@@ -183,6 +183,7 @@ The same commands manage people and devices while the service runs:
 
 ```sh
 DECISIONS_DB="$DB" "$BIN" person add <login>          # let a teammate in
+DECISIONS_DB="$DB" "$BIN" person add <login> --dcg true   # a DCG team member: reads restricted decisions
 DECISIONS_DB="$DB" "$BIN" device list                 # every device, with when it was last seen
 DECISIONS_DB="$DB" "$BIN" device revoke <device id>   # a token stops working at once
 ```

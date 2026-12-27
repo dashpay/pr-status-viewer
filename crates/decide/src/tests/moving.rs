@@ -25,7 +25,7 @@ use crate::{mcp, present};
 async fn with(filings: &[NewDecision]) -> World {
     let world = world();
     for filing in filings {
-        world.file(&["--restricted"], filing).await;
+        world.file(&["--local"], filing).await;
     }
     world.service.forget_seen();
     world
@@ -631,9 +631,7 @@ async fn should_check_whose_token_it_is_before_moving() {
     // Set up for this computer only, it can still show a preview.
     let alone = empty_world(Env::default());
     alone.ok(&["setup", "--login", "sam"]).await;
-    alone
-        .file(&["--restricted"], &team_filing("Which host?"))
-        .await;
+    alone.file(&["--local"], &team_filing("Which host?")).await;
     alone
         .ok(&["move", "L-1", "--to", "team", "--preview"])
         .await;

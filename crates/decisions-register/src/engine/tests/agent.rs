@@ -364,6 +364,7 @@ fn attempt(
                 caller,
                 AddPersonRequest {
                     login: login("eve"),
+                    dcg: None,
                 },
                 now,
             )
@@ -1116,8 +1117,8 @@ fn should_know_an_agents_device_by_its_token_and_show_its_kind() {
 }
 
 #[test]
-fn should_refuse_an_agent_on_a_restricted_local_register_too() {
-    // The tool calls the engine directly for restricted decisions, as an
+fn should_refuse_an_agent_on_a_local_register_too() {
+    // The tool calls the engine directly for local decisions, as an
     // agent's device: the same table holds there.
     let register = local();
     let agent = tool("sam");
@@ -1126,7 +1127,7 @@ fn should_refuse_an_agent_on_a_restricted_local_register_too() {
             &agent,
             FileDecisionRequest {
                 key: key("key-local-0000"),
-                filing: restricted_filing(),
+                filing: local_filing(),
                 thread: Some(thread("t-agent")),
                 moved: None,
             },

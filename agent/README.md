@@ -105,8 +105,8 @@ stays where you pasted it until you remove it.
 - **Agents close only what you ask:** file another test decision, and ask the
   thread to withdraw it. PR Status shows it as "Closed by an agent", with the
   reason. A decision you did not name stays open.
-- **Agents move only what you name:** file a restricted test decision, and ask the
-  thread to move it to the team. It should read a preview first, then end with
+- **Agents move only what you name:** file a test decision that stays on this
+  computer (`L-<n>`), and ask the thread to move it to the team. It should read a preview first, then end with
   `Decision D-<n>, moved from L-<n>: ...`. Ask for another whose text says "this
   finding is not public": it should come back to you before it moves it.
 - **Agents do not over-file:** few decisions marked "not a decision", and few

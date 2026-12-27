@@ -262,7 +262,7 @@ pub fn check_call(kind: DeviceKind, call: &str) -> Result<(), ApiError> {
 /// Refuses `step` to anyone but a person on a device of their own. For a
 /// step that is not one call of the contract, so that [`AGENT_ACCESS`] has
 /// no row for it: a program that offers one asks here before it reads or
-/// sends anything. `moveToTeam`, which takes a restricted decision off the
+/// sends anything. `moveToTeam`, which takes a local decision off the
 /// computer it is on, is one.
 pub fn check_person(kind: DeviceKind, step: &str) -> Result<(), ApiError> {
     match kind {

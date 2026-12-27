@@ -136,9 +136,9 @@ describe("compareViews", () => {
     expect(sorted(views)).toEqual(["D-5", "D-2", "D-3", "D-4", "D-10", "D-1"]);
   });
 
-  it("should put restricted decisions below every decision of the team", () => {
-    const views = [view("L-2", "low"), view("D-7", "low"), view("L-1", "critical", 5), view("D-9", "high", 2)];
-    expect(sorted(views)).toEqual(["D-9", "D-7", "L-1", "L-2"]);
+  it("should put team decisions first, then restricted ones, then local ones", () => {
+    const views = [view("L-2", "low"), view("D-7", "low"), view("L-1", "critical", 5), view("S-4", "critical", 5), view("D-9", "high", 2)];
+    expect(sorted(views)).toEqual(["D-9", "D-7", "S-4", "L-1", "L-2"]);
   });
 
   it("should still put what frees the most first in the order that asks for it", () => {

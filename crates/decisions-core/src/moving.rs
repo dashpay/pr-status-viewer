@@ -1,6 +1,6 @@
 //! Moving a decision from the register on one computer to the team's.
 //!
-//! A restricted decision (`L-3`) is kept on its decider's computer, and its
+//! A local decision (`L-3`) is kept on its decider's computer, and its
 //! text never reaches the team's service by itself. Moving it files a copy
 //! there (`D-7`) and closes the one on the computer as replaced by it. It
 //! cannot be taken back: someone may have read it before anyone notices.
@@ -23,11 +23,11 @@ use crate::link::{Direction, Effect, LinkTarget, NewLink, WorkBrief};
 use crate::status::{DeferUntil, Status};
 use crate::validate::Problem;
 
-/// The restricted decision as a team filing: its question, options (each
+/// The local decision as a team filing: its question, options (each
 /// kept as it stands), links, picks and "read at" references. What a
 /// store gives is left behind (the id, the status, the grading, the
-/// history), and so is everything that names another restricted
-/// decision, which a team decision may not point at.
+/// history), and so is everything that names a decision the whole team may
+/// not read ([`is_not_the_teams`]), which a team decision may not point at.
 pub fn team_filing(decision: &Decision) -> NewDecision {
     NewDecision {
         question: decision.question.clone(),
@@ -42,7 +42,7 @@ pub fn team_filing(decision: &Decision) -> NewDecision {
         links: decision
             .links
             .iter()
-            .filter(|link| local_decision(&link.target).is_none())
+            .filter(|link| hidden_decision(&link.target).is_none())
             .map(|link| NewLink {
                 target: link.target.clone(),
                 direction: link.direction,
@@ -52,7 +52,7 @@ pub fn team_filing(decision: &Decision) -> NewDecision {
         linked_decisions: decision
             .linked_decisions
             .iter()
-            .filter(|id| id.store() != StoreKind::Local)
+            .filter(|id| !is_not_the_teams(id))
             .cloned()
             .collect(),
         read_at: decision.read_at.clone(),
@@ -61,10 +61,18 @@ pub fn team_filing(decision: &Decision) -> NewDecision {
     }
 }
 
-/// The restricted decision a link points at, when it points at one.
-fn local_decision(target: &LinkTarget) -> Option<&DecisionId> {
+/// True for the id of a decision the whole team may not read, as far as the
+/// id says: a local one (`L-4`), and a restricted one (`S-13`), which the
+/// team's register shows to some people only. One written `D-13` may have
+/// become restricted since: the register looks, and refuses the filing.
+fn is_not_the_teams(id: &DecisionId) -> bool {
+    id.store() == StoreKind::Local || id.says_restricted()
+}
+
+/// The decision a link points at, when the whole team may not read it.
+fn hidden_decision(target: &LinkTarget) -> Option<&DecisionId> {
     match target {
-        LinkTarget::Decision { decision } if decision.store() == StoreKind::Local => Some(decision),
+        LinkTarget::Decision { decision } if is_not_the_teams(decision) => Some(decision),
         _ => None,
     }
 }
@@ -186,7 +194,7 @@ fn repositories(filing: &NewDecision) -> Vec<(String, &Repo)> {
     all
 }
 
-/// Something of a restricted decision that a move leaves on its computer.
+/// Something of a local decision that a move leaves on its computer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "kind",
@@ -209,14 +217,15 @@ pub enum StaysBehind {
         /// What it waits for.
         until: DeferUntil,
     },
-    /// A link to another restricted decision.
+    /// A link to a decision the whole team may not read: a local or a
+    /// restricted one.
     Link {
         /// That decision.
         decision: DecisionId,
         /// Which of the two waits on the other.
         direction: Direction,
     },
-    /// That its answer must agree with another restricted decision's.
+    /// That its answer must agree with such a decision's.
     MustAgree {
         /// That decision.
         decision: DecisionId,
@@ -280,7 +289,7 @@ pub fn stays_behind(decision: &Decision) -> Vec<StaysBehind> {
         });
     }
     for link in &decision.links {
-        if let Some(other) = local_decision(&link.target) {
+        if let Some(other) = hidden_decision(&link.target) {
             stays.push(StaysBehind::Link {
                 decision: other.clone(),
                 direction: link.direction,
@@ -288,7 +297,7 @@ pub fn stays_behind(decision: &Decision) -> Vec<StaysBehind> {
         }
     }
     for other in &decision.linked_decisions {
-        if other.store() == StoreKind::Local {
+        if is_not_the_teams(other) {
             stays.push(StaysBehind::MustAgree {
                 decision: other.clone(),
             });
@@ -298,8 +307,8 @@ pub fn stays_behind(decision: &Decision) -> Vec<StaysBehind> {
     stays
 }
 
-/// A restricted decision that the text of a filing names. The team cannot
-/// open it.
+/// A local or restricted decision that the text of a filing names. Not
+/// everyone on the team can open it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Mention {
@@ -309,11 +318,11 @@ pub struct Mention {
     pub decision: DecisionId,
 }
 
-/// The restricted decisions `text` names, each once: `L-3`, and not the
-/// start of `L-30` or the end of `XL-3`.
-fn local_ids(text: &str) -> Vec<DecisionId> {
+/// The local and restricted decisions `text` names, each once: `L-3` and
+/// `S-13`, and not the start of `L-30` or the end of `XL-3`.
+fn hidden_ids(text: &str) -> Vec<DecisionId> {
     let mut found: Vec<DecisionId> = Vec::new();
-    for (start, _) in text.match_indices(['L', 'l']) {
+    for (start, letter) in text.match_indices(['L', 'l', 'S']) {
         let before = text[..start].chars().next_back();
         if before.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_') {
             continue;
@@ -332,7 +341,7 @@ fn local_ids(text: &str) -> Vec<DecisionId> {
         {
             continue;
         }
-        if let Ok(id) = DecisionId::parse(&format!("L-{digits}"))
+        if let Ok(id) = DecisionId::parse(&format!("{}-{digits}", letter.to_uppercase()))
             && !found.contains(&id)
         {
             found.push(id);
@@ -341,12 +350,13 @@ fn local_ids(text: &str) -> Vec<DecisionId> {
     found
 }
 
-/// Every mention of a restricted decision in the texts of a filing.
+/// Every mention of a local or restricted decision in the texts of a
+/// filing.
 pub fn mentions(filing: &NewDecision) -> Vec<Mention> {
     texts(filing)
         .into_iter()
         .flat_map(|held| {
-            local_ids(held.text)
+            hidden_ids(held.text)
                 .into_iter()
                 .map(move |decision| Mention {
                     place: held.place.clone(),
@@ -479,7 +489,7 @@ pub fn security_signs(filing: &NewDecision) -> Vec<SecuritySign> {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MovePreview {
-    /// The restricted decision.
+    /// The local decision.
     pub id: DecisionId,
     /// Its version now.
     pub version: u64,
@@ -487,7 +497,8 @@ pub struct MovePreview {
     pub filing: NewDecision,
     /// What stays on its computer.
     pub stays_behind: Vec<StaysBehind>,
-    /// Restricted decisions its text names, which the team cannot open.
+    /// Local and restricted decisions its text names, which not everyone on
+    /// the team can open.
     pub mentions: Vec<Mention>,
     /// Wording that suggests it holds something that is not public.
     pub security_signs: Vec<SecuritySign>,
@@ -508,8 +519,9 @@ impl MovePreview {
     }
 }
 
-/// The team decision that took this one's place, when a move (or a person
-/// who said so) already put one there. Moving it again sends nothing.
+/// The decision in the team's register that took this one's place, when a
+/// move (or a person who said so) already put one there. Moving it again
+/// sends nothing.
 pub fn already_moved(decision: &Decision) -> Option<&DecisionId> {
     match &decision.status {
         Status::Replaced { by } if by.store() == StoreKind::Service => Some(by),
@@ -597,7 +609,7 @@ fn said_problem(id: &DecisionId, said: &str) -> Option<Problem> {
             ),
         ));
     }
-    (!local_ids(said).contains(id)).then(|| {
+    (!hidden_ids(said).contains(id)).then(|| {
         Problem::new(
             "personSaid",
             format!(
@@ -653,7 +665,7 @@ pub fn moved_note(decision: &Decision, agent: Option<(&str, Option<&ThreadId>)>)
         }
     };
     format!(
-        "Moved here from a restricted decision on {}'s computer ({}), first filed on {}{by}.",
+        "Moved here from a local decision on {}'s computer ({}), first filed on {}{by}.",
         decision.decider,
         decision.id,
         decision.created_at.format("%Y-%m-%d")
@@ -666,7 +678,7 @@ pub fn moved_note(decision: &Decision, agent: Option<(&str, Option<&ThreadId>)>)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MovedFrom {
-    /// The restricted decision it is a copy of.
+    /// The local decision it is a copy of.
     pub from: DecisionId,
     /// The T3 Code thread that moves it.
     #[serde(default)]
@@ -699,10 +711,10 @@ mod tests {
     use crate::validate::validate_filing;
 
     /// `L-3` for sam to answer, with nothing in it that is not public.
-    fn restricted() -> Decision {
+    fn kept_local() -> Decision {
         let mut held = decision(3);
         held.id = DecisionId::local(3);
-        held.visibility = Visibility::Restricted;
+        held.visibility = Visibility::Local;
         held.links.clear();
         held.linked_decisions.clear();
         held.read_at.clear();
@@ -720,7 +732,7 @@ mod tests {
 
     /// One with a text in every place a filing has one, each its own.
     fn with_every_text() -> (Decision, Vec<&'static str>) {
-        let mut held = restricted();
+        let mut held = kept_local();
         held.question = "The question text?".to_owned();
         held.why_it_matters = "The why text.".to_owned();
         held.area = Some("the-area-text".to_owned());
@@ -786,8 +798,8 @@ mod tests {
     }
 
     #[test]
-    fn should_file_a_copy_for_the_team_without_what_names_a_restricted_one() {
-        let mut held = graded(restricted());
+    fn should_file_a_copy_for_the_team_without_what_names_a_local_one() {
+        let mut held = graded(kept_local());
         held.links = [
             LinkTarget::pull_request(repo("dashpay/platform"), 7),
             LinkTarget::Decision {
@@ -796,6 +808,9 @@ mod tests {
             LinkTarget::Decision {
                 decision: DecisionId::service(5),
             },
+            LinkTarget::Decision {
+                decision: DecisionId::restricted(13),
+            },
         ]
         .into_iter()
         .zip(1..)
@@ -803,7 +818,11 @@ mod tests {
             NewLink::blocked_by(target).into_link(crate::ids::LinkId::numbered(number), sam())
         })
         .collect();
-        held.linked_decisions = vec![DecisionId::local(6), DecisionId::service(7)];
+        held.linked_decisions = vec![
+            DecisionId::local(6),
+            DecisionId::service(7),
+            DecisionId::restricted(14),
+        ];
         held.importance.overridden = Some(LevelOverride {
             level: Level::Critical,
             by: sam(),
@@ -840,12 +859,14 @@ mod tests {
                 "The importance set by hand (Critical). The team's register works it out from the links.",
                 "That it is put aside until the 5.2 release. In the team's register it waits for its decider at once.",
                 "The link that it is blocked by L-4.",
+                "The link that it is blocked by S-13.",
                 "That its answer must agree with L-6's.",
+                "That its answer must agree with S-14's.",
                 "Its history and its comments.",
             ]
         );
         // One with none of that leaves its history all the same.
-        assert_eq!(stays_behind(&restricted()), vec![StaysBehind::History]);
+        assert_eq!(stays_behind(&kept_local()), vec![StaysBehind::History]);
     }
 
     #[test]
@@ -871,21 +892,22 @@ mod tests {
     }
 
     #[test]
-    fn should_find_the_restricted_decisions_a_text_names() {
+    fn should_find_the_local_decisions_a_text_names() {
         assert_eq!(
-            local_ids("See L-3, (l-12) and L-3 again; L-4."),
+            hidden_ids("See L-3, (l-12) and L-3 again; L-4. Not D-5, but S-3."),
             vec![
                 DecisionId::local(3),
                 DecisionId::local(12),
-                DecisionId::local(4)
+                DecisionId::local(4),
+                DecisionId::restricted(3)
             ]
         );
         for text in [
-            "XL-3", "L-3b", "L-", "L-0", "L 3", "D-3", "A-L-3", "L-3_x", "",
+            "XL-3", "L-3b", "L-", "L-0", "L 3", "D-3", "A-L-3", "L-3_x", "s-3", "PS-3", "",
         ] {
-            assert_eq!(local_ids(text), Vec::new(), "{text}");
+            assert_eq!(hidden_ids(text), Vec::new(), "{text}");
         }
-        let mut held = restricted();
+        let mut held = kept_local();
         held.options[1].cons = vec!["It undoes L-9.".to_owned()];
         assert_eq!(
             mentions(&team_filing(&held)),
@@ -898,7 +920,7 @@ mod tests {
 
     #[test]
     fn should_see_wording_that_suggests_something_not_public_in_every_text() {
-        assert_eq!(security_signs(&team_filing(&restricted())), Vec::new());
+        assert_eq!(security_signs(&team_filing(&kept_local())), Vec::new());
         // Whatever place it stands in.
         let (plain, written) = with_every_text();
         assert_eq!(security_signs(&team_filing(&plain)), Vec::new());
@@ -916,7 +938,7 @@ mod tests {
             assert_eq!(signs[0].words, "vulnerability");
         }
         // In the name of a repository too.
-        let mut held = restricted();
+        let mut held = kept_local();
         held.read_at = vec![ReadAt::Commit {
             repo: repo("dashpay/platform-ghsa-1a2b-3c4d"),
             commit: sha('a'),
@@ -929,7 +951,7 @@ mod tests {
     #[test]
     fn should_read_words_however_they_are_written() {
         let found = |text: &str| -> Vec<String> {
-            let mut held = restricted();
+            let mut held = kept_local();
             held.why_it_matters = text.to_owned();
             security_signs(&team_filing(&held))
                 .into_iter()
@@ -965,7 +987,7 @@ mod tests {
 
     #[test]
     fn should_let_an_agent_move_only_its_own_persons_open_decision_as_it_read_it() {
-        let held = restricted();
+        let held = kept_local();
         assert_eq!(allowed(&held, None), Ok(()));
         // One put aside is open.
         let mut aside = held.clone();
@@ -1025,7 +1047,7 @@ mod tests {
 
     #[test]
     fn should_need_the_persons_words_for_one_that_may_not_be_public() {
-        let mut held = restricted();
+        let mut held = kept_local();
         held.why_it_matters = "The finding is not public.".to_owned();
         let error = allowed(&held, None).unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
@@ -1051,7 +1073,14 @@ mod tests {
         );
         // Words that do not name this one do not count: not an empty text,
         // not a plain yes, not one that names another.
-        for said in ["", "  ", "Yes, move it.", "Move L-30.", "Move D-3."] {
+        for said in [
+            "",
+            "  ",
+            "Yes, move it.",
+            "Move L-30.",
+            "Move D-3.",
+            "Move S-3.",
+        ] {
             let error = allowed(&held, Some(said)).unwrap_err();
             assert_eq!(error.problems[0].field, "personSaid", "{said}");
         }
@@ -1063,7 +1092,7 @@ mod tests {
         assert!(error.message.contains("the most is 300"), "{error}");
 
         // Given for one with nothing of the kind, they are held to the same.
-        let plain = restricted();
+        let plain = kept_local();
         assert!(allowed(&plain, Some("Yes.")).is_err());
         assert_eq!(allowed(&plain, Some("Yes, L-3.")), Ok(()));
         // The words cannot make up for another refusal.
@@ -1081,7 +1110,7 @@ mod tests {
         let said = format!("L-3{}", "x".repeat(MAX_PERSON_SAID_CHARS - 3));
         let reason = moved_reason(&to, &who, Some(&said));
         assert!(reason.contains(&said));
-        let mut held = restricted();
+        let mut held = kept_local();
         held.decider = who.clone();
         let agent = ClosedByAgent {
             computer: None,
@@ -1101,11 +1130,11 @@ mod tests {
 
     #[test]
     fn should_say_on_the_team_decision_where_it_came_from_and_who_moved_it() {
-        let held = restricted();
+        let held = kept_local();
         let by_a_person = moved_note(&held, None);
         assert!(
             by_a_person.starts_with(
-                "Moved here from a restricted decision on sam's computer (L-3), first filed on "
+                "Moved here from a local decision on sam's computer (L-3), first filed on "
             ),
             "{by_a_person}"
         );

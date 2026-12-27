@@ -488,7 +488,7 @@ function withoutKind(answer: { kind: "whatsLeft" } & WhatsLeftAnswer): WhatsLeft
 // ---------------------------------------------------------------------------
 // Core's check of a report against its input.
 
-const DECISION_ID = /^[DL]-[1-9][0-9]*$/;
+const DECISION_ID = /^[DSL]-[1-9][0-9]*$/;
 const QUESTION_ID = /^Q-[1-9][0-9]*$/;
 const EXPECTATION_ID = /^E-[1-9][0-9]*$/;
 const EPIC_ID = /^R-[1-9][0-9]*$/;

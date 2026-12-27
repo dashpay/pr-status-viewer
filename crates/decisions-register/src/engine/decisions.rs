@@ -20,6 +20,7 @@ use decisions_core::limits::{
     DEFAULT_FIND_LIMIT, MAX_COMMENT_CHARS, MAX_PAGE_SIZE, MAX_SEARCH_CHARS, MAX_SHORT_REASON_CHARS,
     chars, page_size,
 };
+use decisions_core::link::LinkTarget;
 use decisions_core::port::{self, Endpoint};
 use decisions_core::status::{DeferUntil, ResumeStatus, Status, check_transition};
 use decisions_core::validate::Problem;
@@ -86,7 +87,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<FileDecisionResponse, ApiError> {
         caller.gate(port::FileDecision::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
                 Some(Filed::Decision(id)) => {
                     return Ok(FileDecisionResponse {
@@ -177,7 +178,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<FindDecisionsResponse, ApiError> {
         caller.gate(port::FindDecisions::NAME)?;
-        self.read(now, |ctx| {
+        self.read(caller, now, |ctx| {
             let text = query.text.trim();
             check_search(text)?;
             let Some(search) = text::fts_query(text, false) else {
@@ -212,7 +213,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<Page<DecisionView>, ApiError> {
         caller.gate(port::ListDecisions::NAME)?;
-        self.read(now, |ctx| {
+        self.read(caller, now, |ctx| {
             let limit = page_size(query.limit) as usize;
             let order = query.order.unwrap_or_default();
             let cursor = query.cursor.as_deref().map(Cursor::decode).transpose()?;
@@ -316,7 +317,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
         caller.gate(port::ReadDecision::NAME)?;
-        self.read(now, |ctx| {
+        self.read(caller, now, |ctx| {
             Ok(DecisionResponse {
                 decision: ctx.view(decision)?,
             })
@@ -335,7 +336,7 @@ impl Register {
         // An agent's device may make this call in part: the decider and the
         // importance set by hand stay a person's to change.
         check_changes(caller.kind, &request.changes)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(request.expected_version)?;
             for change in &request.changes {
@@ -346,6 +347,13 @@ impl Register {
                 }
             }
             changed.apply_changes(&request.changes, &caller.login, now)?;
+            if request
+                .changes
+                .iter()
+                .any(|change| matches!(change, FieldChange::LinkedDecisions(_)))
+            {
+                ctx.check_names(&changed)?;
+            }
             ctx.put(changed)?;
             let mut fields: Vec<&str> = Vec::new();
             for change in &request.changes {
@@ -448,7 +456,7 @@ impl Register {
         option: &OptionId,
         edit: impl FnOnce(&mut Decision) -> Result<(), RuleError>,
     ) -> Result<DecisionResponse, ApiError> {
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(expected_version)?;
             edit(&mut changed)?;
@@ -473,11 +481,15 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<AddLinkResponse, ApiError> {
         caller.gate(port::AddLink::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(request.expected_version)?;
             let label = request.link.target.kind_label();
+            let to_a_decision = matches!(request.link.target, LinkTarget::Decision { .. });
             let link = changed.add_link(request.link, &caller.login, now)?;
+            if to_a_decision {
+                ctx.check_names(&changed)?;
+            }
             ctx.put(changed)?;
             let actor = caller.actor();
             ctx.history(decision, ChangeKind::Edited, |event| {
@@ -508,7 +520,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
         caller.gate(port::RemoveLink::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(query.expected_version)?;
             changed.remove_link(link, &caller.login, now)?;
@@ -541,7 +553,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<CommentResponse, ApiError> {
         caller.gate(port::AddComment::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             ctx.find(decision)?;
             let text = request.text.trim();
             if text.is_empty() {
@@ -582,7 +594,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
         caller.gate(port::Defer::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let held = ctx.find(decision)?;
             held.check_version(request.expected_version)?;
             let to = match held.status.deferred(request.until.clone()) {
@@ -620,7 +632,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
         caller.gate(port::Resume::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             ctx.find(decision)?
                 .check_version(request.expected_version)?;
             ctx.bring_back(decision, &caller.actor(), None)?;
@@ -702,22 +714,23 @@ impl Register {
         caller: &Caller,
         decision: &DecisionId,
         expected_version: u64,
-        to: Status,
+        mut to: Status,
         reason: Option<&str>,
         thread: Option<ThreadId>,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             check_reason(reason)?;
             let held = ctx.find(decision)?;
             held.check_version(expected_version)?;
             // A decision can only be replaced by one this store can see,
             // when it is one this store would hold.
-            if let Status::Replaced { by } = &to
+            if let Status::Replaced { by } = &mut to
                 && by.store() == ctx.kind
                 && by != decision
             {
-                ctx.find(by)?;
+                // Written as it is now, so that core sees its type.
+                *by = ctx.find(by)?.id.clone();
             }
             if caller.is_agent() {
                 let agent = ClosedByAgent {
@@ -746,7 +759,7 @@ impl Register {
     /// claim whose lease has run out is simply free for the next computer
     /// that asks.
     pub fn tick(&self, now: DateTime<Utc>) -> Result<TickReport, ApiError> {
-        self.write(now, |ctx| {
+        self.write_as_register(now, |ctx| {
             let due: Vec<(DecisionId, Actor)> = ctx
                 .world
                 .iter()
@@ -792,7 +805,7 @@ impl Ctx<'_> {
     /// again: a grading that went out of date while it was away shows as
     /// out of date until someone asks for another.
     fn bring_back(&mut self, id: &DecisionId, actor: &Actor, why: Option<&str>) -> Run<()> {
-        if self.find(id)?.status.resumed().is_none() {
+        if self.held(id)?.status.resumed().is_none() {
             return Err(Fail::refused(
                 ErrorCode::InvalidTransition,
                 "The decision is not put aside, so there is nothing to bring back.",

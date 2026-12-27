@@ -420,7 +420,10 @@ fn preview_row(
             .map(|one| format!("- {}", one.describe())),
     );
     if !preview.mentions.is_empty() {
-        lines.push("What will make no sense to the team, who cannot open these:".to_owned());
+        lines.push(
+            "What will make no sense to the whole team, since not everyone can open these:"
+                .to_owned(),
+        );
         lines.extend(
             preview
                 .mentions

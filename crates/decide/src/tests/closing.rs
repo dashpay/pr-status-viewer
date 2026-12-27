@@ -25,7 +25,7 @@ async fn with_three() -> World {
         world.file(&["--team"], &team_filing(question)).await;
     }
     world
-        .file(&["--restricted"], &team_filing("Which finding?"))
+        .file(&["--local"], &team_filing("Which finding?"))
         .await;
     world.service.forget_seen();
     world
@@ -277,7 +277,7 @@ async fn should_replace_across_the_registers_only_by_a_decision_that_is_there() 
     let replace = |id: &'static str, by: &'static str| {
         ["replace", id, "--by", by, "--version", "1", "--reason", WHY]
     };
-    // A team decision never names a restricted one, and the reason does
+    // A team decision never names a local one, and the reason does
     // not leave this computer on the way to being refused.
     let failure = world.run(&replace("D-1", "L-1")).await.unwrap_err();
     assert_eq!(failure.exit, Exit::BadInput);

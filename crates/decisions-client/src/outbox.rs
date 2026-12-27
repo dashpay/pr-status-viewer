@@ -612,7 +612,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::fixtures::{at, filing_for, key, restricted, thread};
+    use crate::fixtures::{at, filing_for, kept_local, key, thread};
     use crate::testing::TestService;
 
     fn decision(name: &str) -> QueuedRequest {
@@ -746,11 +746,11 @@ mod tests {
             .enqueue(&service.address(), decision("good"), at(0))
             .await
             .unwrap();
-        // A restricted filing must never have been queued for the service;
+        // A local filing must never have been queued for the service;
         // if one is, the service refuses it, for good.
         let bad = QueuedRequest::Decision(FileDecisionRequest {
             key: key("bad"),
-            filing: restricted(filing_for("sam")),
+            filing: kept_local(filing_for("sam")),
             thread: None,
             moved: None,
         });

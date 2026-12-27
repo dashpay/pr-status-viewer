@@ -277,7 +277,7 @@ export function createMockExpectations(deps: MockExpectationsDeps): MockExpectat
   /** What is wrong with naming a decision from an expectation, if anything. */
   const decisionProblem = (decision: DecisionId): string | null => {
     if (decision.startsWith("L-")) {
-      return `${decision} is a restricted decision on one computer. Only a decision in the team's register can be named here.`;
+      return `${decision} is a local decision, kept on one computer. Only a decision in the team's register can be named here.`;
     }
     return deps.decisionExists(decision) ? null : `There is no decision ${decision}.`;
   };

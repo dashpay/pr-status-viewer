@@ -11,7 +11,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use chrono::Utc;
-use decisions_core::api::{ApiError, DeviceKind, FileDecisionRequest};
+use decisions_core::api::{ApiError, DeviceKind, FileDecisionRequest, TYPES, TYPES_HEADER};
 use decisions_core::decision::{DecisionOption, OptionEffort, OptionSource, Pick, Visibility};
 use decisions_core::filing::NewDecision;
 use decisions_core::ids::{IdempotencyKey, Login, OptionId, Repo, SlackUserId, StoreKind};
@@ -47,7 +47,7 @@ fn register() -> Register {
     let register = Register::new(SqliteStore::in_memory().unwrap(), StoreKind::Service).unwrap();
     for name in ["sam", "ana", "bob"] {
         register
-            .operator_add_person(&login(name), false, Utc::now())
+            .operator_add_person(&login(name), false, None, Utc::now())
             .unwrap();
     }
     register
@@ -179,6 +179,12 @@ impl Call {
 
     pub fn header(mut self, name: header::HeaderName, value: &str) -> Self {
         self.request = self.request.header(name, value);
+        self
+    }
+
+    /// As a program that can read restricted decisions, which says so.
+    pub fn types(mut self) -> Self {
+        self.request = self.request.header(TYPES_HEADER, TYPES);
         self
     }
 
