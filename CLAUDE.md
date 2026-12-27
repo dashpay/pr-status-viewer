@@ -798,7 +798,8 @@ owns:
   `updateDecision` is the only other `Limited` call. Agents cannot answer
   a decision, put one aside or bring it back, settle drafts, manage people
   or devices, or export. A step that is made of open calls and is still a
-  person's asks `check_person` (`Hub::move_to_team` does).
+  person's asks `check_person` (`Hub::move_to_team` does; an agent moves
+  one through a way of its own, see "Moving by an agent" below).
   A call that is added must get a row. Tests in core
   and in the register fail until it has one. `FEED_TOKEN_CALLS` is
   everything a feed token may call: `readFeed`, and nothing else (not
@@ -841,6 +842,27 @@ owns:
   started, and there is no nudge about a decision. Closed is final: do not
   add a way back, and do not let an agent answer, defer or resume, without
   a decision of its own.
+- **Moving by an agent** (`moving.rs`): a restricted decision (`L-`) goes
+  to the team's register (`D-`) as a copy (`team_filing`), and the one on
+  the computer is closed as replaced by it. To the service that is a filing
+  like any other, so it cannot hold an agent to a limit: the program that
+  holds both registers asks core first. `check_move_by_agent` is the whole
+  limit: only a decision its own person decides, only an open one without an
+  answer, only at the version that was read, and, when `security_signs`
+  finds wording that suggests something not public, only with the person's
+  own words that name that decision (`personSaid`). The list of words
+  (`SIGNS`) is wide on purpose and finds only words: say nowhere that it
+  finds every case. The words a person said stay on the computer
+  (`moved_reason`), never in the team's register. `texts` lists every text a
+  filing holds and takes it apart by name, so a field added to `NewDecision`
+  has to be placed there; the preview and the signs are built on it.
+  `StaysBehind` is what does not go along. The register marks the copy with
+  `Decision::moved_by_agent` (a `MovedByAgent`: the `L-` id, the device, the
+  thread) when `FileDecisionRequest::moved` is set and an agent's device
+  makes the call; it is left out of the JSON otherwise, and a person's move
+  sets none. Moving never asks for a grading. Nothing moves from the team
+  back to a computer: do not add that, another destination, or a way to
+  move all of them, without a decision of its own.
 - **Meetings** (`meeting/`): a meeting someone brought in (`M-<number>`)
   and the drafts a thread made of it (`d<number>` within it). `mod.rs` is
   the record and every way it changes (`Meeting::from_filing`, `edit`,
@@ -1219,8 +1241,16 @@ Rules that must not be broken:
 
 - **The text of a restricted decision never reaches the service.** A
   filing goes where its visibility says, an `L-` id is only ever asked of
-  this computer's register, and the one way out is `Hub::move_to_team`,
-  which only a person's hub may run.
+  this computer's register, and the one way out is moving it: a person's
+  hub runs `Hub::move_to_team` (an agent's is refused by `check_person`),
+  an agent's runs `Hub::move_to_team_by_agent`, which asks core's
+  `check_move_by_agent` and then asks the service whose token it is, both
+  before a word is sent. The two share `carry_to_team`: the filing carries a
+  key made from the restricted decision, so a retry files it once and
+  finishes one that stopped half way. `MoveStopped::reach` says whether the
+  team may be able to read it already: never report a lost answer as "not
+  moved", and never say of a refused one that the team cannot read it (an
+  earlier try may have filed it). Nothing of a move is ever queued.
 - **Nothing is sent before the address is checked**, and no redirect is
   followed: a token is never carried to an address the person did not
   give, or in the clear across a network.
@@ -1275,7 +1305,8 @@ Rules that must not be broken:
 to put a decision in the register instead of leaving it as prose. It is a
 front on `decisions_client::Hub` and holds no rule about decisions.
 
-- `cli.rs` is the command line, `app.rs` each command, `mcp.rs` the same
+- `cli.rs` is the command line, `app.rs` each command (`moving.rs` moving
+  one to the team), `mcp.rs` the same
   commands as MCP tools on standard input and output (JSON-RPC 2.0,
   written by hand), `links.rs` how a link is written (and what
   `epic find --item` takes), `keys.rs` the key a filing is made with,
@@ -1315,6 +1346,24 @@ Rules that must not be broken:
   or to get around waiting. Keep all of them saying it.
   `reach::ANSWERING_WORDS` no longer holds these three names, and `close`
   stays on it.
+- **Agents can move a decision to the team when their person asked for that
+  one.** `move` (`decisions_move`) and its preview (`move --preview`,
+  `decisions_move_preview`) are `moving.rs`: `App::move_decisions` and
+  `App::preview_moves`. Each decision is named by its id and the version
+  that was read (`L-3@2`); there is no "all" and no filter, and `--to` is
+  required, with `team` its one value, so that another place can be added
+  without changing a command written today. The hub is asked for one at a
+  time, and each has a result of its own: `moved`, `alreadyMoved`,
+  `notMoved`, `noAnswer`, `notFinished` or `notTried` (after the service
+  stopped answering). A command that did part of it is a `Failure` with a
+  `report`: both are printed, and with `--json` one document holds
+  `decisions` and `error`. The preview asks the service nothing and prints
+  every text as it is, each line set off with `|`. The guide, the skill, the
+  rule in `agent/rules/` and the tools' descriptions say: only when the
+  person asked for that decision to be moved, never on the agent's own
+  judgment, after reading the full text; and one that holds, or may hold, a
+  security finding that is not public only after the person confirmed that
+  one by name. Keep all of them saying it.
 - **Agents can set and move expectations.** `expectation set`
   (`expectations_set`, `App::set_expectation`) sends one `fileExpectation`
   with the thread and a key made from the thread, party, day and words
@@ -1723,6 +1772,7 @@ Rules that must not be broken:
 - State lives in `state/store.ts` (`useDecisions`); without a `DecisionsProvider` the hooks read an inert store, so screens and tests that do not wire the area in see nothing of it. Every edit passes the version the person was looking at; on `version_conflict` the store reads the decision again and keeps one sentence in `notices`.
 - Navigation is `decisionScreen` in the app store (`nav.ts`); the web page mirrors it into the hash (`#/needs-me`, `#/expectations`, `#/questions`, `#/roadmap`, `#/meetings`, `#/goals`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`, `#/m/M-4`, `#/log`, `#/inbox`).
 - A decision an agent closed (`Decision.closedByAgent`, a `ClosedByAgent`, absent on one a person closed) shows "Closed by an agent" (`ClosedByAgentTag` in `Marks.tsx`, on `DecisionRow` and in the head of `DecisionPage`), and its page has "Why it was closed" with the reason, for whom, the device and the thread. The words are `closedByAgentText` and `closedByAgentSource` in `lib/text.ts`, held to core's `ClosedByAgent::label` by its test. The history line is the backend's own. The app sends no `thread` and no reason for a replacement. The mock's D-7 was closed by an agent.
+- A decision an agent moved from its decider's computer (`Decision.movedByAgent`, a `MovedByAgent`, absent otherwise) says so on its page only, as the fact "Moved here" (`movedByAgentText` and `movedByAgentSource` in `lib/text.ts`, held to core's `MovedByAgent::label` by its test): it is still open, and a tag on every row after a clean-up would say little. The app sends no `moved`, so what a person moves carries no mark. The mock's D-23 was moved by an agent.
 - Expectations: `types.ts` mirrors core's `expectation/` and `api/expectations.rs` name for name (`Expectation.setByAgent`, a `SetByAgent`, is absent on one a person set). One an agent set shows "Set by an agent" (`SetByAgentTag` in `Marks.tsx`, on `ExpectationRow` and in the head of `ExpectationPage`, whose facts add "Set by" with the device and the thread); the words are `setByAgentText`, `setByAgentTitle` and `setByAgentSource` in `lib/expectationText.ts`, held to core's `SetByAgent::label` by its test. The exchange and trace name the agent with `Step.setByAgent` and `Explanation.setByAgent`. `stepAgent` uses the record's mark for an older first step. `stepAgentTitle` gives the device and thread next to the visible attribution. The app sends no `thread`. The mock's E-4 was set by an agent (`fromFilingByAgent`) and E-5 has an agent's counter (`applyMoveByAgent`). The mock's rules are `mock/expectationEngine.ts`, a port of core's filing, `moves.rs`, `trace.rs` and `ExpectationView::of`; its test replays core's fixture move by move, so change it together with core. `mock/expectations.ts` holds the made-up data (built through those rules) and the calls; `mockApi.ts` loads it on first use, which keeps it out of the main chunk. The screens show the backend's `ExpectationView` as it is sent: `standing`, `waitsOn`, `criticalForMe`, `moves` and the trace are never worked out in the UI.
 - Expectation screens: `components/Expectations.tsx` (the list; its sections and the ↳ nesting are `lib/expectationList.ts`), `ExpectationRow.tsx`, `ExpectationPage.tsx`, `ExpectationMoves.tsx` ("Your move" and the form of each move that carries text or a date), `NewExpectationDialog.tsx`, "Expectations that need you" at the top of `NeedsMe.tsx`, and Teams in `SettingsDialog.tsx`. Their words are `lib/expectationText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `expectationList`, `needsMeExpectations`, `expectations`, `subExpectations`, `traces`; an `expectation` change event reads them again. When the team's service does not answer, the screens show the one line `EXPECTATIONS_NEED_SERVICE`, never a dialog.
 - Questions: `types.ts` mirrors core's `question/` and `api/questions.rs`, with `Question` in front of the names an expectation also has (`QuestionState`, `QuestionStep`, `QuestionMove`) and `QuestionAnswer` for core's `question::Answer`. The mock's rules are `mock/questionEngine.ts`, a port of core's asking, `moves.rs`, `notice.rs` and `QuestionView::of`; its test replays core's fixture move by move, so change it together with core. `mock/questions.ts` holds the made-up data and the calls, and `mockApi.ts` loads it on first use. The screens show the backend's `QuestionView` as it is sent: `waitsOn`, `needsMe` and `moves` are never worked out in the UI.

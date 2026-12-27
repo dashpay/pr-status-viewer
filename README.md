@@ -484,7 +484,7 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 - **Deciding**: choose an option or give another answer. The sheet shows what the answer will run ("Choosing B messages 1 thread and starts 2 new threads.") before anything is recorded. **Record this answer**, then **Run these now** or **Not now**. A decision marked "cannot be undone" asks you to type the option's letter, or the word `decide`, first.
 - **Goals** (the roadmap by version: each version's epics, how far each has got, and an epic's tasks on a press; see below), **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
-- **Only on this Mac**: restricted decisions are kept on this computer, never sent to the team's service; only you can move one to the team register.
+- **Only on this Mac**: restricted decisions are kept on this computer and never sent to the team's service, unless you move one to the team register or tell an agent to move it (below).
 - **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer", "Draft from meetings on this computer", "Answer “What's left?” on this computer" and "Run QA on this computer" under it (off by default too), Google Meet, people and devices.
 
 **An agent can close a decision for you, when you asked for it.** Tell a thread that works for you which of your decisions no longer matter, and it can withdraw them, mark them "not a decision", or say which decision took their place (`decide withdraw`, `decide not-a-decision`, `decide replace`). It cannot answer one: if you told it your answer in chat, record the answer in PR Status yourself.
@@ -494,6 +494,13 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 - The decision is marked **Closed by an agent** on its row and its page. The page says why, on which device and in which thread, and so does the history. The register takes the device from the token that made the call. What you close yourself never carries the mark.
 - Closing is final, for an agent as for you. Whoever waits on the decision is told nothing: no thread is messaged, nothing is commented on GitHub and no Slack message goes out. A grading that was asked for is cancelled.
 - There is no limit on how many an agent closes in a day.
+
+**An agent can move a decision from this Mac to the team register, when you asked for that one.** Name the decisions (`L-3`), and a thread that works for you can move them (`decide move`). Everyone on the team can read them then, and it cannot be taken back.
+
+- It can move only a decision that is yours to answer and still open, and only at the version it read. You name each one: there is no "all".
+- When the wording suggests something that is not public, such as a security finding, the move is refused until the agent gives your own words that name that decision. They are kept on the decision on this Mac, so you can check them, and are not sent to the team. The check looks for words. It does not find every case, so agents are told to read the full text and to ask you.
+- The question, the options, the picks and the links go along. The gradings, the history, an importance you set by hand and links to other restricted decisions stay here. No grading is asked for.
+- The one on this Mac is closed as replaced by the new one. The new one says **Moved here by an agent** on its page, with the device and the thread, and so does its history.
 
 The decisions service also serves these screens as a web page for teammates who do not run PR Status (`npm run build:decisions-web`, see Development).
 
@@ -1281,6 +1288,15 @@ mark. Do not roll the service or the app back past this release: an older
 one ignores the mark, and loses it the next time it saves that decision.
 The history keeps its own line.
 
+**Upgrading for agents that move decisions to the team.** A new `decide`
+is enough: moving uses calls the service already has. With an older
+service the team decision carries no mark that an agent moved it, only a
+comment that says so, and `decide move` prints a warning. So upgrade the
+service first, then PR Status, then `decide`. An older app shows the
+decision without the mark. Do not roll the service back past this release
+after a move: an older one loses the mark the next time it saves that
+decision.
+
 ### Run it on your own computer
 
 ```sh
@@ -1533,7 +1549,8 @@ prose at the end of a reply. It files decisions and describes them. It can
 never answer one: it has no command for that, and it works with an agent
 token, which the service refuses for an answer anyway. It can close one of
 your open decisions when you asked for it (`decide withdraw`, `decide
-not-a-decision`, `decide replace`). It also reads the
+not-a-decision`, `decide replace`), and move one from this computer to the
+team's register when you asked for that one (`decide move`). It also reads the
 team's expectations, questions and roadmap. It can set an expectation
 in your name (`decide expectation set`) or make a move you authorised
 (`decide expectation move`). The service marks each step an agent makes.
@@ -1568,8 +1585,9 @@ A decision is filed either in the team's register, where teammates can
 read it (`--team`, ids like `D-12`), or on this computer only
 (`--restricted`, ids like `L-3`). Without either flag the filing's own
 `visibility` decides, and a filing that does not say is restricted: when
-unsure, a decision stays on this computer. Only you can move one to the
-team later, in PR Status.
+unsure, a decision stays on this computer. You can move one to the team
+later in PR Status, or name it to an agent and have it moved (`decide
+move`).
 
 When the service cannot be reached, a team filing is kept in an outbox on
 this computer and sent later. Nothing is lost, and sending it twice files
@@ -1597,6 +1615,7 @@ document, also for an error (`{"error": {...}}`).
 | `withdraw` | Takes back a decision that no longer matters, in your name, at the version it read and with a reason. It must be yours to answer and still open. It cannot be opened again | `decide withdraw D-12 --version 3 --reason "The release shipped without it."` |
 | `not-a-decision` | Closes a choice that did not need you, with the same limits. The reason guides agents and the sweep | `decide not-a-decision D-12 --version 3 --reason "The thread could name it itself."` |
 | `replace` | Says that the decision `--by` names took this one's place, with the same limits. `--by` stays as it is | `decide replace D-12 --by D-15 --version 3 --reason "D-15 asks the same with newer facts."` |
+| `move` | Moves decisions you named from this computer to the team's register, each at the version it read. They must be yours to answer and still open. It cannot be taken back. `--preview` sends nothing and shows the exact text the team would read | `decide move L-3@2 L-4@1 --to team` |
 | `draft` | Puts a decision found in prose into the inbox, to confirm or dismiss | `decide draft --thread thr_9 --quote "Should we ship it as it is?" --file draft.json` |
 | `regrade` | Asks for the decision to be graded, the first time or again. It stays with its decider meanwhile | `decide regrade D-12 --reason "The pull request has new commits."` |
 | `gradings` | Lists the gradings asked for that wait for a computer of yours, failed, or run on one now | `decide gradings` |
@@ -1648,11 +1667,31 @@ goes in the agent's last message. The three commands work on both
 registers. A restricted decision can be replaced by a team one, never the
 other way round.
 
+**Moving a decision to the team** needs your instruction, for that
+decision. The agent looks first with `decide move L-3 --to team
+--preview`, which asks the service nothing: it shows every text the team
+would read, what stays on this computer, where the text names another `L-`
+id, and wording that suggests something that is not public. Then `decide
+move L-3@2 L-4@1 --to team` moves each one named, at the version given.
+
+- Each decision has its own result: moved, already moved, not moved, or
+  not tried because the service stopped answering. When not all of them
+  are in the team's register the command exits with the code of the first
+  failure. With `--json` the document then holds both `decisions` and
+  `error`.
+- Making the same move again is safe. It files nothing twice, and it
+  finishes a move that stopped between the two registers.
+- One that may hold something not public needs `--person-said
+  L-3="<what you wrote>"`, in words of yours that name `L-3`.
+- When the service cannot be reached nothing is queued and nothing
+  changes.
+- `--to` names where they go. `team` is the only place today.
+
 The MCP server offers the same as tools: `decisions_find`,
 `decisions_file`, `decisions_read`, `decisions_list`, `decisions_update`,
 `decisions_add_option`, `decisions_add_link`, `decisions_comment`,
 `decisions_withdraw`, `decisions_not_a_decision`, `decisions_replace`,
-`decisions_draft` and `decisions_guide`, and for the other records
+`decisions_move_preview`, `decisions_move`, `decisions_draft` and `decisions_guide`, and for the other records
 `expectations_list`, `expectations_read`, `expectations_trace`,
 `expectations_find`, `expectations_set`, `expectations_move`,
 `questions_list`, `questions_read`, `questions_find`, `epics_list`,
@@ -1711,7 +1750,7 @@ folder.
 | --- | --- |
 | `settings.json` | The service's address and your GitHub login |
 | `agent-token` | The agent token. Read only when no other user of the computer can read it |
-| `local.sqlite3` | The restricted decisions, which never leave this computer |
+| `local.sqlite3` | The restricted decisions, which leave this computer only when one is moved to the team |
 | `outbox.sqlite3` | Filings that wait for the service |
 
 The folder is inside PR Status's own config folder, so that the app and

@@ -1,6 +1,6 @@
 ---
 name: decide
-description: "Put a consequential choice that is the person's to make in the decisions register with the `decide` tool, instead of asking in prose at the end of a reply, and ask a smaller one directly. Use when you reach a design or product direction, a consensus or public-interface question, a trade-off with no clear winner, spending money or time on something nobody asked for, anything that cannot be undone, or anything the person said they want to decide; when you are about to write \"which do you prefer?\", \"waiting on you\" or \"needs your decision\"; and when the answer to a decision arrives in your thread. Also to read the team's expectations, questions and roadmap, such as which epic a pull request belongs to, to set or move an expectation in the person's name, and to close a decision (withdraw it, mark it not a decision, or say which one replaced it) when the person asked for that."
+description: "Put a consequential choice that is the person's to make in the decisions register with the `decide` tool, instead of asking in prose at the end of a reply, and ask a smaller one directly. Use when you reach a design or product direction, a consensus or public-interface question, a trade-off with no clear winner, spending money or time on something nobody asked for, anything that cannot be undone, or anything the person said they want to decide; when you are about to write \"which do you prefer?\", \"waiting on you\" or \"needs your decision\"; and when the answer to a decision arrives in your thread. Also to read the team's expectations, questions and roadmap, such as which epic a pull request belongs to, to set or move an expectation in the person's name, to close a decision (withdraw it, mark it not a decision, or say which one replaced it) when the person asked for that, and to move a decision from this computer (L-3) to the team's register (D-7) when the person asked for that one to be moved."
 ---
 
 # Decide
@@ -180,8 +180,8 @@ A small, complete filing (replace `your-thread-id` with `$T3CODE_THREAD_ID`):
 ## 4. Team or restricted
 
 - **Restricted** is the default (`--restricted`, ids like `L-3`). It stays on this
-  computer and never reaches the team's service. Only the person can move it to
-  the team later.
+  computer and never reaches the team's service. It moves to the team only when
+  the person asks for that one to be moved (section 9).
 - **Team** (`--team`, ids like `D-12`) only when it is clearly fine for the whole
   team to read.
 - Anything touching a security finding that is not public, and anything you
@@ -211,6 +211,7 @@ A small, complete filing (replace `your-thread-id` with `$T3CODE_THREAD_ID`):
   it and the service refuses an agent's token for it. When the person gives
   their answer in chat, ask them to record it in PR Status.
 - Close a decision nobody asked you to close (section 8).
+- Move a decision to the team that the person did not ask you to move (section 9).
 - Run `decide setup` or handle a token. That is the person's step.
 - File a decision to get around an instruction, or to reopen one already answered.
 - Split one real decision into several small ones, or bundle unrelated ones.
@@ -262,13 +263,50 @@ if your own thread or another waits on it, say so in your last message. After a
 lost answer read it: when it is closed and marked with your device and your
 reason, it was done.
 
-## 9. Grading threads
+## 9. Moving a decision to the team
+
+A decision on this computer (`L-3`) can be moved to the team's register, where it
+gets a new id (`D-7`). Everyone on the team can read it then, and it cannot be
+taken back. Move one **only when your person asked for that decision to be
+moved**. Never on your own judgment, and never one they did not name: when they
+ask for "all of them", list what there is and have them name the ones they mean.
+If you think one belongs with the team, say so in your last message and leave it.
+
+1. **Preview it:** `decide move L-3 --to team --preview`. It sends nothing. It
+   shows the exact text the team would read, what stays on this computer
+   (gradings, history, links to other `L-` ids) and where the text names an `L-`
+   id that the team cannot open.
+2. **Read the full text yourself.** If it holds a security finding that is not
+   public, or may, stop: tell your person what in it may not be public, and move
+   it only after they confirm that one by name. The preview points at some
+   wording. It does not find every case, so a clean preview is not a yes.
+3. **Move it at the version you read:** `decide move L-3@2 --to team`. Several at
+   once are written one after the other (`L-3@2 L-4@1`). There is no "all" and no
+   filter.
+4. **One that may not be public** is refused without your person's own words that
+   name it: `--person-said L-3="<what they wrote>"`. Copy what they wrote. Never
+   write it yourself, and never use one answer for another decision. The words are
+   kept on the decision on this computer, where your person sees them, and are not
+   sent to the team.
+5. **Read the result of each one.** One that was refused does not stop the others.
+   Making the same move again is safe: it files nothing twice, and it finishes one
+   that stopped half way.
+6. **Say it:** put every line it prints (`Decision D-7, moved from L-3: ...`) in
+   your last message, and what stayed behind when it matters.
+
+What is refused: a decision somebody else decides, one that is answered or closed,
+and one that changed since you read it. Both decisions say that an agent moved it,
+with your thread. No grading is asked for: do not ask for one yourself. As MCP
+tools they are `decisions_move_preview` and `decisions_move`. Nothing moves from
+the team back to this computer.
+
+## 10. Grading threads
 
 If you were started to grade a decision (you were given a grader input and an
-output schema), follow that brief, not this skill. Do not file, draft, comment or
-close anything.
+output schema), follow that brief, not this skill. Do not file, draft, comment,
+close or move anything.
 
-## 10. Expectations, questions and the roadmap
+## 11. Expectations, questions and the roadmap
 
 The register also holds what people expect of each other by a date (`E-7`),
 plain questions one person asked another (`Q-3`) and the team's roadmap: epics
@@ -394,4 +432,4 @@ to you.
 `--json` on any command prints exactly one JSON document, also for an error. Run
 as an MCP server, the same commands are tools named `decisions_find`,
 `decisions_file` and so on, and `expectations_list`, `questions_find`,
-`epics_find` and so on for the records of section 10.
+`epics_find` and so on for the records of section 11.
