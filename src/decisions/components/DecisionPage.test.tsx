@@ -247,6 +247,26 @@ describe("the decision page", () => {
     expect(screen.getAllByText("This decision changed while you had it open, so it now shows the latest version.").length).toBeGreaterThan(0);
   });
 
+  it("should say that an agent closed it, for whom, from where and why", async () => {
+    await open("D-7");
+    expect(screen.getByText("Closed by an agent").closest(".dl-head__marks")).not.toBeNull();
+    const why = screen.getByRole("region", { name: "Why it was closed" });
+    expect(within(why).getByText("The name is the agent's own call. Nothing waits on it.")).toBeInTheDocument();
+    expect(why).toHaveTextContent("Closed by an agent for you on decide on Sam's Mac, in thread thr_cleanup");
+    // Its history says the same, with the thread beside the person.
+    const line = await screen.findByText(/^Marked as not a decision, through an agent on decide on Sam's Mac\. The name is/);
+    expect(line.closest("li")).toHaveTextContent("QuantumExplorer through thread thr_cleanup");
+    // Closed is final: nothing is offered.
+    expect(screen.queryByRole("group", { name: "Actions" })).toBeNull();
+  });
+
+  it("should not say so of one a person closed", async () => {
+    await open("D-8");
+    expect(screen.getByText("Withdrawn")).toBeInTheDocument();
+    expect(screen.queryByText(/by an agent/)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Why it was closed" })).toBeNull();
+  });
+
   it("should go back to the list it came from", async () => {
     const user = userEvent.setup();
     const { app } = await renderDecisions(<DecisionsArea />, { screen: { kind: "decision", id: "D-12", back: { kind: "log" } } });

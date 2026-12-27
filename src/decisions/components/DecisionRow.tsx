@@ -1,13 +1,14 @@
 // One decision in a list: importance, the "cannot be undone" mark, the
-// question and the "Only on this Mac" tag on the first line; its id, what it
+// question and the "Only on this Mac" and "Closed by an agent" tags on the
+// first line; its id, what it
 // frees, the project, its age and due date on the second; on the right, the
 // grader's pick and whether the author agrees, or the author's own pick when
 // nobody asked for a grading. A press opens it.
 
 import { memo } from "react";
 import type { DecisionView } from "../types";
-import { ageText, agreementText, dueText, graderPick, isRestricted, statusText } from "../lib/text";
-import { IrreversibleMark, LetterBadge, LevelPill, RestrictedTag } from "./Marks";
+import { ageText, agreementText, closedByAgentText, dueText, graderPick, isRestricted, statusText } from "../lib/text";
+import { ClosedByAgentTag, IrreversibleMark, LetterBadge, LevelPill, RestrictedTag } from "./Marks";
 import "./DecisionRow.css";
 
 interface DecisionRowProps {
@@ -24,6 +25,7 @@ function DecisionRowImpl({ view, now, onOpen, showStatus = false }: DecisionRowP
   const agreement = agreementText(view);
   const due = dueText(d.dueAt, now);
   const where = [d.project, d.area].filter(Boolean).join(" · ");
+  const closed = closedByAgentText(d);
   const disagree = view.picks === "disagree" && view.stale.length === 0;
   return (
     <button type="button" className="dl-row" data-dl-row={d.id} onClick={() => onOpen(d.id)}>
@@ -33,7 +35,7 @@ function DecisionRowImpl({ view, now, onOpen, showStatus = false }: DecisionRowP
           <LevelPill level={view.level} overridden={d.importance.overridden != null} />{" "}
           {d.cannotBeUndone && <IrreversibleMark />}{" "}
           <span className="dl-row__question">{d.question}</span>{" "}
-          {isRestricted(d) && <RestrictedTag />}
+          {isRestricted(d) && <RestrictedTag />} {closed && <ClosedByAgentTag title={closed} />}
         </span>{" "}
         <span className="dl-row__sub">
           <span className="mono">{d.id}</span>

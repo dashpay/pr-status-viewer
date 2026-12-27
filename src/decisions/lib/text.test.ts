@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import coreDecision from "../../../crates/decisions-core/src/decision.rs?raw";
 import { mockViews } from "../mock/mockApi";
 import type { ActionView, DecisionView, EventKind, LogEntry } from "../types";
-import { actionStatus, actionText, agreementText, answerText, canAskForGrading, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isRestricted, staleText, statusText, WAITING_FOR_SLOT } from "./text";
+import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isRestricted, staleText, statusText, WAITING_FOR_SLOT } from "./text";
 
 const byId = (id: string): DecisionView => mockViews().find((v) => v.decision.id === id)!;
 
@@ -41,6 +42,26 @@ describe("statusText", () => {
       "Deferred until the 5.2 release",
     );
     expect(statusText({ state: "replaced", by: "D-7" })).toBe("Replaced by D-7");
+  });
+});
+
+describe("a decision an agent closed", () => {
+  const agent = { computer: "decide on Sam's Mac", thread: "thr_1", reason: "It shipped." };
+
+  it("should be marked as ClosedByAgent::label does, and one a person closed not at all", () => {
+    // Core's own words.
+    expect(coreDecision).toContain('format!("Closed by an agent for {decider}")');
+    expect(coreDecision).toContain('format!(" on {computer}")');
+    expect(closedByAgentText({ decider: "sam", closedByAgent: agent })).toBe("Closed by an agent for sam");
+    expect(closedByAgentText({ decider: "sam", closedByAgent: agent }, "SAM")).toBe("Closed by an agent for you");
+    expect(closedByAgentText({ decider: "sam", closedByAgent: null })).toBeNull();
+    expect(closedByAgentText({ decider: "sam" })).toBeNull();
+  });
+
+  it("should say where it was closed from, when that is known", () => {
+    expect(closedByAgentSource(agent)).toBe(" on decide on Sam's Mac, in thread thr_1");
+    expect(closedByAgentSource({ ...agent, thread: null })).toBe(" on decide on Sam's Mac");
+    expect(closedByAgentSource({ ...agent, computer: null, thread: null })).toBe("");
   });
 });
 
