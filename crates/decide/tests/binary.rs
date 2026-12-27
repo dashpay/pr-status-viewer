@@ -373,6 +373,73 @@ fn should_work_as_an_agent_uses_it_against_the_real_service() {
         assert!(read.stdout.contains("(thread thr_e2e). Why: It shipped."));
     }
 
+    // It moves one from this computer to the team for the person who named
+    // it. The preview and a refusal send nothing.
+    let held = |service: &Service| {
+        service
+            .state
+            .register()
+            .operator_export(Utc::now())
+            .unwrap()
+            .decisions
+    };
+    let before = held(&service).len();
+    let asked = FILING.replace("Which host should the service run on?", "Which log?");
+    let private = asked
+        .replace("Which log?", "Which fix first?")
+        .replace("It sets who", "The finding is not public. It sets who");
+    for (filing, id) in [(&asked, "L-3"), (&private, "L-4")] {
+        let args = ["--json", "file", "--local"];
+        let filed = decide(&home, &args, filing, &thread).json();
+        assert_eq!(filed["id"], id);
+    }
+    let args = ["move", "L-3", "L-4", "--to", "team", "--preview"];
+    let preview = decide(&home, &args, "", &thread);
+    assert_eq!(preview.code, 0, "{}", preview.stderr);
+    assert!(preview.stdout.contains("  | Which log?"));
+    assert!(preview.stdout.contains("says \"not public\"."));
+    let bare = decide(&home, &["move", "L-3", "--to", "team"], "", &thread);
+    assert_eq!(bare.code, 3, "{}", bare.stderr);
+    assert_eq!(held(&service).len(), before);
+    // One of the two goes. The result of each is on standard output, and
+    // that not both went is on standard error, with the code for it.
+    let args = ["move", "L-3@1", "L-4@1", "--to", "team"];
+    let moved = decide(&home, &args, "", &thread);
+    assert_eq!(moved.code, 1, "{}", moved.stdout);
+    assert!(
+        moved
+            .stdout
+            .contains("Decision D-3, moved from L-3: Which log?"),
+        "{}",
+        moved.stdout
+    );
+    assert!(
+        moved.stdout.contains("L-4 was not moved."),
+        "{}",
+        moved.stdout
+    );
+    assert!(
+        moved.stderr.starts_with("error: 1 of 2"),
+        "{}",
+        moved.stderr
+    );
+    let now = held(&service);
+    assert_eq!(now.len(), before + 1);
+    let mark = now.last().unwrap().moved_by_agent.as_ref().unwrap();
+    assert_eq!(mark.from.as_str(), "L-3");
+    assert_eq!(mark.computer.as_deref(), Some("decide on a test"));
+    assert_eq!(mark.thread.as_ref().unwrap().as_str(), "thr_e2e");
+    assert!(now.iter().all(|one| one.question != "Which fix first?"));
+    let again = decide(
+        &home,
+        &["--json", "move", "L-3@1", "--to", "team"],
+        "",
+        &thread,
+    );
+    assert_eq!(again.code, 0, "{}", again.stdout);
+    assert_eq!(again.json()["alreadyMoved"], 1);
+    assert_eq!(held(&service).len(), before + 1);
+
     let status = decide(&home, &["status", "--json"], "", &[]).json();
     assert_eq!(status["state"], "connected");
     assert_eq!(status["device"]["kind"], "agent");
@@ -447,7 +514,7 @@ fn should_serve_mcp_on_standard_input_and_output() {
         .collect();
     assert_eq!(answers.len(), 4);
     assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 31);
+    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 33);
     assert_eq!(answers[2]["result"]["structuredContent"]["id"], "L-1");
     assert_eq!(answers[2]["result"]["isError"], false);
     assert_eq!(

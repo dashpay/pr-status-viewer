@@ -35,7 +35,9 @@ use chrono::{DateTime, Utc};
 use decisions_core::action::Action;
 use decisions_core::agent::{check_call, sees_change};
 use decisions_core::api::{ApiError, ChangeEvent, ChangeKind, DecisionView, DeviceKind, ErrorCode};
-use decisions_core::decision::{Actor, ClosedByAgent, Decision, Level, ReadAt, Visibility};
+use decisions_core::decision::{
+    Actor, ClosedByAgent, Decision, Level, MovedByAgent, ReadAt, Visibility,
+};
 use decisions_core::edit::FieldChange;
 use decisions_core::event::{Event, EventKind};
 use decisions_core::expectation::Expectation;
@@ -997,6 +999,17 @@ impl<'c> Ctx<'c> {
     /// store is refused by core's own check of the id against the
     /// visibility.
     pub(crate) fn file(&mut self, filed_by: Actor, filing: NewDecision) -> Run<DecisionId> {
+        self.file_moved(filed_by, filing, None)
+    }
+
+    /// Files a decision, with the mark of the agent that moved it here from
+    /// its decider's computer when one did.
+    pub(crate) fn file_moved(
+        &mut self,
+        filed_by: Actor,
+        filing: NewDecision,
+        moved: Option<MovedByAgent>,
+    ) -> Run<DecisionId> {
         if filing.visibility == Visibility::Restricted && !self.knows_restricted {
             return Err(Fail::refused(
                 ErrorCode::NotAllowed,
@@ -1012,7 +1025,7 @@ impl<'c> Ctx<'c> {
             Some(decider) => self.decider_problem(decider, "decider")?,
             None => None,
         };
-        let decision = match Decision::from_filing(filing, id.clone(), filed_by, self.now) {
+        let mut decision = match Decision::from_filing(filing, id.clone(), filed_by, self.now) {
             Ok(decision) => match unknown_decider {
                 None => decision,
                 Some(problem) => return Err(ApiError::invalid(vec![problem]).into()),
@@ -1022,6 +1035,7 @@ impl<'c> Ctx<'c> {
                 return Err(ApiError::invalid(problems).into());
             }
         };
+        decision.moved_by_agent = moved;
         self.check_names(&decision)?;
         self.put(decision)?;
         let filed = self.held(&id)?.clone();

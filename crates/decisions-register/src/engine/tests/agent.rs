@@ -68,6 +68,7 @@ fn attempt(
                     key: key("key-walk-0000"),
                     filing: filing(),
                     thread: Some(thread("t-agent")),
+                    moved: None,
                 },
                 now,
             )
@@ -896,6 +897,7 @@ fn should_let_an_agents_token_file_and_describe_a_decision() {
                 key: key("key-agent-0000"),
                 filing: filing(),
                 thread: Some(thread("t-agent")),
+                moved: None,
             },
             at(0),
         )
@@ -1139,6 +1141,7 @@ fn should_refuse_an_agent_on_a_local_register_too() {
                 key: key("key-local-0000"),
                 filing: local_filing(),
                 thread: Some(thread("t-agent")),
+                moved: None,
             },
             at(0),
         )

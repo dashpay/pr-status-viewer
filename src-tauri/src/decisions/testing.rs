@@ -531,6 +531,7 @@ impl World {
                 key: key(name),
                 filing,
                 thread: None,
+                moved: None,
             })
             .await
             .unwrap_or_else(|e| panic!("{name} was not filed: {e:?}"))

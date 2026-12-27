@@ -40,6 +40,7 @@ If answering the question needs anything that is not public, such as a security 
 - Do not open a pull request. Do not change any code. Do not push, comment, review, or create or edit an issue.
 - Set no expectation and make no move on one.
 - Close no decision: do not run `decide withdraw`, `decide not-a-decision` or `decide replace`.
+- Move no decision to the team: do not run `decide move`.
 - File at most one decision.
 
 ## How to write

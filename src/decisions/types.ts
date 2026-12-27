@@ -82,6 +82,8 @@ export interface Decision {
   status: Status;
   /** The agent that closed it in its decider's name, when one did. Absent while it is open and when a person closed it. */
   closedByAgent?: ClosedByAgent | null;
+  /** The agent that moved it here from its decider's computer, when one did. Absent when it was filed here and when a person moved it. */
+  movedByAgent?: MovedByAgent | null;
   outcome: Outcome | null;
   grading: Grading | null;
   version: number;
@@ -97,6 +99,16 @@ export interface ClosedByAgent {
   thread: ThreadId | null;
   /** Why, as the agent wrote it. */
   reason: string;
+}
+
+/** The agent that moved a decision from its decider's computer to the team's register, in the decider's name. */
+export interface MovedByAgent {
+  /** The id it had on that computer, such as `L-3`. */
+  from: DecisionId;
+  /** The name of the device whose token made the call, such as "decide on Sam's Mac". */
+  computer: string | null;
+  /** The T3 Code thread the agent ran in, when it said. */
+  thread: ThreadId | null;
 }
 
 export interface Actor {
@@ -1211,6 +1223,14 @@ export interface DecisionResponse {
 export interface FileDecisionRequest {
   key: IdempotencyKey;
   filing: NewDecision;
+  thread: ThreadId | null;
+  /** Set by a tool for agents when it moves a decision from its person's computer. The app sends none. */
+  moved?: MovedFrom | null;
+}
+
+/** Where a filing was moved from (moving.rs). Kept only for a call from an agent's device. */
+export interface MovedFrom {
+  from: DecisionId;
   thread: ThreadId | null;
 }
 

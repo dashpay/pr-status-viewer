@@ -441,6 +441,40 @@ async fn should_let_an_agents_token_close_its_persons_decision_over_http() {
 }
 
 #[tokio::test]
+async fn should_mark_a_decision_an_agent_moved_to_the_team_over_http() {
+    let service = service(Options::default());
+    let app = &service.app;
+    let agent = service.agent_token("sam", "decide on Sam's Mac");
+    let own = service.token("sam", "Sam's Mac");
+    let body = |name: &str| {
+        let mut body = serde_json::to_value(file_request(name, filing())).unwrap();
+        body["moved"] = serde_json::json!({"from": "L-3", "thread": "thr_agent-1"});
+        // Nobody can say which device it was: that is read from the token.
+        body["movedByAgent"] = serde_json::json!({"from": "L-9", "computer": "Someone else's"});
+        body
+    };
+    let filed: FileDecisionResponse = post("/api/v1/decisions")
+        .bearer(&agent)
+        .json(&body("moved"))
+        .send(app)
+        .await
+        .json();
+    let mark = filed.decision.decision.moved_by_agent.unwrap();
+    assert_eq!(mark.from.as_str(), "L-3");
+    assert_eq!(mark.computer.as_deref(), Some("decide on Sam's Mac"));
+    assert_eq!(mark.thread.unwrap().as_str(), "thr_agent-1");
+
+    // The same body from sam's own device leaves no mark.
+    let filed: FileDecisionResponse = post("/api/v1/decisions")
+        .bearer(&own)
+        .json(&body("own"))
+        .send(app)
+        .await
+        .json();
+    assert_eq!(filed.decision.decision.moved_by_agent, None);
+}
+
+#[tokio::test]
 async fn should_carry_a_decision_through_its_life_over_http() {
     let service = service(Options::default());
     let app = &service.app;

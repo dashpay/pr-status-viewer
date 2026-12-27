@@ -135,6 +135,7 @@ fn should_announce_nothing_for_a_call_that_was_refused() {
                 key: key("refused-0001"),
                 filing: bad,
                 thread: None,
+                moved: None,
             },
             at(1),
         ),
@@ -233,6 +234,7 @@ fn should_keep_everything_across_a_reopen_of_the_file() {
                 key: key("key-host-0000"),
                 filing: filing(),
                 thread: None,
+                moved: None,
             },
             at(22),
         )

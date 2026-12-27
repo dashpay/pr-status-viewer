@@ -12,6 +12,7 @@ mod inbox;
 mod life;
 mod lists;
 mod meetings;
+mod moving;
 mod nudges;
 pub(crate) mod questions;
 mod restricted;

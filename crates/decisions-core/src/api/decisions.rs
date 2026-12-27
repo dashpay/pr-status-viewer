@@ -17,6 +17,7 @@ use crate::ids::{DecisionId, IdempotencyKey, LinkId, Login, OptionId, Repo, Thre
 use crate::importance::{Frees, Ranked, Register, compare_ranked};
 use crate::job::GradingJob;
 use crate::link::NewLink;
+use crate::moving::MovedFrom;
 use crate::outcome::Answer;
 use crate::status::{DeferUntil, StatusKind, next_statuses};
 
@@ -136,6 +137,10 @@ pub struct FileDecisionRequest {
     pub filing: NewDecision,
     /// The T3 Code thread that files it for the caller, when an agent does.
     pub thread: Option<ThreadId>,
+    /// Set when it is a copy of a decision that an agent moves here from
+    /// its decider's computer. Kept only for a call from an agent's device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<MovedFrom>,
 }
 
 /// The answer to a filing.
