@@ -20,6 +20,7 @@ import type {
   LinkTarget,
   LogEntry,
   Login,
+  MovedByAgent,
   OptionEffort,
   Scores,
   StaleReason,
@@ -248,6 +249,17 @@ export function closedByAgentText(d: Pick<Decision, "decider" | "closedByAgent">
 /** Where it came from, as core's `ClosedByAgent::suffix` and the thread: " on decide on Sam's Mac, in thread thr_1". Empty when neither is known. */
 export function closedByAgentSource(agent: ClosedByAgent): string {
   return `${agent.computer ? ` on ${agent.computer}` : ""}${agent.thread ? `, in thread ${agent.thread}` : ""}`;
+}
+
+/** Core's `MovedByAgent::label`, with "you" for the viewer: "Moved here by an agent for sam", "Moved here by an agent for you". Null when no agent moved it. */
+export function movedByAgentText(d: Pick<Decision, "filedBy" | "movedByAgent">, me: string | null = null): string | null {
+  if (!d.movedByAgent) return null;
+  return `Moved here by an agent for ${sameLogin(d.filedBy.login, me) ? "you" : d.filedBy.login}`;
+}
+
+/** Where it was and what moved it, as core's `MovedByAgent::suffix` and the thread: " on decide on Sam's Mac, in thread thr_1. It was L-3". */
+export function movedByAgentSource(agent: MovedByAgent): string {
+  return `${agent.computer ? ` on ${agent.computer}` : ""}${agent.thread ? `, in thread ${agent.thread}` : ""}. It was ${agent.from}`;
 }
 
 /** The letter the grader gave its own pick, or null when there is no grading. */
