@@ -78,7 +78,7 @@ describe("Decisions settings", () => {
     expect(qa).not.toBeChecked();
     expect(qa).toBeDisabled();
     expect(qa).toHaveAccessibleDescription(RUN_QA_EXPLAINED);
-    for (const words of [/local network/, /Opus 5\.5/, /one run at a time/, /150 GB free/, /can take hours, costs model time/, /counts against the cap above/]) {
+    for (const words of [/local network/, /Opus 5\.6/, /one run at a time/, /150 GB free/, /can take hours, costs model time/, /counts against the cap above/]) {
       expect(RUN_QA_EXPLAINED).toMatch(words);
     }
     const toggle = within(runner).getByRole("switch", { name: /This computer carries out decisions/ });

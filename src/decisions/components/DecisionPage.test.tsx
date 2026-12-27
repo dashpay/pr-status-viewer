@@ -26,7 +26,7 @@ describe("the decision page", () => {
     // Filed as simple to grade: said beside the marks, and the grading names the model that ran.
     await open("D-23");
     expect(screen.getByText("Grading: simple").closest(".dl-head__marks")).not.toBeNull();
-    expect(screen.getByText(/Graded by claude-opus-5-5 at high effort on Sam's Mac Studio \(QuantumExplorer\)/, { selector: ".dl-grading__by" })).toBeInTheDocument();
+    expect(screen.getByText(/Graded by claude-opus-5-6 at high effort on Sam's Mac Studio \(QuantumExplorer\)/, { selector: ".dl-grading__by" })).toBeInTheDocument();
   });
 
   it("should say nothing about the grading's depth when nothing was said", async () => {

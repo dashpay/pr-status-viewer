@@ -46,7 +46,7 @@ export const QA_COVERAGE_LABEL: Record<QaCoverageKind, string> = {
 };
 
 /** Core's `QA_MODEL_LABEL`: the model every QA run runs. */
-export const QA_MODEL_LABEL = "Opus 5.5";
+export const QA_MODEL_LABEL = "Opus 5.6";
 
 /** The button that asks for QA of an epic or a category. */
 export const START_QA = "Start QA";

@@ -2831,7 +2831,7 @@ async fn should_keep_the_runner_settings_within_their_limits() {
     assert!(old.enabled && !old.group_roadmap);
     assert_eq!(old.max_starts_per_day, 7);
     // And with the standard grading model it had no name for.
-    assert_eq!(old.grader_standard_model, "claude-opus-5-5");
+    assert_eq!(old.grader_standard_model, "claude-opus-5-6");
     assert!(!crate::model::RunnerConfig::default().group_roadmap);
     assert!(!old.draft_meetings);
     assert!(!crate::model::RunnerConfig::default().draft_meetings);
