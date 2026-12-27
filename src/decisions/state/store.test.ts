@@ -63,7 +63,7 @@ describe("the decisions store", () => {
     expect(s.status).toBe("ready");
     expect(s.me?.login).toBe("QuantumExplorer");
     expect(s.connection?.state).toBe("connected");
-    expect(s.needsMe.map((v) => v.decision.id)[0]).toBe("D-15");
+    expect(s.needsMe.map((v) => v.decision.id)[0]).toBe("D-14");
     expect(s.open.every((v) => ["draft", "grading", "needsYou", "deferred"].includes(v.decision.status.state))).toBe(true);
     expect(s.inbox).toHaveLength(3);
     expect(s.runner).toEqual({ enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false, runQa: false });

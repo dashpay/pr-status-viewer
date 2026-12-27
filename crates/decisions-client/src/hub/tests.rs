@@ -1132,7 +1132,8 @@ async fn should_order_needs_me_across_both_stores_as_core_does() {
     let service = TestService::new(&["sam", "ana"]);
     let hub = hub_of(&service, "sam", DeviceKind::Person);
 
-    // Oldest first when nothing else tells them apart: L-1, then D-1.
+    // The team's first, whatever a restricted one holds up or however
+    // old it is; within each store the higher level, then the lower number.
     let low_local = waiting(&service, &hub, "low-local", restricted(filing_for("sam"))).await;
     let low_team = waiting(&service, &hub, "low-team", filing_for("sam")).await;
     // A team decision that holds up two pull requests: High.
@@ -1167,11 +1168,11 @@ async fn should_order_needs_me_across_both_stores_as_core_does() {
     assert_eq!(
         ids(&needs_me.value),
         vec![
-            critical_local.decision.id.as_str(),
             high_team.decision.id.as_str(),
-            low_local.decision.id.as_str(),
             low_team.decision.id.as_str(),
             ungraded.decision.id.as_str(),
+            critical_local.decision.id.as_str(),
+            low_local.decision.id.as_str(),
         ]
     );
     // Exactly the order core's own function gives the merged views.

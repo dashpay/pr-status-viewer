@@ -372,7 +372,10 @@ owns:
 - **Importance and order** (`importance.rs`): what a decision holds up,
   counted through the decisions that wait on it; the level that follows; and
   the order of "Needs me". `ListOrder::compare` (`api/decisions.rs`) is
-  every order a list of decisions can have: `importance` (Needs me's),
+  every order a list of decisions can have: `importance` (Needs me's,
+  `compare_ranked`: the team's decisions before the restricted `L-` ones,
+  then the higher level, then the lower number; what a decision frees and
+  its date count only through the level),
   `recent`, and `frees` (the most work freed first, then Needs me's). The
   register pages and the hub merges by it; the UI never orders decisions
   itself.

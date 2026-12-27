@@ -290,19 +290,21 @@ export function viewOf(decision: Decision, all: Decision[], now: number): Decisi
 
 const RANK: Record<Level, number> = { critical: 3, high: 2, medium: 1, low: 0 };
 
-/** Core's `compare_ranked`. */
+/** The number after `D-` or `L-`. */
+function decisionNumber(id: string): number {
+  return Number(id.slice(2)) || 0;
+}
+
+/**
+ * Core's `compare_ranked`: the team's decisions (`D-`) before the restricted
+ * ones (`L-`), then the higher level, then the lower number.
+ */
 export function compareViews(a: DecisionView, b: DecisionView): number {
+  const restricted = (view: DecisionView) => (view.decision.id.startsWith("L-") ? 1 : 0);
   return (
+    restricted(a) - restricted(b) ||
     RANK[b.level] - RANK[a.level] ||
-    workItems(b.frees) - workItems(a.frees) ||
-    (a.decision.dueAt && b.decision.dueAt
-      ? Date.parse(a.decision.dueAt) - Date.parse(b.decision.dueAt)
-      : a.decision.dueAt
-        ? -1
-        : b.decision.dueAt
-          ? 1
-          : 0) ||
-    Date.parse(a.decision.createdAt) - Date.parse(b.decision.createdAt) ||
+    decisionNumber(a.decision.id) - decisionNumber(b.decision.id) ||
     a.decision.id.localeCompare(b.decision.id)
   );
 }

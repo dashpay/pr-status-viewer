@@ -72,9 +72,10 @@ fn should_list_in_the_order_of_needs_me_page_by_page() {
             ..ListDecisionsQuery::default()
         },
     );
-    // Most freed first: four and three threads are High, in that order;
-    // then two (High), one (Medium), none (Low).
-    assert_eq!(ids, vec!["D-5", "D-4", "D-3", "D-2", "D-1"]);
+    // The level first: two, three and four threads are High, and among
+    // them the lower number comes first, not the one that frees the most;
+    // then one (Medium), none (Low).
+    assert_eq!(ids, vec!["D-3", "D-4", "D-5", "D-2", "D-1"]);
     assert_eq!(pages, 3);
     // One page holds them all when it is big enough, with no cursor.
     let whole = register
@@ -82,7 +83,7 @@ fn should_list_in_the_order_of_needs_me_page_by_page() {
         .unwrap();
     assert_eq!(whole.items.len(), 5);
     assert_eq!(whole.next_cursor, None);
-    assert_eq!(whole.items[0].frees.threads, 4);
+    assert_eq!(whole.items[0].frees.threads, 2);
 }
 
 #[test]
@@ -131,7 +132,7 @@ fn should_list_what_frees_the_most_first_page_by_page() {
         )
         .unwrap();
     let importance = all_pages(&register, ListDecisionsQuery::default()).0;
-    assert_eq!(importance, vec!["D-1", "D-5", "D-4", "D-3", "D-2"]);
+    assert_eq!(importance, vec!["D-1", "D-3", "D-4", "D-5", "D-2"]);
     let (ids, pages) = all_pages(
         &register,
         ListDecisionsQuery {
@@ -202,7 +203,7 @@ fn should_filter_a_list_by_decider_status_project_and_text() {
             project: Some(repo("dashpay/platform")),
             ..ListDecisionsQuery::default()
         }),
-        vec!["D-4", "D-3", "D-1"]
+        vec!["D-3", "D-4", "D-1"]
     );
     // Every word must be there; the start of a word is enough.
     assert_eq!(
@@ -298,7 +299,8 @@ fn should_keep_its_place_when_the_list_changes_between_pages() {
             at(60),
         )
         .unwrap();
-    // A new decision that frees the most goes to the top meanwhile.
+    // A new decision goes to the top meanwhile: it holds up five threads,
+    // so it is Critical, and the level comes before the number.
     let mut filing = filing();
     filing.links = (0..5)
         .map(|n| {
@@ -308,6 +310,10 @@ fn should_keep_its_place_when_the_list_changes_between_pages() {
         })
         .collect();
     file(&register, &mac("ana"), "new", filing, 61);
+    let top = register
+        .list_decisions(&person("sam"), ListDecisionsQuery::default(), at(62))
+        .unwrap();
+    assert_eq!(top.items[0].decision.id.as_str(), "D-6");
     let second = register
         .list_decisions(
             &person("sam"),
@@ -325,7 +331,7 @@ fn should_keep_its_place_when_the_list_changes_between_pages() {
         .map(|view| view.decision.id.as_str())
         .collect();
     // No row is shown twice: the page starts after the last one seen.
-    assert_eq!(ids, vec!["D-3", "D-2"]);
+    assert_eq!(ids, vec!["D-5", "D-2"]);
 }
 
 #[test]
