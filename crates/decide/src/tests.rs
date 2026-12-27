@@ -1,11 +1,11 @@
 //! Tests of the tool: every command against a hub with the real service
-//! run in process and a restricted register in a temporary folder.
+//! run in process and a local register in a temporary folder.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
-use decisions_client::fixtures::{asking, filing_for, restricted};
+use decisions_client::fixtures::{asking, filing_for, kept_local};
 use decisions_client::testing::{TEST_ADDRESS, TestService};
 use decisions_client::{DataDir, HubError, ServiceClient, Settings};
 use decisions_core::agent::{AgentAccess, agent_access};
@@ -147,19 +147,19 @@ fn silent(question: &str) -> String {
 // Filing.
 
 #[tokio::test]
-async fn should_keep_a_filing_restricted_when_nobody_says_otherwise() {
+async fn should_keep_a_filing_local_when_nobody_says_otherwise() {
     let world = world();
-    // The JSON does not say, and no flag was given: restricted.
+    // The JSON does not say, and no flag was given: local.
     let filed = world
         .run_with(&["file"], &silent("Should the finding be fixed first?"))
         .await
         .unwrap();
     assert_eq!(filed.json["id"], "L-1");
-    assert_eq!(filed.json["visibility"], "restricted");
+    assert_eq!(filed.json["visibility"], "local");
     assert!(
         filed
             .text
-            .starts_with("Filed L-1 on this computer only (restricted)."),
+            .starts_with("Filed L-1 on this computer only (local)."),
         "{}",
         filed.text
     );
@@ -181,17 +181,15 @@ async fn should_keep_a_filing_restricted_when_nobody_says_otherwise() {
         team.text
     );
     let kept = world
-        .file(&[], &restricted(team_filing("Which region?")))
+        .file(&[], &kept_local(team_filing("Which region?")))
         .await;
     assert_eq!(kept.json["id"], "L-2");
 
     // A flag wins over the JSON, either way.
-    let forced_home = world
-        .file(&["--restricted"], &team_filing("Which cache?"))
-        .await;
+    let forced_home = world.file(&["--local"], &team_filing("Which cache?")).await;
     assert_eq!(forced_home.json["id"], "L-3");
     let forced_out = world
-        .file(&["--team"], &restricted(team_filing("Which queue?")))
+        .file(&["--team"], &kept_local(team_filing("Which queue?")))
         .await;
     assert_eq!(forced_out.json["id"], "D-2");
     let held = world.service.decisions();
@@ -251,12 +249,8 @@ async fn should_file_once_however_often_the_same_question_is_filed() {
     );
     assert_eq!(world.service.decisions().len(), 1);
     // The same holds on this computer.
-    let local = world
-        .file(&["--restricted"], &team_filing("Which host?"))
-        .await;
-    let local_again = world
-        .file(&["--restricted"], &team_filing("Which host?"))
-        .await;
+    let local = world.file(&["--local"], &team_filing("Which host?")).await;
+    let local_again = world.file(&["--local"], &team_filing("Which host?")).await;
     assert_eq!(local.json["id"], "L-1");
     assert_eq!(local_again.json["id"], "L-1");
     assert_eq!(local_again.json["alreadyExisted"], true);
@@ -405,7 +399,7 @@ async fn should_find_in_both_stores_before_filing() {
         .await;
     world
         .file(
-            &["--restricted"],
+            &["--local"],
             &team_filing("Should the cache finding be disclosed?"),
         )
         .await;
@@ -465,7 +459,7 @@ async fn should_read_and_list_decisions() {
     )];
     world.file(&["--team"], &filing).await;
     world
-        .file(&["--restricted"], &team_filing("Which region?"))
+        .file(&["--local"], &team_filing("Which region?"))
         .await;
     world
         .file(&["--team"], &asking(filing_for("ana"), "Which runner?"))
@@ -491,9 +485,7 @@ async fn should_read_and_list_decisions() {
     }
     let local = world.ok(&["read", "L-1"]).await;
     assert!(
-        local
-            .text
-            .contains("Kept on this computer only (restricted)."),
+        local.text.contains("Kept on this computer only (local)."),
         "{}",
         local.text
     );
@@ -508,7 +500,7 @@ async fn should_read_and_list_decisions() {
             .collect()
     };
     // The team's first, the one that holds up a pull request before the
-    // other; the restricted one last.
+    // other; the local one last.
     assert_eq!(ids(&all), vec!["D-1", "D-2", "L-1"]);
     assert_eq!(
         ids(&world.ok(&["list", "--mine"]).await),
@@ -560,7 +552,7 @@ async fn should_update_fields_and_pass_a_refusal_through() {
     let world = world();
     world.file(&["--team"], &team_filing("Which host?")).await;
     world
-        .file(&["--restricted"], &team_filing("Which region?"))
+        .file(&["--local"], &team_filing("Which region?"))
         .await;
     for id in ["D-1", "L-1"] {
         let changes = world.write(
@@ -701,7 +693,7 @@ async fn should_add_edit_and_remove_options() {
     let world = world();
     world.file(&["--team"], &team_filing("Which host?")).await;
     world
-        .file(&["--restricted"], &team_filing("Which region?"))
+        .file(&["--local"], &team_filing("Which region?"))
         .await;
     for id in ["D-1", "L-1"] {
         let added = world
@@ -926,10 +918,8 @@ async fn should_add_and_remove_links_of_every_kind() {
         .await
         .unwrap_err();
     assert_eq!(failure.exit, Exit::Refused);
-    // A restricted decision takes links too.
-    world
-        .file(&["--restricted"], &team_filing("Which cache?"))
-        .await;
+    // A local decision takes links too.
+    world.file(&["--local"], &team_filing("Which cache?")).await;
     world
         .ok(&["link", "add", "L-1", "thread:thr_waiting"])
         .await;
@@ -940,7 +930,7 @@ async fn should_comment_draft_and_ask_for_a_regrade() {
     let world = world();
     world.file(&["--team"], &team_filing("Which host?")).await;
     world
-        .file(&["--restricted"], &team_filing("Which region?"))
+        .file(&["--local"], &team_filing("Which region?"))
         .await;
     for id in ["D-1", "L-1"] {
         let comment = world.ok(&["comment", id, "Measured:", "40", "ms."]).await;
@@ -1047,7 +1037,7 @@ async fn should_comment_draft_and_ask_for_a_regrade() {
         .unwrap();
     // Nothing said about who may see it: it stays on this computer.
     assert_eq!(draft.json["id"], "li_1");
-    assert_eq!(draft.json["visibility"], "restricted");
+    assert_eq!(draft.json["visibility"], "local");
     assert!(
         draft
             .text
@@ -1158,7 +1148,7 @@ async fn should_exit_with_the_code_each_kind_of_failure_has() {
     }
     // This computer's register still answers.
     world
-        .file(&["--restricted"], &team_filing("Which region?"))
+        .file(&["--local"], &team_filing("Which region?"))
         .await;
     assert_eq!(
         present(&world.run(&["read", "L-1"]).await, false)
@@ -1185,14 +1175,14 @@ async fn should_exit_four_when_the_tool_is_not_set_up() {
     let filing = serde_json::to_string(&team_filing("Which host?")).unwrap();
     assert_eq!(
         fresh
-            .run_with(&["file", "--restricted"], &filing)
+            .run_with(&["file", "--local"], &filing)
             .await
             .unwrap_err()
             .exit,
         Exit::NotSetUp
     );
 
-    // A login and no service: restricted decisions work, team ones say
+    // A login and no service: local decisions work, team ones say
     // what is missing.
     let local_only = empty_world(Env::default());
     let set = local_only.ok(&["setup", "--login", "sam"]).await;
@@ -1296,7 +1286,7 @@ fn should_treat_a_command_line_it_cannot_read_as_bad_input() {
         vec!["nonsense"],
         vec!["read"],
         vec!["read", "12"],
-        vec!["file", "--team", "--restricted"],
+        vec!["file", "--team", "--local"],
         vec!["outcome", "D-1"],
         vec![],
     ] {
@@ -1332,7 +1322,7 @@ async fn should_print_schemas_an_example_and_the_guide() {
         filing.json["properties"]["visibility"]["description"]
             .as_str()
             .unwrap()
-            .contains("Restricted when the filing does not say")
+            .contains("Local when the filing does not say")
     );
     assert_eq!(
         world.ok(&["schema", "decision"]).await.json,
@@ -1663,7 +1653,7 @@ async fn use_everything(world: &World) {
     world.ok(&["find", "host", "--include-closed"]).await;
     world.file(&["--team"], &team_filing("Which host?")).await;
     world
-        .file(&["--restricted"], &team_filing("Which region?"))
+        .file(&["--local"], &team_filing("Which region?"))
         .await;
     for id in ["D-1", "L-1"] {
         world.ok(&["read", id]).await;
@@ -1689,7 +1679,7 @@ async fn use_everything(world: &World) {
     }
     world.ok(&["list"]).await;
     world.ok(&["list", "--needs-me"]).await;
-    for place in ["--team", "--restricted"] {
+    for place in ["--team", "--local"] {
         world
             .run_with(
                 &[
@@ -1722,7 +1712,7 @@ async fn use_everything(world: &World) {
         json!({"text": "host", "includeClosed": true}),
     )
     .await;
-    for (visibility, id) in [("team", "D-2"), ("restricted", "L-2")] {
+    for (visibility, id) in [("team", "D-2"), ("local", "L-2")] {
         let filed = call(
             "decisions_file",
             json!({
@@ -1768,7 +1758,7 @@ async fn use_everything(world: &World) {
     records::read_everything(world).await;
 
     // Last, the three ways to close one, in both stores.
-    for (kind, closed) in [("--team", "D"), ("--restricted", "L")] {
+    for (kind, closed) in [("--team", "D"), ("--local", "L")] {
         for (number, command) in [(3, "withdraw"), (4, "not-a-decision"), (5, "replace")] {
             let question = format!("Is number {number} still needed?");
             let filed = world.file(&[kind], &team_filing(&question)).await;
@@ -1847,7 +1837,7 @@ async fn should_be_refused_by_the_register_if_it_ever_tried_to_answer() {
     let world = world();
     world.file(&["--team"], &team_filing("Which host?")).await;
     world
-        .file(&["--restricted"], &team_filing("Which region?"))
+        .file(&["--local"], &team_filing("Which region?"))
         .await;
     world
         .service
@@ -2156,12 +2146,12 @@ async fn should_serve_mcp_through_its_message_loop() {
             .starts_with("Filing a decision")
     );
 
-    // Filed with nothing said about who may see it: restricted, exactly
+    // Filed with nothing said about who may see it: local, exactly
     // as the command does.
     let filed = &answers[4]["result"];
     assert_eq!(filed["isError"], false);
     assert_eq!(filed["structuredContent"]["id"], "L-1");
-    assert_eq!(filed["structuredContent"]["visibility"], "restricted");
+    assert_eq!(filed["structuredContent"]["visibility"], "local");
     assert_eq!(
         filed["structuredContent"]["link"],
         "Decision L-1: Should the finding be fixed first?"

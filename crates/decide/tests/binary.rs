@@ -351,7 +351,7 @@ fn should_work_as_an_agent_uses_it_against_the_real_service() {
     // It closes a decision for the person who asked, in both registers,
     // and only with a version and a reason.
     let closing = FILING.replace("Which host should the service run on?", "Still needed?");
-    for (flag, name) in [("--team", "D-2"), ("--restricted", "L-2")] {
+    for (flag, name) in [("--team", "D-2"), ("--local", "L-2")] {
         let filed = decide(&home, &["--json", "file", flag], &closing, &thread).json();
         let id = filed["id"].as_str().unwrap();
         assert_eq!(id, name);

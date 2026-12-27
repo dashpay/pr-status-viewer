@@ -12,7 +12,7 @@
 //! - [`message`]: the wording of every message.
 //!
 //! Only the team's service sends nudges, and only about expectations and
-//! questions, which live only there. Nothing of a restricted decision is
+//! questions, which live only there. Nothing of a local decision is
 //! ever in one.
 
 use chrono::{DateTime, Datelike, NaiveDateTime, Utc, Weekday};

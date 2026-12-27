@@ -1,5 +1,5 @@
 //! Tests of the hub, against the real service run in process and a real
-//! restricted register, in memory or in a temporary file.
+//! local register, in memory or in a temporary file.
 
 use std::time::Duration;
 
@@ -26,12 +26,12 @@ use pretty_assertions::assert_eq;
 use super::team::{move_key, team_filing};
 use super::*;
 use crate::fixtures::{
-    asking, at, filing_for, key, login, option, option_id, report_for, restricted, thread,
+    asking, at, filing_for, kept_local, key, login, option, option_id, report_for, thread,
 };
 use crate::testing::{self, TestService};
 
 /// A hub for `who` on their own computer: signed in to `service` with a
-/// token of `kind`, with a restricted register in memory.
+/// token of `kind`, with a local register in memory.
 fn hub_of(service: &TestService, who: &str, kind: DeviceKind) -> Hub {
     let token = service.token(who, "this computer", kind);
     let local = LocalRegister::in_memory(login(who), kind).unwrap();
@@ -165,7 +165,7 @@ async fn should_open_from_its_folder_with_files_only_their_owner_can_read() {
     assert_eq!(mode(dir.dir().to_path_buf()), 0o700);
     assert_eq!(mode(dir.local_register()), 0o600);
     assert_eq!(mode(dir.outbox()), 0o600);
-    let filed = file(&hub, "local", restricted(filing_for("sam"))).await;
+    let filed = file(&hub, "local", kept_local(filing_for("sam"))).await;
     assert_eq!(filed.decision.id, DecisionId::local(1));
     drop(hub);
 
@@ -205,7 +205,7 @@ async fn should_open_from_its_folder_with_files_only_their_owner_can_read() {
     assert!(!format!("{hub:?}").contains("secret-token"));
     drop(hub);
 
-    // A phone: no restricted register is opened or made.
+    // A phone: no local register is opened or made.
     let phone_folder = tempfile::tempdir().unwrap();
     let phone_dir = DataDir::in_config(phone_folder.path());
     let phone = Hub::open(&phone_dir, setup(None, None, false)).unwrap();
@@ -218,17 +218,17 @@ async fn should_open_from_its_folder_with_files_only_their_owner_can_read() {
 // Routing.
 
 #[tokio::test]
-async fn should_keep_a_restricted_decision_on_this_computer_and_send_a_team_one_to_the_service() {
+async fn should_keep_a_local_decision_on_this_computer_and_send_a_team_one_to_the_service() {
     let service = TestService::new(&["sam"]);
     let hub = hub_of(&service, "sam", DeviceKind::Person);
 
     let secret = asking(
-        restricted(filing_for("sam")),
+        kept_local(filing_for("sam")),
         "Should the unannounced finding be fixed before the release?",
     );
-    let restricted_one = file(&hub, "restricted", secret).await;
-    assert_eq!(restricted_one.decision.id, DecisionId::local(1));
-    assert_eq!(restricted_one.decision.visibility, Visibility::Restricted);
+    let local_one = file(&hub, "local", secret).await;
+    assert_eq!(local_one.decision.id, DecisionId::local(1));
+    assert_eq!(local_one.decision.visibility, Visibility::Local);
     // Nothing of it reached the service: no request at all was made.
     assert!(service.seen().is_empty(), "{:?}", service.seen());
     assert!(service.decisions().is_empty());
@@ -238,7 +238,7 @@ async fn should_keep_a_restricted_decision_on_this_computer_and_send_a_team_one_
     assert_eq!(service.decisions().len(), 1);
 
     // Each call goes to the store the id names.
-    let local_id = restricted_one.decision.id.clone();
+    let local_id = local_one.decision.id.clone();
     let team_id = team_one.decision.id.clone();
     for id in [&local_id, &team_id] {
         let read = hub.read(id).await.unwrap().decision.decision;
@@ -295,7 +295,7 @@ async fn should_keep_a_restricted_decision_on_this_computer_and_send_a_team_one_
         assert!(!history.value.items.is_empty());
     }
 
-    // The service was never asked about the restricted decision, and never
+    // The service was never asked about the local decision, and never
     // sent a word of it.
     for (_, path) in service.seen() {
         assert!(!path.contains("L-"), "{path}");
@@ -451,7 +451,7 @@ async fn should_read_the_feed_from_the_teams_service_only() {
     let service = TestService::new(&["sam", "ana"]);
     let sam = hub_of(&service, "sam", DeviceKind::Person);
     let team = waiting(&service, &sam, "team", filing_for("sam")).await;
-    let kept_here = file(&sam, "here", restricted(filing_for("sam"))).await;
+    let kept_here = file(&sam, "here", kept_local(filing_for("sam"))).await;
     assert_eq!(kept_here.decision.id.store(), StoreKind::Local);
 
     let page = sam.feed(ReadFeedQuery::default()).await.unwrap();
@@ -1045,10 +1045,10 @@ async fn should_keep_meetings_in_the_teams_service_for_their_owner_alone() {
 }
 
 #[tokio::test]
-async fn should_refuse_a_restricted_decision_where_there_is_no_register_for_it() {
+async fn should_refuse_a_local_decision_where_there_is_no_register_for_it() {
     let service = TestService::new(&["sam"]);
     let token = service.token("sam", "phone", DeviceKind::Person);
-    // A phone: the service, and no restricted register.
+    // A phone: the service, and no local register.
     let phone = Hub::new(
         Service::Ready(service.client(&token)),
         None,
@@ -1059,7 +1059,7 @@ async fn should_refuse_a_restricted_decision_where_there_is_no_register_for_it()
     let error = api(phone.read(&DecisionId::local(1)).await.unwrap_err());
     assert_eq!(error.code, ErrorCode::NotFound);
     let error = api(phone
-        .file(file_request("restricted", restricted(filing_for("sam"))))
+        .file(file_request("local", kept_local(filing_for("sam"))))
         .await
         .unwrap_err());
     assert_eq!(error.code, ErrorCode::NotFound);
@@ -1080,7 +1080,7 @@ async fn should_refuse_a_restricted_decision_where_there_is_no_register_for_it()
 }
 
 #[tokio::test]
-async fn should_bring_back_a_deferred_restricted_decision_when_its_date_comes() {
+async fn should_bring_back_a_deferred_local_decision_when_its_date_comes() {
     // The hub passes its clock to this computer's register, and runs the
     // register's periodic step when asked.
     let minutes = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
@@ -1092,7 +1092,7 @@ async fn should_bring_back_a_deferred_restricted_decision_when_its_date_comes() 
         login("sam"),
         move || at(clock.load(std::sync::atomic::Ordering::SeqCst)),
     );
-    let filed = file(&hub, "local", restricted(filing_for("sam"))).await;
+    let filed = file(&hub, "local", kept_local(filing_for("sam"))).await;
     assert_eq!(filed.decision.created_at, at(0));
     let deferred = hub
         .defer(
@@ -1132,9 +1132,9 @@ async fn should_order_needs_me_across_both_stores_as_core_does() {
     let service = TestService::new(&["sam", "ana"]);
     let hub = hub_of(&service, "sam", DeviceKind::Person);
 
-    // The team's first, whatever a restricted one holds up or however
+    // The team's first, whatever a local one holds up or however
     // old it is; within each store the higher level, then the lower number.
-    let low_local = waiting(&service, &hub, "low-local", restricted(filing_for("sam"))).await;
+    let low_local = waiting(&service, &hub, "low-local", kept_local(filing_for("sam"))).await;
     let low_team = waiting(&service, &hub, "low-team", filing_for("sam")).await;
     // A team decision that holds up two pull requests: High.
     let mut high = asking(
@@ -1143,9 +1143,9 @@ async fn should_order_needs_me_across_both_stores_as_core_does() {
     );
     high.links = blocking_pull_requests(2);
     let high_team = waiting(&service, &hub, "high-team", high).await;
-    // A restricted one that holds up five: Critical.
+    // A local one that holds up five: Critical.
     let mut critical = asking(
-        restricted(filing_for("sam")),
+        kept_local(filing_for("sam")),
         "Should the finding be fixed before the release?",
     );
     critical.links = blocking_pull_requests(5);
@@ -1203,7 +1203,7 @@ async fn should_list_both_stores_a_page_at_a_time() {
         file(
             &hub,
             &format!("local-{index}"),
-            asking(restricted(filing_for("sam")), &question),
+            asking(kept_local(filing_for("sam")), &question),
         )
         .await;
     }
@@ -1279,7 +1279,7 @@ async fn should_find_in_both_stores_before_filing() {
         &hub,
         "local",
         asking(
-            restricted(filing_for("sam")),
+            kept_local(filing_for("sam")),
             "Should the cache finding be disclosed?",
         ),
     )
@@ -1310,7 +1310,7 @@ async fn should_merge_the_log_and_the_inbox_of_both_stores() {
     let service = TestService::new(&["sam"]);
     let hub = hub_of(&service, "sam", DeviceKind::Person);
     file(&hub, "team", filing_for("sam")).await;
-    file(&hub, "local", restricted(filing_for("sam"))).await;
+    file(&hub, "local", kept_local(filing_for("sam"))).await;
     let log = hub
         .events(ListEventsQuery {
             limit: Some(1),
@@ -1365,7 +1365,7 @@ async fn should_merge_the_log_and_the_inbox_of_both_stores() {
         panic!("queued");
     };
     let Filed::Done(local_draft) = hub
-        .file_draft(draft("local-draft", restricted(filing_for("sam"))))
+        .file_draft(draft("local-draft", kept_local(filing_for("sam"))))
         .await
         .unwrap()
     else {
@@ -1416,7 +1416,7 @@ async fn should_merge_the_log_and_the_inbox_of_both_stores() {
 async fn should_answer_and_run_work_in_the_store_each_thing_belongs_to() {
     let service = TestService::new(&["sam"]);
     let hub = hub_of(&service, "sam", DeviceKind::Person);
-    let mut with_thread = restricted(filing_for("sam"));
+    let mut with_thread = kept_local(filing_for("sam"));
     with_thread.links = vec![NewLink::blocks(LinkTarget::Thread {
         thread: thread("t-waiting"),
     })];
@@ -1560,7 +1560,7 @@ async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
     let hub = hub_of(&service, "sam", DeviceKind::Agent);
     for (name, filing) in [
         ("team", filing_for("sam")),
-        ("local", restricted(filing_for("sam"))),
+        ("local", kept_local(filing_for("sam"))),
     ] {
         let graded = waiting(&service, &hub, name, filing).await;
         let id = &graded.decision.id;
@@ -1606,7 +1606,7 @@ async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
             Status::NeedsYou
         );
     }
-    // Moving a restricted decision to the team is a person's step too,
+    // Moving a local decision to the team is a person's step too,
     // although an agent may file and may say that one was replaced:
     // refused before a word of it is sent.
     let local = hub
@@ -1635,7 +1635,7 @@ async fn should_let_a_tool_for_agents_close_in_the_store_a_decision_lives_in() {
     let service = TestService::new(&["sam", "ana"]);
     let hub = hub_of(&service, "sam", DeviceKind::Agent);
     let team = file(&hub, "team", filing_for("sam")).await;
-    let local = file(&hub, "local", restricted(filing_for("sam"))).await;
+    let local = file(&hub, "local", kept_local(filing_for("sam"))).await;
     let reason = Some("Finding 12 was fixed.".to_owned());
 
     // The one on this computer: not a word of it goes to the service.
@@ -1694,21 +1694,18 @@ async fn should_let_a_tool_for_agents_close_in_the_store_a_decision_lives_in() {
 }
 
 // ----------------------------------------------------------------------
-// Moving a restricted decision to the team.
+// Moving a local decision to the team.
 
-async fn restricted_with_everything(service: &TestService, hub: &Hub) -> DecisionView {
-    // Another restricted decision it is linked to, which stays behind.
+async fn local_with_everything(service: &TestService, hub: &Hub) -> DecisionView {
+    // Another local decision it is linked to, which stays behind.
     file(
         hub,
         "other",
-        asking(
-            restricted(filing_for("sam")),
-            "A second restricted question?",
-        ),
+        asking(kept_local(filing_for("sam")), "A second local question?"),
     )
     .await;
     let mut filing = asking(
-        restricted(filing_for("sam")),
+        kept_local(filing_for("sam")),
         "Should the fee change go into this release?",
     );
     filing.links = vec![
@@ -1731,10 +1728,10 @@ async fn restricted_with_everything(service: &TestService, hub: &Hub) -> Decisio
 }
 
 #[tokio::test]
-async fn should_move_a_restricted_decision_to_the_team_register() {
+async fn should_move_a_local_decision_to_the_team_register() {
     let service = TestService::new(&["sam"]);
     let hub = hub_of(&service, "sam", DeviceKind::Person);
-    let local = restricted_with_everything(&service, &hub).await;
+    let local = local_with_everything(&service, &hub).await;
     let local_id = local.decision.id.clone();
     assert_eq!(local_id, DecisionId::local(2));
 
@@ -1754,7 +1751,7 @@ async fn should_move_a_restricted_decision_to_the_team_register() {
     assert_eq!(moved.options, local.decision.options);
     assert_eq!(moved.author_pick, local.decision.author_pick);
     assert_eq!(moved.read_at, local.decision.read_at);
-    // So did the link to the pull request. What names the other restricted
+    // So did the link to the pull request. What names the other local
     // decision stayed behind: a team decision may not point at one.
     assert_eq!(moved.links.len(), 1);
     assert!(matches!(
@@ -1789,7 +1786,7 @@ async fn should_move_a_restricted_decision_to_the_team_register() {
         history.iter().any(|entry| entry
             .event
             .summary
-            .contains("Moved here from a restricted decision")),
+            .contains("Moved here from a local decision")),
         "{history:?}"
     );
 
@@ -1807,11 +1804,11 @@ async fn should_move_a_restricted_decision_to_the_team_register() {
 async fn should_file_once_when_a_move_is_tried_again_after_it_stopped_half_way() {
     let service = TestService::new(&["sam"]);
     let hub = hub_of(&service, "sam", DeviceKind::Person);
-    let local = restricted_with_everything(&service, &hub).await;
+    let local = local_with_everything(&service, &hub).await;
     let local_id = local.decision.id.clone();
 
     // The first try got as far as filing in the service, and then the
-    // program stopped: the restricted decision was never marked.
+    // program stopped: the local decision was never marked.
     let key = move_key(&local.decision).unwrap();
     assert!(key.as_str().starts_with("move:L-2:"), "{key}");
     let filed = hub
@@ -1860,7 +1857,7 @@ async fn should_file_once_when_a_move_is_tried_again_after_it_stopped_half_way()
 async fn should_change_nothing_when_a_move_cannot_go_through() {
     let service = TestService::new(&["sam", "ana"]);
     let hub = hub_of(&service, "sam", DeviceKind::Person);
-    let local = waiting(&service, &hub, "local", restricted(filing_for("sam"))).await;
+    let local = waiting(&service, &hub, "local", kept_local(filing_for("sam"))).await;
     let id = local.decision.id.clone();
     let untouched = |hub: Hub, id: DecisionId| async move {
         hub.read(&id).await.unwrap().decision.decision.status
@@ -1891,7 +1888,7 @@ async fn should_change_nothing_when_a_move_cannot_go_through() {
     assert_eq!(service.decisions().len(), before);
 
     // Not the decider: refused before anything leaves this computer.
-    let anas = file(&hub, "anas", restricted(filing_for("ana"))).await;
+    let anas = file(&hub, "anas", kept_local(filing_for("ana"))).await;
     service.forget_seen();
     let error = api(hub
         .move_to_team(&anas.decision.id, anas.decision.version)
@@ -1901,11 +1898,11 @@ async fn should_change_nothing_when_a_move_cannot_go_through() {
     assert!(service.seen().is_empty());
     assert_eq!(service.decisions().len(), before);
 
-    // A restricted decision that is already closed stays closed.
+    // A local decision that is already closed stays closed.
     let closed = file(
         &hub,
         "closed",
-        asking(restricted(filing_for("sam")), "Closed already?"),
+        asking(kept_local(filing_for("sam")), "Closed already?"),
     )
     .await;
     let withdrawn = hub
@@ -1929,11 +1926,11 @@ async fn should_change_nothing_when_a_move_cannot_go_through() {
 
 #[tokio::test]
 async fn should_let_core_decide_a_replacement_across_stores() {
-    // What `move_to_team` relies on: a restricted decision may be replaced
+    // What `move_to_team` relies on: a local decision may be replaced
     // by a team one, and never the other way round.
     let service = TestService::new(&["sam"]);
     let hub = hub_of(&service, "sam", DeviceKind::Person);
-    let local = file(&hub, "local", restricted(filing_for("sam"))).await;
+    let local = file(&hub, "local", kept_local(filing_for("sam"))).await;
     let team = file(&hub, "team", filing_for("sam")).await;
     let error = api(hub
         .replace(
@@ -1999,8 +1996,8 @@ async fn should_keep_this_computer_working_whatever_the_service_does() {
             login("sam"),
         );
 
-        // Restricted decisions work.
-        let filed = file(&hub, "local", restricted(filing_for("sam"))).await;
+        // Local decisions work.
+        let filed = file(&hub, "local", kept_local(filing_for("sam"))).await;
         assert_eq!(filed.decision.id, DecisionId::local(1));
         assert_eq!(
             hub.read(&filed.decision.id)
@@ -2226,9 +2223,9 @@ async fn should_queue_a_filing_the_service_cannot_be_reached_for_and_send_it_lat
         .unwrap();
     assert_eq!(draft, Filed::Queued { key: key("draft") });
     assert_eq!(hub.outbox().count().await.unwrap(), 2);
-    // A restricted filing never waits for the service: it is filed here.
+    // A local filing never waits for the service: it is filed here.
     let local = hub
-        .file(file_request("local", restricted(filing_for("sam"))))
+        .file(file_request("local", kept_local(filing_for("sam"))))
         .await
         .unwrap();
     assert!(matches!(local, Filed::Done(_)));
@@ -2364,7 +2361,7 @@ async fn next_change(feed: &mut ChangeFeed) -> HubChange {
 async fn should_see_changes_another_program_makes_to_this_computers_register() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("local.sqlite3");
-    // The app: no service, the restricted register in a file.
+    // The app: no service, the local register in a file.
     let app = Hub::new(
         Service::NotSetUp,
         Some(LocalRegister::open(&path, login("sam"), DeviceKind::Person).unwrap()),
@@ -2372,7 +2369,7 @@ async fn should_see_changes_another_program_makes_to_this_computers_register() {
         login("sam"),
     );
     // Something filed before the app started following is not reported.
-    file(&app, "before", restricted(filing_for("sam"))).await;
+    file(&app, "before", kept_local(filing_for("sam"))).await;
     let mut feed = app.changes().await;
 
     // The tool, another process: its own engine on the same file. The app
@@ -2387,7 +2384,7 @@ async fn should_see_changes_another_program_makes_to_this_computers_register() {
     let filed = file(
         &tool,
         "from-the-tool",
-        asking(restricted(filing_for("sam")), "Filed by the tool?"),
+        asking(kept_local(filing_for("sam")), "Filed by the tool?"),
     )
     .await;
     assert_eq!(filed.decision.id, DecisionId::local(2));

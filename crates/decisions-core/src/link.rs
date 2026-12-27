@@ -284,7 +284,7 @@ pub struct OnChoice {
 /// Without an entry, a target gets what its kind gets by default. A waiting
 /// thread is messaged, a question card is answered, another decision is
 /// released, and an issue, epic or pull request gets a comment (never for a
-/// restricted decision). Work that has not started is the exception: it is
+/// local decision). Work that has not started is the exception: it is
 /// started only for the options that say `run`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]

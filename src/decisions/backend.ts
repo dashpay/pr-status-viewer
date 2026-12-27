@@ -15,7 +15,7 @@ const STATES: readonly MockDecisionsState[] = ["signedOut", "unreachable", "empt
 
 /** What the mock offers as the app's backend: everything. A test holds it to the mock's own answer. */
 export const MOCK_APP_FEATURES: DecisionsFeatures = {
-  restricted: true,
+  local: true,
   followUp: true,
   runner: true,
   connectionSettings: true,

@@ -2,10 +2,10 @@
 //! decisions, wherever they are kept.
 //!
 //! A decision lives in exactly one store, and its id says which: `D-` in
-//! the team's service, `L-` in the restricted register on this computer.
+//! the team's service, `L-` in the local register on this computer.
 //! The hub sends every call to the store the id names, files a decision
 //! where its visibility says it belongs, and merges the two stores into
-//! one list wherever a screen shows both. The text of a restricted
+//! one list wherever a screen shows both. The text of a local
 //! decision never reaches the service through it: the only way out is
 //! [`Hub::move_to_team`], which a person asks for.
 //!
@@ -236,8 +236,8 @@ pub enum OpenError {
     /// The folder could not be made.
     #[error(transparent)]
     Paths(#[from] PathsError),
-    /// The restricted register's file could not be opened.
-    #[error("the restricted register could not be opened: {0}")]
+    /// The local register's file could not be opened.
+    #[error("the local register could not be opened: {0}")]
     Local(#[from] StoreError),
     /// The outbox's file could not be opened.
     #[error(transparent)]
@@ -262,7 +262,7 @@ pub struct HubSetup {
     /// What this program is to the registers: the person's own device, or
     /// a tool for agents, which can never answer a decision.
     pub kind: DeviceKind,
-    /// False on a phone: there is no restricted register there.
+    /// False on a phone: there is no local register there.
     pub with_local: bool,
 }
 
@@ -379,7 +379,7 @@ impl Hub {
         }
     }
 
-    /// Opens the hub from the files in `dir`: the restricted register and
+    /// Opens the hub from the files in `dir`: the local register and
     /// the outbox are opened (and created, owner-only, when they are not
     /// there), and a client is made for the service when there is an
     /// address and a token.
@@ -408,7 +408,7 @@ impl Hub {
         &self.inner.login
     }
 
-    /// True when there is a restricted register on this device.
+    /// True when there is a local register on this device.
     pub fn has_local(&self) -> bool {
         self.inner.local.is_some()
     }
@@ -477,7 +477,7 @@ impl Hub {
         self.inner.local.as_ref().ok_or_else(|| {
             HubError::Api(ApiError::new(
                 ErrorCode::NotFound,
-                "Restricted decisions are kept on the computer they were filed on. This device has none.",
+                "Local decisions are kept on the computer they were filed on. This device has none.",
             ))
         })
     }
@@ -691,7 +691,7 @@ impl Hub {
     }
 
     /// "Needs me": the person's decisions waiting for their answer, from
-    /// both stores, in core's order (the team's before the restricted
+    /// both stores, in core's order (the team's before the local
     /// ones, then the higher level, then the lower number).
     pub async fn needs_me(&self) -> Result<Merged<Vec<DecisionView>>, HubError> {
         let query = |cursor: Option<String>| ListDecisionsQuery {
@@ -884,7 +884,7 @@ impl Hub {
     // Filing.
 
     /// Files a decision where its visibility says it belongs: a
-    /// restricted one in this computer's register, where it stays, and a
+    /// local one in this computer's register, where it stays, and a
     /// team one in the service. A team filing the service cannot be
     /// reached for is kept in the outbox and answered with
     /// [`Filed::Queued`].
@@ -893,7 +893,7 @@ impl Hub {
         request: FileDecisionRequest,
     ) -> Result<Filed<FileDecisionResponse>, HubError> {
         match request.filing.visibility {
-            Visibility::Restricted => Ok(Filed::Done(
+            Visibility::Local => Ok(Filed::Done(
                 self.here::<port::FileDecision>((), request).await?,
             )),
             Visibility::Team => match self.team::<port::FileDecision>(&(), &request).await {
@@ -914,7 +914,7 @@ impl Hub {
         request: FileDraftRequest,
     ) -> Result<Filed<FileDraftResponse>, HubError> {
         match request.filing.visibility {
-            Visibility::Restricted => Ok(Filed::Done(
+            Visibility::Local => Ok(Filed::Done(
                 self.here::<port::FileDraft>((), request).await?,
             )),
             Visibility::Team => match self.team::<port::FileDraft>(&(), &request).await {
@@ -1012,7 +1012,7 @@ impl Hub {
             .await
     }
 
-    /// Comments on a decision. A restricted decision keeps its comments
+    /// Comments on a decision. A local decision keeps its comments
     /// on this computer.
     pub async fn comment(
         &self,

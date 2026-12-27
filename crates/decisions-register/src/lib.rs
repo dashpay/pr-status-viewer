@@ -2,7 +2,7 @@
 //! [`decisions_core::port`], over one SQLite file, with no HTTP in it.
 //!
 //! Two things use it, and so behave the same: the team's web service (ids
-//! `D-<number>`), and each person's own computer for restricted decisions
+//! `D-<number>`), and each person's own computer for local decisions
 //! that never leave it (ids `L-<number>`), where a command line tool and
 //! the app call it directly.
 //!

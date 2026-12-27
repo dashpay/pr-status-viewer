@@ -75,7 +75,7 @@ export function NewDecisionDialog({ draft, onClose }: { draft?: InboxDraft; onCl
   const [pickReason, setPickReason] = useState(proposal?.authorPick?.reason ?? "");
   const [links, setLinks] = useState<NewLink[]>(proposal?.links ?? []);
   const [due, setDue] = useState(dayOf(proposal?.dueAt ?? null));
-  const [restricted, setRestricted] = useState(proposal?.visibility === "restricted" && features.restricted);
+  const [local, setLocal] = useState(proposal?.visibility === "local" && features.local);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
@@ -83,7 +83,7 @@ export function NewDecisionDialog({ draft, onClose }: { draft?: InboxDraft; onCl
   const base = useId();
 
   const deciderIsMe = sameLogin(decider.trim().replace(/^@/, ""), me);
-  const offerRestricted = features.restricted && !isPhone;
+  const offerLocal = features.local && !isPhone;
 
   // Similar questions, so the same one is not filed twice.
   useEffect(() => {
@@ -140,7 +140,7 @@ export function NewDecisionDialog({ draft, onClose }: { draft?: InboxDraft; onCl
       linkedDecisions: proposal?.linkedDecisions ?? [],
       readAt: proposal?.readAt ?? [],
       dueAt: due ? new Date(y, m - 1, d, 12).toISOString() : null,
-      visibility: offerRestricted && restricted ? "restricted" : "team",
+      visibility: offerLocal && local ? "local" : "team",
     };
     const ownLevel = level && deciderIsMe ? level : null;
     try {
@@ -403,9 +403,9 @@ export function NewDecisionDialog({ draft, onClose }: { draft?: InboxDraft; onCl
 
           <LinksEditor links={links} onChange={setLinks} problems={problems} />
 
-          {offerRestricted && (
+          {offerLocal && (
             <label className="dl-check">
-              <input type="checkbox" checked={restricted} onChange={(e) => setRestricted(e.target.checked)} />
+              <input type="checkbox" checked={local} onChange={(e) => setLocal(e.target.checked)} />
               <span>Only on this Mac: keep it on this computer, never send it to the team's service</span>
             </label>
           )}

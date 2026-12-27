@@ -36,7 +36,7 @@ impl IdError {
 pub enum StoreKind {
     /// The team's service. Its ids look like `D-12`.
     Service,
-    /// The restricted store on one person's computer. Its ids look like `L-3`.
+    /// The local store on one person's computer. Its ids look like `L-3`.
     Local,
 }
 
@@ -286,7 +286,7 @@ fn is_decision_id(text: &str) -> bool {
 
 text_id!(
     /// The id of a decision: `D-<number>` when the team's service gave it,
-    /// `L-<number>` when a restricted store on a person's computer did. The
+    /// `L-<number>` when a local store on a person's computer did. The
     /// number starts at 1 and has no leading zeros. The two kinds can never
     /// be equal, so an id says by itself where its decision lives.
     DecisionId,
@@ -303,7 +303,7 @@ impl DecisionId {
         Self(format!("D-{}", number.max(1)))
     }
 
-    /// The id a restricted local store gives its `number`th decision. Zero
+    /// The id a local store gives its `number`th decision. Zero
     /// is treated as one.
     pub fn local(number: u64) -> Self {
         Self(format!("L-{}", number.max(1)))

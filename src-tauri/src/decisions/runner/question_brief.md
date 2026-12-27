@@ -30,7 +30,7 @@ What waits on the answer:
    - `readAt`: the commits, and the pull request heads, you read the facts at.
    - `links`: one link for each thing listed above as waiting on the answer, as something the decision blocks.
 
-It must be a team decision, because another person answers it. A restricted decision stays on this computer, where {{ASKED_OF}} would never see it.
+It must be a team decision, because another person answers it. A local decision stays on this computer, where {{ASKED_OF}} would never see it.
 
 If answering the question needs anything that is not public, such as a security finding that has not been disclosed, file nothing. Say so in your last message, and say what kind of thing it is without giving the detail.
 

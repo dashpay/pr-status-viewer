@@ -180,7 +180,7 @@ describe("what a person types", () => {
     expect(parseItemInput(" d-12 ")).toEqual({ kind: "decision", decision: "D-12" });
     expect(parseItemInput("Q-3")).toEqual({ kind: "question", question: "Q-3" });
     expect(parseItemInput("e-7")).toEqual({ kind: "expectation", expectation: "E-7" });
-    // A restricted decision has a decision's shape: the backend says why it cannot be joined.
+    // A local decision has a decision's shape: the backend says why it cannot be joined.
     expect(parseItemInput("L-3")).toEqual({ kind: "decision", decision: "L-3" });
     expect(parseItemInput("R-2")).toBe("An epic cannot belong to another epic.");
   });

@@ -136,7 +136,7 @@ describe("compareViews", () => {
     expect(sorted(views)).toEqual(["D-5", "D-2", "D-3", "D-4", "D-10", "D-1"]);
   });
 
-  it("should put restricted decisions below every decision of the team", () => {
+  it("should put local decisions below every decision of the team", () => {
     const views = [view("L-2", "low"), view("D-7", "low"), view("L-1", "critical", 5), view("D-9", "high", 2)];
     expect(sorted(views)).toEqual(["D-9", "D-7", "L-1", "L-2"]);
   });

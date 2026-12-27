@@ -2,7 +2,7 @@
 // colour only repeats it.
 
 import type { DraftKind, EpicStateKind, Level, QuestionState, RoadmapSource, Standing, Status } from "../types";
-import { CLOSED_BY_AGENT_TAG, LEVEL_LABEL, RESTRICTED_LABEL, statusText } from "../lib/text";
+import { CLOSED_BY_AGENT_TAG, LEVEL_LABEL, LOCAL_LABEL, statusText } from "../lib/text";
 import { SET_BY_AGENT_TAG, STANDING_LABEL } from "../lib/expectationText";
 import { QUESTION_STATE_LABEL } from "../lib/questionText";
 import { DRAFT_KIND_LABEL } from "../lib/meetingText";
@@ -28,11 +28,11 @@ export function IrreversibleMark() {
   );
 }
 
-/** "Only on this Mac": a restricted decision, never shared. */
-export function RestrictedTag() {
+/** "Only on this Mac": a local decision, never shared. */
+export function LocalTag() {
   return (
-    <span className="dl-tag dl-restricted" title="Kept only on this computer. Never sent to the team's service.">
-      {RESTRICTED_LABEL}
+    <span className="dl-tag dl-local" title="Kept only on this computer. Never sent to the team's service.">
+      {LOCAL_LABEL}
     </span>
   );
 }

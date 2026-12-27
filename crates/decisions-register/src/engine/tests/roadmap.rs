@@ -590,7 +590,7 @@ fn should_join_only_decisions_questions_and_expectations_the_register_holds() {
             Item::Decision {
                 decision: did("L-1"),
             },
-            "L-1 is a restricted decision on one computer. Only a decision in the team's \
+            "L-1 is a local decision, kept on one computer. Only a decision in the team's \
              register can be named here.",
         ),
         (
@@ -1546,7 +1546,7 @@ fn should_announce_every_change_to_the_roadmap_once_and_to_everyone() {
 }
 
 #[test]
-fn should_keep_the_roadmap_out_of_a_restricted_local_register() {
+fn should_keep_the_roadmap_out_of_a_local_register() {
     let register = local();
     let sam = mac("sam");
     let now = noon(2026, 12, 17);

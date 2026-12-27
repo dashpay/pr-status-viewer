@@ -59,7 +59,7 @@ fn change_meeting<T>(
 }
 
 impl Register {
-    /// Refuses a call about meetings on a restricted local register.
+    /// Refuses a call about meetings on a local register.
     fn meetings_are_the_teams(&self) -> Result<(), ApiError> {
         match self.kind {
             StoreKind::Service => Ok(()),

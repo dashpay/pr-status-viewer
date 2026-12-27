@@ -201,7 +201,7 @@ pub struct ListDecisionsQuery {
 #[serde(rename_all = "camelCase")]
 pub enum ListOrder {
     /// As "Needs me" orders them: the team's decisions before the
-    /// restricted ones, then the higher level, then the lower number.
+    /// local ones, then the higher level, then the lower number.
     #[default]
     Importance,
     /// Most recently changed first.
@@ -216,7 +216,7 @@ pub enum ListOrder {
 impl ListOrder {
     /// Compares two views as a list in this order holds them: for
     /// importance, exactly as "Needs me" does ([`compare_ranked`]: the
-    /// team's before the restricted ones, then the level, then the
+    /// team's before the local ones, then the level, then the
     /// number); for recent, the one changed last first; for frees, the one
     /// that frees more work first, then as importance. The id settles what
     /// is still equal. A program that merges lists from two stores uses this, so
@@ -631,7 +631,7 @@ mod tests {
 
     #[test]
     fn should_order_views_from_two_stores_as_each_store_orders_its_own() {
-        // A team decision that frees two pull requests, and a restricted
+        // A team decision that frees two pull requests, and a local
         // one that frees nothing, has the lower number and was filed first.
         let mut team = decision(2);
         team.status = Status::NeedsYou;
@@ -643,15 +643,15 @@ mod tests {
             );
         }
         team.updated_at = at(10);
-        let mut restricted = decision(1);
-        restricted.id = DecisionId::local(1);
-        restricted.visibility = crate::decision::Visibility::Restricted;
-        restricted.status = Status::NeedsYou;
-        restricted.updated_at = at(20);
+        let mut kept_local = decision(1);
+        kept_local.id = DecisionId::local(1);
+        kept_local.visibility = crate::decision::Visibility::Local;
+        kept_local.status = Status::NeedsYou;
+        kept_local.updated_at = at(20);
         let team_store = [team.clone()];
-        let local_store = [restricted.clone()];
+        let local_store = [kept_local.clone()];
         let team_view = DecisionView::of(&team, &Register::new(&team_store), at(30));
-        let local_view = DecisionView::of(&restricted, &Register::new(&local_store), at(30));
+        let local_view = DecisionView::of(&kept_local, &Register::new(&local_store), at(30));
 
         assert_eq!(team_view.ranked().level, Level::High);
         assert_eq!(team_view.ranked().frees.pull_requests, 2);
@@ -664,7 +664,7 @@ mod tests {
             ListOrder::Importance.compare(&local_view, &team_view),
             Ordering::Greater
         );
-        // And still so when the restricted one has the higher level.
+        // And still so when the local one has the higher level.
         let mut raised = local_view.clone();
         raised.level = Level::Critical;
         assert_eq!(

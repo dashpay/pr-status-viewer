@@ -81,7 +81,7 @@ pub fn row(view: &DecisionView) -> String {
     let decision = &view.decision;
     let place = match decision.visibility {
         Visibility::Team => "",
-        Visibility::Restricted => "  [only on this computer]",
+        Visibility::Local => "  [only on this computer]",
     };
     let closed = if decision.closed_by_agent.is_some() {
         "  [closed by an agent]"
@@ -167,7 +167,7 @@ pub fn decision(view: &DecisionView) -> String {
     }
     lines.push(match decision.visibility {
         Visibility::Team => "Kept in the team's register.".to_owned(),
-        Visibility::Restricted => "Kept on this computer only (restricted).".to_owned(),
+        Visibility::Local => "Kept on this computer only (local).".to_owned(),
     });
     if let Some(project) = &decision.project {
         lines.push(match &decision.area {

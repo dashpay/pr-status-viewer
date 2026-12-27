@@ -138,7 +138,7 @@
       "type": "object"
     },
     "DecisionId": {
-      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a restricted store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
+      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a local store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
       "pattern": "^[DL]-[1-9][0-9]*$",
       "type": "string"
     },

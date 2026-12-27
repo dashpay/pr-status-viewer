@@ -473,7 +473,7 @@ fn should_hold_an_agent_to_the_same_limits_on_a_local_register() {
     let register = local();
     let agent = tool("sam");
     let filed = |name: &str, filing| file(&register, &agent, name, filing, 0).decision;
-    let first = filed("one", restricted_filing());
+    let first = filed("one", local_filing());
     let id = first.id.clone();
     assert_eq!(id, did("L-1"));
     refused(
@@ -507,7 +507,7 @@ fn should_hold_an_agent_to_the_same_limits_on_a_local_register() {
     );
 
     // One for ana is not sam's agent's to close, here either.
-    let mut anas = restricted_filing();
+    let mut anas = local_filing();
     anas.decider = Some(login("ana"));
     let anas = filed("two", anas);
     refused(
@@ -523,8 +523,8 @@ fn should_hold_an_agent_to_the_same_limits_on_a_local_register() {
         ErrorCode::NotTheDecider,
     );
 
-    // A decision of the team's may take the place of a restricted one.
-    let third = filed("three", restricted_filing());
+    // A decision of the team's may take the place of a local one.
+    let third = filed("three", local_filing());
     let way = Way::Replace("D-12");
     let replaced = close(
         &register,
@@ -540,7 +540,7 @@ fn should_hold_an_agent_to_the_same_limits_on_a_local_register() {
 
     // One the person put aside is open: closing it is allowed, bringing it
     // back is not.
-    let fourth = filed("four", restricted_filing());
+    let fourth = filed("four", local_filing());
     let aside = register
         .defer(
             &mac("sam"),

@@ -82,14 +82,10 @@ fn should_file_a_draft_once_however_often_the_sweep_runs() {
 }
 
 #[test]
-fn should_keep_a_draft_of_a_restricted_decision_out_of_the_team_register() {
+fn should_keep_a_draft_of_a_local_decision_out_of_the_team_register() {
     let register = team();
     let error = refused(
-        register.file_draft(
-            &mac("ana"),
-            draft_request("secret", restricted_filing()),
-            at(0),
-        ),
+        register.file_draft(&mac("ana"), draft_request("secret", local_filing()), at(0)),
         ErrorCode::InvalidInput,
     );
     assert_eq!(error.problems[0].field, "filing.visibility");
@@ -101,11 +97,7 @@ fn should_keep_a_draft_of_a_restricted_decision_out_of_the_team_register() {
         ErrorCode::InvalidInput,
     );
     let kept = on_the_mac
-        .file_draft(
-            &mac("sam"),
-            draft_request("secret", restricted_filing()),
-            at(0),
-        )
+        .file_draft(&mac("sam"), draft_request("secret", local_filing()), at(0))
         .unwrap();
     assert_eq!(kept.draft.id.as_str(), "li_1");
 }

@@ -132,8 +132,8 @@ describe("confirming", () => {
     const api = mock();
     const refused = await refusal(api.confirmMeetingDraft("M-4", "d3", { expectedVersion: 1 }));
     expect(refused).toMatchObject({ code: "invalid_input", problems: [{ field: "filing" }] });
-    const restricted = await refusal(api.confirmMeetingDraft("M-4", "d3", { expectedVersion: 1, filing: decisionFiling({ visibility: "restricted" }) }));
-    expect(restricted.problems[0].field).toBe("filing.filing.visibility");
+    const local = await refusal(api.confirmMeetingDraft("M-4", "d3", { expectedVersion: 1, filing: decisionFiling({ visibility: "local" }) }));
+    expect(local.problems[0].field).toBe("filing.filing.visibility");
     const result = await api.confirmMeetingDraft("M-4", "d3", { expectedVersion: 1, filing: decisionFiling() });
     expect(result.record).toMatchObject({ kind: "decision" });
     expect(result.decision?.decision).toMatchObject({ id: result.record.id, visibility: "team", decider: MOCK_VIEWER });

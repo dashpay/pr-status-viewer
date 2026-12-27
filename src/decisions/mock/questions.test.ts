@@ -173,7 +173,7 @@ describe("asking", () => {
       { field: "question", message: "The question must end in a question mark." },
       { field: "askedOf", message: "stranger is not on the list of people who may sign in, so could never answer." },
       { field: "blocks[0]", message: "There is no decision D-999." },
-      { field: "blocks[1]", message: "L-3 is a restricted decision on one computer. Only a decision in the team's register can be named here." },
+      { field: "blocks[1]", message: "L-3 is a local decision, kept on one computer. Only a decision in the team's register can be named here." },
     ]);
     expect(await refusal(api.fileQuestion({ key: "ui-key-q-0005", question: asking({ askedOf: { kind: "person", login: MOCK_VIEWER } }) }))).toMatchObject({
       problems: [{ field: "askedOf", message: "A question is for someone else. Name another person or a team." }],

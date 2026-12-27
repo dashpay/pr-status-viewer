@@ -17,7 +17,7 @@
 //! - Send anything to Slack but a nudge about an expectation or a question
 //!   to the person it waits on, and only when the operator gave it a bot
 //!   token ([`nudge`], [`slack`]).
-//! - See a restricted decision: the engine refuses one in a team register.
+//! - See a local decision: the engine refuses one in a team register.
 
 pub mod app;
 pub mod auth;
