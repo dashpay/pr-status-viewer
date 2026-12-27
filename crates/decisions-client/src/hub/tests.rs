@@ -8,22 +8,24 @@ use decisions_core::api::{
     AddCommentRequest, AddOptionRequest, ApiError, ChangeEvent, ChangeKind, ClaimRequest,
     CompleteJobRequest, DecisionView, DeviceKind, DeviceToken, DraftFilter, ErrorCode,
     FileDecisionRequest, FileDraftRequest, FindDecisionsQuery, ListDecisionsQuery, ListDraftsQuery,
-    ListEventsQuery, ListOrder, NotADecisionRequest, RecordOutcomeRequest, ReplaceRequest,
-    ReportPullRequestsRequest, StatusFilter, UpdateDecisionRequest, WithdrawRequest,
+    ListEventsQuery, ListJobsQuery, ListOrder, NotADecisionRequest, RecordOutcomeRequest,
+    RegradeRequest, ReplaceRequest, ReportPullRequestsRequest, StatusFilter, UpdateDecisionRequest,
+    WithdrawRequest,
 };
 use decisions_core::decision::Visibility;
 use decisions_core::edit::FieldChange;
 use decisions_core::filing::NewDecision;
 use decisions_core::grading::GradingDepth;
-use decisions_core::ids::{DecisionId, StoreKind};
+use decisions_core::ids::{DecisionId, DeviceId, StoreKind};
 use decisions_core::link::{LinkTarget, NewLink, PullRequestState};
+use decisions_core::moving::{StaysBehind, team_filing};
 use decisions_core::outcome::Answer;
 use decisions_core::port::Method;
 use decisions_core::status::{Status, StatusKind};
 use decisions_core::{Level, ReadAt};
 use pretty_assertions::assert_eq;
 
-use super::team::{move_key, team_filing};
+use super::team::move_key;
 use super::*;
 use crate::fixtures::{
     asking, at, filing_for, key, login, option, option_id, report_for, restricted, thread,
@@ -52,6 +54,7 @@ fn file_request(name: &str, filing: NewDecision) -> FileDecisionRequest {
         key: key(name),
         filing,
         thread: Some(thread("t-filer")),
+        moved: None,
     }
 }
 
@@ -129,6 +132,8 @@ fn should_hand_out_futures_that_can_move_between_threads(hub: &Hub) {
     sendable(hub.read(&id));
     sendable(hub.file(file_request("x", filing_for("sam"))));
     sendable(hub.move_to_team(&id, 1));
+    sendable(hub.move_to_team_by_agent(&id, 1, AgentMove::default()));
+    sendable(hub.preview_move_to_team(&id));
     sendable(hub.list_jobs(true));
     sendable(hub.list_actions(true));
     sendable(hub.flush());
@@ -1606,9 +1611,10 @@ async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
             Status::NeedsYou
         );
     }
-    // Moving a restricted decision to the team is a person's step too,
-    // although an agent may file and may say that one was replaced:
-    // refused before a word of it is sent.
+    // The person's own way to move a restricted decision to the team is
+    // closed to it, although an agent may file and may say that one was
+    // replaced: refused before a word of it is sent. Its own way is held to
+    // core's limits (`move_to_team_by_agent`, below).
     let local = hub
         .read(&DecisionId::local(1))
         .await
@@ -1821,6 +1827,7 @@ async fn should_file_once_when_a_move_is_tried_again_after_it_stopped_half_way()
                 key: key.clone(),
                 filing: team_filing(&local.decision),
                 thread: local.decision.filed_by.thread.clone(),
+                moved: None,
             },
         )
         .await
@@ -1925,6 +1932,486 @@ async fn should_change_nothing_when_a_move_cannot_go_through() {
         .unwrap_err());
     assert_eq!(error.code, ErrorCode::InvalidTransition);
     assert_eq!(service.decisions().len(), before);
+}
+
+// ----------------------------------------------------------------------
+// An agent moves one for its person.
+
+fn as_agent() -> AgentMove {
+    AgentMove {
+        thread: Some(thread("thr_mover")),
+        person_said: None,
+    }
+}
+
+fn saying(words: &str) -> AgentMove {
+    AgentMove {
+        person_said: Some(words.to_owned()),
+        ..as_agent()
+    }
+}
+
+/// Every grading job that is not finished, in either register.
+async fn unfinished_gradings(service: &TestService, hub: &Hub) -> usize {
+    let everywhere = ListJobsQuery {
+        claimable: Some(false),
+    };
+    let mut count = 0;
+    for register in [service.register(), local_of(hub).register()] {
+        for who in ["sam", "ana"] {
+            let caller = decisions_register::Caller::on_device(
+                login(who),
+                DeviceId::parse("looking").unwrap(),
+                "Looking",
+            );
+            let jobs = register
+                .list_jobs(&caller, everywhere, Utc::now())
+                .unwrap()
+                .jobs;
+            count += jobs.iter().filter(|job| !job.is_finished()).count();
+        }
+    }
+    count
+}
+
+async fn is_open_here(hub: &Hub, id: &DecisionId) -> bool {
+    hub.read(id).await.unwrap().decision.decision.is_open()
+}
+
+#[tokio::test]
+async fn should_let_an_agent_move_its_persons_decision_and_mark_both() {
+    let service = TestService::new(&["sam"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    let local = restricted_with_everything(&service, &hub).await;
+    let id = local.decision.id.clone();
+    // Someone asked for another grading, which no computer has made yet.
+    hub.request_regrade(&id, RegradeRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(unfinished_gradings(&service, &hub).await, 1);
+    let version = hub.read(&id).await.unwrap().decision.decision.version;
+
+    service.forget_seen();
+    let moved = hub
+        .move_to_team_by_agent(&id, version, as_agent())
+        .await
+        .unwrap();
+    assert_eq!(moved.id, DecisionId::service(1));
+    assert!(!moved.already_moved && !moved.text_differs);
+    assert!(
+        moved
+            .stays_behind
+            .iter()
+            .any(|one| matches!(one, StaysBehind::Grading { .. }))
+    );
+    // Who it is was asked before a word of it was sent.
+    assert_eq!(
+        service.calls(),
+        vec!["whoAmI", "fileDecision", "addComment", "readDecision"]
+    );
+
+    // The team's says so, with the device the service knows and the thread.
+    let team = moved.decision.unwrap().decision;
+    let mark = team.moved_by_agent.clone().unwrap();
+    assert_eq!(mark.from, id);
+    assert_eq!(mark.computer.as_deref(), Some("this computer"));
+    assert_eq!(mark.thread, Some(thread("thr_mover")));
+    assert_eq!(team.grading, None);
+    assert_eq!(team.status, Status::NeedsYou);
+    // So does the one here.
+    let left = hub.read(&id).await.unwrap().decision.decision;
+    assert_eq!(
+        left.status,
+        Status::Replaced {
+            by: team.id.clone()
+        }
+    );
+    assert!(left.grading.is_some());
+    let mark = left.closed_by_agent.unwrap();
+    assert_eq!(mark.computer.as_deref(), Some("This computer"));
+    assert_eq!(mark.thread, Some(thread("thr_mover")));
+    assert_eq!(mark.reason, "Moved to the team's register as D-1.");
+
+    // No grading was asked for there, and none waits here any more.
+    assert_eq!(unfinished_gradings(&service, &hub).await, 0);
+
+    // Its history says it in words too, for a service that keeps no mark.
+    let history = hub
+        .events(ListEventsQuery {
+            decision: Some(team.id.clone()),
+            ..ListEventsQuery::default()
+        })
+        .await
+        .unwrap()
+        .value
+        .items;
+    assert!(
+        history.iter().any(|entry| entry
+            .event
+            .summary
+            .ends_with("by an agent on this computer (thread thr_mover).")),
+        "{history:?}"
+    );
+
+    // Asked again, with the version it had: the same one, and nothing new.
+    service.forget_seen();
+    let again = hub
+        .move_to_team_by_agent(&id, version, as_agent())
+        .await
+        .unwrap();
+    assert!(again.already_moved);
+    assert_eq!(again.id, team.id);
+    assert_eq!(service.calls(), vec!["readDecision"]);
+    // Also while the service is away: there is nothing left to send.
+    service.set_reachable(false);
+    let away = hub
+        .move_to_team_by_agent(&id, version, as_agent())
+        .await
+        .unwrap();
+    assert!(away.already_moved);
+    assert_eq!((away.id, away.decision), (team.id, None));
+    service.set_reachable(true);
+    assert_eq!(service.decisions().len(), 1);
+}
+
+#[tokio::test]
+async fn should_refuse_an_agent_a_move_before_a_word_of_it_is_sent() {
+    let service = TestService::new(&["sam", "ana"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    // One sam's agent filed for ana, one that is closed, one that changed
+    // after it was read, and one that may not be public.
+    let anas = file(&hub, "anas", restricted(filing_for("ana"))).await;
+    let closed = file(&hub, "closed", restricted(filing_for("sam"))).await;
+    hub.withdraw(
+        &closed.decision.id,
+        WithdrawRequest {
+            expected_version: closed.decision.version,
+            reason: Some("Filed by mistake.".to_owned()),
+            thread: None,
+        },
+    )
+    .await
+    .unwrap();
+    let changed = file(&hub, "changed", restricted(filing_for("sam"))).await;
+    hub.update(
+        &changed.decision.id,
+        UpdateDecisionRequest {
+            expected_version: changed.decision.version,
+            changes: vec![FieldChange::CannotBeUndone(true)],
+        },
+    )
+    .await
+    .unwrap();
+    let mut finding = restricted(filing_for("sam"));
+    finding.why_it_matters = "The vulnerability is not public.".to_owned();
+    let finding = file(&hub, "finding", finding).await;
+    // One sam answered, which only sam's own device can do.
+    let answered = file(&hub, "answered", restricted(filing_for("sam"))).await;
+    let sams_mac = decisions_register::Caller::on_device(
+        login("sam"),
+        DeviceId::parse("sams-mac").unwrap(),
+        "Sam's Mac",
+    );
+    let answered = local_of(&hub)
+        .register()
+        .record_outcome(
+            &sams_mac,
+            &answered.decision.id,
+            RecordOutcomeRequest {
+                expected_version: answered.decision.version,
+                answer: Answer::option(option_id("A")),
+                note: None,
+            },
+            Utc::now(),
+        )
+        .unwrap()
+        .decision;
+
+    service.forget_seen();
+    let yes = "Yes, move it.";
+    for (view, by, code) in [
+        (&anas, as_agent(), ErrorCode::NotTheDecider),
+        (&closed, as_agent(), ErrorCode::InvalidTransition),
+        (&answered, as_agent(), ErrorCode::InvalidTransition),
+        (&changed, as_agent(), ErrorCode::VersionConflict),
+        (&finding, as_agent(), ErrorCode::InvalidInput),
+        (&finding, saying(yes), ErrorCode::InvalidInput),
+        (&finding, saying("Move L-1."), ErrorCode::InvalidInput),
+    ] {
+        let id = &view.decision.id;
+        let stopped = hub
+            .move_to_team_by_agent(id, view.decision.version, by)
+            .await
+            .unwrap_err();
+        assert_eq!(stopped.reach, MoveReach::Nothing, "{id}");
+        assert_eq!(api(stopped.error).code, code, "{id}");
+    }
+    let stopped = hub
+        .move_to_team_by_agent(&DecisionId::service(1), 1, as_agent())
+        .await
+        .unwrap_err();
+    assert_eq!(api(stopped.error).code, ErrorCode::InvalidTransition);
+    assert!(service.seen().is_empty(), "{:?}", service.seen());
+    assert!(service.decisions().is_empty());
+
+    // The last one moves once sam confirmed it by name. The words stay on
+    // this computer.
+    let moved = hub
+        .move_to_team_by_agent(
+            &finding.decision.id,
+            finding.decision.version,
+            saying("L-4 is fine to share, the fix shipped in May"),
+        )
+        .await
+        .unwrap();
+    let left = hub
+        .read(&finding.decision.id)
+        .await
+        .unwrap()
+        .decision
+        .decision;
+    assert_eq!(
+        left.closed_by_agent.unwrap().reason,
+        "Moved to the team's register as D-1. The agent says sam confirmed it: \"L-4 is fine to share, the fix shipped in May\""
+    );
+    let there = service.register().operator_export(Utc::now()).unwrap();
+    assert!(
+        !serde_json::to_string(&there)
+            .unwrap()
+            .contains("shipped in May")
+    );
+    assert_eq!(moved.id, DecisionId::service(1));
+}
+
+#[tokio::test]
+async fn should_check_whose_token_it_is_before_an_agent_moves_one() {
+    for (owner, kind, phrase) in [
+        ("sam", DeviceKind::Person, "is not an agent's"),
+        ("ana", DeviceKind::Agent, "belongs to ana"),
+    ] {
+        let service = TestService::new(&["sam", "ana"]);
+        let token = service.token(owner, "other", kind);
+        let hub = Hub::new(
+            Service::Ready(service.client(&token)),
+            Some(LocalRegister::in_memory(login("sam"), DeviceKind::Agent).unwrap()),
+            Outbox::in_memory().unwrap(),
+            login("sam"),
+        );
+        let held = file(&hub, "held", restricted(filing_for("sam"))).await;
+        let stopped = hub
+            .move_to_team_by_agent(&held.decision.id, held.decision.version, as_agent())
+            .await
+            .unwrap_err();
+        assert_eq!(stopped.reach, MoveReach::Nothing);
+        let error = api(stopped.error);
+        assert_eq!(error.code, ErrorCode::NotAllowed);
+        assert!(error.message.contains(phrase), "{}", error.message);
+        assert_eq!(service.calls(), vec!["whoAmI"]);
+        assert!(is_open_here(&hub, &held.decision.id).await);
+    }
+    // A person's own hub has its own way.
+    let service = TestService::new(&["sam"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Person);
+    let held = file(&hub, "held", restricted(filing_for("sam"))).await;
+    let stopped = hub
+        .move_to_team_by_agent(&held.decision.id, held.decision.version, as_agent())
+        .await
+        .unwrap_err();
+    assert_eq!(api(stopped.error).code, ErrorCode::NotAllowed);
+    assert!(service.seen().len() <= 1 && service.decisions().is_empty());
+}
+
+#[tokio::test]
+async fn should_queue_and_change_nothing_when_an_agents_move_reaches_no_service() {
+    let service = TestService::new(&["sam"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    let held = file(&hub, "held", restricted(filing_for("sam"))).await;
+    let (id, version) = (held.decision.id.clone(), held.decision.version);
+    service.set_reachable(false);
+    let stopped = hub
+        .move_to_team_by_agent(&id, version, as_agent())
+        .await
+        .unwrap_err();
+    assert_eq!(stopped.reach, MoveReach::Nothing);
+    assert_eq!(
+        unavailable(stopped.error).state,
+        ConnectionState::Unreachable
+    );
+    service.set_reachable(true);
+    assert_eq!(hub.outbox().count().await.unwrap(), 0);
+    assert_eq!(
+        hub.read(&id).await.unwrap().decision.decision,
+        held.decision
+    );
+    assert!(service.decisions().is_empty());
+}
+
+#[tokio::test]
+async fn should_finish_an_agents_move_that_stopped_after_the_team_filing() {
+    let service = TestService::new(&["sam"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    let held = file(&hub, "held", restricted(filing_for("sam"))).await;
+    let (id, version) = (held.decision.id.clone(), held.decision.version);
+
+    // The service files it and its answer is lost on the way back.
+    service.lose_answers_of(&["fileDecision"]);
+    let stopped = hub
+        .move_to_team_by_agent(&id, version, as_agent())
+        .await
+        .unwrap_err();
+    assert_eq!(stopped.reach, MoveReach::Unknown);
+    assert_eq!(service.decisions().len(), 1);
+    assert!(is_open_here(&hub, &id).await);
+    service.lose_answers_of(&[]);
+
+    // Made again: the same team decision, with its mark, and it is closed
+    // here.
+    let moved = hub
+        .move_to_team_by_agent(&id, version, as_agent())
+        .await
+        .unwrap();
+    assert_eq!(moved.id, DecisionId::service(1));
+    assert!(!moved.already_moved && !moved.text_differs);
+    assert!(moved.decision.unwrap().decision.moved_by_agent.is_some());
+    assert_eq!(service.decisions().len(), 1);
+    assert!(!is_open_here(&hub, &id).await);
+
+    // One that was edited here between the two tries: the team's keeps the
+    // words of the first, and whoever asked is told.
+    let other = file(
+        &hub,
+        "other",
+        restricted(asking(filing_for("sam"), "Which region?")),
+    )
+    .await;
+    let id = other.decision.id.clone();
+    service.lose_answers_of(&["fileDecision"]);
+    hub.move_to_team_by_agent(&id, other.decision.version, as_agent())
+        .await
+        .unwrap_err();
+    service.lose_answers_of(&[]);
+    let edited = hub
+        .update(
+            &id,
+            UpdateDecisionRequest {
+                expected_version: other.decision.version,
+                changes: vec![FieldChange::Question("Which region first?".to_owned())],
+            },
+        )
+        .await
+        .unwrap()
+        .decision
+        .decision;
+    let moved = hub
+        .move_to_team_by_agent(&id, edited.version, as_agent())
+        .await
+        .unwrap();
+    assert!(moved.text_differs);
+    assert_eq!(moved.decision.unwrap().decision.question, "Which region?");
+    assert_eq!(service.decisions().len(), 2);
+}
+
+#[tokio::test]
+async fn should_say_where_it_is_when_the_one_here_could_not_be_marked() {
+    let service = TestService::new(&["sam"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    let held = file(&hub, "held", restricted(filing_for("sam"))).await;
+    // Sam edits it in the app between the look and the mark.
+    let edited = hub
+        .update(
+            &held.decision.id,
+            UpdateDecisionRequest {
+                expected_version: held.decision.version,
+                changes: vec![FieldChange::CannotBeUndone(true)],
+            },
+        )
+        .await
+        .unwrap()
+        .decision
+        .decision;
+    let stopped = hub
+        .carry_to_team(&held.decision, Some((&as_agent(), "this computer")))
+        .await
+        .unwrap_err();
+    assert_eq!(stopped.reach, MoveReach::Filed(DecisionId::service(1)));
+    assert_eq!(api(stopped.error).code, ErrorCode::VersionConflict);
+    assert!(is_open_here(&hub, &edited.id).await);
+    // Tried at the old version, it is refused before anything is filed. That
+    // says nothing about the first try, which did file it.
+    let refused = hub
+        .move_to_team_by_agent(&edited.id, held.decision.version, as_agent())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.reach, MoveReach::Nothing);
+    assert_eq!(service.decisions().len(), 1);
+    // The same move at the version it has now finishes it, and says that
+    // the two do not read the same.
+    let moved = hub
+        .move_to_team_by_agent(&edited.id, edited.version, as_agent())
+        .await
+        .unwrap();
+    assert_eq!(moved.id, DecisionId::service(1));
+    assert!(moved.text_differs);
+    assert_eq!(service.decisions().len(), 1);
+    assert!(!is_open_here(&hub, &edited.id).await);
+}
+
+#[tokio::test]
+async fn should_say_that_a_move_is_done_when_only_the_last_look_fails() {
+    let service = TestService::new(&["sam"]);
+    for kind in [DeviceKind::Agent, DeviceKind::Person] {
+        let hub = hub_of(&service, "sam", kind);
+        let held = file(&hub, kind_name(kind), restricted(filing_for("sam"))).await;
+        let (id, version) = (held.decision.id.clone(), held.decision.version);
+        service.set_busy(&["readDecision", "addComment"]);
+        let there = match kind {
+            DeviceKind::Agent => hub
+                .move_to_team_by_agent(&id, version, as_agent())
+                .await
+                .unwrap()
+                .decision
+                .unwrap(),
+            _ => hub.move_to_team(&id, version).await.unwrap().decision,
+        };
+        service.set_busy(&[]);
+        assert_eq!(there.decision.question, held.decision.question);
+        assert!(!is_open_here(&hub, &id).await);
+    }
+}
+
+fn kind_name(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Agent => "agent",
+        _ => "person",
+    }
+}
+
+#[tokio::test]
+async fn should_preview_a_move_without_asking_the_service_anything() {
+    let service = TestService::new(&["sam"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    let local = restricted_with_everything(&service, &hub).await;
+    service.forget_seen();
+    let (held, preview) = hub.preview_move_to_team(&local.decision.id).await.unwrap();
+    assert_eq!(held, local.decision);
+    assert_eq!(preview.filing, team_filing(&held));
+    assert!(service.seen().is_empty());
+    // It is what is filed, word for word.
+    let moved = hub
+        .move_to_team_by_agent(&held.id, held.version, as_agent())
+        .await
+        .unwrap()
+        .decision
+        .unwrap()
+        .decision;
+    let mut filed = team_filing(&moved);
+    filed.visibility = preview.filing.visibility;
+    assert_eq!(filed, preview.filing);
+    let error = api(hub
+        .preview_move_to_team(&DecisionId::service(1))
+        .await
+        .unwrap_err());
+    assert_eq!(error.code, ErrorCode::InvalidTransition);
 }
 
 #[tokio::test]

@@ -240,6 +240,7 @@ fn should_keep_a_key_to_the_one_thing_it_filed() {
                 key: shared,
                 filing: filing(),
                 thread: None,
+                moved: None,
             },
             now,
         ),

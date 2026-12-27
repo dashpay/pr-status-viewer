@@ -1165,6 +1165,7 @@ fn should_hold_at_most_two_gradings_on_one_computer() {
                     key: key(&format!("key-{name}-0000")),
                     filing: filing(),
                     thread: None,
+                    moved: None,
                 },
                 at(0),
             )

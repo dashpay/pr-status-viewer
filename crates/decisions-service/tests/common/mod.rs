@@ -268,6 +268,7 @@ pub fn file_request(name: &str, filing: NewDecision) -> FileDecisionRequest {
         key: IdempotencyKey::parse(&format!("key-{name}-0000")).unwrap(),
         filing,
         thread: None,
+        moved: None,
     }
 }
 

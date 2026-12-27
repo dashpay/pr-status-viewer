@@ -7,12 +7,15 @@
 //! settling an inbox draft. On top of that it runs as an agent's device,
 //! which both registers refuse for each of those. It can close a decision
 //! for a person who asked for it: withdraw it, mark it "not a decision" or
-//! say which one replaced it, within core's limits. It also reads the
+//! say which one replaced it, within core's limits. It can move one from
+//! this computer to the team's register for a person who asked for that one
+//! to be moved, within core's limits too. It also reads the
 //! team's questions and roadmap, and can read, set and move expectations
 //! in its person's name.
 //!
 //! - [`cli`]: the command line.
 //! - [`app`]: each command, on top of `decisions_client::Hub`.
+//! - [`moving`]: moving decisions to the team's register, and the preview.
 //! - [`mcp`]: the same commands as an MCP server.
 //! - [`render`]: every record as plain text.
 //! - [`search`]: how `find` looks among expectations, questions and epics.
@@ -31,6 +34,7 @@ pub mod guide;
 pub mod keys;
 pub mod links;
 pub mod mcp;
+pub mod moving;
 pub mod output;
 pub mod reach;
 pub mod render;
@@ -58,7 +62,8 @@ pub struct Printed {
 /// Without `--json`: the text on standard output, or the failure on
 /// standard error. With it: exactly one JSON document on standard output
 /// either way, `{"error": {...}}` for a failure, and nothing on standard
-/// error.
+/// error. A command that did part of what it was asked prints both: its
+/// report on standard output, and what stopped the rest as a failure.
 pub fn present(outcome: &Outcome, json: bool) -> Printed {
     let line = |value: &serde_json::Value| {
         let mut text = serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_owned());
@@ -78,7 +83,10 @@ pub fn present(outcome: &Outcome, json: bool) -> Printed {
         },
         (Err(failure), false) => Printed {
             exit: failure.exit,
-            stdout: String::new(),
+            stdout: failure
+                .report
+                .as_ref()
+                .map_or_else(String::new, |report| format!("{}\n", report.text)),
             stderr: format!("{}\n", failure.text()),
         },
         (Err(failure), true) => Printed {

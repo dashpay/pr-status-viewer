@@ -119,6 +119,7 @@ async fn should_call_the_real_service_and_follow_its_stream() {
                 key: "key-loopback-0001".parse().unwrap(),
                 filing: filing(),
                 thread: None,
+                moved: None,
             },
         )
         .await

@@ -7,7 +7,8 @@
 //! where its visibility says it belongs, and merges the two stores into
 //! one list wherever a screen shows both. The text of a restricted
 //! decision never reaches the service through it: the only way out is
-//! [`Hub::move_to_team`], which a person asks for.
+//! moving it, which a person does ([`Hub::move_to_team`]) or tells an agent
+//! to do ([`Hub::move_to_team_by_agent`]).
 //!
 //! When the service is not set up, not signed in to, or cannot be reached,
 //! everything about this computer's decisions still works, and a call
@@ -71,6 +72,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 pub use changes::{ChangeFeed, HubChange, LOCAL_POLL};
+pub use team::{AgentMove, MoveReach, MoveStopped, MovedToTeam};
 
 use crate::address::ServiceAddress;
 use crate::client::{ClientError, ServiceClient};

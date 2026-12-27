@@ -2,7 +2,8 @@
 //!
 //! Nothing here answers a decision. The hub opens as an agent's device,
 //! which both registers refuse for an outcome, and hold to core's limits
-//! when it closes a decision for its person.
+//! when it closes a decision for its person. The hub itself holds it to
+//! core's limits when it moves one to the team ([`crate::moving`]).
 
 use std::future::Future;
 use std::num::NonZeroU64;
@@ -53,6 +54,7 @@ use crate::keys::{draft_key, expectation_key, filing_key};
 use crate::links::{
     EpicFlags, Wanted, describe, parse_about, parse_on, parse_target, parse_wanted,
 };
+use crate::moving::with_words;
 use crate::output::{Exit, Failure, Output, sentence};
 use crate::render;
 use crate::search;
@@ -499,7 +501,7 @@ impl App {
 
     /// The thread the tool runs in, when T3 Code said. A value that is
     /// not a thread id is left aside. The device still identifies the agent.
-    fn thread(&self) -> Option<ThreadId> {
+    pub(crate) fn thread(&self) -> Option<ThreadId> {
         self.env
             .thread
             .as_deref()
@@ -625,6 +627,19 @@ impl App {
             Command::Replace { id, by, close } => {
                 self.close(&id, CloseAs::ReplacedBy(by), close).await
             }
+            Command::Move {
+                decisions,
+                to,
+                preview,
+                person_said,
+            } => {
+                let decisions = with_words(decisions, person_said)?;
+                if preview {
+                    self.preview_moves(to, decisions).await
+                } else {
+                    self.move_decisions(to, decisions).await
+                }
+            }
             Command::Draft {
                 thread,
                 quote,
@@ -734,6 +749,7 @@ impl App {
                         "The service at {address} did not accept this token. Nothing was stored."
                     ),
                     api: None,
+                    report: None,
                 });
             }
             Err(ClientError::Unreachable(_)) => {
@@ -1011,6 +1027,7 @@ impl App {
                 key: key.clone(),
                 filing,
                 thread,
+                moved: None,
             })
             .await?;
         match filed {
@@ -1506,7 +1523,7 @@ impl App {
     /// neither hold the call to an agent's limits nor mark it. `what` names
     /// the step ("this move"), and `failed` words a service that did not
     /// say who the token belongs to.
-    async fn check_sender(
+    pub(crate) async fn check_sender(
         &self,
         hub: &Hub,
         what: &str,

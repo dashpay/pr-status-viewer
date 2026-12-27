@@ -153,6 +153,7 @@ pub(crate) fn file(
                 key: key(&format!("key-{name}-0000")),
                 filing,
                 thread: Some(thread("t-filer")),
+                moved: None,
             },
             at(minute),
         )

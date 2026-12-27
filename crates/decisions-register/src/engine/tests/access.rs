@@ -110,6 +110,7 @@ fn should_refuse_a_decider_who_could_not_sign_in() {
                 key: key("stranger-0001"),
                 filing,
                 thread: None,
+                moved: None,
             },
             at(0),
         ),

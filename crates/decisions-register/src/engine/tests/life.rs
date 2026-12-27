@@ -379,6 +379,7 @@ fn should_return_the_first_decision_when_a_filing_is_sent_again() {
         key: key("outbox-0001"),
         filing: filing(),
         thread: None,
+        moved: None,
     };
     let first = register
         .file_decision(&mac("ana"), request.clone(), at(0))
@@ -425,6 +426,7 @@ fn should_report_every_problem_of_a_filing_and_file_nothing() {
                 key: key("bad-filing-1"),
                 filing: bad,
                 thread: None,
+                moved: None,
             },
             at(0),
         ),
@@ -449,6 +451,7 @@ fn should_report_every_problem_of_a_filing_and_file_nothing() {
                 key: key("bad-filing-1"),
                 filing: filing(),
                 thread: None,
+                moved: None,
             },
             at(2),
         )
@@ -466,6 +469,7 @@ fn should_keep_each_kind_of_decision_in_its_own_store() {
                 key: key("restricted-1"),
                 filing: restricted_filing(),
                 thread: None,
+                moved: None,
             },
             at(0),
         ),
@@ -482,6 +486,7 @@ fn should_keep_each_kind_of_decision_in_its_own_store() {
                 key: key("team-filing-1"),
                 filing: filing(),
                 thread: None,
+                moved: None,
             },
             at(0),
         ),

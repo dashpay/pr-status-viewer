@@ -746,6 +746,37 @@
       "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$",
       "type": "string"
     },
+    "MovedByAgent": {
+      "description": "The agent that moved a decision from its decider's computer to the team's register, in the decider's name ([`crate::moving`]).",
+      "properties": {
+        "computer": {
+          "description": "The name of the device whose token made the call, for people to read, such as \"decide on Sam's Mac\". `None` when the call came without one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/DecisionId",
+          "description": "The id it had on that computer, such as `L-3`."
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The T3 Code thread the agent ran in, when it said. The register takes the agent's word for it."
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
+    },
     "OnChoice": {
       "description": "What should happen to a link's target when one particular option is chosen.",
       "properties": {
@@ -1487,6 +1518,17 @@
         "$ref": "#/$defs/Link"
       },
       "type": "array"
+    },
+    "movedByAgent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MovedByAgent"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The agent that moved it here from its decider's computer, when one did. Absent on a decision that was filed here, on one a person moved, and on every decision kept before agents could move one. The register fills it in from the call, as it does for the mark above."
     },
     "options": {
       "description": "The options, at least two.",

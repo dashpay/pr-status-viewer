@@ -119,6 +119,7 @@ impl Decision {
             // It goes to its decider as filed; a grading is asked for later.
             status: Status::NeedsYou,
             closed_by_agent: None,
+            moved_by_agent: None,
             outcome: None,
             grading: None,
             version: 1,

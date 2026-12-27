@@ -376,6 +376,7 @@ async fn should_answer_this_computers_part_when_the_service_is_away_and_say_why(
             key: key("later"),
             filing: World::filing(),
             thread: None,
+            moved: None,
         })
         .await
         .unwrap_err();
@@ -2644,6 +2645,7 @@ async fn should_refuse_on_a_phone_what_is_desktop_only_and_keep_no_register_ther
                     key: key("restricted"),
                     filing: restricted(World::filing()),
                     thread: None,
+                    moved: None,
                 })
                 .await
         ),

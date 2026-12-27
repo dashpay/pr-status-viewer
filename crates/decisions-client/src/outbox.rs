@@ -622,6 +622,7 @@ mod tests {
             key: key(name),
             filing,
             thread: Some(thread("t-agent")),
+            moved: None,
         })
     }
 
@@ -751,6 +752,7 @@ mod tests {
             key: key("bad"),
             filing: restricted(filing_for("sam")),
             thread: None,
+            moved: None,
         });
         outbox
             .enqueue(&service.address(), bad.clone(), at(1))
@@ -766,6 +768,7 @@ mod tests {
                     key: key("stranger"),
                     filing: stranger,
                     thread: None,
+                    moved: None,
                 }),
                 at(2),
             )
