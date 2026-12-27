@@ -34,6 +34,7 @@
   text-align: center;
 }
 .dl-new__add { align-self: flex-start; }
+.dl-readers { display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; min-width: 0; }
 
 .dl-new__similar { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .dl-new__similar ul { margin: 0; padding-left: 18px; }

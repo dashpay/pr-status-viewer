@@ -63,13 +63,18 @@ How to file
    Filing the same question again from the same thread gives the same
    decision, so a retry is safe.
 
-Team or restricted
-- Restricted (--restricted) keeps the decision on this computer only. Use it
-  for anything that touches a finding that is not public.
-- Team (--team) sends it to the team's register, where teammates can read it.
-- When you cannot tell, leave it restricted. That is also what happens when
-  the filing does not say. It moves to the team only when the person asks
-  for that one to be moved (see \"Moving one to the team\").
+Who can read it
+- Restricted (--restricted, S-12): DCG team members, its decider and you. It
+  is kept in the team's register. Use it when you cannot tell, and for
+  anything that touches a finding that is not public. That is also what
+  happens when the filing does not say.
+- Team (--team, D-12): everyone on the team, and the answer is posted on the
+  issues and pull requests it names. Only when that is clearly fine.
+- Local (--local, L-3): this computer only. For something trivial, or when
+  the tool has no team service. It moves to the team only when the person
+  asks for that one to be moved (see \"Moving one to the team\").
+- Never name or quote a restricted or a local one in a pull request, an
+  issue, a commit, a team decision, a question or an expectation.
 
 After filing
 - Put the line the tool prints (\"Decision D-12: ...\") in your last message.
@@ -221,7 +226,7 @@ pub fn example_filing() -> Value {
             }
         ],
         "dueAt": null,
-        "visibility": "local"
+        "visibility": "restricted"
     })
 }
 
@@ -254,8 +259,8 @@ mod tests {
         assert!(filing.links.len() >= 2);
         assert!(filing.links.iter().any(|link| !link.on_choice.is_empty()));
         assert!(!filing.read_at.is_empty());
-        // When unsure, local: the example says so itself.
-        assert_eq!(filing.visibility, Visibility::Local);
+        // When unsure, restricted: the example says so itself.
+        assert_eq!(filing.visibility, Visibility::Restricted);
         // Written back, it is the same document: no field is misspelled
         // and silently dropped.
         let written = serde_json::to_value(&filing).unwrap();
@@ -299,8 +304,15 @@ mod tests {
         ] {
             assert!(GUIDE.contains(word), "{word}");
         }
-        // Unsure means restricted.
-        assert!(GUIDE.contains("When you cannot tell, leave it restricted."));
+        // Unsure means restricted, and so does a finding that is not public.
+        for phrase in [
+            "Use it when you cannot tell, and for\n  anything that touches a finding that is not public.",
+            "Only when that is clearly fine",
+            "For something trivial",
+            "Never name or quote a restricted or a local one in a pull request",
+        ] {
+            assert!(GUIDE.contains(phrase), "{phrase}");
+        }
         // End the turn and link it; never wait, never answer.
         assert!(GUIDE.contains("End your turn."));
         assert!(GUIDE.contains("Do not wait in a loop"));
@@ -361,7 +373,7 @@ mod tests {
         // Allow room for when closing, moving to the team or an expectation's
         // move is authorised, and how to handle a lost answer.
         let lines = GUIDE.lines().count();
-        assert!((35..=140).contains(&lines), "{lines} lines");
+        assert!((35..=150).contains(&lines), "{lines} lines");
         assert!(GUIDE.lines().all(|line| line.chars().count() <= 80));
         assert!(!GUIDE.contains('\u{2014}'));
         assert!(GUIDE.is_ascii());

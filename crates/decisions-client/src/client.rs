@@ -4,7 +4,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use decisions_core::api::{ApiError, DeviceToken, ErrorCode};
+use decisions_core::api::{ApiError, DeviceToken, ErrorCode, TYPES, TYPES_HEADER};
 use decisions_core::port::{Carries, Endpoint};
 
 use crate::address::ServiceAddress;
@@ -159,6 +159,9 @@ impl ServiceClient {
 
     pub(crate) fn authorize(&self, request: &mut HttpRequest) {
         request.set_header("authorization", format!("Bearer {}", self.token.expose()));
+        // Which types of decision this version can read: without it the
+        // service answers as if there were no restricted ones.
+        request.set_header(TYPES_HEADER, TYPES);
     }
 
     pub(crate) fn transport(&self) -> &Arc<dyn Transport> {
@@ -266,6 +269,7 @@ mod tests {
             Some(format!("Bearer {TOKEN}").as_str())
         );
         assert_eq!(sent[0].header("accept"), Some("application/json"));
+        assert_eq!(sent[0].header("x-decisions-types"), Some("DSL"));
         assert_eq!(sent[0].header("content-type"), None);
     }
 

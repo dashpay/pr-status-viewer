@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { MOCK_QUEUED_REASON } from "../mock/mockApi";
+import { createMockDecisionsApi, MOCK_QUEUED_REASON } from "../mock/mockApi";
 import { NEEDS_ME } from "../nav";
 import { PHONE, renderDecisions } from "../testUtils";
 import { DecisionsArea } from "./DecisionsArea";
@@ -203,6 +203,25 @@ describe("the decision page", () => {
     await user.click(screen.getByRole("menuitem", { name: "Move to the team register…" }));
     const dialog = screen.getByRole("dialog", { name: "Move to the team register?" });
     expect(dialog).toHaveTextContent("it cannot be moved back by itself");
+  });
+
+  it("should say who can read a restricted decision, and not offer to move it", async () => {
+    const user = userEvent.setup();
+    const api = createMockDecisionsApi({ latencyMs: 0 });
+    const { decision: held } = await api.read("D-12");
+    const filed = await api.file({
+      key: "restricted-1",
+      thread: null,
+      filing: { ...held, links: [], linkedDecisions: [], visibility: "restricted" },
+    });
+    const id = filed.decision.decision.id;
+    expect(id).toMatch(/^S-/);
+    await open(id, { api });
+    expect(screen.getAllByText("Restricted").length).toBeGreaterThan(0);
+    expect(screen.getByText(/only DCG team members, its decider and whoever filed it can read it/)).toBeInTheDocument();
+    expect(screen.queryByText("Only on this Mac")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "More…" }));
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).not.toContain("Move to the team register…");
   });
 
   it("should never offer to move a team decision, nor anything of the desktop on a phone", async () => {

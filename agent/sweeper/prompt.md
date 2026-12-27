@@ -38,8 +38,7 @@ decide status
 - If `decide status` says `Login: not set`, or the command is not found, the
   tool is not set up. Stop here, report it in the three lines, and do not write
   the state file. A `Connection:` line other than "the service answers" is
-  fine: restricted drafts still work, and step 7 says what to do with a team
-  draft.
+  fine: step 7 says what to do with a draft then.
 
 ## 2. Learn from earlier calls
 
@@ -175,7 +174,7 @@ F=$(mktemp -t decisions-sweep)
   (`"kind": "issue"` for an issue).
 - Leave out `decider`, `readAt` and `cannotBeUndone`. The person completes them.
 
-Team or restricted: use `--team` only when the thread's repository is public and
+Who can read it once it is confirmed: use `--team` only when the thread's repository is public and
 the work is plainly ordinary public work. Otherwise `--restricted`. Always
 `--restricted` when the thread mentions a security finding, a vulnerability, a
 halt, an exploit, a key or a token, or calls anything not public. When unsure,
@@ -201,9 +200,10 @@ What the tool says:
 - Exit 1 or 3: fix what the error names and try once more. If it fails again,
   list the thread under "Could not read" with "not filed", and go on.
 - Exit 2: list the thread the same way and go on.
-- Exit 4 on a `--team` draft: the tool has no team service or is signed out.
-  File it again with `--restricted`. Exit 4 on a `--restricted` draft: stop the
-  run, and do not write the state file.
+- Exit 4: the tool has no team service or is signed out. When it says there is
+  no team service, file the draft again with `--local`. Exit 4 on a `--local`
+  draft, or when it is signed out: stop the run, and do not write the state
+  file.
 
 ## 8. Report, then save
 

@@ -183,22 +183,22 @@ fn should_work_as_an_agent_uses_it_against_the_real_service() {
     assert!(!set.stdout.contains(&token) && !set.stderr.contains(&token));
     assert!(home.join("agent-token").exists());
 
-    // With nothing said about who may see it, a filing stays here.
-    let kept = decide(&home, &["file"], FILING, &thread);
+    // Kept here when asked to, and the service hears nothing of it.
+    let kept = decide(&home, &["file", "--local"], FILING, &thread);
     assert_eq!(kept.code, 0, "{}", kept.stderr);
     assert!(
         kept.stdout
             .contains("Decision L-1: Which host should the service run on?")
     );
-    assert!(
+    let held = || {
         service
             .state
             .register()
             .operator_export(Utc::now())
             .unwrap()
             .decisions
-            .is_empty()
-    );
+    };
+    assert!(held().is_empty());
 
     // Filed for the team, it is in the service, by sam and the thread.
     let filed = decide(&home, &["--json", "file", "--team"], FILING, &thread);
@@ -389,7 +389,8 @@ fn should_work_as_an_agent_uses_it_against_the_real_service() {
         .replace("Which log?", "Which fix first?")
         .replace("It sets who", "The finding is not public. It sets who");
     for (filing, id) in [(&asked, "L-3"), (&private, "L-4")] {
-        let filed = decide(&home, &["--json", "file"], filing, &thread).json();
+        let args = ["--json", "file", "--local"];
+        let filed = decide(&home, &args, filing, &thread).json();
         assert_eq!(filed["id"], id);
     }
     let args = ["move", "L-3", "L-4", "--to", "team", "--preview"];
@@ -490,7 +491,10 @@ fn should_serve_mcp_on_standard_input_and_output() {
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
             "name": "decisions_file",
-            "arguments": {"filing": serde_json::from_str::<Value>(FILING).unwrap()}
+            "arguments": {
+                "filing": serde_json::from_str::<Value>(FILING).unwrap(),
+                "visibility": "local"
+            }
         }}),
         json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
             "name": "decisions_read", "arguments": {"id": "L-1"}

@@ -26,6 +26,7 @@ import type {
   StaleReason,
   Status,
   StatusKind,
+  Visibility,
 } from "../types";
 import { relativeAgo } from "../../lib/format";
 
@@ -208,6 +209,26 @@ export function isLocal(decision: Pick<Decision, "id" | "visibility">): boolean 
 }
 
 export const LOCAL_LABEL = "Only on this Mac";
+
+/**
+ * True for a restricted decision: an `S-` id or restricted visibility. The
+ * team's service keeps it and shows it to its readers only.
+ */
+export function isRestricted(decision: Pick<Decision, "id" | "visibility">): boolean {
+  return decision.id.startsWith("S-") || decision.visibility === "restricted";
+}
+
+export const RESTRICTED_LABEL = "Restricted";
+
+/** Who can read a decision of each type, as the new-decision form offers it. */
+export const READERS_TEXT: Record<Visibility, { label: string; hint: string }> = {
+  team: { label: "The whole team", hint: "The answer is posted on the issues and pull requests it blocks." },
+  restricted: {
+    label: "Restricted",
+    hint: "Only DCG team members, its decider and whoever files it. Never commented on GitHub.",
+  },
+  local: { label: LOCAL_LABEL, hint: "Kept on this computer, never sent to the team's service." },
+};
 
 /** The team service's connection, in words. */
 export const CONNECTION_LABEL: Record<ConnectionState, string> = {

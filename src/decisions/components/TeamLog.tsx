@@ -9,9 +9,9 @@ import type { LogEntry } from "../types";
 import { exactLocal, relativeAgo } from "../../lib/format";
 import { useNow } from "../../lib/useNow";
 import { useOpenDecision } from "../useNav";
-import { isLocal } from "../lib/text";
+import { isLocal, isRestricted } from "../lib/text";
 import { EmptyLine, onRowKeys } from "./ListParts";
-import { LocalTag } from "./Marks";
+import { LocalTag, RestrictedTag } from "./Marks";
 import "./TeamLog.css";
 
 /** How long typing waits before the log is asked again. */
@@ -136,14 +136,16 @@ function FilterField({
 function LogRow({ entry, now, onOpen }: { entry: LogEntry; now: number; onOpen(id: string): void }) {
   const e = entry.event;
   const note = noteOf(entry);
-  const local = isLocal({ id: e.decision, visibility: e.decision.startsWith("L-") ? "local" : "team" });
+  // A line of the log holds only the id, whose letter says the type.
+  const kept = { id: e.decision, visibility: "team" as const };
   return (
     <li className="dl-log__row">
       <button type="button" className="dl-log__open" data-dl-row={e.decision} onClick={() => onOpen(e.decision)}>
         <span className="dl-log__question">
           <span className="mono dl-log__id">{e.decision}</span> {entry.question}
         </span>
-        {local && <LocalTag />}
+        {isLocal(kept) && <LocalTag />}
+        {isRestricted(kept) && <RestrictedTag />}
       </button>
       <p className="dl-log__answer">
         Chose <strong className="selectable">{answeredText(entry)}</strong>

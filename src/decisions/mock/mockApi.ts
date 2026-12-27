@@ -150,8 +150,11 @@ export function filingProblems(filing: NewDecision): Problem[] {
     if ((t.kind === "pullRequest" || t.kind === "issue" || t.kind === "epic") && t.number < 1) {
       add(`links[${i}].target.number`, "Issue and pull request numbers start at 1.");
     }
-    if (t.kind === "decision" && filing.visibility === "team" && t.decision.startsWith("L-")) {
-      add(`links[${i}].target.decision`, `A team decision cannot name the local decision ${t.decision}.`);
+    if (t.kind === "decision") {
+      const other = t.decision.startsWith("L-") ? "local" : t.decision.startsWith("S-") ? "restricted" : "team";
+      if ((filing.visibility === "team" && other !== "team") || (filing.visibility === "restricted" && other === "local")) {
+        add(`links[${i}].target.decision`, `A ${filing.visibility} decision cannot name the ${other} decision ${t.decision}.`);
+      }
     }
   });
   return problems;
@@ -261,8 +264,9 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     events = [...events, e];
     return e;
   };
-  const nextId = (prefix: "D-" | "L-") =>
-    `${prefix}${Math.max(0, ...decisions.filter((d) => d.id.startsWith(prefix)).map((d) => Number(d.id.slice(2)))) + 1}`;
+  /** The service numbers team (`D-`) and restricted (`S-`) decisions in one row, a computer its own (`L-`) in another. */
+  const nextId = (prefix: "D-" | "S-" | "L-") =>
+    `${prefix}${Math.max(0, ...decisions.filter((d) => d.id.startsWith("L-") === (prefix === "L-")).map((d) => Number(d.id.slice(2)))) + 1}`;
   const actionViews = (id: DecisionId): ActionView[] =>
     actions.filter((a) => a.decision === id).map((action) => ({
       action,
@@ -355,7 +359,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     const local = filing.visibility === "local";
     if (local && mode !== "app") throw fail("invalid_input", "A local decision is kept only on its decider's computer.");
     if (!local) guardService();
-    const id = nextId(local ? "L-" : "D-");
+    const id = nextId(local ? "L-" : filing.visibility === "restricted" ? "S-" : "D-");
     const d: Decision = {
       id,
       question: filing.question.trim(),

@@ -184,7 +184,7 @@ pub fn decision(view: &DecisionView) -> String {
     }
     lines.push(match decision.visibility {
         Visibility::Team => "Kept in the team's register.".to_owned(),
-        Visibility::Restricted => "Kept in the team's register, for DCG team members, its decider and its filer only (restricted).".to_owned(),
+        Visibility::Restricted => "Kept in the team's register, restricted: only DCG team members, its decider and whoever filed it can read it.".to_owned(),
         Visibility::Local => "Kept on this computer only (local).".to_owned(),
     });
     if let Some(project) = &decision.project {

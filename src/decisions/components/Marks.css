@@ -37,6 +37,7 @@
 }
 /* Dotted, like the other "stays here" marks; the words say it. */
 .dl-local { border-style: dotted; color: var(--foreground); }
+.dl-restricted { color: var(--foreground); }
 
 /* A grade: the letter in a small square. */
 .dl-letter {

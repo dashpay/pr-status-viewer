@@ -55,8 +55,8 @@ pub struct NewDecision {
     pub read_at: Vec<ReadAt>,
     /// When an answer is needed by, if there is a date.
     pub due_at: Option<DateTime<Utc>>,
-    /// Who may see it. Local when the filing does not say, so that a
-    /// filer who is unsure keeps it private.
+    /// Who may see it. Restricted when the filing does not say, so that a
+    /// filer who is unsure does not show it to the whole team.
     #[serde(default)]
     pub visibility: Visibility,
 }
@@ -232,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_a_filing_private_when_it_does_not_say() {
+    fn should_not_show_a_filing_to_the_whole_team_when_it_does_not_say() {
         let new: NewDecision = serde_json::from_str(
             r#"{
                 "question": "Which host?",
@@ -247,7 +247,7 @@ mod tests {
             }"#,
         )
         .unwrap();
-        assert_eq!(new.visibility, Visibility::Local);
+        assert_eq!(new.visibility, Visibility::Restricted);
         assert!(!new.cannot_be_undone);
         assert_eq!(new.grading_depth, GradingDepth::Full);
         assert!(new.links.is_empty());

@@ -84,20 +84,30 @@ describe("the new-decision form", () => {
   it("should keep a decision only on this Mac when asked, on a desktop", async () => {
     const { user, form, app } = await openForm();
     await fill(user, form);
-    await user.click(within(form).getByRole("checkbox", { name: /Only on this Mac/ }));
+    await user.click(within(form).getByRole("radio", { name: /Only on this Mac/ }));
     await user.click(within(form).getByRole("button", { name: "File the decision" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(app.getState().decisionScreen).toMatchObject({ id: expect.stringMatching(/^L-\d+$/) });
   });
 
+  it("should file a restricted decision when asked, numbered with the team's", async () => {
+    const { user, form, app } = await openForm();
+    await fill(user, form);
+    expect(within(form).getByRole("radio", { name: /The whole team/ })).toBeChecked();
+    await user.click(within(form).getByRole("radio", { name: /^Restricted/ }));
+    await user.click(within(form).getByRole("button", { name: "File the decision" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(app.getState().decisionScreen).toMatchObject({ id: expect.stringMatching(/^S-\d+$/) });
+  });
+
   it("should not offer Only on this Mac on a phone", async () => {
     const phone = await openForm({ appInfo: PHONE });
-    expect(within(phone.form).queryByRole("checkbox", { name: /Only on this Mac/ })).toBeNull();
+    expect(within(phone.form).queryByRole("radio", { name: /Only on this Mac/ })).toBeNull();
   });
 
   it("should not offer Only on this Mac on the web page", async () => {
     const web = await openForm({ mock: { mode: "web" } });
-    expect(within(web.form).queryByRole("checkbox", { name: /Only on this Mac/ })).toBeNull();
+    expect(within(web.form).queryByRole("radio", { name: /Only on this Mac/ })).toBeNull();
   });
 
   it("should let only the decider set the importance", async () => {

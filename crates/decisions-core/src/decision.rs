@@ -418,11 +418,12 @@ pub enum Visibility {
     /// Everyone on the team. Kept in the team's service.
     Team,
     /// DCG team members, its decider and whoever filed it. Kept in the
-    /// team's service, which shows it to nobody else.
+    /// team's service, which shows it to nobody else. This is the default,
+    /// so a filing that does not say is not shown to the whole team.
+    #[default]
     Restricted,
     /// Only its decider, on their own computer. Never sent to the service.
-    /// This is the default, so a filing that does not say is kept private.
-    #[default]
+    /// For something trivial: nobody else, and no other device, sees it.
     Local,
 }
 
@@ -487,8 +488,8 @@ mod tests {
     }
 
     #[test]
-    fn should_default_a_filing_to_local() {
-        assert_eq!(Visibility::default(), Visibility::Local);
+    fn should_default_a_filing_to_restricted() {
+        assert_eq!(Visibility::default(), Visibility::Restricted);
         assert_eq!(Visibility::Local.store(), StoreKind::Local);
         assert_eq!(
             serde_json::to_string(&Visibility::Local).unwrap(),
