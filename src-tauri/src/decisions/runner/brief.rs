@@ -425,7 +425,7 @@ fn write_schema(cache_dir: &Path, name: &str, schema: &str, what: &str) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use decisions_core::grading::GradingReport;
+    use decisions_core::grading::{GradingReport, Scores};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
 
@@ -532,13 +532,37 @@ mod tests {
     fn should_give_each_scale_the_meaning_the_schema_gives_it() {
         let schema: Value = serde_json::from_str(GRADING_SCHEMA).unwrap();
         let scales = schema["$defs"]["Scores"]["properties"].as_object().unwrap();
-        assert_eq!(scales.len(), 6);
+        assert_eq!(scales.len(), 7);
         for (name, scale) in scales {
             let meaning = scale["description"].as_str().unwrap();
             assert!(
                 TEMPLATE.contains(&format!("`{name}`: {meaning}")),
                 "the brief words `{name}` differently from the schema"
             );
+        }
+        // And how much each counts, as core's `Weight` has it.
+        let example: Scores = serde_json::from_value(json!({
+            "fit": 1, "longTerm": 1, "safety": 1, "undo": 1, "effort": 1, "speed": 1, "rules": 1
+        }))
+        .unwrap();
+        let weights: Vec<u16> = example
+            .weighted()
+            .unwrap()
+            .into_iter()
+            .map(|(_, weight)| weight.get())
+            .collect();
+        assert_eq!(weights, vec![4, 4, 3, 3, 1, 1, 1]);
+        assert!(TEMPLATE.contains(
+            "`fit` and `longTerm` count four times, `safety` and `rules` three times, and `undo`, `effort` and `speed` once"
+        ));
+        // The grader chooses for the long run, and is told so.
+        for rule in [
+            "Choose for the long run",
+            "Give every score honestly",
+            "only between options that are otherwise close",
+            "is not a reason to pick the lesser result",
+        ] {
+            assert!(TEMPLATE.contains(rule), "the brief does not say: {rule}");
         }
         // The levels too, as the schema's own sentence has them.
         let level = schema["properties"]["proposedLevel"]["description"]

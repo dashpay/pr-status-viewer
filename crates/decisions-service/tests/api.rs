@@ -68,6 +68,7 @@ fn report_for(decision: &Decision) -> GradingReport {
                 option: option.id.clone(),
                 scores: Scores {
                     fit: score(8),
+                    long_term: Some(score(8)),
                     safety: score(8),
                     undo: score(7),
                     effort: score(6),

@@ -160,10 +160,14 @@ pub(crate) fn file(
         .decision
 }
 
-fn scores(values: [u8; 6]) -> Scores {
-    let [fit, safety, undo, effort, speed, rules] = values.map(|value| Score::new(value).unwrap());
+/// Seven scores in the order fit, long term, safety, undo, effort, speed,
+/// rules.
+fn scores(values: [u8; 7]) -> Scores {
+    let [fit, long_term, safety, undo, effort, speed, rules] =
+        values.map(|value| Score::new(value).unwrap());
     Scores {
         fit,
+        long_term: Some(long_term),
         safety,
         undo,
         effort,
@@ -181,7 +185,7 @@ pub(crate) fn report_for(decision: &Decision) -> GradingReport {
             .iter()
             .map(|option| OptionGrade {
                 option: option.id.clone(),
-                scores: scores([8, 8, 7, 6, 7, 8]),
+                scores: scores([8, 8, 8, 7, 6, 7, 8]),
                 pros: vec![format!("Checked pro of {}.", option.id)],
                 cons: vec![format!("Checked con of {}.", option.id)],
             })

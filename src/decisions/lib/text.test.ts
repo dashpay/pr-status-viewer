@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import coreDecision from "../../../crates/decisions-core/src/decision.rs?raw";
+import coreGrading from "../../../crates/decisions-core/src/grading.rs?raw";
 import { mockViews } from "../mock/mockApi";
 import type { ActionView, DecisionView, EventKind, LogEntry } from "../types";
-import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isRestricted, staleText, statusText, WAITING_FOR_SLOT } from "./text";
+import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isRestricted, SCORE_NAMES, SCORE_WEIGHT, scoreGroups, staleText, statusText, WAITING_FOR_SLOT } from "./text";
 
 const byId = (id: string): DecisionView => mockViews().find((v) => v.decision.id === id)!;
 
@@ -186,5 +187,36 @@ describe("asking for a grading", () => {
     expect(gradedOnText({ gradedBy: { login: "sam", computer: null } })).toBe(", handed in by sam");
     expect(gradedOnText({ gradedBy: null })).toBe("");
     expect(gradedOnText({})).toBe("");
+  });
+});
+
+describe("the scores", () => {
+  it("should count each score as core's `Weight` does", () => {
+    // Core's `Weight::get`, and which score has which weight in `Scores::weighted`.
+    for (const [variant, weight] of [["Most", "most"], ["Less", "less"], ["Least", "least"]] as const) {
+      expect(coreGrading).toContain(`Weight::${variant} => ${SCORE_WEIGHT[weight]},`);
+    }
+    const field = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+    for (const { key, weight } of SCORE_NAMES) {
+      const variant = weight[0].toUpperCase() + weight.slice(1);
+      expect(coreGrading, key).toMatch(new RegExp(`\\(self\\.${field(key)}\\??, Weight::${variant}\\)`));
+    }
+    expect(SCORE_NAMES.map((n) => n.key)).toEqual(["fit", "longTerm", "safety", "rules", "undo", "effort", "speed"]);
+  });
+
+  it("should group the seven scores by how much each counts, the heaviest first", () => {
+    const groups = scoreGroups({ fit: 9, longTerm: 8, safety: 8, undo: 7, effort: 6, speed: 5, rules: 4 });
+    expect(groups.map((g) => [g.weight, g.scores.map((s) => `${s.key} ${s.value}`)])).toEqual([
+      ["most", ["fit 9", "longTerm 8"]],
+      ["less", ["safety 8", "rules 4"]],
+      ["least", ["undo 7", "effort 6", "speed 5"]],
+    ]);
+  });
+
+  it("should leave a grading from before the long term value as one group in its own order", () => {
+    const groups = scoreGroups({ fit: 9, safety: 8, undo: 7, effort: 6, speed: 5, rules: 4 });
+    expect(groups).toHaveLength(1);
+    expect(groups[0].weight).toBeNull();
+    expect(groups[0].scores.map((s) => s.key)).toEqual(["fit", "safety", "undo", "effort", "speed", "rules"]);
   });
 });

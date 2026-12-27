@@ -1,10 +1,11 @@
-// The mock's copy of core's grading table (`needed_grading` in
-// `crates/decisions-core/src/grading.rs`). Change the two together.
+// The mock's copy of core's grading table (`needed_grading`) and of the
+// letter (`Scores::letter`), both in `crates/decisions-core/src/grading.rs`.
+// Change the two together: the cases below are core's own.
 
 import { describe, expect, it } from "vitest";
 import type { GradingDepth, Level } from "../types";
 import { createMockDecisionsApi } from "./mockApi";
-import { neededGrading } from "./engine";
+import { letterFor, neededGrading } from "./engine";
 
 const LEVELS: Level[] = ["low", "medium", "high", "critical"];
 
@@ -58,5 +59,57 @@ describe("the mock's grading job", () => {
     expect(await regrade("D-23")).toEqual({ level: "low", depth: "simple", grader: "standard", effort: "high" });
     // Low again once it needs full thought: the standard model, at xhigh.
     expect(await regrade("D-23", "full")).toEqual({ level: "low", depth: "full", grader: "standard", effort: "xhigh" });
+  });
+});
+
+describe("letterFor", () => {
+  const seven = ([fit, longTerm, safety, undo, effort, speed, rules]: number[]) => ({ fit, longTerm, safety, undo, effort, speed, rules });
+  const six = ([fit, safety, undo, effort, speed, rules]: number[]) => ({ fit, safety, undo, effort, speed, rules });
+
+  it("should take the mean of the seven scores, each counted by its weight", () => {
+    // fit, long term, safety, undo, effort, speed, rules
+    const cases: [number[], string][] = [
+      [[10, 10, 10, 10, 10, 10, 10], "A"],
+      [[9, 9, 9, 7, 6, 6, 9], "A"],
+      [[9, 9, 9, 6, 6, 6, 9], "B"],
+      [[7, 7, 7, 7, 7, 7, 7], "B"],
+      [[7, 7, 7, 7, 7, 6, 7], "C"],
+      [[6, 6, 6, 3, 3, 4, 6], "C"],
+      [[6, 6, 6, 3, 3, 3, 6], "D"],
+      [[4, 4, 4, 4, 4, 4, 4], "D"],
+      [[4, 4, 4, 4, 4, 3, 4], "F"],
+      [[0, 0, 0, 0, 0, 0, 0], "F"],
+    ];
+    for (const [values, letter] of cases) expect(letterFor(seven(values)), String(values)).toBe(letter);
+  });
+
+  it("should hardly count what is quick, cheap and easy to undo", () => {
+    expect(letterFor(seven([3, 2, 6, 10, 10, 10, 6]))).toBe("D");
+    expect(letterFor(seven([10, 10, 9, 0, 0, 0, 9]))).toBe("B");
+  });
+
+  it("should cap the letter of a risky option", () => {
+    expect(letterFor(seven([10, 10, 6, 10, 10, 10, 10]))).toBe("A");
+    expect(letterFor(seven([10, 10, 5, 10, 10, 10, 10]))).toBe("C");
+    expect(letterFor(seven([10, 10, 3, 10, 10, 10, 10]))).toBe("D");
+    expect(letterFor(seven([10, 10, 10, 10, 10, 10, 5]))).toBe("C");
+    expect(letterFor(seven([10, 10, 10, 10, 10, 10, 3]))).toBe("D");
+    expect(letterFor(seven([10, 3, 10, 10, 10, 10, 10]))).toBe("B");
+    expect(letterFor(seven([0, 0, 5, 0, 0, 0, 5]))).toBe("F");
+  });
+
+  it("should keep the letters of a grading from before the long term value", () => {
+    // fit, safety, undo, effort, speed, rules: the plain mean, as it was.
+    const cases: [number[], string][] = [
+      [[9, 9, 9, 8, 8, 8], "A"],
+      [[9, 9, 8, 8, 8, 8], "B"],
+      [[7, 7, 7, 7, 7, 6], "C"],
+      [[4, 6, 6, 5, 5, 6], "D"],
+      [[4, 4, 4, 4, 4, 3], "F"],
+      [[3, 6, 10, 10, 10, 6], "B"],
+      [[10, 9, 0, 0, 0, 9], "D"],
+      [[10, 5, 10, 10, 10, 10], "C"],
+    ];
+    for (const [values, letter] of cases) expect(letterFor(six(values)), String(values)).toBe(letter);
   });
 });

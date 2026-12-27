@@ -1,10 +1,11 @@
 // One option of a decision: what it means, its pros and cons (the filer's,
 // then the grader's), what happens next, effort, whether it can be undone,
-// the grader's letter and its six scores as labelled meters with the values
-// always written out, and the button that chooses it.
+// the grader's letter and its scores as labelled meters with the values
+// always written out, grouped by how much each counts towards the letter,
+// and the button that chooses it.
 
 import type { DecisionOption, OptionGrade } from "../types";
-import { EFFORT_LABEL, SCORE_NAMES } from "../lib/text";
+import { EFFORT_LABEL, SCORE_WEIGHT_LABEL, scoreGroups } from "../lib/text";
 import { LetterBadge } from "./Marks";
 import "./OptionCard.css";
 
@@ -73,30 +74,37 @@ export function OptionCard({ option, grade, letter, graderPick, authorPick, chos
         </div>
       </dl>
       {grade ? (
-        <ul className="dl-scores" aria-label={`Scores of option ${option.id}`}>
-          {SCORE_NAMES.map(({ key, name, high }) => {
-            const value = grade.scores[key];
-            return (
-              <li key={key} className="dl-score" title={`${name}: ${value} of 10 (${high})`}>
-                <span className="dl-score__name">{name}</span>
-                <span
-                  className="meter dl-score__meter"
-                  role="meter"
-                  aria-label={name}
-                  aria-valuemin={0}
-                  aria-valuemax={10}
-                  aria-valuenow={value}
-                  aria-valuetext={`${value} out of 10`}
-                >
-                  <span className="fill" style={{ width: `${value * 10}%` }} />
-                </span>
-                <span className="dl-score__value" aria-hidden="true">
-                  {value}/10
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="dl-scores" role="group" aria-label={`Scores of option ${option.id}`}>
+          {scoreGroups(grade.scores).map(({ weight, scores }) => (
+            <div key={weight ?? "even"} className="dl-scores__group">
+              {weight && <span className="dl-scores__weight">{SCORE_WEIGHT_LABEL[weight]}</span>}
+              <ul className="dl-scores__list" aria-label={weight ? SCORE_WEIGHT_LABEL[weight] : undefined}>
+                {scores.map(({ key, name, high, value }) => (
+                  <li key={key} className="dl-score" title={`${name}: ${value} of 10 (${high})`}>
+                    <span className="dl-score__name">{name}</span>
+                    <span
+                      className="meter dl-score__meter"
+                      role="meter"
+                      aria-label={name}
+                      aria-valuemin={0}
+                      aria-valuemax={10}
+                      aria-valuenow={value}
+                      aria-valuetext={`${value} out of 10`}
+                    >
+                      <span className="fill" style={{ width: `${value * 10}%` }} />
+                    </span>
+                    <span className="dl-score__value" aria-hidden="true">
+                      {value}/10
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          {grade.scores.longTerm === undefined && (
+            <p className="dl-scores__note dim">Graded before long term value was scored. These six count the same.</p>
+          )}
+        </div>
       ) : (
         <p className="dl-option__ungraded dim">Not graded</p>
       )}

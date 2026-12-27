@@ -1301,6 +1301,14 @@ async fn should_ask_the_thread_once_for_its_report_when_its_last_message_holds_n
             other["pick"]["option"] = json!("Z");
             finished_saying(&other.to_string())
         }),
+        // Nothing held the last message to the schema, and a report
+        // without the long term value would be kept as one from before it.
+        ("a report with a score missing", |report| {
+            let mut short = report.clone();
+            let scores = short["grades"][0]["scores"].as_object_mut().unwrap();
+            assert!(scores.remove("longTerm").is_some());
+            finished_saying(&short.to_string())
+        }),
         ("nothing readable", |_| ThreadState::Finished {
             output: None,
         }),

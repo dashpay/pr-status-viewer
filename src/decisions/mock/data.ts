@@ -72,9 +72,17 @@ export function mockData(now: number): MockData {
     ...extra,
   });
 
-  const grade = (option: string, s: [number, number, number, number, number, number], pros: string[], cons: string[]): OptionGrade => ({
+  // Scores in the order fit, long term value, safety, undo, effort, speed,
+  // rules. Six numbers are a grading from before the long term value: the
+  // same order without it.
+  type Seven = [number, number, number, number, number, number, number];
+  type Six = [number, number, number, number, number, number];
+  const grade = (option: string, s: Seven | Six, pros: string[], cons: string[]): OptionGrade => ({
     option,
-    scores: { fit: s[0], safety: s[1], undo: s[2], effort: s[3], speed: s[4], rules: s[5] },
+    scores:
+      s.length === 7
+        ? { fit: s[0], longTerm: s[1], safety: s[2], undo: s[3], effort: s[4], speed: s[5], rules: s[6] }
+        : { fit: s[0], safety: s[1], undo: s[2], effort: s[3], speed: s[4], rules: s[5] },
     pros,
     cons,
   });
@@ -192,9 +200,9 @@ export function mockData(now: number): MockData {
         grading: grading(
           20,
           [
-            grade("A", [6, 9, 9, 10, 3, 8], ["Nothing changes, so nothing can break."], ["The two pull requests stay blocked."]),
-            grade("B", [9, 8, 7, 7, 9, 9], ["It frees both pull requests this week."], ["Callers of the old name need a one-line change."]),
-            grade("C", [7, 8, 9, 8, 5, 8], ["It keeps the choice open until the release is cut."], ["The blocked work waits two more weeks."]),
+            grade("A", [6, 4, 9, 9, 10, 3, 8], ["Nothing changes, so nothing can break."], ["The two pull requests stay blocked."]),
+            grade("B", [9, 8, 8, 7, 7, 9, 9], ["It frees both pull requests this week."], ["Callers of the old name need a one-line change."]),
+            grade("C", [7, 6, 8, 9, 8, 5, 8], ["It keeps the choice open until the release is cut."], ["The blocked work waits two more weeks."]),
           ],
           ["B", "The rename is small, it can be undone, and it frees two pull requests now."],
           d12ReadAt,
@@ -272,9 +280,9 @@ export function mockData(now: number): MockData {
       grading: grading(
         40,
         [
-          grade("A", [9, 8, 8, 8, 9, 9], ["Nothing to patch."], ["One machine with one disk."]),
-          grade("B", [7, 7, 7, 5, 6, 8], ["A local disk by default."], ["Deploys need a login to the server."]),
-          grade("C", [8, 8, 7, 5, 6, 8], ["The team already has the account."], ["Session Manager and roles to set up first."]),
+          grade("A", [9, 9, 8, 8, 8, 9, 9], ["Nothing to patch."], ["One machine with one disk."]),
+          grade("B", [7, 7, 7, 7, 5, 6, 8], ["A local disk by default."], ["Deploys need a login to the server."]),
+          grade("C", [8, 8, 8, 7, 5, 6, 8], ["The team already has the account."], ["Session Manager and roles to set up first."]),
         ],
         ["A", "It is always on, needs no patching, and gives SQLite the local disk it needs."],
         [],
@@ -309,9 +317,9 @@ export function mockData(now: number): MockData {
       grading: grading(
         8,
         [
-          grade("A", [9, 9, 2, 8, 8, 9], ["Bounds the work a read can cost."], ["Cannot be undone once shipped."]),
-          grade("B", [7, 8, 2, 8, 8, 8], ["Room for heavy users."], ["Four times the bound of A."]),
-          grade("C", [3, 3, 10, 10, 2, 4], ["Nothing to ship."], ["Leaves the unbounded read in place."]),
+          grade("A", [9, 9, 9, 2, 8, 8, 9], ["Bounds the work a read can cost."], ["Cannot be undone once shipped."]),
+          grade("B", [7, 7, 8, 2, 8, 8, 8], ["Room for heavy users."], ["Four times the bound of A."]),
+          grade("C", [3, 2, 3, 10, 10, 2, 4], ["Nothing to ship."], ["Leaves the unbounded read in place."]),
         ],
         ["A", "64 is three times the largest identity on testnet and bounds the read."],
         d15ReadAt,
@@ -346,8 +354,8 @@ export function mockData(now: number): MockData {
       grading: grading(
         100,
         [
-          grade("A", [6, 4, 3, 3, 8, 5], ["Sooner for users."], ["Risky in consensus code."]),
-          grade("B", [8, 9, 8, 8, 6, 9], ["Ships whole."], ["Later for users."]),
+          grade("A", [6, 5, 4, 3, 3, 8, 5], ["Sooner for users."], ["Risky in consensus code."]),
+          grade("B", [8, 8, 9, 8, 8, 6, 9], ["Ships whole."], ["Later for users."]),
         ],
         ["B", "Moving it keeps consensus code from being rushed."],
         d16ReadAt,
@@ -373,8 +381,8 @@ export function mockData(now: number): MockData {
       grading: grading(
         6,
         [
-          grade("A", [8, 7, 8, 8, 7, 9], ["Keeps 5.1 stable."], ["The gap stays in 5.1."]),
-          grade("B", [6, 8, 5, 5, 6, 4], ["Closes the gap."], ["Breaks the rule that 5.1 is set."]),
+          grade("A", [8, 8, 7, 8, 8, 7, 9], ["Keeps 5.1 stable."], ["The gap stays in 5.1."]),
+          grade("B", [6, 5, 8, 5, 5, 6, 4], ["Closes the gap."], ["Breaks the rule that 5.1 is set."]),
         ],
         ["A", "It is not a halt, and 5.1 takes no backports."],
         [],
@@ -398,7 +406,7 @@ export function mockData(now: number): MockData {
         option("B", "Keep Android 8", "Pin the libraries.", "Nothing changes.", "none", ["Old phones keep working."], ["The libraries stay old."]),
       ],
       authorPick: { option: "A", reason: "Nobody tests on Android 8 any more." },
-      grading: grading(60, [grade("A", [8, 9, 6, 8, 8, 8], ["Unblocks the update."], ["Leaves old phones out."]), grade("B", [5, 9, 9, 10, 3, 7], ["No change."], ["Stays blocked."])], ["A", "It unblocks the update."], []),
+      grading: grading(60, [grade("A", [8, 8, 9, 6, 8, 8, 8], ["Unblocks the update."], ["Leaves old phones out."]), grade("B", [5, 4, 9, 9, 10, 3, 7], ["No change."], ["Stays blocked."])], ["A", "It unblocks the update."], []),
     },
   );
   d22 = withLinks(d22, [link(pr(5750), { addedBy: "lklimek" })]);
@@ -419,7 +427,7 @@ export function mockData(now: number): MockData {
         option("B", "Keep them in the detail", "Count them in the detail only.", "Nothing changes in the row.", "none", ["The row stays calm."], ["One more click."]),
       ],
       grading: {
-        ...grading(180, [grade("A", [6, 10, 9, 8, 5, 7], ["At a glance."], ["Crowded."]), grade("B", [8, 10, 9, 10, 5, 8], ["Calm row."], ["Hidden."])], ["B", "The row is for what needs action; nitpicks rarely do."], []),
+        ...grading(180, [grade("A", [6, 5, 10, 9, 8, 5, 7], ["At a glance."], ["Crowded."]), grade("B", [8, 8, 10, 9, 10, 5, 8], ["Calm row."], ["Hidden."])], ["B", "The row is for what needs action; nitpicks rarely do."], []),
         model: MOCK_STANDARD_MODEL,
       },
     },
@@ -491,7 +499,7 @@ export function mockData(now: number): MockData {
         option("B", "Snapshots only", "Rely on volume snapshots.", "Nothing to add.", "none", ["Nothing to build."], ["One safety, not two."]),
       ],
       authorPick: { option: "A", reason: "Two safeties are better than one." },
-      grading: grading(40, [grade("A", [9, 9, 8, 7, 8, 9], ["Two safeties."], ["A bucket to keep."]), grade("B", [6, 8, 9, 10, 6, 7], ["Nothing to do."], ["One safety."])], ["A", "Two safeties."], []),
+      grading: grading(40, [grade("A", [9, 9, 9, 8, 7, 8, 9], ["Two safeties."], ["A bucket to keep."]), grade("B", [6, 5, 8, 9, 10, 6, 7], ["Nothing to do."], ["One safety."])], ["A", "Two safeties."], []),
       outcome: { answer: { kind: "option", option: "A" }, note: "Use the instance's role, no keys in files.", decidedBy: MOCK_VIEWER, decidedAt: at(-1) },
       version: 6,
     },
@@ -510,7 +518,7 @@ export function mockData(now: number): MockData {
         option("B", "Ask the user", "Show an error and a retry button.", "Nothing to build in the SDK.", "small", ["Simple."], ["Users see an error."]),
       ],
       authorPick: { option: "A", reason: "Users should never see this." },
-      grading: grading(90, [grade("A", [9, 9, 8, 6, 8, 9], ["No error for users."], ["More code."]), grade("B", [5, 9, 9, 9, 6, 7], ["Simple."], ["Users see errors."])], ["A", "Recovering by itself is what users expect."], []),
+      grading: grading(90, [grade("A", [9, 9, 9, 8, 6, 8, 9], ["No error for users."], ["More code."]), grade("B", [5, 4, 9, 9, 9, 6, 7], ["Simple."], ["Users see errors."])], ["A", "Recovering by itself is what users expect."], []),
       outcome: { answer: { kind: "option", option: "A" }, note: null, decidedBy: MOCK_VIEWER, decidedAt: at(-20) },
       version: 7,
     },

@@ -124,6 +124,10 @@ pub fn decision_schema() -> Value {
 pub fn grading_schema() -> Value {
     let mut schema = schema_for!(GradingReport).to_value();
     narrow(&mut schema);
+    // A score added later is read as absent in a grading kept before it,
+    // but a grader is still held to giving every one.
+    require_every_property(&mut schema);
+    drop_defaults(&mut schema);
     set_title(&mut schema, "Grading report");
     sorted(schema)
 }

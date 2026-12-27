@@ -56,8 +56,13 @@
 .dl-option__facts dt { flex: none; color: var(--dim); }
 .dl-option__facts dd { margin: 0; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 
-/* Six scores: name, a small meter, and the value written out. */
-.dl-scores { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+/* The scores, grouped by how much each counts towards the letter: a heading
+   in words, then name, a small meter, and the value written out. */
+.dl-scores { display: flex; flex-direction: column; gap: 6px; }
+.dl-scores__group { display: flex; flex-direction: column; gap: 3px; }
+.dl-scores__weight { font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); }
+.dl-scores__list { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.dl-scores__note { margin: 0; font-size: 11px; }
 .dl-score { display: grid; grid-template-columns: minmax(0, 1fr) 64px 34px; gap: 6px; align-items: center; font-size: 11px; }
 .dl-score__name { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dl-score__meter { display: block; }
@@ -74,4 +79,6 @@
 :root[data-layout="phone"] .dl-option__facts > div { flex-direction: column; gap: 0; }
 :root[data-layout="phone"] .dl-score { grid-template-columns: minmax(0, 1fr) 80px 40px; font-size: 13px; }
 :root[data-layout="phone"] .dl-score__value { font-size: 12px; }
+:root[data-layout="phone"] .dl-scores__weight { font-size: 12px; }
+:root[data-layout="phone"] .dl-scores__note { font-size: 13px; }
 :root[data-layout="phone"] .dl-option__choose { align-self: stretch; }

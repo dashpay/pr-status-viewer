@@ -1180,7 +1180,7 @@ function mockGrading(d: Decision): Grading {
     report: {
       grades: d.options.map((o, i) => ({
         option: o.id,
-        scores: { fit: Math.max(8 - i, 0), safety: 8, undo: o.canBeUndone ? 8 : 3, effort: EFFORT_SCORE[o.effort], speed: 7, rules: 8 },
+        scores: { fit: Math.max(8 - i, 0), longTerm: Math.max(8 - i, 0), safety: 8, undo: o.canBeUndone ? 8 : 3, effort: EFFORT_SCORE[o.effort], speed: 7, rules: 8 },
         pros: o.pros.length ? o.pros : [`It does what "${o.title}" says.`],
         cons: o.cons.length ? o.cons : ["No downside found beyond the work."],
       })),

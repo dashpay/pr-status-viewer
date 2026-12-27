@@ -377,10 +377,30 @@ owns:
   register pages and the hub merges by it; the UI never orders decisions
   itself.
 - **Grading** (`grading.rs`): the report a grading agent returns, the letter
-  (always worked out from the six scores, never stored), when a grading is
+  (always worked out from the scores, never stored), when a grading is
   out of date, and the grader's view of a decision, which leaves out the
-  author's pick. `needed_grading` is the one table of which grader grades
-  a decision (`GraderTier`: the top model or the standard one) and at what
+  author's pick. There are seven scores (`Scores`) and they do not count
+  the same (`Weight`, `Scores::weighted`): `fit` and `longTerm` count
+  four times, `safety` and `rules` three times, and `undo`, `effort` and
+  `speed` once, so what is quick, cheap and easy to take back hardly moves
+  the letter; all seven are still shown. `Scores::letter` is the one rule:
+  the weighted mean against 8.5, 7.0, 5.5 and 4.0, then the cap for a low
+  safety or rules score. The grader is told the same order for its pick
+  (`grader_brief.md`, and the doc comment on `GradingReport::pick`). A
+  grading from before the long term value has six scores
+  (`Scores::long_term` is `None`) and keeps the letters it was shown
+  with, the plain mean of the six; the schema a grader is held to
+  requires all seven, the register still keeps a report with six (an app
+  from before hands those in), and the runner does not take a report with
+  a score missing from a thread's last message
+  (`GradingReport::has_every_score`). `Scores` takes no unknown field, so
+  an app or tool built before the long term value cannot read a decision
+  whose grading has it: accepted by the decider on 2026-12-27, as with
+  `medium` below, so update apps and the `decide` tool with the release
+  that carries it. The UI's copy is `SCORE_NAMES`, `SCORE_WEIGHT` and
+  `scoreGroups` (`decisions/lib/text.ts`) and the mock's `letterFor`;
+  change them together. `needed_grading` is the one table of which grader
+  grades a decision (`GraderTier`: the top model or the standard one) and at what
   effort (`GradingEffort`: medium, high or xhigh, nothing above), from how
   much thought whoever filed it said grading needs
   (`Decision::grading_depth`, a `GradingDepth`; a person can change it

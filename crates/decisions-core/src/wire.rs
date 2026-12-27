@@ -30,19 +30,19 @@ fn example_report() -> GradingReport {
         grades: vec![
             OptionGrade {
                 option: option_id("A"),
-                scores: scores([6, 9, 9, 10, 3, 8]),
+                scores: scores([6, 4, 9, 9, 10, 3, 8]),
                 pros: vec!["Nothing changes, so nothing can break.".to_owned()],
                 cons: vec!["The two pull requests stay blocked.".to_owned()],
             },
             OptionGrade {
                 option: option_id("B"),
-                scores: scores([9, 8, 7, 7, 9, 9]),
+                scores: scores([9, 8, 8, 7, 7, 9, 9]),
                 pros: vec!["It frees both pull requests this week.".to_owned()],
                 cons: vec!["Callers of the old name need a one-line change.".to_owned()],
             },
             OptionGrade {
                 option: option_id("C"),
-                scores: scores([7, 8, 9, 8, 5, 8]),
+                scores: scores([7, 6, 8, 9, 8, 5, 8]),
                 pros: vec!["It keeps the choice open until the release is cut.".to_owned()],
                 cons: vec!["The blocked work waits two more weeks.".to_owned()],
             },
