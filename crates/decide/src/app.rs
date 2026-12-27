@@ -1025,6 +1025,11 @@ impl App {
                     (false, Visibility::Team) => {
                         format!("Filed {id} in the team's register. Status: {status}.")
                     }
+                    (false, Visibility::Restricted) => {
+                        format!(
+                            "Filed {id} in the team's register, for DCG team members only (restricted). Status: {status}."
+                        )
+                    }
                     (false, Visibility::Local) => {
                         format!("Filed {id} on this computer only (local). Status: {status}.")
                     }
@@ -1102,7 +1107,7 @@ impl App {
         match filed {
             Filed::Done(filed) => {
                 let place = match visibility {
-                    Visibility::Team => "the inbox of the team's register",
+                    Visibility::Team | Visibility::Restricted => "the inbox of the team's register",
                     Visibility::Local => "the inbox on this computer",
                 };
                 let text = if filed.already_existed {

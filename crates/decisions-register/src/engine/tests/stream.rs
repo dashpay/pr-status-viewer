@@ -186,7 +186,7 @@ fn should_keep_everything_across_a_reopen_of_the_file() {
             Register::new(SqliteStore::open(&path).unwrap(), StoreKind::Service).unwrap();
         for name in ["sam", "ana"] {
             register
-                .operator_add_person(&login(name), false, at(-60))
+                .operator_add_person(&login(name), false, None, at(-60))
                 .unwrap();
         }
         let graded = filed_and_graded(&register, "host", filing());

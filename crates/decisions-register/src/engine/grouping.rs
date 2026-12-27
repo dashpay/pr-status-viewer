@@ -60,7 +60,7 @@ impl Register {
     ) -> Result<ClaimGroupingResponse, ApiError> {
         caller.gate(port::ClaimGrouping::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let (device, computer) = caller.computer()?;
             match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
                 Some(Filed::Grouping(id)) => {
@@ -151,7 +151,7 @@ impl Register {
     ) -> Result<GroupingResponse, ApiError> {
         caller.gate(port::CompleteGrouping::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut held = held_run(ctx, run)?;
             let steps = held.accept(device, &request.report, &request.model)?;
@@ -207,7 +207,7 @@ impl Register {
     ) -> Result<GroupingResponse, ApiError> {
         caller.gate(port::FailGrouping::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut held = held_run(ctx, run)?;
             if request.no_thread {

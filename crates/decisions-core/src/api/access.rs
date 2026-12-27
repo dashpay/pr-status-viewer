@@ -19,6 +19,20 @@ use crate::question::Question;
 use crate::roadmap::runs::RoadmapRun;
 use crate::roadmap::{Category, Epic, GroupingRun, IssueRef};
 
+/// The header in which a program with a token says which types of decision
+/// it can read, as the letters of their ids. A program from before there
+/// were restricted decisions does not send it, and could not read a list
+/// with one in it, so it is answered as if there were none.
+pub const TYPES_HEADER: &str = "x-decisions-types";
+/// What this version sends in [`TYPES_HEADER`].
+pub const TYPES: &str = "DSL";
+
+/// True when what a program sent in [`TYPES_HEADER`] says it can read a
+/// restricted decision.
+pub fn knows_restricted(types: Option<&str>) -> bool {
+    types.is_some_and(|types| types.contains('S'))
+}
+
 /// Who the caller is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +41,11 @@ pub struct MeResponse {
     pub login: Login,
     /// True when the caller may add and remove people.
     pub admin: bool,
+    /// True when the caller is a DCG team member, who reads every
+    /// restricted decision. A service from before there were any says
+    /// nothing, which is no.
+    #[serde(default)]
+    pub dcg: bool,
     /// The device whose token made the call. `None` for a person signed in
     /// through a browser.
     pub device: Option<Device>,
@@ -40,6 +59,11 @@ pub struct Person {
     pub login: Login,
     /// True when they may add and remove people.
     pub admin: bool,
+    /// True when they are a DCG team member, who reads every restricted
+    /// decision. An admin says so for each person: nobody is one until
+    /// then, admins included.
+    #[serde(default)]
+    pub dcg: bool,
     /// Who added them. `None` for the first person, set when the service
     /// was installed.
     pub added_by: Option<Login>,
@@ -55,12 +79,17 @@ pub struct PeopleResponse {
     pub people: Vec<Person>,
 }
 
-/// Lets a person sign in.
+/// Lets a person sign in, or changes whether someone on the list is a DCG
+/// team member.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddPersonRequest {
     /// Their GitHub login.
     pub login: Login,
+    /// Whether they are a DCG team member, who reads every restricted
+    /// decision. Not given: as they are, and no for someone new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dcg: Option<bool>,
 }
 
 /// One person.
@@ -395,6 +424,7 @@ mod tests {
         let me = MeResponse {
             login: login("sam"),
             admin: false,
+            dcg: false,
             device: Some(Device {
                 id: device("tool"),
                 name: "decide on the Mac Studio".to_owned(),

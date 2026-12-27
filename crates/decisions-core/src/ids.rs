@@ -11,6 +11,8 @@ use std::str::FromStr;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
+use crate::decision::Visibility;
+
 /// A string that is not a valid identifier of the named kind.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("\"{value}\" is not a valid {what}")]
@@ -34,7 +36,8 @@ impl IdError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum StoreKind {
-    /// The team's service. Its ids look like `D-12`.
+    /// The team's service. Its ids look like `D-12`, or `S-13` for a
+    /// restricted decision.
     Service,
     /// The local store on one person's computer. Its ids look like `L-3`.
     Local,
@@ -269,9 +272,10 @@ fn is_branch(text: &str) -> bool {
 }
 
 fn decision_number(text: &str) -> Option<(StoreKind, u64)> {
-    let (store, digits) = match text.strip_prefix("D-") {
-        Some(rest) => (StoreKind::Service, rest),
-        None => (StoreKind::Local, text.strip_prefix("L-")?),
+    let (store, digits) = match text.split_at_checked(2)? {
+        ("D-" | "S-", rest) => (StoreKind::Service, rest),
+        ("L-", rest) => (StoreKind::Local, rest),
+        _ => return None,
     };
     // Canonical decimal only, so one decision has exactly one spelling.
     if digits.is_empty() || digits.starts_with('0') || !digits.chars().all(|c| c.is_ascii_digit()) {
@@ -285,20 +289,85 @@ fn is_decision_id(text: &str) -> bool {
 }
 
 text_id!(
-    /// The id of a decision: `D-<number>` when the team's service gave it,
-    /// `L-<number>` when a local store on a person's computer did. The
-    /// number starts at 1 and has no leading zeros. The two kinds can never
-    /// be equal, so an id says by itself where its decision lives.
+    /// The id of a decision. The letter says who can read it: `D-<number>`
+    /// is a team decision and `S-<number>` a restricted one, both kept in
+    /// the team's service, and `L-<number>` is kept in a local store on one
+    /// person's computer. The number starts at 1 and has no leading zeros.
+    /// The service numbers its decisions in one row, whatever their type,
+    /// so `D-57` and `S-57` name the same decision.
     DecisionId,
     "decision id",
-    "^[DL]-[1-9][0-9]*$",
+    "^[DSL]-[1-9][0-9]*$",
     is_decision_id
 );
-exact_eq!(DecisionId);
+
+/// Two ids are equal when they name the same decision: the same number in
+/// the same store. The letter of a service id is left out, because a
+/// decision keeps its number when its type changes, and what was written
+/// about it before still says the old letter.
+impl PartialEq for DecisionId {
+    fn eq(&self, other: &Self) -> bool {
+        self.place() == other.place()
+    }
+}
+
+impl Eq for DecisionId {}
+
+impl Hash for DecisionId {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.place().hash(state);
+    }
+}
+
+impl PartialOrd for DecisionId {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// The service's before a local store's, and by number within each.
+impl Ord for DecisionId {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.place().cmp(&other.place())
+    }
+}
 
 impl DecisionId {
-    /// The id the team's service gives its `number`th decision. Zero is
-    /// treated as one.
+    fn place(&self) -> (bool, u64) {
+        (self.store() == StoreKind::Local, self.number())
+    }
+
+    /// The same decision, with the letter its type has. A local id stays
+    /// as it is: its number is another store's.
+    pub fn typed(&self, visibility: Visibility) -> Self {
+        match (self.store(), visibility) {
+            (StoreKind::Service, Visibility::Team) => Self::service(self.number()),
+            (StoreKind::Service, Visibility::Restricted) => Self::restricted(self.number()),
+            _ => self.clone(),
+        }
+    }
+
+    /// The one spelling a store files the decision's rows under, whatever
+    /// its type is now: `D-<number>` in the service, `L-<number>` in a
+    /// local store.
+    pub fn key(&self) -> String {
+        self.typed(Visibility::Team).0
+    }
+
+    /// The id the team's service gives its `number`th decision when it is a
+    /// restricted one. Zero is treated as one.
+    pub fn restricted(number: u64) -> Self {
+        Self(format!("S-{}", number.max(1)))
+    }
+
+    /// True when the id is written as a restricted decision's. One written
+    /// as a team decision's may have become restricted since.
+    pub fn says_restricted(&self) -> bool {
+        self.0.starts_with("S-")
+    }
+
+    /// The id the team's service gives its `number`th decision when it is a
+    /// team decision. Zero is treated as one.
     pub fn service(number: u64) -> Self {
         Self(format!("D-{}", number.max(1)))
     }
@@ -770,6 +839,32 @@ mod tests {
         assert_ne!(service, local);
         assert_eq!(service, DecisionId::service(12));
         assert_eq!(local, DecisionId::local(12));
+    }
+
+    #[test]
+    fn should_know_a_decision_by_its_number_whatever_its_type_is_now() {
+        let team = DecisionId::parse("D-12").unwrap();
+        let restricted = DecisionId::parse("S-12").unwrap();
+        // One decision of the service, written before and after it changed.
+        assert_eq!(team, restricted);
+        assert_eq!(
+            HashSet::from([team.clone()]),
+            HashSet::from([restricted.clone()])
+        );
+        assert_eq!(team.cmp(&restricted), Ordering::Equal);
+        assert_ne!(restricted, DecisionId::local(12));
+        assert_ne!(restricted, DecisionId::restricted(13));
+        // Each keeps its spelling, and is filed under one.
+        assert_eq!(restricted.to_string(), "S-12");
+        assert_eq!(restricted.key(), "D-12");
+        assert_eq!(DecisionId::local(3).key(), "L-3");
+        assert!(restricted.says_restricted() && !team.says_restricted());
+        assert_eq!(team.typed(Visibility::Restricted).as_str(), "S-12");
+        assert_eq!(restricted.typed(Visibility::Team).as_str(), "D-12");
+        assert_eq!(DecisionId::local(3).typed(Visibility::Team).as_str(), "L-3");
+        for bad in ["S-0", "S-012", "s-1", "R-1", "P-1", "S1", "é-1", "S"] {
+            assert!(DecisionId::parse(bad).is_err(), "{bad:?} was accepted");
+        }
     }
 
     #[test]

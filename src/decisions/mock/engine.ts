@@ -296,13 +296,14 @@ function decisionNumber(id: string): number {
 }
 
 /**
- * Core's `compare_ranked`: the team's decisions (`D-`) before the local
- * ones (`L-`), then the higher level, then the lower number.
+ * Core's `compare_ranked`: the team's decisions (`D-`), then the restricted
+ * ones (`S-`), then the local ones (`L-`), and within each the higher level,
+ * then the lower number.
  */
 export function compareViews(a: DecisionView, b: DecisionView): number {
-  const local = (view: DecisionView) => (view.decision.id.startsWith("L-") ? 1 : 0);
+  const place = (view: DecisionView) => "DSL".indexOf(view.decision.id[0]);
   return (
-    local(a) - local(b) ||
+    place(a) - place(b) ||
     RANK[b.level] - RANK[a.level] ||
     decisionNumber(a.decision.id) - decisionNumber(b.decision.id) ||
     a.decision.id.localeCompare(b.decision.id)

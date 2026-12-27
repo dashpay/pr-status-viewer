@@ -67,7 +67,7 @@ impl Register {
             Some(_) => return Err(Cursor::refused().into()),
         };
         let limit = page_size(query.limit) as usize;
-        self.read(now, |ctx| {
+        self.read_team(now, |ctx| {
             let questions = rows::load_questions(ctx.conn)?;
             let expectations = rows::load_expectations(ctx.conn)?;
             let epics = rows::load_epics(ctx.conn)?;

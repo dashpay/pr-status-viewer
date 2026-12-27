@@ -336,9 +336,21 @@ owns:
 
 - **The record**: `Decision` and its options, links, outcome and latest
   grading (`decision.rs`, `link.rs`, `outcome.rs`, `filing.rs`), and the
-  checked ids (`ids.rs`). `D-<number>` is a decision in the team's service,
-  `L-<number>` one in a local store on one computer; a local
-  decision never gets a `D-` id and never produces a comment.
+  checked ids (`ids.rs`). The letter says who can read it (`Visibility`):
+  `D-<number>` is a team decision and `S-<number>` a restricted one, both
+  in the team's service and numbered in one row; `L-<number>` is one in a
+  local store on one computer. A decision keeps its number whatever its
+  type, so two ids are equal when store and number are (`D-57 == S-57`);
+  `DecisionId::typed` writes the letter, and `DecisionId::key` is the one
+  spelling a store files its rows under. Only a team decision
+  (`Decision::is_the_teams`) ever produces a comment on GitHub or shows in
+  the roadmap or the feed, and it never names a restricted or a local one.
+- **Who may read a decision**: `Decision::may_read` is the one rule. A
+  restricted one is read by DCG team members (`Person::dcg`, which an admin
+  sets), its decider and whoever filed it. To anyone else there is none:
+  every call answers "not found", in the words of one never filed. A
+  program says which types it can read in the header `TYPES_HEADER`; one
+  that does not send it is answered as if there were no restricted ones.
 - **The status rules**: `status::check_transition` is the one table of
   moves, `Decision::check_move` adds who may make each (only the decider
   records an outcome), and `edit.rs` holds every way a stored decision
@@ -908,6 +920,18 @@ Rules that must not be broken:
   here: call it.
 - **No clock, no HTTP, no async runtime.** The current time is a parameter
   of every call, so tests run on a fixed clock.
+- **A caller sees only what core lets them read.** `Register::read` and
+  `write` take the caller, and `Ctx` leaves out what they may not read:
+  `Ctx::find` and `Ctx::index` are what an answer is made from. `Ctx::held`
+  and `Ctx::world` see everything and are for the register's own work,
+  never for an answer. What everyone looks at (the roadmap, the feed,
+  expectations, questions, runs) goes through `read_team` and `write_team`,
+  where only team decisions exist. What is kept about a decision (its
+  level, its plan, what its grader is given) is counted with
+  `Ctx::index_around`. A read that goes straight to SQL filters by itself:
+  the log (`rows::events`), the change stream (`Change::restricted_to`),
+  work and the export. `engine/tests/restricted.rs` makes every call as an
+  outsider: add a new call there.
 - **Each kind of decision stays in its store.** A team register refuses a
   local filing, and a local draft too, so the text of a
   local decision never reaches the service. A local register refuses

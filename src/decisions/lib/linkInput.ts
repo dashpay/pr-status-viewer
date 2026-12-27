@@ -44,7 +44,7 @@ export function parseLinkInput(kind: LinkKind, text: string, epic: EpicFlags = {
   }
   if (kind === "decision") {
     const id = value.toUpperCase();
-    return /^[DL]-[1-9][0-9]*$/.test(id) ? { kind: "decision", decision: id } : "A decision id looks like D-12.";
+    return /^[DSL]-[1-9][0-9]*$/.test(id) ? { kind: "decision", decision: id } : "A decision id looks like D-12.";
   }
   const url = URL_RE.exec(value);
   const short = SHORT_RE.exec(value);

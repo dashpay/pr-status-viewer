@@ -45,7 +45,7 @@ impl Service {
         let register =
             Register::new(SqliteStore::in_memory().unwrap(), StoreKind::Service).unwrap();
         register
-            .operator_add_person(&"sam".parse().unwrap(), false, Utc::now())
+            .operator_add_person(&"sam".parse().unwrap(), false, None, Utc::now())
             .unwrap();
         let state = Arc::new(AppState::new(register, Options::default()));
         let listener = runtime
@@ -292,7 +292,7 @@ fn should_work_as_an_agent_uses_it_against_the_real_service() {
     service
         .state
         .register()
-        .operator_add_person(&"ana".parse().unwrap(), false, Utc::now())
+        .operator_add_person(&"ana".parse().unwrap(), false, None, Utc::now())
         .unwrap();
     let set = decide(
         &home,

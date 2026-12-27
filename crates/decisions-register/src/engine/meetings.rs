@@ -80,7 +80,7 @@ impl Register {
     ) -> Result<FileMeetingResponse, ApiError> {
         caller.gate(port::FileMeeting::NAME)?;
         self.meetings_are_the_teams()?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
                 Some(Filed::Meeting(id)) => {
                     let found = own_meeting(ctx.conn, &id, caller)?;
@@ -191,7 +191,7 @@ impl Register {
     ) -> Result<MeetingResponse, ApiError> {
         caller.gate(port::EditMeetingDraft::NAME)?;
         self.meetings_are_the_teams()?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let (meeting, ()) = change_meeting(ctx, caller, meeting, |_, meeting| {
                 Ok(meeting.edit(draft, request.expected_version, request.proposal, now)?)
             })?;
@@ -214,7 +214,7 @@ impl Register {
     ) -> Result<ConfirmMeetingDraftResponse, ApiError> {
         caller.gate(port::ConfirmMeetingDraft::NAME)?;
         self.meetings_are_the_teams()?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let (meeting, (record, decision)) =
                 change_meeting(ctx, caller, meeting, |ctx, meeting| {
                     let filing =
@@ -258,7 +258,7 @@ impl Register {
     ) -> Result<MeetingResponse, ApiError> {
         caller.gate(port::DiscardMeetingDraft::NAME)?;
         self.meetings_are_the_teams()?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let (meeting, ()) = change_meeting(ctx, caller, meeting, |_, meeting| {
                 Ok(meeting.discard(draft, request.expected_version, now)?)
             })?;

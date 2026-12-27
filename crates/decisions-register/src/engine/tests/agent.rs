@@ -363,6 +363,7 @@ fn attempt(
                 caller,
                 AddPersonRequest {
                     login: login("eve"),
+                    dcg: None,
                 },
                 now,
             )

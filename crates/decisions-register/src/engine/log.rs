@@ -68,7 +68,7 @@ impl Register {
                 Some(Cursor::Below(seq)) => Some(seq),
                 Some(_) => return Err(Cursor::refused()),
             };
-            let mut rows = rows::events(conn, &query, before, limit + 1)?;
+            let mut rows = rows::events(conn, caller, &query, before, limit + 1)?;
             let more = rows.len() > limit;
             rows.truncate(limit);
             let next_cursor = match rows.last() {
@@ -96,7 +96,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<ReportPullRequestsResponse, ApiError> {
         caller.gate(port::ReportPullRequests::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             if request.pull_requests.len() > MAX_PULL_REQUEST_REPORTS {
                 return Err(Fail::invalid(
                     "pullRequests",
@@ -121,6 +121,9 @@ impl Register {
                     }
                 }
             }
+            // What was seen is noted everywhere; the answer names only what
+            // the caller may read.
+            changed.retain(|id| ctx.find(id).is_ok());
             Ok(ReportPullRequestsResponse { changed })
         })
     }
@@ -130,7 +133,7 @@ impl Ctx<'_> {
     /// Notes one report on one decision. Returns true when it was news.
     fn observe(&mut self, id: &DecisionId, report: &PullRequestReport, actor: &Actor) -> Run<bool> {
         let now = self.now;
-        let mut decision = self.find(id)?.clone();
+        let mut decision = self.held(id)?.clone();
         let before = known(&decision, report).cloned();
         if before
             .as_ref()
@@ -164,7 +167,7 @@ impl Ctx<'_> {
 
         // A grading this puts out of date is shown as out of date; nothing
         // is sent for grading until someone asks.
-        if self.find(id)?.status == Status::CarriedOut {
+        if self.held(id)?.status == Status::CarriedOut {
             self.finish_if_landed(id, actor)?;
         }
         Ok(true)

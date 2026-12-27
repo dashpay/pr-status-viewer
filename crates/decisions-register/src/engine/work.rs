@@ -48,8 +48,9 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<ActionsResponse, ApiError> {
         caller.gate(port::ListActions::NAME)?;
-        self.read(now, |ctx| {
+        self.read(caller, now, |ctx| {
             let mut actions: Vec<Action> = rows::work_for(ctx.conn, &caller.login)?;
+            actions.retain(|action| ctx.find(&action.decision).is_ok());
             if query.claimable.unwrap_or(true) {
                 actions.retain(|action| {
                     caller.device.as_ref().is_some_and(|device| {
@@ -73,10 +74,11 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<ActionResponse, ApiError> {
         caller.gate(port::ClaimAction::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let (device, computer) = caller.computer()?;
             let mut action = rows::action(ctx.conn, action)?;
             check_runner(&action.run_by, caller)?;
+            ctx.find(&action.decision)?;
             let status = &ctx.find(&action.decision)?.status;
             if status.is_final() {
                 // A closed decision runs nothing more.
@@ -110,10 +112,11 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<ActionResponse, ApiError> {
         caller.gate(port::CompleteAction::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut action = rows::action(ctx.conn, action)?;
             check_runner(&action.run_by, caller)?;
+            ctx.find(&action.decision)?;
             action.complete(device, request.result.clone(), now)?;
             rows::update_work(ctx.conn, &action)?;
             let actor = caller.actor();
@@ -143,10 +146,11 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<ActionResponse, ApiError> {
         caller.gate(port::FailAction::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut action = rows::action(ctx.conn, action)?;
             check_runner(&action.run_by, caller)?;
+            ctx.find(&action.decision)?;
             action.fail(device, &request.error, now)?;
             rows::update_work(ctx.conn, &action)?;
             ctx.action_history(&action, &caller.actor())?;
@@ -164,8 +168,9 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<JobsResponse, ApiError> {
         caller.gate(port::ListJobs::NAME)?;
-        self.read(now, |ctx| {
-            let jobs: Vec<GradingJob> = rows::work_for(ctx.conn, &caller.login)?;
+        self.read(caller, now, |ctx| {
+            let mut jobs: Vec<GradingJob> = rows::work_for(ctx.conn, &caller.login)?;
+            jobs.retain(|job| ctx.find(&job.decision).is_ok());
             if !query.claimable.unwrap_or(true) {
                 return Ok(JobsResponse { jobs });
             }
@@ -192,10 +197,11 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<ClaimJobResponse, ApiError> {
         caller.gate(port::ClaimJob::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let (device, computer) = caller.computer()?;
             let mut job = rows::job(ctx.conn, job)?;
             check_runner(&job.run_by, caller)?;
+            ctx.find(&job.decision)?;
             let renewal = matches!(&job.state, JobState::Claimed { claim } if &claim.device == device);
             if !renewal {
                 let held = rows::work_for::<GradingJob>(ctx.conn, &caller.login)?
@@ -232,7 +238,8 @@ impl Register {
             }
             rows::update_work(ctx.conn, &job)?;
             ctx.notify(&job.decision, ChangeKind::JobsChanged)?;
-            let input = grader_input(ctx.find(&job.decision)?, &ctx.index());
+            let graded = ctx.find(&job.decision)?;
+            let input = grader_input(graded, &ctx.index_around(graded));
             Ok(ClaimJobResponse { job, input })
         })
     }
@@ -248,10 +255,11 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<CompleteJobResponse, ApiError> {
         caller.gate(port::CompleteJob::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut job = rows::job(ctx.conn, job)?;
             check_runner(&job.run_by, caller)?;
+            ctx.find(&job.decision)?;
             check_grading_envelope(&request.model, request.read_at.len())?;
             job.complete(device, now)?;
             rows::update_work(ctx.conn, &job)?;
@@ -283,10 +291,11 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<JobResponse, ApiError> {
         caller.gate(port::FailJob::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut job = rows::job(ctx.conn, job)?;
             check_runner(&job.run_by, caller)?;
+            ctx.find(&job.decision)?;
             job.fail(device, &request.error, now)?;
             rows::update_work(ctx.conn, &job)?;
             ctx.notify(&job.decision, ChangeKind::JobsChanged)?;
