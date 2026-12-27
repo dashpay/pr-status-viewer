@@ -30,7 +30,7 @@ export const MOCK_ADDRESS = "https://decisions.example.org";
 export const MOCK_COMPUTER = "Sam's Mac Studio";
 /** The mock computer's two grading models: the app's defaults. */
 export const MOCK_TOP_MODEL = "claude-fable-5-2";
-export const MOCK_STANDARD_MODEL = "claude-opus-5-5";
+export const MOCK_STANDARD_MODEL = "claude-opus-5-6";
 
 const HOUR = 3_600_000;
 const SHA_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

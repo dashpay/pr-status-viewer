@@ -50,7 +50,7 @@ import { QA_MODEL, acceptQaReport, buildQaInput, finishQaRun, qaAskOf, qaCoverag
 /** The device and computer the mock's runner takes a run as. */
 export const MOCK_RUN_DEVICE = "dev_mock";
 export const MOCK_RUN_COMPUTER = "This Mac";
-export const MOCK_RUN_MODEL = "claude-opus-5-5";
+export const MOCK_RUN_MODEL = "claude-opus-5-6";
 /** How long the made-up computer takes to pick a run up, and to answer it, in a browser. */
 const MOCK_TAKE_MS = 1500;
 const MOCK_ANSWER_MS = 5000;

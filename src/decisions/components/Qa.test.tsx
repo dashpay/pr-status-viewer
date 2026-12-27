@@ -44,7 +44,7 @@ describe("QA on an epic's page", () => {
     await user.click(await within(part).findByRole("button", { name: "Start QA" }));
     const dialog = await screen.findByRole("dialog", { name: "Start QA of R-5" });
     expect(dialog).toHaveTextContent(`QA of R-5: a computer of ${MOCK_VIEWER}'s with “Run QA on this computer” on brings up a local network of dashpay/platform`);
-    expect(dialog).toHaveTextContent("It runs with Opus 5.5, can take several hours and costs model time.");
+    expect(dialog).toHaveTextContent("It runs with Opus 5.6, can take several hours and costs model time.");
     const branch = within(dialog).getByRole("textbox", { name: "Branch of dashpay/platform" });
     expect(branch).toHaveValue("");
     for (const name of ["Platform test suite", "Swift example app plan", "Kotlin example app plan"]) {
@@ -153,7 +153,7 @@ describe("QA on the Roadmap", () => {
     await user.click(within(dialog).getByRole("button", { name: "Test everything" }));
     const confirm = await screen.findByRole("dialog", { name: "Test everything on a local network" });
     expect(confirm).toHaveTextContent("QA of every open epic:");
-    expect(confirm).toHaveTextContent("It runs with Opus 5.5, can take several hours and costs model time.");
+    expect(confirm).toHaveTextContent("It runs with Opus 5.6, can take several hours and costs model time.");
     await user.click(within(confirm).getByRole("button", { name: "Test everything" }));
     expect(await within(dialog).findByText(new RegExp(`^Waiting for ${MOCK_VIEWER}'s computer…`))).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Close" }));

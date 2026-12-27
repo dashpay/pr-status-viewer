@@ -678,7 +678,7 @@ async fn should_grade_a_decision_from_the_claim_to_the_report_handed_in() {
             .unwrap()
             .runner
             .grader_standard_model,
-        "claude-opus-5-5"
+        "claude-opus-5-6"
     );
     let commit = "c".repeat(40);
     let filing = NewDecision {
@@ -718,7 +718,7 @@ async fn should_grade_a_decision_from_the_claim_to_the_report_handed_in() {
     );
     assert_eq!(start.provider, "claudeAgent_cliproxy");
     // It holds up nothing, so it is Low: the standard model, at xhigh.
-    assert_eq!(start.model, "claude-opus-5-5");
+    assert_eq!(start.model, "claude-opus-5-6");
     assert_eq!(start.effort, "xhigh");
     // The first commit read in the decision's own repository.
     assert_eq!(start.worktree, commit);
@@ -765,7 +765,7 @@ async fn should_grade_a_decision_from_the_claim_to_the_report_handed_in() {
     assert_eq!(graded.decision.status.kind(), StatusKind::NeedsYou);
     let grading = graded.decision.grading.expect("a grading");
     assert_eq!(grading.report, report);
-    assert_eq!(grading.model, "claude-opus-5-5");
+    assert_eq!(grading.model, "claude-opus-5-6");
     assert_eq!(grading.effort, GradingEffort::Xhigh);
     assert_eq!(grading.thread.as_str(), "thr_1");
     assert_eq!(grading.read_at.len(), 2);
@@ -1017,7 +1017,7 @@ async fn should_start_each_grading_on_the_grader_and_at_the_effort_its_decision_
 #[tokio::test]
 async fn should_grade_with_the_default_models_when_the_file_names_none() {
     for (threads, model, effort) in [
-        (1, "claude-opus-5-5", "xhigh"),
+        (1, "claude-opus-5-6", "xhigh"),
         (2, "claude-fable-5-2", "high"),
     ] {
         let bench = Bench::new();

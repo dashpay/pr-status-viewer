@@ -1,7 +1,7 @@
 // QA runs of the roadmap: "Start QA" on an epic's page and on each category's
 // heading, and "Test everything" (in the area the screen's drop-down shows)
 // on the Roadmap. Each opens the
-// same confirmation (what it tests, on whose computer, with Opus 5.5, that it
+// same confirmation (what it tests, on whose computer, with Opus 5.6, that it
 // can take hours and costs model time, the branch and the parts as fields).
 // While a run waits or runs, one status line says where it stands, with Stop
 // for the person who asked. Then the latest result: what QA has shown of each

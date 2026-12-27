@@ -43,11 +43,14 @@ use crate::roadmap::{Area, Epic, one_line};
 use crate::validate::{Problem, Problems};
 
 /// The model a QA thread runs: the latest Opus. One name, here, for every
-/// computer, so that what the asking dialog says is what runs.
-pub const QA_MODEL: &str = "claude-opus-5-5";
+/// computer, so that what the asking dialog says is what runs. A test
+/// holds it to [`crate::models::LATEST_OPUS`], and the UI's tests read
+/// this line.
+pub const QA_MODEL: &str = "claude-opus-5-6";
 
-/// [`QA_MODEL`] as people read it, in the asking dialog.
-pub const QA_MODEL_LABEL: &str = "Opus 5.5";
+/// [`QA_MODEL`] as people read it, in the asking dialog. A test holds the
+/// two together.
+pub const QA_MODEL_LABEL: &str = "Opus 5.6";
 
 /// The repository a QA run tests, whatever its epics are about: the QA
 /// material (the test suite, the example apps and their test plans, and
@@ -1503,6 +1506,17 @@ mod tests {
         )
         .unwrap();
         held
+    }
+
+    #[test]
+    fn should_run_qa_on_the_newest_opus_and_say_so() {
+        assert_eq!(QA_MODEL, crate::models::LATEST_OPUS);
+        assert_eq!(QA_MODEL, crate::models::latest_of(QA_MODEL));
+        // "claude-opus-5-6" is "Opus 5.6" to people.
+        let version = QA_MODEL
+            .trim_start_matches("claude-opus-")
+            .replace('-', ".");
+        assert_eq!(QA_MODEL_LABEL, format!("Opus {version}"));
     }
 
     #[test]

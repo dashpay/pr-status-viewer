@@ -171,11 +171,11 @@ pub const STARTS_PER_DAY_RANGE: std::ops::RangeInclusive<u32> = 1..=50;
 pub const DEFAULT_GRADER_PROVIDER: &str = "claudeAgent";
 /// The top grading model, unless the config file names another: it grades
 /// the High and Critical decisions, and runs the threads that prepare a
-/// question and group the roadmap.
-pub const DEFAULT_GRADER_MODEL: &str = "claude-fable-5-2";
+/// question and group the roadmap. The newest Fable.
+pub const DEFAULT_GRADER_MODEL: &str = decisions_core::models::LATEST_FABLE;
 /// The standard grading model, unless the config file names another: it
-/// grades everything else.
-pub const DEFAULT_GRADER_STANDARD_MODEL: &str = "claude-opus-5-5";
+/// grades everything else. The newest Opus.
+pub const DEFAULT_GRADER_STANDARD_MODEL: &str = decisions_core::models::LATEST_OPUS;
 
 /// The daily cap as the runner uses it: a value edited in the file to
 /// something outside the range is held within it.
@@ -188,6 +188,11 @@ pub fn starts_per_day(runner: &RunnerConfig) -> u32 {
 /// The grader's provider instance and the model of this tier, falling back
 /// to the defaults when the file holds an empty one. Core says which tier a
 /// grading needs (`needed_grading`); both tiers run on the one provider.
+///
+/// The model is never an older one of its family than this version knows
+/// (core's `models::latest_of`): a file keeps the name it was written
+/// with, so one that says `claude-opus-5-5` runs the newest Opus. The file
+/// itself is left as it is.
 pub fn grader(runner: &RunnerConfig, tier: GraderTier) -> (String, String) {
     let or = |value: &str, default: &str| {
         let value = value.trim();
@@ -201,7 +206,10 @@ pub fn grader(runner: &RunnerConfig, tier: GraderTier) -> (String, String) {
         GraderTier::Top => or(&runner.grader_model, DEFAULT_GRADER_MODEL),
         GraderTier::Standard => or(&runner.grader_standard_model, DEFAULT_GRADER_STANDARD_MODEL),
     };
-    (or(&runner.grader_provider, DEFAULT_GRADER_PROVIDER), model)
+    (
+        or(&runner.grader_provider, DEFAULT_GRADER_PROVIDER),
+        decisions_core::models::latest_of(&model).to_owned(),
+    )
 }
 
 /// Most contributors one config may track. Each tracked login widens the
@@ -687,7 +695,7 @@ mod tests {
         assert_eq!(old.decisions.runner.grader_model, "claude-fable-5-2");
         assert_eq!(
             old.decisions.runner.grader_standard_model,
-            "claude-opus-5-5"
+            "claude-opus-5-6"
         );
 
         let mut config = cfg(&["dashpay/platform"], &[]);
@@ -712,7 +720,7 @@ mod tests {
         let edited = store.load().unwrap().decisions.runner;
         assert_eq!(edited.grader_provider, "claudeAgent_cliproxy");
         assert_eq!(edited.grader_model, "claude-fable-5-2");
-        assert_eq!(edited.grader_standard_model, "claude-opus-5-5");
+        assert_eq!(edited.grader_standard_model, "claude-opus-5-6");
         assert!(!edited.enabled);
         assert_eq!(edited.max_starts_per_day, 5);
 
@@ -725,7 +733,7 @@ mod tests {
         .unwrap();
         let before = store.load().unwrap().decisions.runner;
         assert_eq!(before.grader_model, "my-top-model");
-        assert_eq!(before.grader_standard_model, "claude-opus-5-5");
+        assert_eq!(before.grader_standard_model, "claude-opus-5-6");
         assert!(before.enabled);
         // Saved again, the file names both.
         let mut config = store.load().unwrap();
@@ -755,7 +763,7 @@ mod tests {
         );
         assert_eq!(
             grader(&runner, GraderTier::Standard),
-            ("claudeAgent".to_owned(), "claude-opus-5-5".to_owned())
+            ("claudeAgent".to_owned(), "claude-opus-5-6".to_owned())
         );
         // An empty one in the file falls back to its default; spaces
         // around a name are dropped.
@@ -768,7 +776,7 @@ mod tests {
         );
         assert_eq!(
             grader(&runner, GraderTier::Standard),
-            ("claudeAgent".to_owned(), "claude-opus-5-5".to_owned())
+            ("claudeAgent".to_owned(), "claude-opus-5-6".to_owned())
         );
         runner.grader_provider = "claudeAgent_cliproxy".into();
         runner.grader_model = String::new();
@@ -784,6 +792,35 @@ mod tests {
             grader(&runner, GraderTier::Standard),
             ("claudeAgent_cliproxy".to_owned(), "my-standard".to_owned())
         );
+    }
+
+    #[test]
+    fn the_grader_is_never_an_older_model_of_its_family() {
+        // A file written when these were the newest keeps their names.
+        let mut runner = RunnerConfig {
+            grader_model: "claude-fable-5-1".into(),
+            grader_standard_model: "claude-opus-5-5".into(),
+            ..RunnerConfig::default()
+        };
+        assert_eq!(grader(&runner, GraderTier::Top).1, "claude-fable-5-2");
+        assert_eq!(grader(&runner, GraderTier::Standard).1, "claude-opus-5-6");
+        // The settings are not changed: only what runs is.
+        assert_eq!(runner.grader_standard_model, "claude-opus-5-5");
+        // Each tier keeps its family, whichever the file gave it.
+        runner.grader_model = "claude-opus-5-5".into();
+        runner.grader_standard_model = "claude-fable-5-1".into();
+        assert_eq!(grader(&runner, GraderTier::Top).1, "claude-opus-5-6");
+        assert_eq!(grader(&runner, GraderTier::Standard).1, "claude-fable-5-2");
+        // A model of another family, and one newer than this version
+        // knows, run as named.
+        runner.grader_model = "claude-opus-5-7".into();
+        runner.grader_standard_model = "my-standard".into();
+        assert_eq!(grader(&runner, GraderTier::Top).1, "claude-opus-5-7");
+        assert_eq!(grader(&runner, GraderTier::Standard).1, "my-standard");
+        // The defaults are the newest of their families already.
+        for model in [DEFAULT_GRADER_MODEL, DEFAULT_GRADER_STANDARD_MODEL] {
+            assert_eq!(decisions_core::models::latest_of(model), model);
+        }
     }
 
     #[test]

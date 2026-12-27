@@ -36,7 +36,7 @@ import { effectiveAreas, epicNumber, isOpenEpic } from "./roadmapEngine";
 import { MAX_RUN_PROBLEMS, MAX_RUN_SUMMARY_CHARS, MAX_RUN_TITLE_CHARS, checkHolder, iso_, itemOf, type RunWorld } from "./roadmapRunEngine";
 
 // Core's `qa.rs` and `limits.rs`.
-export const QA_MODEL = "claude-opus-5-5";
+export const QA_MODEL = "claude-opus-5-6";
 export const QA_REPOSITORY = "dashpay/platform";
 export const EVERYTHING_TITLE = "Everything";
 export const QA_RUN_LEASE_SECONDS = 9 * 3600;

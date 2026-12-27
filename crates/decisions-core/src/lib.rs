@@ -15,6 +15,8 @@
 //!   "Needs me".
 //! - [`grading`]: the grader's report, the letter, which grader grades and
 //!   how hard, and staleness.
+//! - [`models`]: the newest model of each family, and the rule that a
+//!   thread never runs an older one of a family.
 //! - [`action`], [`job`], [`claim`]: what runs after an answer, grading
 //!   jobs, and how a computer takes either.
 //! - [`event`], [`inbox`]: the history, and drafts found by a sweeper.
@@ -63,6 +65,7 @@ pub mod job;
 pub mod limits;
 pub mod link;
 pub mod meeting;
+pub mod models;
 pub mod nudge;
 pub mod outcome;
 pub mod port;

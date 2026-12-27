@@ -414,7 +414,20 @@ owns:
   is top at xhigh. A job carries both (`GradingJob::grader`, `effort`),
   set when it is queued and again when a computer takes it. Which model a
   tier is, is each computer's own setting (`RunnerConfig::grader_model`,
-  the top one, and `grader_standard_model`; `config::grader`). A reader
+  the top one, and `grader_standard_model`; `config::grader`). A thread
+  never runs an older model of a family than this version knows:
+  `models.rs` holds the newest of each (`LATEST`: Fable and Opus) and
+  `models::latest_of`, which `config::grader` applies to whatever the
+  settings name, so a file that says `claude-opus-5-5` runs the newest
+  Opus, and the file is left as it is. A model of another family, one
+  newer than the table's and an id that is not a family's name and a plain
+  version run as named. The defaults (`DEFAULT_GRADER_MODEL`,
+  `DEFAULT_GRADER_STANDARD_MODEL`) and `QA_MODEL` are the table's, held
+  there by tests. T3 Code has no command that lists a provider's models
+  (and the app may run only the four `thread` subcommands), so a newer
+  model is one line in `LATEST`, `QA_MODEL` and `QA_MODEL_LABEL`, and the
+  UI's copies (`lib/qaText.ts`, `mock/qaEngine.ts`, the QA sentence in
+  `SettingsDialog`). A reader
   built before `medium` cannot read a grading at that effort: accepted.
 - **What runs after an answer** (`action.rs`, `job.rs`, `claim.rs`): the
   plan with its one-line preview, the wording of every message, and how a
@@ -1767,7 +1780,7 @@ Rules that must not be broken:
   epic's line names the failed and blocked counts ("12 of 14 passed (1
   failed, 1 blocked) on a local network, …") and says "No network came
   up" for core's `noNetwork`. Each opens `StartQaDialog`: what it tests, on
-  whose computer, Opus 5.5, that it takes hours and costs model time, the
+  whose computer, Opus 5.6, that it takes hours and costs model time, the
   branch (empty: the suggested one, as its placeholder says) and the
   parts. The table of checks shows each verdict in words and can show only
   failures; on a phone each check is a card. What the screens show is the

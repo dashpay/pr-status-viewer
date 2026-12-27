@@ -394,6 +394,6 @@ fn should_read_the_qa_fixture_back_unchanged() {
         serde_json::json!({"passed": 1, "failed": 1, "blocked": 1, "notRun": 0, "total": 3})
     );
     assert_eq!(answer["uncovered"], serde_json::json!(["R-2"]));
-    assert_eq!(json["model"], "claude-opus-5-5");
+    assert_eq!(json["model"], QA_MODEL);
     assert_eq!(json["endedAt"], "2026-12-20T18:01:00Z");
 }

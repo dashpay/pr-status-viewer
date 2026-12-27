@@ -191,7 +191,7 @@ export const ANSWER_WHATS_LEFT_EXPLAINED =
 
 /** The one sentence under "Run QA on this computer". */
 export const RUN_QA_EXPLAINED =
-  "When you ask for QA from here, your phone or the web page, this computer brings up a local network and runs the tests on it with Opus 5.5, one run at a time and only with 150 GB free; each run can take hours, costs model time and counts against the cap above.";
+  "When you ask for QA from here, your phone or the web page, this computer brings up a local network and runs the tests on it with Opus 5.6, one run at a time and only with 150 GB free; each run can take hours, costs model time and counts against the cap above.";
 
 /** The one sentence under "Group the roadmap on this computer". */
 export const GROUP_ROADMAP_EXPLAINED =

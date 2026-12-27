@@ -511,7 +511,7 @@ With it on, PR Status looks for work every 20 seconds and:
 - **Groups the roadmap**, only when "Group the roadmap on this computer" is on as well (see Roadmap below). It starts one thread, at most once every 20 hours for the whole team, and hands in what the thread returns.
 - **Drafts from meetings**, only when "Draft from meetings on this computer" is on as well (see Meetings below). It starts one thread for each meeting you bring in, one meeting at a time, and hands in the drafts for you to confirm.
 - **Answers "What's left?"**, only when "Answer “What's left?” on this computer" is on as well (see Roadmap below). For each run you asked for, from this computer, your phone or the web page, it starts one thread, one run at a time, and hands in the answer.
-- **Runs QA on a local network**, only when "Run QA on this computer" is on as well (see Roadmap below). For each QA run you asked for, it starts one thread on Opus 5.5, one QA run at a time and only with 150 GB free on the disk, which brings up a local network, runs the tests for up to eight hours and hands in what passed. When you stop the run, or its eight hours run out while the thread still works, it sends that thread one message to stop and tear the network down, and starts no other QA run until that thread has ended (at most an hour past the run's nine-hour hold).
+- **Runs QA on a local network**, only when "Run QA on this computer" is on as well (see Roadmap below). For each QA run you asked for, it starts one thread on Opus 5.6, one QA run at a time and only with 150 GB free on the disk, which brings up a local network, runs the tests for up to eight hours and hands in what passed. When you stop the run, or its eight hours run out while the thread still works, it sends that thread one message to stop and tear the network down, and starts no other QA run until that thread has ended (at most an hour past the run's nine-hour hold).
 
 What it does not do: it never answers a decision, never runs what an answer starts before you confirmed it, never acts in T3 Code on another computer, and never changes T3 Code's settings or files. It uses only `t3 thread start`, `t3 thread send` and `t3 thread show`.
 
@@ -524,7 +524,7 @@ If something fails, the decision's page shows the reason. A failed action is tri
 
 It remembers the grading threads in flight, today's count, which threads it told the answer to a question, the grouping run and the "What's left?" and QA runs it holds, which Google Meet conferences it has read (by id only), and what it must not repeat in `decisions-runner.json`, in the app's data folder: `~/Library/Application Support/org.dash.prstatus/` on macOS, `~/.local/share/org.dash.prstatus/` on Linux. If the file is lost, a grading that was running is taken again once this computer's hold on it has run out, and today's count starts at zero. Every step is one line in the app's log, with ids only.
 
-Grading threads run on the T3 Code provider `claudeAgent`, on one of two models: the top model (`claude-fable-5-2`) or the standard model (`claude-opus-5-5`). Which one, and at what effort, follows from the decision:
+Grading threads run on the T3 Code provider `claudeAgent`, on one of two models: the top model (`claude-fable-5-2`) or the standard model (`claude-opus-5-6`). Which one, and at what effort, follows from the decision:
 
 | The decision | Grader | Effort |
 | --- | --- | --- |
@@ -544,10 +544,12 @@ To use another provider instance or other models, close PR Status and set `grade
   "runner": {
     "graderProvider": "claudeAgent",
     "graderModel": "claude-fable-5-2",
-    "graderStandardModel": "claude-opus-5-5"
+    "graderStandardModel": "claude-opus-5-6"
   }
 }
 ```
+
+A thread never runs an older model of a family than this version of PR Status knows. The name in the file says which family, and the app runs the newest model of it: a file that says `claude-opus-5-5` grades on Opus 5.6, and one that says `claude-fable-5-1` on Fable 5.2. The file itself is not changed. This holds for the Fable and Opus families; a model of another family, and one newer than this version knows, runs as named. T3 Code has no list of a provider's models to ask, so a newer model reaches the app with a release of PR Status.
 
 The address and the switch's settings are kept there too. The device token is not: it is in the system keychain.
 
@@ -942,7 +944,7 @@ it runs on your computer that carries out decisions.
   Mobile" and tests only the open epics in Mobile, and the confirmation
   says so.
 - **The confirmation.** It says what is tested, on whose computer, that it
-  runs with Opus 5.5, can take several hours and costs model time. The
+  runs with Opus 5.6, can take several hours and costs model time. The
   branch of dashpay/platform is a field: empty, it tests the `vX.Y-dev`
   branch of the newest milestone of the epics (`v5.2-dev` for v5.2) when
   that computer's clone has it, else the default branch. The three parts

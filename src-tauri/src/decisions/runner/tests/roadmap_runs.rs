@@ -155,7 +155,7 @@ async fn should_take_a_run_start_one_thread_and_hand_its_answer_in() {
     assert_eq!(start.worktree, DEFAULT_REF);
     assert_eq!(start.title, "What's left: R-1");
     assert_eq!(start.provider, "claudeAgent");
-    assert_eq!(start.model, "claude-opus-5-5");
+    assert_eq!(start.model, "claude-opus-5-6");
     assert_eq!(start.effort, "high");
     let schema = start.output_schema.clone().unwrap();
     assert_eq!(
@@ -199,7 +199,7 @@ async fn should_take_a_run_start_one_thread_and_hand_its_answer_in() {
     bench.runner.pass().await;
     let done = run(&bench, &asked.id).await;
     assert_eq!(done.state.kind(), RunStateKind::Done);
-    assert_eq!(done.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(done.model.as_deref(), Some("claude-opus-5-6"));
     assert_eq!(done.thread.as_ref().map(|t| t.as_str()), Some("thr_1"));
     assert!(held(&bench).is_empty());
     assert!(bench.t3.requests().is_empty());
@@ -665,7 +665,7 @@ async fn should_start_one_qa_thread_on_the_latest_opus_and_hand_its_report_in() 
     assert_eq!(start.worktree, DEFAULT_REF);
     assert_eq!(start.title, "QA: R-1");
     assert_eq!(start.provider, "claudeAgent");
-    assert_eq!(start.model, "claude-opus-5-5");
+    assert_eq!(start.model, "claude-opus-5-6");
     assert_eq!(start.model, QA_MODEL);
     assert_eq!(start.effort, "high");
     assert_eq!(
