@@ -71,13 +71,18 @@ pub struct Input {
 /// Who may see what is filed.
 #[derive(Debug, Clone, Copy, Args, Default)]
 pub struct Where {
-    /// File it in the team's register, where teammates can read it
-    #[arg(long, conflicts_with = "local")]
+    /// File it in the team's register, where everyone on the team can read
+    /// it
+    #[arg(long, conflicts_with_all = ["restricted", "local"])]
     pub team: bool,
-    /// Keep it on this computer only. This is also what happens when
-    /// neither flag is given and the JSON does not say
-    // `--restricted` is what the flag was called before.
-    #[arg(long, alias = "restricted")]
+    /// File it in the team's register, for DCG team members, its decider
+    /// and whoever files it only. This is also what happens when no flag is
+    /// given and the JSON does not say
+    #[arg(long, conflicts_with = "local")]
+    pub restricted: bool,
+    /// Keep it on this computer only. For something trivial, or when there
+    /// is no team service
+    #[arg(long)]
     pub local: bool,
 }
 
@@ -929,20 +934,24 @@ mod tests {
         assert!(place.local && !place.team);
         assert_eq!(input.file, Some(PathBuf::from("-")));
         assert_eq!(key.unwrap().as_str(), "my-own-key-1");
-        // The name the flag had before.
         let Command::File { place, .. } = parse(&["file", "--restricted"]).unwrap().command else {
             panic!("not a filing");
         };
-        assert!(place.local && !place.team);
-        assert!(parse(&["file", "--team", "--restricted"]).is_err());
-        // Neither flag: the filing's own word, or local.
+        assert!(place.restricted && !place.team && !place.local);
+        // No flag: the filing's own word, or restricted.
         let Command::File { place, input, .. } = parse(&["file"]).unwrap().command else {
             panic!("file");
         };
-        assert!(!place.team && !place.local);
+        assert!(!place.team && !place.restricted && !place.local);
         assert_eq!(input.file, None);
-        // Never both.
-        assert!(parse(&["file", "--team", "--local"]).is_err());
+        // Never two.
+        for two in [
+            ["--team", "--local"],
+            ["--team", "--restricted"],
+            ["--restricted", "--local"],
+        ] {
+            assert!(parse(&["file", two[0], two[1]]).is_err(), "{two:?}");
+        }
         assert!(parse(&["file", "--key", "short"]).is_err());
     }
 

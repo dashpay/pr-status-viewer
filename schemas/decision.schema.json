@@ -1344,12 +1344,12 @@
         },
         {
           "const": "restricted",
-          "description": "DCG team members, its decider and whoever filed it. Kept in the team's service, which shows it to nobody else.",
+          "description": "DCG team members, its decider and whoever filed it. Kept in the team's service, which shows it to nobody else. This is the default, so a filing that does not say is not shown to the whole team.",
           "type": "string"
         },
         {
           "const": "local",
-          "description": "Only its decider, on their own computer. Never sent to the service. This is the default, so a filing that does not say is kept private.",
+          "description": "Only its decider, on their own computer. Never sent to the service. For something trivial: nobody else, and no other device, sees it.",
           "type": "string"
         }
       ]

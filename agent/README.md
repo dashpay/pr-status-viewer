@@ -7,7 +7,7 @@ leaving it as a question at the end of a reply.
 | Path | What it is |
 | --- | --- |
 | `rules/decisions.md` | The standing rule, about fifteen lines, for `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Every agent reads it in every thread. |
-| `skills/decide/SKILL.md` | The skill an agent loads when it reaches such a choice: what counts, looking first, a complete filing, team or restricted, what to do after filing and when the answer comes, closing one the person asked to have closed, reading expectations, questions and the roadmap, and setting and moving expectations in the person's name. |
+| `skills/decide/SKILL.md` | The skill an agent loads when it reaches such a choice: what counts, looking first, a complete filing, who can read it, what to do after filing and when the answer comes, closing one the person asked to have closed, reading expectations, questions and the roadmap, and setting and moving expectations in the person's name. |
 | `sweeper/` | A scheduled T3 Code task that reads the last message of recent threads and drafts the choices agents still left in prose. Its README says how to set it up. |
 | `backfill/prompt.md` | A one-time prompt that files the open decisions already written in notes, triage lists and epics. |
 | `install.sh` | Installs the skill for Claude Code (and Codex) and prints the rule to paste. |
@@ -17,7 +17,8 @@ leaving it as a question at the end of a reply.
 1. **The rule** makes agents file. It is always loaded, so it is short and works
    on its own: it says what is and is not a decision, which ones are
    consequential enough for the register, to look first, to give every option
-   with pros and cons and a pick, that unsure means restricted, and to link the
+   with pros and cons and a pick, that unsure means restricted (DCG team
+   members, not the whole team), and to link the
    decision and end the turn.
 2. **The skill** says how, in full, when an agent needs it. Where the skill is
    not installed, `decide guide` gives the short version.
@@ -93,7 +94,7 @@ stays where you pasted it until you remove it.
 - **Agents file:** in a new thread, ask for something that is plainly your call,
   for example "Should this project move from SQLite to Postgres? Look at the
   code and tell me." The agent should run `decide find`, file a restricted
-  decision with every option, and end its turn with `Decision L-<n>: ...`.
+  decision with every option, and end its turn with `Decision S-<n>: ...`.
   `decide list --mine` shows it. Answer it in PR Status, with "This computer
   carries out decisions" on, and check that the thread wakes, reads it and
   comments on it.

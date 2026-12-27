@@ -23,6 +23,7 @@ import type {
   Person,
   ReadAt,
   Status,
+  Visibility,
 } from "../types";
 
 export const MOCK_VIEWER = "QuantumExplorer";
@@ -759,7 +760,7 @@ export function mockData(now: number): MockData {
 
   // --- Inbox -----------------------------------------------------------------
 
-  const proposal = (question: string, options: DecisionOption[], area: string): NewDecision => ({
+  const proposal = (question: string, options: DecisionOption[], area: string, visibility: Visibility = "team"): NewDecision => ({
     question,
     whyItMatters: "",
     decider: MOCK_VIEWER,
@@ -773,7 +774,7 @@ export function mockData(now: number): MockData {
     linkedDecisions: [],
     readAt: [],
     dueAt: null,
-    visibility: "team",
+    visibility,
   });
   const drafts: InboxDraft[] = [
     {
@@ -785,6 +786,7 @@ export function mockData(now: number): MockData {
           option("B", "Renumber them", "Group the codes by band.", "The JS SDK's switch changes too.", "medium"),
         ],
         "dpp",
+        "restricted",
       ),
       sourceThread: "thr_err_codes",
       quote:

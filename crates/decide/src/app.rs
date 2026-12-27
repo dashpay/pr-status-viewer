@@ -982,7 +982,7 @@ impl App {
     // Filing.
 
     /// `decide file`: files a decision where its visibility says. With no
-    /// word about who may see it, it stays on this computer.
+    /// word about who may see it, it is a restricted one.
     pub async fn file(
         &self,
         mut filing: NewDecision,
@@ -1012,7 +1012,18 @@ impl App {
                 filing,
                 thread,
             })
-            .await?;
+            .await
+            .map_err(|error| {
+                // Never kept here instead by itself: whoever filed it would
+                // think that others can see it.
+                let mut failure = Failure::from(error);
+                if failure.kind == "notSetUp" {
+                    failure.message.push_str(
+                        " To keep this decision on this computer only, file it with `--local`.",
+                    );
+                }
+                failure
+            })?;
         match filed {
             Filed::Done(filed) => {
                 let view = &filed.decision;
@@ -1027,7 +1038,7 @@ impl App {
                     }
                     (false, Visibility::Restricted) => {
                         format!(
-                            "Filed {id} in the team's register, for DCG team members only (restricted). Status: {status}."
+                            "Filed {id} in the team's register, restricted: only DCG team members, its decider and you can read it. Status: {status}."
                         )
                     }
                     (false, Visibility::Local) => {
@@ -1107,6 +1118,7 @@ impl App {
         match filed {
             Filed::Done(filed) => {
                 let place = match visibility {
+                    // An inbox is its owner's alone, whatever is in it.
                     Visibility::Team | Visibility::Restricted => "the inbox of the team's register",
                     Visibility::Local => "the inbox on this computer",
                 };
@@ -2483,17 +2495,21 @@ pub fn comment_kind(reply: bool) -> CommentKind {
     }
 }
 
-/// What `--team` and `--local` say, when either was given.
+/// What `--team`, `--restricted` and `--local` say, when one was given.
 pub fn visibility_of(place: Where) -> Option<Visibility> {
-    match (place.team, place.local) {
-        (true, _) => Some(Visibility::Team),
-        (false, true) => Some(Visibility::Local),
-        (false, false) => None,
+    if place.team {
+        Some(Visibility::Team)
+    } else if place.restricted {
+        Some(Visibility::Restricted)
+    } else if place.local {
+        Some(Visibility::Local)
+    } else {
+        None
     }
 }
 
 /// Reads a filing. A filing that does not say who may see it is
-/// local: that is the type's own default, so it holds however the
+/// restricted: that is the type's own default, so it holds however the
 /// filing arrives. A draft (`lenient`) may leave out what a person
 /// completes before confirming it.
 pub fn parse_filing(text: &str, lenient: bool) -> Result<NewDecision, Failure> {

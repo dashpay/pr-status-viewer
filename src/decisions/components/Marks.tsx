@@ -2,7 +2,7 @@
 // colour only repeats it.
 
 import type { DraftKind, EpicStateKind, Level, QuestionState, RoadmapSource, Standing, Status } from "../types";
-import { CLOSED_BY_AGENT_TAG, LEVEL_LABEL, LOCAL_LABEL, statusText } from "../lib/text";
+import { CLOSED_BY_AGENT_TAG, LEVEL_LABEL, LOCAL_LABEL, READERS_TEXT, RESTRICTED_LABEL, statusText } from "../lib/text";
 import { SET_BY_AGENT_TAG, STANDING_LABEL } from "../lib/expectationText";
 import { QUESTION_STATE_LABEL } from "../lib/questionText";
 import { DRAFT_KIND_LABEL } from "../lib/meetingText";
@@ -24,6 +24,15 @@ export function IrreversibleMark() {
   return (
     <span className="dl-tag dl-irreversible" title="Cannot be undone: recording an answer asks you to confirm in words">
       Cannot be undone
+    </span>
+  );
+}
+
+/** "Restricted": kept in the team's service for its readers only. */
+export function RestrictedTag() {
+  return (
+    <span className="dl-tag dl-restricted" title={READERS_TEXT.restricted.hint}>
+      {RESTRICTED_LABEL}
     </span>
   );
 }

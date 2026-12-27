@@ -1370,11 +1370,13 @@ Rules that must not be broken:
   register has no search for them, so `find` reads at most
   `app::FIND_PAGES` pages of 200 and matches words as the register's
   `findDecisions` does (`search.rs`), never as a rule about a record.
-- **Unsure means local.** `--team` and `--local` (`--restricted` is its old
-  name, and still works, as `restricted` does in a filing) win; without
-  them the filing's own `visibility` is used; a filing that does not say
-  is local, which is `NewDecision`'s own default. Do not add a
-  default that sends a filing to the team.
+- **Unsure means restricted.** `--team`, `--restricted` and `--local` win;
+  without one the filing's own `visibility` is used; a filing that does not
+  say is restricted, which is `NewDecision`'s own default (decided on
+  2026-12-27, also for a security finding that is not public). Do not add a
+  default that shows a filing to the whole team, and never keep one on this
+  computer by itself when there is no service: say so, and let whoever
+  files it say `--local`.
 - **A retry files nothing new.** The key is worked out from the thread
   (`T3CODE_THREAD_ID`) and the question unless `--key` is given.
 - **The token is read from standard input, the environment or its file,

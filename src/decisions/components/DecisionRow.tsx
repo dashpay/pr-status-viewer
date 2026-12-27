@@ -7,8 +7,8 @@
 
 import { memo } from "react";
 import type { DecisionView } from "../types";
-import { ageText, agreementText, closedByAgentText, dueText, graderPick, isLocal, statusText } from "../lib/text";
-import { ClosedByAgentTag, IrreversibleMark, LetterBadge, LevelPill, LocalTag } from "./Marks";
+import { ageText, agreementText, closedByAgentText, dueText, graderPick, isLocal, isRestricted, statusText } from "../lib/text";
+import { ClosedByAgentTag, IrreversibleMark, LetterBadge, LevelPill, LocalTag, RestrictedTag } from "./Marks";
 import "./DecisionRow.css";
 
 interface DecisionRowProps {
@@ -35,7 +35,7 @@ function DecisionRowImpl({ view, now, onOpen, showStatus = false }: DecisionRowP
           <LevelPill level={view.level} overridden={d.importance.overridden != null} />{" "}
           {d.cannotBeUndone && <IrreversibleMark />}{" "}
           <span className="dl-row__question">{d.question}</span>{" "}
-          {isLocal(d) && <LocalTag />} {closed && <ClosedByAgentTag title={closed} />}
+          {isLocal(d) && <LocalTag />} {isRestricted(d) && <RestrictedTag />} {closed && <ClosedByAgentTag title={closed} />}
         </span>{" "}
         <span className="dl-row__sub">
           <span className="mono">{d.id}</span>

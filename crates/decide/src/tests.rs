@@ -147,58 +147,75 @@ fn silent(question: &str) -> String {
 // Filing.
 
 #[tokio::test]
-async fn should_keep_a_filing_local_when_nobody_says_otherwise() {
+async fn should_file_a_restricted_one_when_nobody_says_otherwise() {
     let world = world();
-    // The JSON does not say, and no flag was given: local.
+    // The JSON does not say, and no flag was given: restricted.
     let filed = world
         .run_with(&["file"], &silent("Should the finding be fixed first?"))
         .await
         .unwrap();
-    assert_eq!(filed.json["id"], "L-1");
-    assert_eq!(filed.json["visibility"], "local");
+    assert_eq!(filed.json["id"], "S-1");
+    assert_eq!(filed.json["visibility"], "restricted");
     assert!(
-        filed
-            .text
-            .starts_with("Filed L-1 on this computer only (local)."),
+        filed.text.starts_with(
+            "Filed S-1 in the team's register, restricted: only DCG team members, its decider and you can read it."
+        ),
         "{}",
         filed.text
     );
-    // Not a word of it reached the service.
     assert!(
-        world.service.seen().is_empty(),
-        "{:?}",
-        world.service.seen()
+        world
+            .ok(&["read", "S-1"])
+            .await
+            .text
+            .contains("Kept in the team's register, restricted:")
     );
-    assert!(world.service.decisions().is_empty());
+    // It is in the lists too, marked as what it is.
+    let listed = world.ok(&["list", "--mine"]).await;
+    assert!(listed.text.contains("[restricted]"), "{}", listed.text);
+
+    // The flag says it as well, whatever the JSON says.
+    let said = world
+        .file(&["--restricted"], &team_filing("Which signer?"))
+        .await;
+    assert_eq!(said.json["id"], "S-2");
 
     // The JSON's own word is used when no flag is given.
     let team = world.file(&[], &team_filing("Which host?")).await;
-    assert_eq!(team.json["id"], "D-1");
+    assert_eq!(team.json["id"], "D-3");
     assert_eq!(team.json["visibility"], "team");
     assert!(
-        team.text.starts_with("Filed D-1 in the team's register."),
+        team.text.starts_with("Filed D-3 in the team's register."),
         "{}",
         team.text
     );
     let kept = world
         .file(&[], &kept_local(team_filing("Which region?")))
         .await;
-    assert_eq!(kept.json["id"], "L-2");
+    assert_eq!(kept.json["id"], "L-1");
 
     // A flag wins over the JSON, either way.
     let forced_home = world.file(&["--local"], &team_filing("Which cache?")).await;
-    assert_eq!(forced_home.json["id"], "L-3");
+    assert_eq!(forced_home.json["id"], "L-2");
+    assert!(
+        forced_home
+            .text
+            .starts_with("Filed L-2 on this computer only (local)."),
+        "{}",
+        forced_home.text
+    );
     let forced_out = world
         .file(&["--team"], &kept_local(team_filing("Which queue?")))
         .await;
-    assert_eq!(forced_out.json["id"], "D-2");
+    assert_eq!(forced_out.json["id"], "D-4");
+    // Not a word of a local one reached the service.
     let held = world.service.decisions();
-    assert_eq!(held.len(), 2);
-    assert!(held.iter().all(|d| d.visibility == Visibility::Team));
+    assert_eq!(held.len(), 4);
+    assert!(held.iter().all(|d| d.visibility != Visibility::Local));
     assert!(
         !serde_json::to_string(&held)
             .unwrap()
-            .contains("finding be fixed")
+            .contains("Which cache?")
     );
 }
 
@@ -283,6 +300,24 @@ async fn should_name_the_person_as_decider_when_the_filing_names_nobody() {
         .file(&["--team"], &asking(filing_for("ana"), "Which runner?"))
         .await;
     assert!(anas.text.contains("Decider: ana."), "{}", anas.text);
+}
+
+#[tokio::test]
+async fn should_queue_a_restricted_filing_and_send_it_as_one() {
+    let world = world();
+    world.service.set_reachable(false);
+    let queued = world
+        .run_with(&["file"], &silent("Should the finding be fixed first?"))
+        .await
+        .unwrap();
+    assert_eq!(queued.json["queued"], true);
+    assert_eq!(queued.json["visibility"], "restricted");
+    world.service.set_reachable(true);
+    world.ok(&["flush"]).await;
+    let held = world.service.decisions();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].id.as_str(), "S-1");
+    assert_eq!(held[0].visibility, Visibility::Restricted);
 }
 
 #[tokio::test]
@@ -1035,13 +1070,14 @@ async fn should_comment_draft_and_ask_for_a_regrade() {
         )
         .await
         .unwrap();
-    // Nothing said about who may see it: it stays on this computer.
-    assert_eq!(draft.json["id"], "li_1");
-    assert_eq!(draft.json["visibility"], "local");
+    // Nothing said about who may see it: restricted. An inbox is its
+    // owner's alone, so nobody else sees the draft at all.
+    assert_eq!(draft.json["id"], "i_1");
+    assert_eq!(draft.json["visibility"], "restricted");
     assert!(
         draft
             .text
-            .starts_with("Draft li_1 is in the inbox on this computer, for sam"),
+            .starts_with("Draft i_1 is in the inbox of the team's register, for sam"),
         "{}",
         draft.text
     );
@@ -1182,8 +1218,9 @@ async fn should_exit_four_when_the_tool_is_not_set_up() {
         Exit::NotSetUp
     );
 
-    // A login and no service: local decisions work, team ones say
-    // what is missing.
+    // A login and no service: local decisions work, the others say what is
+    // missing. One that does not say who may read it is not kept here
+    // quietly instead.
     let local_only = empty_world(Env::default());
     let set = local_only.ok(&["setup", "--login", "sam"]).await;
     assert!(
@@ -1192,8 +1229,18 @@ async fn should_exit_four_when_the_tool_is_not_set_up() {
         set.text
     );
     assert_eq!(set.json["tokenStored"], false);
-    let kept = local_only
+    let failure = local_only
         .run_with(&["file"], &silent("Which host?"))
+        .await
+        .unwrap_err();
+    assert_eq!(failure.exit, Exit::NotSetUp);
+    assert!(
+        failure.message.contains("file it with `--local`"),
+        "{}",
+        failure.message
+    );
+    let kept = local_only
+        .run_with(&["file", "--local"], &silent("Which host?"))
         .await
         .unwrap();
     assert_eq!(kept.json["id"], "L-1");
@@ -1322,7 +1369,7 @@ async fn should_print_schemas_an_example_and_the_guide() {
         filing.json["properties"]["visibility"]["description"]
             .as_str()
             .unwrap()
-            .contains("Local when the filing does not say")
+            .contains("Restricted when the filing does not say")
     );
     assert_eq!(
         world.ok(&["schema", "decision"]).await.json,
@@ -2094,7 +2141,7 @@ async fn should_serve_mcp_through_its_message_loop() {
                 "name": "decisions_find", "arguments": {"text": "finding"}
             }}),
             json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
-                "name": "decisions_read", "arguments": {"id": "L-1"}
+                "name": "decisions_read", "arguments": {"id": "S-1"}
             }}),
         ],
     )
@@ -2146,27 +2193,29 @@ async fn should_serve_mcp_through_its_message_loop() {
             .starts_with("Filing a decision")
     );
 
-    // Filed with nothing said about who may see it: local, exactly
+    // Filed with nothing said about who may see it: restricted, exactly
     // as the command does.
     let filed = &answers[4]["result"];
     assert_eq!(filed["isError"], false);
-    assert_eq!(filed["structuredContent"]["id"], "L-1");
-    assert_eq!(filed["structuredContent"]["visibility"], "local");
+    assert_eq!(filed["structuredContent"]["id"], "S-1");
+    assert_eq!(filed["structuredContent"]["visibility"], "restricted");
     assert_eq!(
         filed["structuredContent"]["link"],
-        "Decision L-1: Should the finding be fixed first?"
+        "Decision S-1: Should the finding be fixed first?"
     );
     assert!(
         filed["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("Decision L-1:")
+            .contains("Decision S-1:")
     );
-    assert!(world.service.decisions().is_empty());
+    let held = world.service.decisions();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].visibility, Visibility::Restricted);
 
     assert_eq!(
         answers[5]["result"]["structuredContent"]["decisions"][0]["decision"]["id"],
-        "L-1"
+        "S-1"
     );
     assert_eq!(
         answers[6]["result"]["structuredContent"]["decision"]["decision"]["filedBy"]["thread"],

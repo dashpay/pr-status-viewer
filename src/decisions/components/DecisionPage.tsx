@@ -16,6 +16,7 @@ import type { DecisionView } from "../types";
 import {
   LEVEL_LABEL,
   LOCAL_LABEL,
+  RESTRICTED_LABEL,
   answerText,
   ageText,
   canAskForGrading,
@@ -25,6 +26,7 @@ import {
   gradingAskedBy,
   isOpen,
   isLocal,
+  isRestricted,
   letterOf,
   sameLogin,
   staleText,
@@ -34,7 +36,7 @@ import { focusIsBusy, isDialogActive } from "../../lib/keys";
 import { useIsPhone } from "../../lib/layout";
 import { useNow } from "../../lib/useNow";
 import { Menu, MenuItem } from "../../components/ui/Menu";
-import { ClosedByAgentTag, IrreversibleMark, LevelPill, LocalTag, StatusPill } from "./Marks";
+import { ClosedByAgentTag, IrreversibleMark, LevelPill, LocalTag, RestrictedTag, StatusPill } from "./Marks";
 import { OptionCard } from "./OptionCard";
 import { GradingDetails, Picks } from "./Grading";
 import { LinksPanel } from "./LinksPanel";
@@ -140,6 +142,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   const next = view.nextStatuses;
   const open = isOpen(d.status);
   const local = isLocal(d);
+  const restricted = isRestricted(d);
   const canDecide = isDecider && next.includes("decided");
   const grading = d.grading;
   // A decision is graded only when someone asks. While a grading asked for
@@ -265,6 +268,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
           {d.cannotBeUndone && <IrreversibleMark />}
           {d.gradingDepth !== "full" && <span className="dl-head__depth dim">Grading: {d.gradingDepth}</span>}
           {local && <LocalTag />}
+          {restricted && <RestrictedTag />}
           {closedText && <ClosedByAgentTag title={closedText} />}
         </div>
         <h2 className="dl-head__question selectable">{d.question}</h2>
@@ -306,6 +310,12 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
         {local && (
           <p className="dl-head__local dim">
             {LOCAL_LABEL}: kept and graded on this computer, never sent to the team's service, and never commented on GitHub.
+          </p>
+        )}
+        {restricted && (
+          <p className="dl-head__local dim">
+            {RESTRICTED_LABEL}: only DCG team members, its decider and whoever filed it can read it. It is never commented on
+            GitHub and does not show in the roadmap.
           </p>
         )}
       </header>

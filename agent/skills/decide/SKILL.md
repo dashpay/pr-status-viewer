@@ -177,17 +177,20 @@ A small, complete filing (replace `your-thread-id` with `$T3CODE_THREAD_ID`):
 }
 ```
 
-## 4. Team or restricted
+## 4. Who can read it
 
-- **Restricted** is the default (`--restricted`, ids like `L-3`). It stays on this
-  computer and never reaches the team's service. Only the person can move it to
-  the team later.
-- **Team** (`--team`, ids like `D-12`) only when it is clearly fine for the whole
-  team to read.
-- Anything touching a security finding that is not public, and anything you
-  cannot classify, is restricted.
-- Never paste the detail of a non-public finding into a team decision, a pull
-  request, an issue or a commit message. Keep public wording neutral.
+| Type | Flag, ids | Who reads it | When |
+| --- | --- | --- | --- |
+| **Restricted** | `--restricted`, `S-12` | DCG team members, its decider and whoever filed it | The default. Anything you cannot classify, and anything touching a security finding that is not public |
+| **Team** | `--team`, `D-12` | Everyone on the team, and its answer is posted on the issues and pull requests it names | Only when that is clearly fine |
+| **Local** | `--local`, `L-3` | Nobody but your person, on this computer | Only something trivial, or when the tool has no team service |
+
+- Restricted and team decisions are numbered in one row: `S-12` and `D-12` are the
+  same decision.
+- Never name or quote a restricted or a local decision in a team decision, a
+  question, an expectation, a pull request, an issue or a commit message. Keep
+  public wording neutral.
+- `decide read` of one you may not see answers that there is no such decision.
 
 ## 5. After filing
 
@@ -389,7 +392,7 @@ to you.
 | 1 | A register refused it | Read the refusal. For a filing, fix what the printed problems name and run it again. "Only ana" means it is ana's move. For version_conflict, read again before deciding. "An agent can close only" and "An agent cannot close" mean you may not close it: stop. "An agent's token cannot do this" means only a person can: stop. |
 | 2 | The service could not be reached, nothing was queued | Try once more later in the turn. Then write the decision out in full in your last message and say the register could not be reached. |
 | 3 | The input is not usable | Fix the argument or the JSON against `decide schema filing`. |
-| 4 | Not set up, signed out, or the token is not your person's agent token | For a move or a close, stop and tell your person. Do not set it up. If only a `--team` filing failed, file it restricted and say so. Otherwise write the decision out in full in your last message (question, every option with pros and cons, your pick) and say `decide` needs setting up. |
+| 4 | Not set up, signed out, or the token is not your person's agent token | For a move or a close, stop and tell your person. Do not set it up. If the tool says it has no team service, file it with `--local` and say so. Otherwise write the decision out in full in your last message (question, every option with pros and cons, your pick) and say `decide` needs setting up. |
 
 `--json` on any command prints exactly one JSON document, also for an error. Run
 as an MCP server, the same commands are tools named `decisions_find`,

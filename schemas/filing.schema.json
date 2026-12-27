@@ -592,12 +592,12 @@
         },
         {
           "const": "restricted",
-          "description": "DCG team members, its decider and whoever filed it. Kept in the team's service, which shows it to nobody else.",
+          "description": "DCG team members, its decider and whoever filed it. Kept in the team's service, which shows it to nobody else. This is the default, so a filing that does not say is not shown to the whole team.",
           "type": "string"
         },
         {
           "const": "local",
-          "description": "Only its decider, on their own computer. Never sent to the service. This is the default, so a filing that does not say is kept private.",
+          "description": "Only its decider, on their own computer. Never sent to the service. For something trivial: nobody else, and no other device, sees it.",
           "type": "string"
         }
       ]
@@ -744,8 +744,8 @@
     },
     "visibility": {
       "$ref": "#/$defs/Visibility",
-      "default": "local",
-      "description": "Who may see it. Local when the filing does not say, so that a filer who is unsure keeps it private."
+      "default": "restricted",
+      "description": "Who may see it. Restricted when the filing does not say, so that a filer who is unsure does not show it to the whole team."
     },
     "whyItMatters": {
       "description": "One or two sentences for someone who has not read the code.",

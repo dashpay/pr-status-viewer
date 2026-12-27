@@ -14,8 +14,8 @@ import { useApp } from "../../state/store";
 import { useIsPhone } from "../../lib/layout";
 import { toDecisionsError } from "../api";
 import { useDecisions } from "../state/store";
-import type { DecisionView, Direction, InboxDraft, Level, NewDecision, NewLink, Problem } from "../types";
-import { LEVEL_LABEL, linkTargetText, sameLogin, statusText } from "../lib/text";
+import type { DecisionView, Direction, InboxDraft, Level, NewDecision, NewLink, Problem, Visibility } from "../types";
+import { LEVEL_LABEL, linkTargetText, READERS_TEXT, sameLogin, statusText } from "../lib/text";
 import { LINK_KIND_HINT, LINK_KIND_LABEL, parseLinkInput, type LinkKind } from "../lib/linkInput";
 import { useOpenDecision } from "../useNav";
 import { NEEDS_ME } from "../nav";
@@ -75,7 +75,13 @@ export function NewDecisionDialog({ draft, onClose }: { draft?: InboxDraft; onCl
   const [pickReason, setPickReason] = useState(proposal?.authorPick?.reason ?? "");
   const [links, setLinks] = useState<NewLink[]>(proposal?.links ?? []);
   const [due, setDue] = useState(dayOf(proposal?.dueAt ?? null));
-  const [local, setLocal] = useState(proposal?.visibility === "local" && features.local);
+  const offerLocal = features.local && !isPhone;
+  // A draft keeps the type it came with: an agent that called something
+  // restricted must not have it shown to the whole team by a press on "File".
+  const [readers, setReaders] = useState<Visibility>(() => {
+    const given = proposal?.visibility ?? "team";
+    return given === "local" && !offerLocal ? "restricted" : given;
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
@@ -83,7 +89,6 @@ export function NewDecisionDialog({ draft, onClose }: { draft?: InboxDraft; onCl
   const base = useId();
 
   const deciderIsMe = sameLogin(decider.trim().replace(/^@/, ""), me);
-  const offerLocal = features.local && !isPhone;
 
   // Similar questions, so the same one is not filed twice.
   useEffect(() => {
@@ -140,7 +145,7 @@ export function NewDecisionDialog({ draft, onClose }: { draft?: InboxDraft; onCl
       linkedDecisions: proposal?.linkedDecisions ?? [],
       readAt: proposal?.readAt ?? [],
       dueAt: due ? new Date(y, m - 1, d, 12).toISOString() : null,
-      visibility: offerLocal && local ? "local" : "team",
+      visibility: readers,
     };
     const ownLevel = level && deciderIsMe ? level : null;
     try {
@@ -403,12 +408,20 @@ export function NewDecisionDialog({ draft, onClose }: { draft?: InboxDraft; onCl
 
           <LinksEditor links={links} onChange={setLinks} problems={problems} />
 
-          {offerLocal && (
-            <label className="dl-check">
-              <input type="checkbox" checked={local} onChange={(e) => setLocal(e.target.checked)} />
-              <span>Only on this Mac: keep it on this computer, never send it to the team's service</span>
-            </label>
-          )}
+          <fieldset className="dl-readers">
+            <legend className="dl-new__legend">Who can read it</legend>
+            {(["team", "restricted", "local"] as const)
+              .filter((type) => type !== "local" || offerLocal)
+              .map((type) => (
+                <label key={type} className="dl-check">
+                  <input type="radio" name={`${base}-readers`} checked={readers === type} onChange={() => setReaders(type)} />
+                  <span>
+                    {READERS_TEXT[type].label}
+                    <span className="dl-field__hint dim"> {READERS_TEXT[type].hint}</span>
+                  </span>
+                </label>
+              ))}
+          </fieldset>
 
           {(error || otherProblems.length > 0) && (
             <div className="dl-new__problems" role="alert">

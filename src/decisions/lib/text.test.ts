@@ -3,7 +3,7 @@ import coreDecision from "../../../crates/decisions-core/src/decision.rs?raw";
 import coreGrading from "../../../crates/decisions-core/src/grading.rs?raw";
 import { mockViews } from "../mock/mockApi";
 import type { ActionView, DecisionView, EventKind, LogEntry } from "../types";
-import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isLocal, SCORE_NAMES, SCORE_WEIGHT, scoreGroups, staleText, statusText, WAITING_FOR_SLOT } from "./text";
+import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isLocal, isRestricted, SCORE_NAMES, SCORE_WEIGHT, scoreGroups, staleText, statusText, WAITING_FOR_SLOT } from "./text";
 
 const byId = (id: string): DecisionView => mockViews().find((v) => v.decision.id === id)!;
 
@@ -71,6 +71,16 @@ describe("isLocal", () => {
     expect(isLocal({ id: "L-3", visibility: "team" })).toBe(true);
     expect(isLocal({ id: "D-3", visibility: "local" })).toBe(true);
     expect(isLocal({ id: "D-3", visibility: "team" })).toBe(false);
+  });
+});
+
+describe("isRestricted", () => {
+  it("should know a restricted decision by its id or its visibility, and never take it for a local one", () => {
+    expect(isRestricted({ id: "S-3", visibility: "team" })).toBe(true);
+    expect(isRestricted({ id: "D-3", visibility: "restricted" })).toBe(true);
+    expect(isRestricted({ id: "D-3", visibility: "team" })).toBe(false);
+    expect(isRestricted({ id: "L-3", visibility: "local" })).toBe(false);
+    expect(isLocal({ id: "S-3", visibility: "restricted" })).toBe(false);
   });
 });
 

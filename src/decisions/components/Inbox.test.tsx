@@ -36,12 +36,14 @@ describe("the inbox", () => {
     expect(within(form).getByRole("textbox", { name: "Question" })).toHaveValue("Should the error codes be renumbered in protocol version 16?");
     expect(within(form).getByRole("textbox", { name: "Area" })).toHaveValue("dpp");
     expect(within(form).getAllByRole("textbox", { name: "Title" }).map((t) => (t as HTMLInputElement).value)).toEqual(["Keep the old numbers", "Renumber them"]);
+    // The thread called it restricted, and filing it does not show it to the whole team.
+    expect(within(form).getByRole("radio", { name: /^Restricted/ })).toBeChecked();
     await user.type(within(form).getByRole("textbox", { name: "Why it matters" }), "The JS SDK switches on them.");
     await user.click(within(form).getByRole("button", { name: "File it" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(decisions.getState().inbox.map((d) => d.id)).not.toContain("i3");
     const screenNow = app.getState().decisionScreen;
-    expect(screenNow?.kind).toBe("decision");
+    expect(screenNow).toMatchObject({ kind: "decision", id: expect.stringMatching(/^S-/) });
   });
 
   it("should dismiss a draft with one of the short reasons", async () => {

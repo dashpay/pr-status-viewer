@@ -19,7 +19,8 @@ that repeats work does no harm.
 
 - `decide` on the `PATH` of the project the task runs in, set up with
   `decide setup` (see the repository README). Without a team service it still
-  works: its drafts stay restricted, on this computer.
+  works: its drafts are local, on this computer. A draft is in its owner's inbox
+  alone, whatever its type.
 - T3 Code's thread tools in the run (`t3_thread_list`, `t3_thread_read`) and a
   shell.
 
