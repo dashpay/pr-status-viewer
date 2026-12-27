@@ -7,7 +7,7 @@ leaving it as a question at the end of a reply.
 | Path | What it is |
 | --- | --- |
 | `rules/decisions.md` | The standing rule, about fifteen lines, for `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Every agent reads it in every thread. |
-| `skills/decide/SKILL.md` | The skill an agent loads when it reaches such a choice: what counts, looking first, a complete filing, who can read it, what to do after filing and when the answer comes, closing one the person asked to have closed, reading expectations, questions and the roadmap, and setting and moving expectations in the person's name. |
+| `skills/decide/SKILL.md` | The skill an agent loads when it reaches such a choice: what counts, looking first, a complete filing, who can read it, what to do after filing and when the answer comes, closing one the person asked to have closed, moving one to the team that the person asked to have moved, reading expectations, questions and the roadmap, and setting and moving expectations in the person's name. |
 | `sweeper/` | A scheduled T3 Code task that reads the last message of recent threads and drafts the choices agents still left in prose. Its README says how to set it up. |
 | `backfill/prompt.md` | A one-time prompt that files the open decisions already written in notes, triage lists and epics. |
 | `install.sh` | Installs the skill for Claude Code (and Codex) and prints the rule to paste. |
@@ -27,7 +27,12 @@ leaving it as a question at the end of a reply.
    `decide not-a-decision`, `decide replace`), which an agent does only when
    its person asked for it. The register holds it to that person's own open
    decisions, at the version it read and with a reason, and marks each one as
-   closed by an agent. It also reads the team's
+   closed by an agent. It can move one from this computer to the team's
+   register (`decide move`), which an agent does only when its person asked for
+   that decision to be moved. It has to be that person's own and open, at the
+   version the agent read. One whose wording suggests something that is not
+   public is refused without the person's own words that name it. Both decisions
+   say that an agent moved it. It also reads the team's
    expectations, questions and roadmap (`decide epic find --item
    owner/name#123` says which epic a pull request belongs to). It changes
    none of them except through `decide expectation set` and `decide
@@ -101,6 +106,10 @@ stays where you pasted it until you remove it.
 - **Agents close only what you ask:** file another test decision, and ask the
   thread to withdraw it. PR Status shows it as "Closed by an agent", with the
   reason. A decision you did not name stays open.
+- **Agents move only what you name:** file a test decision that stays on this
+  computer (`L-<n>`), and ask the thread to move it to the team. It should read a preview first, then end with
+  `Decision D-<n>, moved from L-<n>: ...`. Ask for another whose text says "this
+  finding is not public": it should come back to you before it moves it.
 - **Agents do not over-file:** few decisions marked "not a decision", and few
   that you would rather have been asked in the thread. Many of the first means
   the remit line in the rule is not landing; many of the second means the bar

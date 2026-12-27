@@ -196,16 +196,31 @@ impl Event {
         Self::new(id, decision.clone(), who, at, EventKind::Commented, summary).with_detail(detail)
     }
 
-    /// "Filed the decision." The actor and time are the decision's own.
+    /// "Filed the decision." The actor and time are the decision's own. One
+    /// an agent moved here from its decider's computer says that instead,
+    /// and on which device; the mark is `detail.movedByAgent` too.
     pub fn filed(id: EventId, decision: &Decision) -> Self {
-        Self::new(
+        let decider = &decision.decider;
+        let summary = match &decision.moved_by_agent {
+            None => format!("Filed the decision for {decider} to answer."),
+            Some(agent) => format!(
+                "Moved the decision here from {}, through an agent{}, for {decider} to answer.",
+                agent.from,
+                agent.suffix()
+            ),
+        };
+        let filed = Self::new(
             id,
             decision.id.clone(),
             decision.filed_by.clone(),
             decision.created_at,
             EventKind::Filed,
-            format!("Filed the decision for {} to answer.", decision.decider),
-        )
+            summary,
+        );
+        match &decision.moved_by_agent {
+            None => filed,
+            Some(agent) => filed.with_detail(serde_json::json!({ "movedByAgent": agent })),
+        }
     }
 
     /// An edit of the named fields, such as "Changed the question and the

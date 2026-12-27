@@ -30,6 +30,8 @@ import {
   letterOf,
   sameLogin,
   staleText,
+  movedByAgentSource,
+  movedByAgentText,
 } from "../lib/text";
 import { exactLocal, relativeAgo } from "../../lib/format";
 import { focusIsBusy, isDialogActive } from "../../lib/keys";
@@ -157,6 +159,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   const due = dueText(d.dueAt, now);
   const agent = d.closedByAgent ?? null;
   const closedText = closedByAgentText(d, me);
+  const movedText = movedByAgentText(d, me);
 
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -290,6 +293,15 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
               )}
             </dd>
           </div>
+          {movedText && d.movedByAgent && (
+            <div>
+              <dt>Moved</dt>
+              <dd className="selectable">
+                {movedText}
+                {movedByAgentSource(d.movedByAgent)}
+              </dd>
+            </div>
+          )}
           {(d.project || d.area) && (
             <div>
               <dt>Project</dt>

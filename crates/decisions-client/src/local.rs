@@ -368,6 +368,7 @@ mod tests {
                         key: key("first"),
                         filing: kept_local(filing_for("sam")),
                         thread: None,
+                        moved: None,
                     },
                     at(0),
                 )
@@ -406,6 +407,7 @@ mod tests {
                     key: key("second"),
                     filing: filing_for("sam"),
                     thread: None,
+                    moved: None,
                 },
                 at(2),
             )
@@ -436,6 +438,7 @@ mod tests {
                     key: key("first"),
                     filing: kept_local(filing_for("sam")),
                     thread: None,
+                    moved: None,
                 },
                 at(0),
             )
@@ -491,6 +494,7 @@ mod tests {
                 key: key("from-the-tool"),
                 filing: kept_local(filing_for("sam")),
                 thread: None,
+                moved: None,
             },
             at(0),
         )

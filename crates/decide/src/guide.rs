@@ -71,7 +71,8 @@ Who can read it
 - Team (--team, D-12): everyone on the team, and the answer is posted on the
   issues and pull requests it names. Only when that is clearly fine.
 - Local (--local, L-3): this computer only. For something trivial, or when
-  the tool has no team service. Nobody else ever sees it.
+  the tool has no team service. It moves to the team only when the person
+  asks for that one to be moved (see \"Moving one to the team\").
 - Never name or quote a restricted or a local one in a pull request, an
   issue, a commit, a team decision, a question or an expectation.
 
@@ -96,6 +97,24 @@ Closing a decision
 - The team reads the reason of a team decision: nothing restricted in it.
 - On version_conflict read again: it may be one to keep now. Put the line
   the tool prints for each one in your last message.
+
+Moving one to the team
+- Move a decision only when your person asked for that decision to be moved.
+  Never on your own judgment, and never one they did not name. Everyone on
+  the team can read it then, and it cannot be taken back.
+- It must be theirs to decide and still open. Read the full text first. This
+  sends nothing, and shows what the team would read and what stays behind:
+  decide move L-3 --to team --preview
+- If it holds a security finding that is not public, or may, say so to your
+  person, and move it only after they confirm that one by name. The preview
+  points at some wording. It does not find every case.
+- Then move it at the version you read. Name each one, there is no \"all\":
+  decide move L-3@2 L-4@1 --to team
+  One that may not be public needs what your person wrote about it. Copy it,
+  never write it yourself: --person-said L-3=\"<their words>\"
+- Read the result of each. Making the same move again files nothing twice.
+  Nothing is graded there unless someone asks. Put the lines it prints in
+  your last message.
 
 Expectations, questions and the roadmap
 - You can read them: decide expectation list, decide epic whats-left R-3,
@@ -313,6 +332,21 @@ mod tests {
         ] {
             assert!(GUIDE.contains(phrase), "{phrase}");
         }
+        // Moving one to the team is for a person who named it.
+        for phrase in [
+            "only when your person asked for that decision to be moved",
+            "Never on your own judgment, and never one they did not name",
+            "it cannot be taken back",
+            "Read the full text first",
+            "decide move L-3 --to team --preview",
+            "decide move L-3@2 L-4@1 --to team",
+            "a security finding that is not public",
+            "only after they confirm that one by name",
+            "It does not find every case",
+            "Nothing is graded there unless someone asks",
+        ] {
+            assert!(GUIDE.contains(phrase), "{phrase}");
+        }
         assert!(GUIDE.contains("decide epic find --item"));
         assert!(GUIDE.contains("decide expectation set --of <login> --due"));
         assert!(GUIDE.contains("marked as set by an agent"));
@@ -336,9 +370,10 @@ mod tests {
 
     #[test]
     fn should_keep_the_guide_short_and_plain() {
-        // Allow room for when closing or a move is authorised and how to handle a lost answer.
+        // Allow room for when closing, moving to the team or an expectation's
+        // move is authorised, and how to handle a lost answer.
         let lines = GUIDE.lines().count();
-        assert!((35..=125).contains(&lines), "{lines} lines");
+        assert!((35..=150).contains(&lines), "{lines} lines");
         assert!(GUIDE.lines().all(|line| line.chars().count() <= 80));
         assert!(!GUIDE.contains('\u{2014}'));
         assert!(GUIDE.is_ascii());

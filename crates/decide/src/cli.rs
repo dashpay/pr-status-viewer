@@ -5,8 +5,10 @@
 //! may be added: those are a person's. A test walks this list and fails on
 //! a name that sounds like one. Three commands close a decision without an
 //! answer, for a person who asked for it: `withdraw`, `not-a-decision` and
-//! `replace`. Expectation moves are values of one command, never commands
-//! that could answer a decision.
+//! `replace`. One moves a decision from this computer to the team's
+//! register, for a person who asked for that one to be moved: `move`.
+//! Expectation moves are values of one command, never commands that could
+//! answer a decision.
 
 use std::num::NonZeroU64;
 use std::path::PathBuf;
@@ -33,7 +35,9 @@ Exit codes:
 Start with `decide guide`. This tool files decisions and describes them. It
 cannot answer one: only the decider can, in PR Status or on the web page.
 It can close one your person decides, only when they asked for it (`decide
-withdraw`, `decide not-a-decision`, `decide replace`).
+withdraw`, `decide not-a-decision`, `decide replace`), and move one from this
+computer to the team's register, only when they asked for that one to be
+moved (`decide move`).
 It can set an expectation in your person's name (`decide expectation set`)
 or move one when they told you to (`decide expectation move`).
 Questions and the roadmap are read only.";
@@ -220,6 +224,28 @@ pub enum Command {
         #[command(flatten)]
         close: Closing,
     },
+    /// Move decisions from this computer to the team's register, in your
+    /// person's name and only when they asked for those to be moved.
+    /// Everyone on the team can read them then, and it cannot be taken back.
+    /// Look first with --preview
+    Move {
+        /// The decisions to move, each with the version you read, as L-3@2.
+        /// With --preview the version can be left out
+        #[arg(required = true, value_name = "L-N@VERSION", value_parser = parse_moving)]
+        decisions: Vec<Moving>,
+        /// Where they go
+        #[arg(long, value_enum)]
+        to: Destination,
+        /// Send nothing: show the exact text the team would read, and what
+        /// would stay behind or make no sense there
+        #[arg(long)]
+        preview: bool,
+        /// Your person's own words that confirm one decision by name, for
+        /// one that may hold something not public: L-3="<what they wrote>".
+        /// Repeat it for each
+        #[arg(long, value_name = "L-N=WORDS", value_parser = parse_said)]
+        person_said: Vec<(DecisionId, String)>,
+    },
     /// Put a draft in the inbox: a decision found written in prose
     Draft {
         /// The thread whose message it was found in
@@ -311,6 +337,56 @@ pub enum Command {
     Guide,
     /// Run as an MCP server on standard input and output
     Mcp,
+}
+
+/// Where a decision can be moved to. The team's register is the only place
+/// today; it is named all the same, so that a second one changes nothing
+/// about a command written now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Destination {
+    /// The team's register, where everyone on the team can read it.
+    Team,
+}
+
+/// One decision to move.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moving {
+    /// The decision.
+    pub id: DecisionId,
+    /// The version that was read. A preview can do without.
+    pub version: Option<NonZeroU64>,
+    /// The person's own words that confirm this one by name.
+    pub person_said: Option<String>,
+}
+
+/// Reads `L-3@2`, or `L-3` for a preview.
+fn parse_moving(text: &str) -> Result<Moving, String> {
+    let (id, version) = match text.split_once('@') {
+        Some((id, version)) => (id, Some(version)),
+        None => (text, None),
+    };
+    let version = version
+        .map(|version| {
+            version.parse::<NonZeroU64>().map_err(|_| {
+                format!("\"{version}\" is not a version. Write the decision as L-3@2.")
+            })
+        })
+        .transpose()?;
+    Ok(Moving {
+        id: DecisionId::parse(id).map_err(|error| format!("{error}. Write it as L-3@2."))?,
+        version,
+        person_said: None,
+    })
+}
+
+/// Reads `L-3=<what the person wrote>`.
+fn parse_said(text: &str) -> Result<(DecisionId, String), String> {
+    let (id, words) = text
+        .split_once('=')
+        .ok_or("Write it as L-3=\"<what they wrote>\".")?;
+    let id = DecisionId::parse(id.trim()).map_err(|error| format!("{error}."))?;
+    Ok((id, words.to_owned()))
 }
 
 /// What closing a decision takes, whichever way it is closed.
@@ -1305,6 +1381,7 @@ mod tests {
                 "withdraw",
                 "not-a-decision",
                 "replace",
+                "move",
                 "draft",
                 "regrade",
                 "gradings",

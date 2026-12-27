@@ -12,7 +12,7 @@ use decisions_core::api::{
     ListDecisionsQuery, ListOrder, NotADecisionRequest, Page, ReplaceRequest, ResumeRequest,
     UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
-use decisions_core::decision::{Actor, ClosedByAgent, Decision};
+use decisions_core::decision::{Actor, ClosedByAgent, Decision, MovedByAgent};
 use decisions_core::edit::{FieldChange, RuleError};
 use decisions_core::event::{CommentKind, Event, EventKind};
 use decisions_core::ids::{DecisionId, LinkId, OptionId, StoreKind, ThreadId};
@@ -72,9 +72,14 @@ fn check_search(text: &str) -> Run<()> {
 
 impl Register {
     /// Files a decision. It gets the next id of this store, a "filed" line
-    /// of history, and goes straight for grading, with a job queued for
-    /// the computers of whoever filed it. A retry with the same key
-    /// answers with the first decision and `already_existed` set.
+    /// of history, and goes straight to its decider. Nothing grades it until
+    /// someone asks. A retry with the same key answers with the first
+    /// decision and `already_existed` set.
+    ///
+    /// A copy that an agent moves here from its person's computer
+    /// (`request.moved`) is marked so. The fact and the device come from the
+    /// caller, whatever the request says; from any other device there is no
+    /// mark.
     pub fn file_decision(
         &self,
         caller: &Caller,
@@ -138,7 +143,18 @@ impl Register {
                 login: caller.login.clone(),
                 thread: request.thread,
             };
-            let id = ctx.file(filed_by, request.filing)?;
+            let moved = match request.moved {
+                Some(moved) => {
+                    moved.check(ctx.kind)?;
+                    caller.is_agent().then(|| MovedByAgent {
+                        from: moved.from,
+                        computer: caller.computer.clone(),
+                        thread: moved.thread,
+                    })
+                }
+                None => None,
+            };
+            let id = ctx.file_moved(filed_by, request.filing, moved)?;
             rows::remember_filing(
                 ctx.conn,
                 &caller.login,

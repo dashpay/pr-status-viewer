@@ -163,6 +163,7 @@ fn should_answer_an_older_program_as_if_there_were_none() {
                 key: key("from-an-old-one"),
                 filing,
                 thread: None,
+                moved: None,
             },
             at(3),
         ),
@@ -719,6 +720,7 @@ fn should_keep_the_names_of_restricted_decisions_out_of_team_records() {
                 key: key(&format!("naming-{name}")),
                 filing: naming(id),
                 thread: None,
+                moved: None,
             },
             at(3),
         )

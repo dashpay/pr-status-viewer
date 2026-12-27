@@ -19,8 +19,9 @@
 //!
 //! - **The text of a local decision never reaches the service.** A
 //!   filing goes where its visibility says, an `L-` id is only ever asked
-//!   of this computer's register, and the one way out,
-//!   [`Hub::move_to_team`], is a step a person takes.
+//!   of this computer's register, and the one way out is moving it: a
+//!   person does ([`Hub::move_to_team`]), or tells an agent to, which core
+//!   holds to its limits ([`Hub::move_to_team_by_agent`]).
 //! - **Nothing is sent before the address is checked.** `https://` to any
 //!   host; `http://` only to this computer, a `.local` name or a Tailscale
 //!   address ([`ServiceAddress`]). No redirect is followed.
@@ -54,8 +55,8 @@ pub mod testing;
 pub use address::{AddressError, ServiceAddress};
 pub use client::{ClientError, ServiceClient};
 pub use hub::{
-    ChangeFeed, Connection, ConnectionState, Filed, Hub, HubChange, HubError, HubSetup, Merged,
-    OpenError, Service, Unavailable, can_wait,
+    AgentMove, ChangeFeed, Connection, ConnectionState, Filed, Hub, HubChange, HubError, HubSetup,
+    Merged, MoveReach, MoveStopped, MovedToTeam, OpenError, Service, Unavailable, can_wait,
 };
 pub use local::LocalRegister;
 pub use outbox::{FlushReport, Outbox, OutboxError, Queued, QueuedRequest, Refused, Sent};

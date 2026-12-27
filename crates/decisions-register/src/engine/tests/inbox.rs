@@ -57,6 +57,7 @@ fn should_file_a_draft_once_however_often_the_sweep_runs() {
                 key: key("sweep-one-0000"),
                 filing: filing(),
                 thread: None,
+                moved: None,
             },
             at(1),
         ),

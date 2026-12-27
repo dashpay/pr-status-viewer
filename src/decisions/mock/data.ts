@@ -423,6 +423,8 @@ export function mockData(now: number): MockData {
       area: "ui",
       // Filed as simple to grade: the standard model, at high.
       gradingDepth: "simple",
+      // It was on this Mac first, and its decider asked an agent to move it.
+      movedByAgent: { from: "L-1", computer: "decide on Sam's Mac", thread: "thr_share" },
       options: [
         option("A", "Show them", "Add a third bubble for nitpicks.", "A small UI change.", "small", ["Everything at a glance."], ["Crowds the row."]),
         option("B", "Keep them in the detail", "Count them in the detail only.", "Nothing changes in the row.", "none", ["The row stays calm."], ["One more click."]),
@@ -712,7 +714,11 @@ export function mockData(now: number): MockData {
   const events: Event[] = [];
   for (const d of decisions) {
     const filedHours = (now - Date.parse(d.createdAt)) / HOUR;
-    events.push(event(d.id, d.filedBy.login, filedHours, "filed", `Filed the decision for ${d.decider} to answer.`, null, d.filedBy.thread));
+    const moved = d.movedByAgent;
+    const filed = moved
+      ? `Moved the decision here from ${moved.from}, through an agent on ${moved.computer}, for ${d.decider} to answer.`
+      : `Filed the decision for ${d.decider} to answer.`;
+    events.push(event(d.id, d.filedBy.login, filedHours, "filed", filed, moved ? { movedByAgent: moved } : null, d.filedBy.thread));
     if (d.grading) {
       events.push(
         event(

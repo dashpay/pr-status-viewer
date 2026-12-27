@@ -314,6 +314,19 @@ describe("the decision page", () => {
     expect(screen.queryByRole("region", { name: "Why it was closed" })).toBeNull();
   });
 
+  it("should say that an agent moved it here, for whom, from where and which one it was", async () => {
+    await open("D-23");
+    const fact = screen.getByText("Moved", { selector: "dt" }).closest("div");
+    expect(fact).toHaveTextContent("Moved here by an agent for you on decide on Sam's Mac, in thread thr_share. It was L-1");
+    expect(await screen.findByText("Moved the decision here from L-1, through an agent on decide on Sam's Mac, for QuantumExplorer to answer.")).toBeInTheDocument();
+  });
+
+  it("should not say so of one that was filed for the team", async () => {
+    await open("D-12");
+    expect(screen.queryByText("Moved", { selector: "dt" })).toBeNull();
+    expect(screen.queryByText(/Moved here by an agent/)).toBeNull();
+  });
+
   it("should go back to the list it came from", async () => {
     const user = userEvent.setup();
     const { app } = await renderDecisions(<DecisionsArea />, { screen: { kind: "decision", id: "D-12", back: { kind: "log" } } });
