@@ -29,6 +29,92 @@ use crate::validate::Problem;
 /// history), and so is everything that names a decision the whole team may
 /// not read ([`is_not_the_teams`]), which a team decision may not point at.
 pub fn team_filing(decision: &Decision) -> NewDecision {
+    service_filing(decision, Visibility::Team)
+}
+
+/// The local decision as a filing for the team's register, for the whole
+/// team ([`team_filing`]) or as a restricted one, which may name other
+/// restricted decisions and never a local one.
+pub fn service_filing(decision: &Decision, to: Visibility) -> NewDecision {
+    copy_of(decision, to, |id| match to {
+        Visibility::Restricted => id.store() == StoreKind::Service,
+        _ => !is_not_the_teams(id),
+    })
+}
+
+/// A decision of the team's register as a filing for its decider's own
+/// computer. It may name any decision. A thread, a question card or work
+/// that somebody else linked is left out: it is on that person's computer,
+/// and a local decision is answered on this one alone.
+pub fn local_filing(decision: &Decision) -> NewDecision {
+    let mut mine = decision.clone();
+    mine.links.retain(|link| {
+        link.added_by == decision.decider
+            || !matches!(
+                link.target,
+                LinkTarget::Thread { .. }
+                    | LinkTarget::QuestionCard { .. }
+                    | LinkTarget::Work { .. }
+            )
+    });
+    copy_of(&mine, Visibility::Local, |_| true)
+}
+
+/// Decides whether `who` may take `decision` off the team's register and
+/// keep it on their own computer: only its decider, and only while it is
+/// open and has no answer. What was answered stays where people can look it
+/// up.
+pub fn check_keep_locally(
+    decision: &Decision,
+    who: &Login,
+    expected_version: u64,
+) -> Result<(), ApiError> {
+    let id = &decision.id;
+    if id.store() == StoreKind::Local {
+        return Err(ApiError::new(
+            ErrorCode::InvalidTransition,
+            format!("{id} is on this computer already."),
+        ));
+    }
+    decision.check_version(expected_version)?;
+    if !decision.is_decider(who) {
+        return Err(ApiError::new(
+            ErrorCode::NotTheDecider,
+            format!("Only the decider, {}, may do this.", decision.decider),
+        ));
+    }
+    if !decision.is_open() || decision.outcome.is_some() {
+        return Err(ApiError::new(
+            ErrorCode::InvalidTransition,
+            format!(
+                "{id} is \"{}\". Only an open decision can be taken off the team's register.",
+                decision.status.kind()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Why the one in the team's register was closed, for whoever can read it.
+pub const KEPT_LOCALLY_REASON: &str = "Its decider keeps it on their own computer from now on.";
+
+/// The comment on the local decision that says where it came from.
+pub fn kept_locally_note(decision: &Decision) -> String {
+    format!(
+        "Kept here instead of in the team's register, where it was {}, first filed on {} by {}. Its grading, comments and history are there.",
+        decision.id,
+        decision.created_at.format("%Y-%m-%d"),
+        decision.filed_by.login
+    )
+}
+
+/// `decision` as a filing for `visibility`, with the decisions it may
+/// `name` there.
+fn copy_of(
+    decision: &Decision,
+    visibility: Visibility,
+    may_name: impl Fn(&DecisionId) -> bool,
+) -> NewDecision {
     NewDecision {
         question: decision.question.clone(),
         why_it_matters: decision.why_it_matters.clone(),
@@ -42,7 +128,10 @@ pub fn team_filing(decision: &Decision) -> NewDecision {
         links: decision
             .links
             .iter()
-            .filter(|link| hidden_decision(&link.target).is_none())
+            .filter(|link| match &link.target {
+                LinkTarget::Decision { decision } => may_name(decision),
+                _ => true,
+            })
             .map(|link| NewLink {
                 target: link.target.clone(),
                 direction: link.direction,
@@ -52,12 +141,12 @@ pub fn team_filing(decision: &Decision) -> NewDecision {
         linked_decisions: decision
             .linked_decisions
             .iter()
-            .filter(|id| !is_not_the_teams(id))
+            .filter(|id| may_name(id))
             .cloned()
             .collect(),
         read_at: decision.read_at.clone(),
         due_at: decision.due_at,
-        visibility: Visibility::Team,
+        visibility,
     }
 }
 

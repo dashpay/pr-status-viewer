@@ -110,7 +110,6 @@ import type {
   MeResponse,
   MoveExpectationRequest,
   MoveQuestionRequest,
-  MoveToTeamRequest,
   NotADecisionRequest,
   OptionId,
   Page,
@@ -200,7 +199,6 @@ export interface TauriContract {
   decisions_change_type: { args: { id: DecisionId; request: ChangeTypeRequest }; result: DecisionResponse };
   decisions_ask_follow_up: { args: { id: DecisionId; request: FollowUpRequest }; result: null };
   decisions_comment: { args: { id: DecisionId; request: AddCommentRequest }; result: CommentResponse };
-  decisions_move_to_team: { args: { id: DecisionId; request: MoveToTeamRequest }; result: DecisionResponse };
   decisions_events: { args: { query: ListEventsQuery }; result: Page<LogEntry> };
   decisions_inbox: { args: { query: ListDraftsQuery }; result: Page<InboxDraft> };
   decisions_confirm_draft: { args: { draft: DraftId; request: ConfirmDraftRequest }; result: ConfirmDraftResponse };
@@ -402,7 +400,7 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_change_type: {
     method: "changeType",
-    when: "\"Change who can read it\", the decider of a team or a restricted decision. Core's `changeDecisionType`. The answer has the decision under its new id: the same number with the other letter.",
+    when: "\"Change who can read it\", the decider. Between `team` and `restricted`: core's `changeDecisionType`, and the answer has the decision under its new id, the same number with the other letter. To or from `local`, on a desktop only and while it is open: the decision is moved and gets a new number, and the old one stays, closed, and says where it went.",
     errors: EDIT,
     definedBy: "core",
   },
@@ -417,12 +415,6 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
     when: "The comment box under a decision's history. Core's `addComment`; local decisions keep theirs in the local store.",
     errors: [...READ, "invalid_input", "invalid_transition"],
     definedBy: "core",
-  },
-  decisions_move_to_team: {
-    method: "moveToTeam",
-    when: "Desktop only, the decider of a local decision: \"Move to the team register\". Files the decision in the service as a team decision (a new `D-` id, history kept as one event), then marks the local one replaced by it. Never runs by itself, and nothing moves the other way.",
-    errors: [...DECIDER, "rate_limited"],
-    definedBy: "ui",
   },
   decisions_events: {
     method: "events",
@@ -828,7 +820,6 @@ export interface DecisionsApi {
   changeType(id: DecisionId, request: ChangeTypeRequest): Promise<DecisionView>;
   askFollowUp(id: DecisionId, request: FollowUpRequest): Promise<void>;
   comment(id: DecisionId, request: AddCommentRequest): Promise<Event>;
-  moveToTeam(id: DecisionId, request: MoveToTeamRequest): Promise<DecisionView>;
   events(query: ListEventsQuery): Promise<Page<LogEntry>>;
   inbox(query: ListDraftsQuery): Promise<Page<InboxDraft>>;
   confirmDraft(draft: DraftId, request: ConfirmDraftRequest): Promise<ConfirmDraftResponse>;
@@ -1055,7 +1046,6 @@ export function createTauriDecisionsApi(): DecisionsApi {
       await call("decisions_ask_follow_up", { id, request });
     },
     comment: async (id, request) => (await call("decisions_comment", { id, request })).event,
-    moveToTeam: (id, request) => view(call("decisions_move_to_team", { id, request })),
     events: (query) => call("decisions_events", { query }),
     inbox: (query) => call("decisions_inbox", { query }),
     confirmDraft: (draft, request) => call("decisions_confirm_draft", { draft, request }),
@@ -1405,7 +1395,6 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
     askFollowUp: () => notOnTheWeb("Asking the grader a follow-up"),
     comment: async (id, body) =>
       (await post<CommentResponse>(decision(ROUTES.DECISION_COMMENTS, id), body)).event,
-    moveToTeam: () => notOnTheWeb("Moving a decision to the team register"),
     events: (query) => get(ROUTES.EVENTS, query),
     inbox: (query) => get(ROUTES.INBOX, query),
     confirmDraft: (draft, body) => post(fillRoute(ROUTES.INBOX_CONFIRM, draft), body),

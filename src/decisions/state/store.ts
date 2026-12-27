@@ -456,7 +456,6 @@ export interface DecisionsState {
   askFollowUp(id: DecisionId, text: string): Promise<void>;
   comment(id: DecisionId, text: string): Promise<void>;
   /** Resolves to the decision in the team register. */
-  moveToTeam(id: DecisionId, version: number): Promise<DecisionView>;
   /** Files a decision; `level`, when given, is set right after (the decider's own override). */
   file(key: IdempotencyKey, filing: NewDecision, level: Level | null): Promise<DecisionView>;
   confirmDraft(draft: InboxDraft, filing: NewDecision, level: Level | null): Promise<DecisionView>;
@@ -1424,8 +1423,13 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       },
       async changeType(id, version, visibility) {
         const changed = await edit(id, () => api.changeType(id, { expectedVersion: version, visibility }));
-        // It has another id now: the old one is let go, so that no screen shows both.
-        letGo(id);
+        if (id.startsWith("L-") === changed.decision.id.startsWith("L-")) {
+          // The same decision under another letter: the old id is let go, so that no screen shows both.
+          letGo(id);
+        } else {
+          // Moved. The one it was stays, closed, and says where it went.
+          void get().load(id);
+        }
         accept(changed);
         void loadHistory(changed.decision.id);
         return changed;
@@ -1470,12 +1474,6 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         };
         const history = get().history[id] ?? [];
         if (!history.some((h) => h.event.id === event.id)) set({ history: { ...get().history, [id]: [...history, entry] } });
-      },
-      async moveToTeam(id, version) {
-        const moved = await edit(id, () => api.moveToTeam(id, { expectedVersion: version }));
-        accept(moved);
-        void get().load(id);
-        return moved;
       },
 
       async file(key, filing, level) {

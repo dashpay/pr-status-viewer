@@ -1,25 +1,29 @@
-//! Moving a local decision to the team's register.
+//! Moving a decision between this computer and the team's register.
 //!
 //! It is the one way the text of a local decision leaves this
 //! computer. A person takes the step in the app ([`Hub::move_to_team`]). A
 //! tool for agents takes it for its person, who asked for that decision to
 //! be moved ([`Hub::move_to_team_by_agent`]), within the limits core sets
-//! ([`check_move_by_agent`]). Nothing calls either by itself, and nothing
-//! moves a decision the other way.
+//! ([`check_move_by_agent`]). Nothing calls either by itself.
+//!
+//! The other way ([`Hub::keep_locally`]) is a person's step only. It copies
+//! the decision here and closes the one in the service, which whoever could
+//! read it can go on reading: nothing is ever erased there.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use decisions_core::agent::check_person;
 use decisions_core::api::{
-    AddCommentRequest, ApiError, DecisionResponse, DecisionView, DeviceKind, Empty, ErrorCode,
-    FileDecisionRequest, ReplaceRequest,
+    AddCommentRequest, ApiError, ChangeTypeRequest, DecisionResponse, DecisionView, DeviceKind,
+    Empty, ErrorCode, FileDecisionRequest, ReplaceRequest, WithdrawRequest,
 };
-use decisions_core::decision::Decision;
+use decisions_core::decision::{Decision, Visibility};
 use decisions_core::ids::{DecisionId, IdempotencyKey, StoreKind, ThreadId};
 use decisions_core::link::LinkTarget;
 use decisions_core::moving::{
-    MovePreview, MovedFrom, StaysBehind, already_moved, check_move_by_agent, moved_note,
-    moved_reason, stays_behind, team_filing,
+    KEPT_LOCALLY_REASON, MovePreview, MovedFrom, StaysBehind, already_moved, check_keep_locally,
+    check_move_by_agent, kept_locally_note, local_filing, moved_note, moved_reason, service_filing,
+    stays_behind, team_filing,
 };
 use decisions_core::port;
 use decisions_core::status::Status;
@@ -31,6 +35,9 @@ use super::{ConnectionState, Hub, HubError};
 /// step.
 const MOVE_TO_TEAM: &str = "moveToTeam";
 
+/// The same for taking one off the team's register.
+const KEEP_LOCALLY: &str = "keepLocally";
+
 /// The key the team filing of a local decision is made with: the
 /// same for every retry of the same move, and different for any other
 /// decision, also one with the same `L-` id on another computer. It is
@@ -38,7 +45,8 @@ const MOVE_TO_TEAM: &str = "moveToTeam";
 /// was filed, and who filed it.
 pub(crate) fn move_key(decision: &Decision) -> Result<IdempotencyKey, HubError> {
     let mut hash = Sha256::new();
-    hash.update(decision.id.as_str().as_bytes());
+    // As its store files it: a decision of the service can change its letter.
+    hash.update(decision.id.key().as_bytes());
     hash.update([0]);
     hash.update(decision.created_at.to_rfc3339().as_bytes());
     hash.update([0]);
@@ -55,8 +63,22 @@ pub(crate) fn move_key(decision: &Decision) -> Result<IdempotencyKey, HubError> 
         hash.update(thread.as_str().as_bytes());
     }
     let digest = URL_SAFE_NO_PAD.encode(&hash.finalize()[..18]);
-    IdempotencyKey::parse(&format!("move:{}:{digest}", decision.id))
+    IdempotencyKey::parse(&format!("move:{}:{digest}", decision.id.key()))
         .map_err(|error| HubError::Failed(error.to_string()))
+}
+
+/// The key the copy on this computer is filed with: [`move_key`], and after
+/// a copy that was closed again another one, made from that copy's id.
+fn keep_key(
+    decision: &Decision,
+    closed_before: Option<&DecisionId>,
+) -> Result<IdempotencyKey, HubError> {
+    let key = move_key(decision)?;
+    match closed_before {
+        None => Ok(key),
+        Some(copy) => IdempotencyKey::parse(&format!("{key}:after:{copy}"))
+            .map_err(|error| HubError::Failed(error.to_string())),
+    }
 }
 
 /// What an agent says when it moves a decision for its person.
@@ -164,10 +186,123 @@ fn text_differs(held: &Decision, filed: &Decision) -> bool {
 }
 
 impl Hub {
+    /// Changes who can read a decision: the whole team, DCG team members and
+    /// the two it is between, or nobody but its decider, on this computer.
+    /// Within the team's register it keeps its number. To or from this
+    /// computer it is moved, and gets a new one ([`Hub::move_to_team`],
+    /// [`Hub::keep_locally`]). Answers with the decision as it is now.
+    pub async fn change_decision_type(
+        &self,
+        id: &DecisionId,
+        request: ChangeTypeRequest,
+    ) -> Result<DecisionResponse, HubError> {
+        match (id.store(), request.visibility) {
+            (StoreKind::Service, Visibility::Local) => {
+                self.keep_locally(id, request.expected_version).await
+            }
+            (StoreKind::Local, to @ (Visibility::Team | Visibility::Restricted)) => {
+                self.move_to_team(id, request.expected_version, to).await
+            }
+            (StoreKind::Local, Visibility::Local) => Err(HubError::Api(ApiError::new(
+                ErrorCode::InvalidTransition,
+                format!("{id} is on this computer already."),
+            ))),
+            (StoreKind::Service, _) => self.team::<port::ChangeDecisionType>(id, &request).await,
+        }
+    }
+
+    /// Takes the decision `id` off the team's register and keeps it on this
+    /// computer: files a copy here (a new `L-` id), then withdraws the one in
+    /// the service. Answers with the one here.
+    ///
+    /// Only its decider may, on a device of their own, while it is open. The
+    /// one in the service stays readable for whoever can read it now, with
+    /// its grading, comments and history. When the service refuses to close
+    /// it, the copy here is closed again. When it gives no clear answer the
+    /// copy stays, and the same step made again finishes it.
+    pub async fn keep_locally(
+        &self,
+        id: &DecisionId,
+        expected_version: u64,
+    ) -> Result<DecisionResponse, HubError> {
+        check_person(self.local()?.kind(), KEEP_LOCALLY)?;
+        let held = self
+            .team::<port::ReadDecision>(id, &Empty {})
+            .await?
+            .decision
+            .decision;
+        check_keep_locally(&held, self.login(), expected_version)?;
+        // The same step made again finds the copy it made before by its key.
+        // One that was closed since (the service had refused to close its
+        // own) is not used again: the next is filed under a key of its own.
+        let mut closed_before = None;
+        let filed = loop {
+            let filed = self
+                .here::<port::FileDecision>(
+                    (),
+                    FileDecisionRequest {
+                        key: keep_key(&held, closed_before.as_ref())?,
+                        filing: local_filing(&held),
+                        thread: held.filed_by.thread.clone(),
+                        moved: None,
+                    },
+                )
+                .await?;
+            if filed.decision.decision.status != Status::Withdrawn {
+                break filed;
+            }
+            closed_before = Some(filed.decision.decision.id);
+        };
+        let copy = filed.decision.decision;
+        if !filed.already_existed {
+            let _ = self
+                .here::<port::AddComment>(
+                    copy.id.clone(),
+                    AddCommentRequest {
+                        kind: Default::default(),
+                        text: kept_locally_note(&held),
+                    },
+                )
+                .await;
+        }
+        let closed = self
+            .team::<port::Withdraw>(
+                id,
+                &WithdrawRequest {
+                    expected_version,
+                    reason: Some(KEPT_LOCALLY_REASON.to_owned()),
+                    thread: None,
+                },
+            )
+            .await;
+        if let Err(error) = closed {
+            if MoveStopped::at_filing(error.clone()).reach == MoveReach::Nothing {
+                // It is still the team's, so there must not be a second one.
+                let _ = self
+                    .here::<port::Withdraw>(
+                        copy.id.clone(),
+                        WithdrawRequest {
+                            expected_version: copy.version,
+                            reason: Some(format!("{} stays in the team's register.", held.id)),
+                            thread: None,
+                        },
+                    )
+                    .await;
+                return Err(error);
+            }
+            // The answer may have been lost on its way back: look once.
+            let now = self.team::<port::ReadDecision>(id, &Empty {}).await;
+            if !now.is_ok_and(|now| now.decision.decision.status == Status::Withdrawn) {
+                return Err(error);
+            }
+        }
+        self.here::<port::ReadDecision>(copy.id, Empty {}).await
+    }
+
     /// Moves the local decision `id` to the team's register: files
-    /// it in the service as a team decision (a new `D-` id), then marks the
-    /// one on this computer as replaced by it. Answers with the team
-    /// decision. Its grading stays on this computer, and none is asked for
+    /// it in the service for the readers `to` names (a new `D-` or `S-` id),
+    /// then marks the one on this computer as replaced by it. Answers with
+    /// the one in the service. Its grading stays on this computer, and none is asked for
     /// in the service.
     ///
     /// This is the person's own step: a hub opened for a tool for agents is
@@ -184,6 +319,7 @@ impl Hub {
         &self,
         id: &DecisionId,
         expected_version: u64,
+        to: Visibility,
     ) -> Result<DecisionResponse, HubError> {
         self.is_on_this_computer(id)?;
         // Refused before anything is read or sent. The table of calls does
@@ -208,9 +344,22 @@ impl Hub {
         )
         .map_err(|error| HubError::Api(error.into()))?;
         let moved = self
-            .carry_to_team(&held, None)
+            .carry_to_team(&held, to, None)
             .await
             .map_err(|stopped| stopped.error)?;
+        // An earlier try that stopped half way may have filed it for other
+        // readers than the person names now.
+        if let Some(decision) = &moved.decision
+            && decision.decision.visibility != to
+        {
+            let request = ChangeTypeRequest {
+                expected_version: decision.decision.version,
+                visibility: to,
+            };
+            return self
+                .team::<port::ChangeDecisionType>(&moved.id, &request)
+                .await;
+        }
         match moved.decision {
             Some(decision) => Ok(DecisionResponse { decision }),
             None => self.team::<port::ReadDecision>(&moved.id, &Empty {}).await,
@@ -267,7 +416,8 @@ impl Hub {
             .agents_device_on_the_service()
             .await
             .map_err(MoveStopped::before)?;
-        self.carry_to_team(&held, Some((&by, &computer))).await
+        self.carry_to_team(&held, Visibility::Team, Some((&by, &computer)))
+            .await
     }
 
     /// What moving `id` to the team would show there, leave behind and
@@ -332,6 +482,7 @@ impl Hub {
     pub(super) async fn carry_to_team(
         &self,
         held: &Decision,
+        to: Visibility,
         agent: Option<(&AgentMove, &str)>,
     ) -> Result<MovedToTeam, MoveStopped> {
         let filed = self
@@ -339,7 +490,7 @@ impl Hub {
                 &(),
                 &FileDecisionRequest {
                     key: move_key(held).map_err(MoveStopped::before)?,
-                    filing: team_filing(held),
+                    filing: service_filing(held, to),
                     thread: held.filed_by.thread.clone(),
                     moved: agent.map(|(by, _)| MovedFrom {
                         from: held.id.clone(),

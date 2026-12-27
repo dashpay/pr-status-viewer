@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { createMockDecisionsApi, MOCK_QUEUED_REASON } from "../mock/mockApi";
@@ -194,19 +194,52 @@ describe("the decision page", () => {
     expect(screen.getByRole("button", { name: "Grade on my computer" })).toBeInTheDocument();
   });
 
-  it("should mark a local decision and offer to move it to the team register on a desktop", async () => {
+  it("should mark a local decision, and move it to its readers or the whole team on a desktop", async () => {
     const user = userEvent.setup();
-    await open("L-3");
+    const { app, api } = await open("L-3");
     expect(screen.getAllByText("Only on this Mac").length).toBeGreaterThan(0);
     expect(screen.getByText(/never sent to the team's service/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "More…" }));
-    await user.click(screen.getByRole("menuitem", { name: "Move to the team register…" }));
-    const dialog = screen.getByRole("dialog", { name: "Move to the team register?" });
-    expect(dialog).toHaveTextContent("it cannot be moved back by itself");
+    await user.click(screen.getByRole("menuitem", { name: "Change who can read it…" }));
+    const dialog = screen.getByRole("dialog", { name: "Who can read L-3?" });
+    const send = within(dialog).getByRole("button", { name: "Change who can read it" });
+    expect(within(dialog).getByRole("radio", { name: "Only on this Mac (now)" })).toBeChecked();
+    expect(send).toBeDisabled();
+    await user.click(within(dialog).getByRole("radio", { name: "The whole team" }));
+    expect(dialog).toHaveTextContent("Everyone on the team can read it from now on, and that cannot be taken back.");
+    await user.click(within(dialog).getByRole("radio", { name: "Restricted" }));
+    expect(dialog).toHaveTextContent("DCG team members can read it from now on");
+    await user.click(send);
+    await waitFor(() => expect(app.getState().decisionScreen).toMatchObject({ kind: "decision", id: expect.stringMatching(/^S-/) }));
+    // The one it was says where it went.
+    const { id } = app.getState().decisionScreen as { id: string };
+    expect((await api.read("L-3")).decision.status).toEqual({ state: "replaced", by: id });
   });
 
-  it("should say who can read a restricted decision, and not offer to move it", async () => {
+  it("should take a team decision off the server on a desktop, and say what stays there", async () => {
     const user = userEvent.setup();
+    const { app, api } = await open("D-12");
+    await user.click(screen.getByRole("button", { name: "More…" }));
+    await user.click(screen.getByRole("menuitem", { name: "Change who can read it…" }));
+    const dialog = screen.getByRole("dialog", { name: "Who can read D-12?" });
+    await user.click(within(dialog).getByRole("radio", { name: "Only on this Mac" }));
+    expect(dialog).toHaveTextContent("whoever can read it now still can");
+    await user.click(within(dialog).getByRole("button", { name: "Change who can read it" }));
+    await waitFor(() => expect(app.getState().decisionScreen).toMatchObject({ kind: "decision", id: expect.stringMatching(/^L-/) }));
+    expect((await api.read("D-12")).decision.status).toEqual({ state: "withdrawn" });
+  });
+
+  it("should not offer this Mac on a phone", async () => {
+    const user = userEvent.setup();
+    await open("D-12", { appInfo: PHONE });
+    await user.click(screen.getByRole("button", { name: "More…" }));
+    await user.click(screen.getByRole("menuitem", { name: "Change who can read it…" }));
+    const dialog = screen.getByRole("dialog", { name: "Who can read D-12?" });
+    expect(within(dialog).getAllByRole("radio")).toHaveLength(2);
+    expect(within(dialog).queryByRole("radio", { name: /Only on this Mac/ })).toBeNull();
+  });
+
+  it("should say who can read a restricted decision", async () => {
     const api = createMockDecisionsApi({ latencyMs: 0 });
     const { decision: held } = await api.read("D-12");
     const filed = await api.file({
@@ -220,48 +253,41 @@ describe("the decision page", () => {
     expect(screen.getAllByText("Restricted").length).toBeGreaterThan(0);
     expect(screen.getByText(/only DCG team members, its decider and whoever filed it can read it/)).toBeInTheDocument();
     expect(screen.queryByText("Only on this Mac")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "More…" }));
-    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).not.toContain("Move to the team register…");
   });
 
   it("should let the decider make a team decision restricted and show it to the team again, under the same number", async () => {
     const user = userEvent.setup();
     const { app } = await open("D-12");
-    const choose = async (item: string) => {
+    const choose = async (from: string, to: string) => {
       await user.click(screen.getByRole("button", { name: "More…" }));
-      await user.click(screen.getByRole("menuitem", { name: item }));
+      await user.click(screen.getByRole("menuitem", { name: "Change who can read it…" }));
+      const dialog = screen.getByRole("dialog", { name: `Who can read ${from}?` });
+      await user.click(within(dialog).getByRole("radio", { name: to }));
+      return dialog;
     };
-    await choose("Make it restricted…");
-    const dialog = screen.getByRole("dialog", { name: "Make it restricted?" });
+    const send = (dialog: HTMLElement) => user.click(within(dialog).getByRole("button", { name: "Change who can read it" }));
+    const dialog = await choose("D-12", "Restricted");
     expect(dialog).toHaveTextContent("For everyone else it is gone");
     expect(dialog).toHaveTextContent("What they read before, and what is already on GitHub or in a backup, stays.");
-    await user.click(within(dialog).getByRole("button", { name: "Make it restricted" }));
+    await send(dialog);
     await waitFor(() => expect(app.getState().decisionScreen).toMatchObject({ kind: "decision", id: "S-12" }));
     expect((await screen.findAllByText("Restricted")).length).toBeGreaterThan(0);
 
-    await choose("Show it to the whole team…");
-    const back = screen.getByRole("dialog", { name: "Show it to the whole team?" });
+    const back = await choose("S-12", "The whole team");
     expect(back).toHaveTextContent("Its history until now stays with those who can read it today.");
-    await user.click(within(back).getByRole("button", { name: "Show it to the whole team" }));
+    await send(back);
     await waitFor(() => expect(app.getState().decisionScreen).toMatchObject({ kind: "decision", id: "D-12" }));
   });
 
-  it("should offer nobody but the decider to change who can read it, and nobody for a local one", async () => {
+  it("should offer nobody but the decider to change who can read it", async () => {
     const user = userEvent.setup();
     const api = createMockDecisionsApi({ latencyMs: 0 });
     const page = await api.list({ limit: 200 });
-    const others = page.items.find((v) => v.decision.decider !== "QuantumExplorer" && v.decision.id.startsWith("D-"));
-    for (const id of [others!.decision.id, "L-3"]) {
-      await open(id, { api });
-      const more = screen.queryByRole("button", { name: "More…" });
-      if (more) {
-        await user.click(more);
-        const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
-        expect(items).not.toContain("Make it restricted…");
-        expect(items).not.toContain("Show it to the whole team…");
-      }
-      cleanup();
-    }
+    const other = page.items.find((v) => v.decision.decider !== "QuantumExplorer" && v.decision.id.startsWith("D-"));
+    await open(other!.decision.id, { api });
+    const more = screen.queryByRole("button", { name: "More…" });
+    if (more) await user.click(more);
+    expect(screen.queryByRole("menuitem", { name: "Change who can read it…" })).toBeNull();
   });
 
   it("should never offer to move a team decision, nor anything of the desktop on a phone", async () => {
@@ -269,7 +295,7 @@ describe("the decision page", () => {
     await open("L-3", { appInfo: PHONE });
     await user.click(screen.getByRole("button", { name: "More…" }));
     const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
-    expect(items).not.toContain("Move to the team register…");
+    expect(items).not.toContain("Change who can read it…");
     expect(screen.queryByRole("textbox", { name: "Your question for the grader" })).toBeNull();
   });
 
@@ -347,7 +373,7 @@ describe("the decision page", () => {
     // Closed is final: nothing is offered.
     // Closed is final. Who can read it is still its decider's to change.
     await user.click(screen.getByRole("button", { name: "More…" }));
-    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Make it restricted…"]);
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Change who can read it…"]);
   });
 
   it("should not say so of one a person closed", async () => {

@@ -2253,15 +2253,14 @@ export interface PrepareQuestionResponse {
   thread: ThreadId;
 }
 
-/** Changes who can read a decision of the team's register. Only its decider may. Core's `ChangeTypeRequest`. */
+/**
+ * Changes who can read a decision. Only its decider may. Core's `ChangeTypeRequest`, which the service takes with
+ * `team` or `restricted`; the app also moves a decision to this computer with `local`, and one of this computer to the
+ * team's register with either of the others.
+ */
 export interface ChangeTypeRequest {
   expectedVersion: number;
-  visibility: Exclude<Visibility, "local">;
-}
-
-/** Defined by the UI. Body of `decisions_move_to_team`. */
-export interface MoveToTeamRequest {
-  expectedVersion: number;
+  visibility: Visibility;
 }
 
 /**

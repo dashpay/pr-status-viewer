@@ -12,7 +12,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useDecisions } from "../state/store";
-import type { DecisionView } from "../types";
+import type { DecisionView, Visibility } from "../types";
 import {
   LEVEL_LABEL,
   LOCAL_LABEL,
@@ -53,7 +53,6 @@ import {
   DeferDialog,
   HandDialog,
   ChangeTypeDialog,
-  MoveToTeamDialog,
   NotADecisionDialog,
   ReplaceDialog,
   WithdrawDialog,
@@ -180,11 +179,11 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   if (isDecider && open) more.push({ key: "hand", label: "Hand to a teammate…", run: () => setDialog("hand") });
   if (isDecider && next.includes("replaced")) more.push({ key: "replace", label: "Replace…", run: () => setDialog("replace") });
   if (isDecider && next.includes("notADecision")) more.push({ key: "notADecision", label: "Not a decision…", run: () => setDialog("notADecision") });
-  if (features.local && !isPhone && local && isDecider && open) {
-    more.push({ key: "moveToTeam", label: "Move to the team register…", run: () => setDialog("moveToTeam") });
-  }
-  // Whatever its status: one that was answered can still hold something not everyone should read.
-  if (isDecider && !local) more.push({ key: "changeType", label: restricted ? "Show it to the whole team…" : "Make it restricted…", run: () => setDialog("changeType") });
+  // Between the team and its readers in any status: one that was answered can still hold something not everyone should
+  // read. To or from this computer it is moved, which needs a computer that keeps decisions, and an open decision.
+  const canMove = features.local && !isPhone && open;
+  const types: Visibility[] = local ? (canMove ? ["team", "restricted", "local"] : []) : canMove ? ["team", "restricted", "local"] : ["team", "restricted"];
+  if (isDecider && types.length > 0) more.push({ key: "changeType", label: "Change who can read it…", run: () => setDialog("changeType") });
   if (isOwner && next.includes("withdrawn")) more.push({ key: "withdraw", label: "Withdraw…", run: () => setDialog("withdraw"), danger: true });
 
   const firstPick = grading?.report.pick.option ?? d.authorPick?.option ?? d.options[0]?.id;
@@ -457,8 +456,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
       {dialog === "withdraw" && <WithdrawDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "notADecision" && <NotADecisionDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "replace" && <ReplaceDialog view={view} onClose={() => setDialog(null)} />}
-      {dialog === "changeType" && <ChangeTypeDialog view={view} onClose={() => setDialog(null)} onChanged={onOpenDecision} />}
-      {dialog === "moveToTeam" && <MoveToTeamDialog view={view} onClose={() => setDialog(null)} onMoved={onOpenDecision} />}
+      {dialog === "changeType" && <ChangeTypeDialog view={view} types={types} onClose={() => setDialog(null)} onChanged={onOpenDecision} />}
       {dialog === "addOption" && <AddOptionDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "addLink" && <AddLinkDialog view={view} onClose={() => setDialog(null)} />}
     </div>

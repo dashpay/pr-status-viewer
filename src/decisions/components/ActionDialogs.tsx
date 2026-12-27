@@ -1,5 +1,5 @@
 // The decision page's smaller dialogs: defer, hand to a teammate, withdraw,
-// "Not a decision", replace, move to the team register, add
+// "Not a decision", replace, change who can read it, add
 // an option, add a link. Each says what it does, sends one call, and shows
 // the backend's answer when it refuses.
 
@@ -7,9 +7,9 @@ import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog } from "../../components/ui/Dialog";
 import { toDecisionsError } from "../api";
 import { CHANGED_NOTICE, useDecisions } from "../state/store";
-import type { DecisionView, Direction, Problem } from "../types";
+import type { DecisionView, Direction, Problem, Visibility } from "../types";
 import { LINK_KIND_HINT, LINK_KIND_LABEL, parseLinkInput, type LinkKind } from "../lib/linkInput";
-import { DIRECTION_LABEL, isRestricted } from "../lib/text";
+import { DIRECTION_LABEL, isLocal, isRestricted, READERS_TEXT } from "../lib/text";
 import { emptyOption, nextOptionId, OptionFields, optionFromDraft, type OptionDraft } from "./OptionFields";
 import "./ActionDialogs.css";
 
@@ -19,7 +19,6 @@ export type PageDialog =
   | "withdraw"
   | "notADecision"
   | "replace"
-  | "moveToTeam"
   | "changeType"
   | "addOption"
   | "addLink";
@@ -310,28 +309,33 @@ export function ReplaceDialog({ view, onClose }: DialogProps) {
   );
 }
 
-/** Changes who can read a decision of the team's register, and says first what that means for the others. */
-export function ChangeTypeDialog({ view, onClose, onChanged }: DialogProps & { onChanged(id: string): void }) {
+/** What changing who can read `d` to `to` means, for its decider and for the others. */
+function readersChange(d: DecisionView["decision"], to: Visibility): string {
+  if (isLocal(d)) {
+    const who = to === "team" ? "Everyone on the team can read it" : "DCG team members can read it";
+    return `${who} from now on, and that cannot be taken back. It gets a new number, and ${d.id} says which. Its grading, comments and history stay on this Mac.`;
+  }
+  if (to === "local") {
+    return `You answer it on this Mac only, under a new number. In the team's register it is withdrawn: whoever can read it now still can, with its grading, comments and history. Threads and prepared work that others linked to it will not hear your answer.`;
+  }
+  if (to === "restricted") {
+    return `Only DCG team members, ${d.decider} and ${d.filedBy.login} can read it from now on. For everyone else it is gone, and its answer is not posted on GitHub. What they read before, and what is already on GitHub or in a backup, stays.`;
+  }
+  return "Everyone on the team can read it from now on: the question, the options, the grading and the answer. They may keep what they read, even if you make it restricted again. Its history until now stays with those who can read it today.";
+}
+
+/** Changes who can read a decision, and says first what that means for the others. */
+export function ChangeTypeDialog({ view, types, onClose, onChanged }: DialogProps & { types: readonly Visibility[]; onChanged(id: string): void }) {
   const changeType = useDecisions((s) => s.changeType);
   const { busy, error, run } = useRun(onClose);
+  const name = useId();
   const d = view.decision;
-  const to = isRestricted(d) ? "team" : "restricted";
-  const words =
-    to === "restricted"
-      ? {
-          title: "Make it restricted?",
-          description: `Only DCG team members, ${d.decider} and ${d.filedBy.login} can read ${d.id} from now on. For everyone else it is gone, and its answer is not posted on GitHub. What they read before, and what is already on GitHub or in a backup, stays.`,
-          submit: "Make it restricted",
-        }
-      : {
-          title: "Show it to the whole team?",
-          description: `Everyone on the team can read ${d.id} from now on: the question, the options, the grading and the answer. They may keep what they read, even if you make it restricted again. Its history until now stays with those who can read it today.`,
-          submit: "Show it to the whole team",
-        };
+  const now: Visibility = isLocal(d) ? "local" : isRestricted(d) ? "restricted" : "team";
+  const [to, setTo] = useState<Visibility>(now);
   return (
     <Frame
-      title={words.title}
-      description={words.description}
+      title={`Who can read ${d.id}?`}
+      description={to === now ? "Choose who can read it from now on." : readersChange(d, to)}
       onClose={onClose}
       onSubmit={() =>
         void run(async () => {
@@ -339,36 +343,23 @@ export function ChangeTypeDialog({ view, onClose, onChanged }: DialogProps & { o
           onChanged(changed.decision.id);
         })
       }
-      submit={words.submit}
+      submit="Change who can read it"
+      disabled={to === now}
       danger={to === "team"}
       busy={busy}
       error={error}
       size="sm"
-    />
-  );
-}
-
-export function MoveToTeamDialog({ view, onClose, onMoved }: DialogProps & { onMoved(id: string): void }) {
-  const moveToTeam = useDecisions((s) => s.moveToTeam);
-  const { busy, error, run } = useRun(onClose);
-  const d = view.decision;
-  return (
-    <Frame
-      title="Move to the team register?"
-      description={`${d.id} is only on this Mac now. Once moved, everyone on the team can read it, and it cannot be moved back by itself.`}
-      onClose={onClose}
-      onSubmit={() =>
-        void run(async () => {
-          const moved = await moveToTeam(d.id, d.version);
-          onMoved(moved.decision.id);
-        })
-      }
-      submit="Move to the team register"
-      danger
-      busy={busy}
-      error={error}
-      size="sm"
-    />
+    >
+      <fieldset className="dl-readers">
+        <legend className="dl-new__legend">Who can read it</legend>
+        {types.map((type) => (
+          <label key={type} className="dl-check">
+            <input type="radio" name={name} checked={to === type} onChange={() => setTo(type)} />
+            <span>{type === now ? `${READERS_TEXT[type].label} (now)` : READERS_TEXT[type].label}</span>
+          </label>
+        ))}
+      </fieldset>
+    </Frame>
   );
 }
 

@@ -8,12 +8,14 @@ use decisions_client::Hub;
 use decisions_client::fixtures::{asking, filing_for, kept_local, key, login};
 use decisions_core::Action;
 use decisions_core::action::{ActionKind, ActionState};
+use decisions_core::api::ChangeTypeRequest;
 use decisions_core::api::{
     AddCommentRequest, ApiError, ClaimRequest, ConfirmPlanRequest, CreateDeviceRequest,
     DecisionView, DeviceKind, ErrorCode, FailRequest, FileDecisionRequest, FileExpectationRequest,
     ListDecisionsQuery, ListDevicesQuery, ListExpectationsQuery, MoveExpectationRequest,
     PutTeamRequest, RecordOutcomeRequest, UpdateDecisionRequest,
 };
+use decisions_core::decision::Visibility;
 use decisions_core::expectation::{Move, MoveKind, NewExpectation, NewParty, Standing};
 use decisions_core::filing::NewDecision;
 use decisions_core::ids::{ActionId, DecisionId, Repo, TeamName, ThreadId};
@@ -32,7 +34,7 @@ use super::testing::{ADDRESS, Start, VIEWER, World, pr, settle, snapshot};
 use super::types::{
     BringInMeetingRequest, EVENT_DECISIONS_CHANGED, EventsQuery, FollowUpRequest, GoogleMeetState,
     GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry, MeetingQueueState,
-    MoveToTeamRequest, PrepareQuestionRequest, RunnerSettingsInput,
+    PrepareQuestionRequest, RunnerSettingsInput,
 };
 use crate::github::decisions::GhPrLife;
 
@@ -2602,15 +2604,16 @@ async fn should_refuse_on_a_phone_what_is_desktop_only_and_keep_no_register_ther
         code(
             phone
                 .area
-                .move_to_team(
+                .change_type(
                     DecisionId::local(1),
-                    MoveToTeamRequest {
-                        expected_version: 1
+                    ChangeTypeRequest {
+                        expected_version: 1,
+                        visibility: Visibility::Team,
                     }
                 )
                 .await
         ),
-        ErrorCode::NotAllowed
+        ErrorCode::NotFound
     );
     assert_eq!(
         code(
@@ -2657,10 +2660,11 @@ async fn should_move_a_local_decision_to_the_team_on_the_desktop() {
     let local = world.waiting("local", kept_local(World::filing())).await;
     let moved = world
         .area
-        .move_to_team(
+        .change_type(
             local.decision.id.clone(),
-            MoveToTeamRequest {
+            ChangeTypeRequest {
                 expected_version: local.decision.version,
+                visibility: Visibility::Team,
             },
         )
         .await

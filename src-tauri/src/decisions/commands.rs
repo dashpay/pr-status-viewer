@@ -5,7 +5,7 @@
 //! with core's `ApiError` body.
 //!
 //! All of them are registered on a desktop and on a phone. The ones the
-//! contract calls desktop only (`decisions_move_to_team`,
+//! contract calls desktop only (
 //! `decisions_ask_follow_up`, `decisions_prepare_question`,
 //! `decisions_group_roadmap_now`, `decisions_runner_settings`,
 //! `decisions_set_runner_settings`, `decisions_bring_in_meeting`,
@@ -59,8 +59,7 @@ use super::source::RealHubs;
 use super::types::{
     BringInMeetingRequest, DecisionActionsResponse, DecisionsConnection, EventsQuery,
     FollowUpRequest, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry,
-    MoveToTeamRequest, PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings,
-    RunnerSettingsInput,
+    PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings, RunnerSettingsInput,
 };
 use crate::commands::AppEngine;
 use crate::error::AppError;
@@ -100,7 +99,6 @@ pub const COMMANDS: &[&str] = &[
     "decisions_change_type",
     "decisions_ask_follow_up",
     "decisions_comment",
-    "decisions_move_to_team",
     "decisions_events",
     "decisions_inbox",
     "decisions_confirm_draft",
@@ -380,15 +378,6 @@ pub async fn decisions_comment(
     request: AddCommentRequest,
 ) -> Result<CommentResponse, ApiError> {
     area.comment(id, request).await
-}
-
-#[tauri::command]
-pub async fn decisions_move_to_team(
-    area: Area<'_>,
-    id: DecisionId,
-    request: MoveToTeamRequest,
-) -> Result<DecisionResponse, ApiError> {
-    area.move_to_team(id, request).await
 }
 
 #[tauri::command]

@@ -146,7 +146,6 @@ function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknow
     changeType: () => api.changeType("D-12", { expectedVersion: 4, visibility: "restricted" }),
     askFollowUp: () => api.askFollowUp("D-12", { text: "Why?" }),
     comment: () => api.comment("D-12", { text: "Looks right." }),
-    moveToTeam: () => api.moveToTeam("L-3", { expectedVersion: 2 }),
     events: () => api.events({ kind: "decided", person: "sam" }),
     inbox: () => api.inbox({ state: "new" }),
     confirmDraft: () => api.confirmDraft("i1", { filing: null }),
@@ -631,7 +630,6 @@ describe("the HTTP implementation", () => {
     });
     for (const refused of [
       api.askFollowUp("D-1", { text: "x" }),
-      api.moveToTeam("L-1", { expectedVersion: 1 }),
       api.signIn("t"),
       api.setRunnerSettings(RUNNER),
       api.prepareQuestion(TO_PREPARE),

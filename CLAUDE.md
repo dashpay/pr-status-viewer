@@ -877,9 +877,16 @@ owns:
   `Decision::moved_by_agent` (a `MovedByAgent`: the `L-` id, the device, the
   thread) when `FileDecisionRequest::moved` is set and an agent's device
   makes the call; it is left out of the JSON otherwise, and a person's move
-  sets none. Moving never asks for a grading. Nothing moves from the team
-  back to a computer: do not add that, another destination, or a way to
-  move all of them, without a decision of its own.
+  sets An agent moves one to the whole
+  team and nowhere else: do not add another destination, the way back, or a
+  way to move all of them for an agent without a decision of its own.
+- **Moving by a person** (`moving.rs`, decided by the owner on 2026-12-27:
+  the app changes a decision's type, whichever it is): a local one goes to
+  the team's register for the whole team or as a restricted one
+  (`service_filing`), and an open one of theirs goes from there to their
+  own computer (`local_filing`, `check_keep_locally`): it is copied, and
+  the one in the service is withdrawn. Nothing is ever erased there, and
+  whoever could read it still can.
 - **Meetings** (`meeting/`): a meeting someone brought in (`M-<number>`)
   and the drafts a thread made of it (`d<number>` within it). `mod.rs` is
   the record and every way it changes (`Meeting::from_filing`, `edit`,
@@ -1276,7 +1283,7 @@ Rules that must not be broken:
 - **The text of a local decision never reaches the service.** A
   filing goes where its visibility says, an `L-` id is only ever asked of
   this computer's register, and the one way out is moving it: a person's
-  hub runs `Hub::move_to_team` (an agent's is refused by `check_person`),
+  hub runs `Hub::change_decision_type` (`Hub::move_to_team`) (an agent's is refused by `check_person`),
   an agent's runs `Hub::move_to_team_by_agent`, which asks core's
   `check_move_by_agent` and then asks the service whose token it is, both
   before a word is sent. The two share `carry_to_team`: the filing carries a
@@ -1284,7 +1291,10 @@ Rules that must not be broken:
   finishes one that stopped half way. `MoveStopped::reach` says whether the
   team may be able to read it already: never report a lost answer as "not
   moved", and never say of a refused one that the team cannot read it (an
-  earlier try may have filed it). Nothing of a move is ever queued.
+  earlier try may have filed it). Nothing of a move is ever queued. The other
+  way (`Hub::keep_locally`) is a person's only: the copy is filed here first,
+  then the service's is withdrawn, and the copy is closed again when the
+  service refuses, so that there are never two open ones.
 - **Nothing is sent before the address is checked**, and no redirect is
   followed: a token is never carried to an address the person did not
   give, or in the clear across a network.
@@ -1882,9 +1892,9 @@ Rules that must not be broken:
 - Slack nudges: `types.ts` mirrors core's `nudge/` and `api/nudges.rs`, with `Nudge` in front of `Subject` (`NudgeSubject`). The viewer's own settings are "Slack nudges" in `SettingsDialog.tsx`, whose body is `components/NudgeSettings.tsx`, loaded as a chunk of its own so the web page stays under 500 kB; it shows on the desktop, a phone and the web page whenever the team's service is connected. It checks a member ID's form before sending (the service cannot read a body with a bad one), saves at the version read and reads the settings again on `version_conflict`. Its words are `lib/nudgeText.ts`; a test reads core's `NudgeKind::label` and `NudgeState::label` and fails when they differ. The mock's rules are `mock/nudges.ts`, a port of core's `NudgeSettings::apply`; its test makes core's fixture again.
 - Meetings: `types.ts` mirrors core's `meeting/` and `api/meetings.rs` (with `MeetingDraftState` for core's draft state, `DraftKind`, `DraftProposal`, `DraftFiling`), and defines `BringInMeetingRequest`, `MeetingQueue`, `MeetingQueueEntry`, `GoogleMeetStatus` and `GoogleReadingSettings` under "Defined by the UI" (mirrored in Rust's `types.rs`). The mock's rules are `mock/meetingEngine.ts`, a port of core's `meeting/mod.rs` (`from_filing`, `check_open`, `filing_for`, `edit`, `confirm`, `discard`, `expire`, `DraftProposal::filing`, `MeetingView::of`); its test rebuilds core's `meeting.json` change by change, so change it together with core. `mock/meetings.ts` holds the made-up data and calls, loaded on first use. Words are in `lib/meetingText.ts`; a test reads core's `label` functions of `MeetingSource`, `DraftKind` and `MeetingDraftState`. The screens show the backend's `MeetingView` as sent: whether a draft can be confirmed as it stands is the backend's `invalid_input`, never worked out in the UI, except that a decision always opens the completion form ("Complete and confirm") and is filed with `visibility: "team"`.
 - Meeting screens: `components/Meetings.tsx` (the list, "Waiting for you" and all; on the desktop "Bring in a meeting" and "On this computer", the queue in `MeetingQueue.tsx`, read again every 10 seconds while it shows), `MeetingRow.tsx`, `MeetingPage.tsx` (the drafting thread's notes as plain text, never markup), `MeetingDraftCard.tsx` (the kind in words, the proposal, the quote, Confirm or "Complete and confirm", Edit, Discard; a settled draft shows only where it ended), `DraftEditForm.tsx`, `CompleteDraftDialog.tsx` (builds the whole filing from the proposal), `BringInMeetingDialog.tsx`, and `GoogleMeetSettings.tsx` in Settings. Navigation `meetings` and `meeting` (`#/meetings`, `#/m/M-4`). In the store: `meetingList`, `meetingDrafts` (the sidebar count), `meetings`, `meetingNotices`, `meetingQueue`; a `meeting` change event reads them again. `features.meetings` shows the screens; `features.bringInMeeting` (desktop app only, never on a phone or the web page) shows bringing in, the queue and Google. Without the team's service the list shows the one line `MEETINGS_NEED_SERVICE`; on the desktop the queue stays below it, because it is on this computer.
-- Who can read a decision: `RestrictedTag` and `LocalTag` in `Marks.tsx`, `READERS_TEXT` in `lib/text.ts`, "Who can read it" in `NewDecisionDialog.tsx` (a draft keeps the type it came with), and `ChangeTypeDialog` in `ActionDialogs.tsx` ("Make it restricted…" and "Show it to the whole team…" under "More…", for the decider, in any status). The answer has the decision under its new id (the same number, the other letter), so the store lets the old one go (`letGo`), as it does with one the service says is not there any more. An admin marks DCG team members under "People who may sign in" in Settings (`setDcg`).
+- Who can read a decision: `RestrictedTag` and `LocalTag` in `Marks.tsx`, `READERS_TEXT` in `lib/text.ts`, "Who can read it" in `NewDecisionDialog.tsx` (a draft keeps the type it came with), and `ChangeTypeDialog` in `ActionDialogs.tsx` ("Change who can read it…" under "More…", for the decider: between the team and its readers in any status and on any device; to or from "Only on this Mac" on a desktop, while it is open). One command does all of it (`decisions_change_type`, `Hub::change_decision_type`). Between team and restricted the answer has the decision under its new id (the same number, the other letter), so the store lets the old one go (`letGo`), as it does with one the service says is not there any more. To or from this computer it is moved: the one it was stays, closed, and is read again. An admin marks DCG team members under "People who may sign in" in Settings (`setDcg`).
 - Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
-- `L-` ids and `visibility: "local"` are "Only on this Mac": never offered for sharing, except "Move to the team register" on the desktop.
+- `L-` ids and `visibility: "local"` are "Only on this Mac": never offered for sharing, except by "Change who can read it…" on the desktop.
 - On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, a question's threads to tell, "Group now", and bringing a meeting in, the meetings on this computer and Google Meet.
 - "Ask the grader" (`components/Questions.tsx`) is read from the history: a comment whose `detail.kind` is `question` or `reply` (core's `CommentKind`). The runner sends the question to the grading's thread and then records it; the grader replies with `decide comment <id> --reply -`. A register refuses a `question` from an agent's tool, and `decide` has no way to post one. The history shows one line for each and keeps their text in the panel.
 - The screens and dialogs are loaded lazily from `App.tsx`; keep the main chunk under 500 kB. The web page loads its dialogs the same way (`web/WebApp.tsx`: `DecisionsDialogs` is a chunk of its own, fetched as the page opens, which keeps the page's main chunk under 500 kB); when that chunk cannot be fetched, a dialog that is asked for says so in one line and the rest of the page stays (`WebApp.notLoaded.test.tsx`). The mock is loaded lazily too: `backend.ts` hands the app a stand-in that loads `mock/mockApi.ts` on its first call (`createLazyMockDecisionsApi`), so nothing in the app's own code may import `mock/` directly. Tests build the mock themselves.

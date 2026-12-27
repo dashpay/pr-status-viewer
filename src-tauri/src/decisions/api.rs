@@ -55,15 +55,13 @@ use super::source::OpenUrl;
 use super::source::{AppSide, HubBuilder};
 use super::types::{
     ActionView, BringInMeetingRequest, DecisionActionsResponse, EventsQuery, FollowUpRequest,
-    GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry, MoveToTeamRequest,
+    GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry,
     PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings, RunnerSettingsInput,
 };
 use crate::config::STARTS_PER_DAY_RANGE;
 
 const MSG_DESKTOP_ONLY_RUNNER: &str =
     "Carrying out decisions is only in PR Status on a desktop computer.";
-const MSG_DESKTOP_ONLY_MOVE: &str =
-    "Moving a decision to the team register is only in PR Status on the computer that keeps it.";
 const MSG_DESKTOP_ONLY_FOLLOW_UP: &str =
     "Asking the grader a follow-up is only in PR Status on a desktop computer.";
 const MSG_DESKTOP_ONLY_PREPARE: &str =
@@ -267,8 +265,10 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             .map_err(api)
     }
 
-    /// Changes who can read a decision of the team's register. On any
-    /// device: it is the decider's word, like an answer.
+    /// Changes who can read a decision. Between the whole team and its
+    /// readers on any device: it is the decider's word, like an answer. To
+    /// or from this computer it is moved, which only a computer that keeps
+    /// decisions can do: a phone's hub has no register and refuses.
     pub async fn change_type(
         &self,
         id: DecisionId,
@@ -462,23 +462,6 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
     }
 
     // ---- Desktop only ----
-
-    /// Moves a local decision to the team register. Desktop only: it
-    /// is a step taken on the computer that keeps the decision.
-    pub async fn move_to_team(
-        &self,
-        id: DecisionId,
-        request: MoveToTeamRequest,
-    ) -> Result<DecisionResponse, ApiError> {
-        if !self.desktop {
-            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_MOVE));
-        }
-        self.hub()
-            .await?
-            .move_to_team(&id, request.expected_version)
-            .await
-            .map_err(api)
-    }
 
     /// Sends the person's question to the thread that graded the decision.
     /// Desktop only, and only while "This computer carries out decisions"
