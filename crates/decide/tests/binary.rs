@@ -348,6 +348,31 @@ fn should_work_as_an_agent_uses_it_against_the_real_service() {
         assert_eq!(refused.code, 3, "{verb}: {}", refused.stderr);
     }
 
+    // It closes a decision for the person who asked, in both registers,
+    // and only with a version and a reason.
+    let closing = FILING.replace("Which host should the service run on?", "Still needed?");
+    for (flag, name) in [("--team", "D-2"), ("--restricted", "L-2")] {
+        let filed = decide(&home, &["--json", "file", flag], &closing, &thread).json();
+        let id = filed["id"].as_str().unwrap();
+        assert_eq!(id, name);
+        let bare = decide(&home, &["withdraw", id, "--version", "1"], "", &thread);
+        assert_eq!(bare.code, 3, "{}", bare.stderr);
+        let args = ["withdraw", id, "--version", "9", "--reason", "It shipped."];
+        assert_eq!(decide(&home, &args, "", &thread).code, 1);
+        let args = ["withdraw", id, "--version", "1", "--reason", "It shipped."];
+        let closed = decide(&home, &args, "", &thread);
+        assert_eq!(closed.code, 0, "{}", closed.stderr);
+        let line = format!("Decision {id}, withdrawn: Still needed? (why: It shipped.)");
+        assert!(closed.stdout.contains(&line), "{}", closed.stdout);
+        let read = decide(&home, &["read", id], "", &[]);
+        assert!(
+            read.stdout.contains("Closed by an agent for sam on"),
+            "{}",
+            read.stdout
+        );
+        assert!(read.stdout.contains("(thread thr_e2e). Why: It shipped."));
+    }
+
     let status = decide(&home, &["status", "--json"], "", &[]).json();
     assert_eq!(status["state"], "connected");
     assert_eq!(status["device"]["kind"], "agent");
@@ -419,7 +444,7 @@ fn should_serve_mcp_on_standard_input_and_output() {
         .collect();
     assert_eq!(answers.len(), 4);
     assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 28);
+    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 31);
     assert_eq!(answers[2]["result"]["structuredContent"]["id"], "L-1");
     assert_eq!(answers[2]["result"]["isError"], false);
     assert_eq!(

@@ -2,7 +2,7 @@
 // colour only repeats it.
 
 import type { DraftKind, EpicStateKind, Level, QuestionState, RoadmapSource, Standing, Status } from "../types";
-import { LEVEL_LABEL, RESTRICTED_LABEL, statusText } from "../lib/text";
+import { CLOSED_BY_AGENT_TAG, LEVEL_LABEL, RESTRICTED_LABEL, statusText } from "../lib/text";
 import { SET_BY_AGENT_TAG, STANDING_LABEL } from "../lib/expectationText";
 import { QUESTION_STATE_LABEL } from "../lib/questionText";
 import { DRAFT_KIND_LABEL } from "../lib/meetingText";
@@ -71,6 +71,15 @@ export function SetByAgentTag({ title }: { title: string }) {
   return (
     <span className="dl-tag dl-agent" title={title}>
       {SET_BY_AGENT_TAG}
+    </span>
+  );
+}
+
+/** "Closed by an agent": the decider did not close it themselves. `title` says whose name it was closed in. */
+export function ClosedByAgentTag({ title }: { title: string }) {
+  return (
+    <span className="dl-tag dl-agent" title={title}>
+      {CLOSED_BY_AGENT_TAG}
     </span>
   );
 }

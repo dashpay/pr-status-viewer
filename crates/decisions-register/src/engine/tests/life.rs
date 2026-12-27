@@ -903,6 +903,7 @@ fn should_close_a_decision_and_cancel_its_grading() {
     let withdraw = WithdrawRequest {
         expected_version: first.decision.version,
         reason: Some("Answered in the pull request.".to_owned()),
+        thread: None,
     };
     refused(
         register.withdraw(&person("bob"), &first.decision.id, withdraw.clone(), at(1)),
@@ -952,6 +953,7 @@ fn should_close_a_decision_and_cancel_its_grading() {
             WithdrawRequest {
                 expected_version: withdrawn.decision.decision.version,
                 reason: None,
+                thread: None,
             },
             at(3),
         ),
@@ -962,6 +964,8 @@ fn should_close_a_decision_and_cancel_its_grading() {
     let replace = |by: &str| ReplaceRequest {
         expected_version: second.decision.version,
         by: did(by),
+        reason: None,
+        thread: None,
     };
     refused(
         register.replace(&person("sam"), &second.decision.id, replace("D-99"), at(4)),
@@ -991,6 +995,7 @@ fn should_close_a_decision_and_cancel_its_grading() {
             NotADecisionRequest {
                 expected_version: third.decision.version,
                 reason: Some("The thread could have chosen the name itself.".to_owned()),
+                thread: None,
             },
             at(5),
         )

@@ -7,6 +7,7 @@ import type {
   ActionKind,
   ActionView,
   Answer,
+  ClosedByAgent,
   Confidence,
   ConnectionState,
   Decision,
@@ -179,6 +180,20 @@ export function statusText(status: Status): string {
     default:
       return STATUS_LABEL[status.state];
   }
+}
+
+/** The mark on a decision an agent closed, on a row and on its page. */
+export const CLOSED_BY_AGENT_TAG = "Closed by an agent";
+
+/** Core's `ClosedByAgent::label`, with "you" for the viewer: "Closed by an agent for sam", "Closed by an agent for you". Null when a person closed it. */
+export function closedByAgentText(d: Pick<Decision, "decider" | "closedByAgent">, me: string | null = null): string | null {
+  if (!d.closedByAgent) return null;
+  return `${CLOSED_BY_AGENT_TAG} for ${sameLogin(d.decider, me) ? "you" : d.decider}`;
+}
+
+/** Where it came from, as core's `ClosedByAgent::suffix` and the thread: " on decide on Sam's Mac, in thread thr_1". Empty when neither is known. */
+export function closedByAgentSource(agent: ClosedByAgent): string {
+  return `${agent.computer ? ` on ${agent.computer}` : ""}${agent.thread ? `, in thread ${agent.thread}` : ""}`;
 }
 
 /** The letter the grader gave its own pick, or null when there is no grading. */

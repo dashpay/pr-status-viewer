@@ -1044,8 +1044,11 @@ impl Hub {
     }
 
     // ------------------------------------------------------------------
-    // Answering and closing. A person's: a hub opened for a tool for
-    // agents is refused each of these by the register it asks.
+    // Answering and closing. Answering, putting aside and settling drafts
+    // are a person's: a hub opened for a tool for agents is refused each of
+    // these by the register it asks. Withdrawing, replacing and "not a
+    // decision" are open to it within core's limits
+    // (`Decision::close_by_agent`), which the register holds it to.
 
     /// Records the decider's answer.
     pub async fn record_outcome(

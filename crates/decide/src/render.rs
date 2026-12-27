@@ -4,12 +4,12 @@
 use chrono::{DateTime, Utc};
 use decisions_client::Unavailable;
 use decisions_core::api::{DecisionView, EpicView, ExpectationView, QuestionView, RoadmapRunView};
-use decisions_core::decision::{DecisionOption, OptionEffort, Visibility};
+use decisions_core::decision::{ClosedByAgent, DecisionOption, OptionEffort, Visibility};
 use decisions_core::expectation::{
     About, Cause, Expectation, SetByAgent, Step as ExpectationStep,
     StepKind as ExpectationStepKind, Team, Trace,
 };
-use decisions_core::ids::Login;
+use decisions_core::ids::{Login, ThreadId};
 use decisions_core::job::{GradingJob, JobState};
 use decisions_core::link::{Direction, Effect, Link};
 use decisions_core::question::{Step as QuestionStep, StepKind as QuestionStepKind};
@@ -28,6 +28,38 @@ pub fn link_line(view: &DecisionView) -> String {
         "Decision {}: {}",
         view.decision.id,
         view.decision.question.trim()
+    )
+}
+
+/// The line an agent puts in its last message after closing a decision:
+/// `Decision D-12, withdrawn: <question> (why: <reason>)`.
+pub fn closed_link(view: &DecisionView) -> String {
+    let decision = &view.decision;
+    let why = decision
+        .closed_by_agent
+        .as_ref()
+        .map_or_else(String::new, |agent| {
+            format!(" (why: {})", flat(&agent.reason))
+        });
+    let status = status_words(&decision.status);
+    let mut letters = status.chars();
+    let status: String = letters.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(letters).collect()
+    });
+    format!(
+        "Decision {}, {status}: {}{why}",
+        decision.id,
+        decision.question.trim()
+    )
+}
+
+/// Who closed it, when an agent did: whose name it was in, where, and why.
+fn closed_by_line(decider: &Login, agent: &ClosedByAgent) -> String {
+    format!(
+        "{}{}. Why: {}",
+        ClosedByAgent::label(decider),
+        source(agent.computer.as_deref(), agent.thread.as_ref()),
+        flat(&agent.reason)
     )
 }
 
@@ -51,8 +83,13 @@ pub fn row(view: &DecisionView) -> String {
         Visibility::Team => "",
         Visibility::Restricted => "  [only on this computer]",
     };
+    let closed = if decision.closed_by_agent.is_some() {
+        "  [closed by an agent]"
+    } else {
+        ""
+    };
     format!(
-        "{}  {}  {}  {}  (decider {}){place}",
+        "{}  {}  {}  {}  (decider {}){place}{closed}",
         decision.id,
         status_words(&decision.status),
         view.level.label(),
@@ -125,6 +162,9 @@ pub fn decision(view: &DecisionView) -> String {
         view.level.label(),
         decision.decider
     ));
+    if let Some(agent) = &decision.closed_by_agent {
+        lines.push(closed_by_line(&decision.decider, agent));
+    }
     lines.push(match decision.visibility {
         Visibility::Team => "Kept in the team's register.".to_owned(),
         Visibility::Restricted => "Kept on this computer only (restricted).".to_owned(),
@@ -400,12 +440,10 @@ pub fn expectation_link_line(view: &ExpectationView) -> String {
     )
 }
 
-fn source(agent: &SetByAgent) -> String {
-    let computer = agent
-        .computer
-        .as_deref()
-        .map_or_else(String::new, |name| format!(" on {}", flat(name)));
-    match &agent.thread {
+/// Where an agent acted: " on decide on Sam's Mac (thread thr_1)".
+fn source(computer: Option<&str>, thread: Option<&ThreadId>) -> String {
+    let computer = computer.map_or_else(String::new, |name| format!(" on {}", flat(name)));
+    match thread {
         Some(thread) => format!("{computer} (thread {thread})"),
         None => computer,
     }
@@ -413,7 +451,11 @@ fn source(agent: &SetByAgent) -> String {
 
 fn speaker(by: &Login, agent: Option<&SetByAgent>) -> String {
     match agent {
-        Some(agent) => format!("{}{},", SetByAgent::through(by), source(agent)),
+        Some(agent) => format!(
+            "{}{},",
+            SetByAgent::through(by),
+            source(agent.computer.as_deref(), agent.thread.as_ref())
+        ),
         None => by.to_string(),
     }
 }
@@ -423,7 +465,7 @@ fn set_by_line(held: &Expectation) -> Option<String> {
     Some(format!(
         "{}{}.",
         SetByAgent::label(&held.expected_by),
-        source(agent)
+        source(agent.computer.as_deref(), agent.thread.as_ref())
     ))
 }
 

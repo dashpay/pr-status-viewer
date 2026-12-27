@@ -798,10 +798,26 @@ mod tests {
     #[test]
     fn should_agree_with_serde_on_the_fields_of_a_decision() {
         let schema = decision_schema();
-        let record = serde_json::to_value(graded(decision(1))).unwrap();
+        // Every field is written for one an agent closed; any other leaves
+        // out the mark and nothing else.
+        let mut held = graded(decision(1));
+        let by_a_person = keys_of(&serde_json::to_value(&held).unwrap());
+        held.closed_by_agent = Some(crate::decision::ClosedByAgent {
+            computer: Some("decide on Sam's Mac".to_owned()),
+            thread: None,
+            reason: "The release shipped without it.".to_owned(),
+        });
+        let record = serde_json::to_value(held).unwrap();
         assert_eq!(
             keys_of(&record),
             property_names(schema.as_object().unwrap())
+        );
+        let mut without_the_mark = keys_of(&record);
+        without_the_mark.retain(|key| key != "closedByAgent");
+        assert_eq!(by_a_person, without_the_mark);
+        assert_eq!(
+            keys_of(&record["closedByAgent"]),
+            property_names(schema["$defs"]["ClosedByAgent"].as_object().unwrap())
         );
         assert_eq!(
             keys_of(&record["options"][0]),

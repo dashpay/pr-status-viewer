@@ -77,11 +77,23 @@ export interface Decision {
   dueAt: string | null;
   visibility: Visibility;
   status: Status;
+  /** The agent that closed it in its decider's name, when one did. Absent while it is open and when a person closed it. */
+  closedByAgent?: ClosedByAgent | null;
   outcome: Outcome | null;
   grading: Grading | null;
   version: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** The agent that withdrew a decision, marked it "not a decision" or said another one replaced it, in its decider's name. */
+export interface ClosedByAgent {
+  /** The name of the device whose token made the call, such as "decide on Sam's Mac". */
+  computer: string | null;
+  /** The T3 Code thread the agent ran in, when it said. */
+  thread: ThreadId | null;
+  /** Why, as the agent wrote it. */
+  reason: string;
 }
 
 export interface Actor {
@@ -1321,16 +1333,24 @@ export interface ResumeRequest {
 export interface WithdrawRequest {
   expectedVersion: number;
   reason: string | null;
+  /** The thread that closes it, for a call from an agent's device. The app never sends one. */
+  thread?: ThreadId | null;
 }
 
 export interface ReplaceRequest {
   expectedVersion: number;
   by: DecisionId;
+  /** Why, for the history. An agent has to give one; the app does not ask for it. */
+  reason?: string | null;
+  /** The thread that closes it, for a call from an agent's device. The app never sends one. */
+  thread?: ThreadId | null;
 }
 
 export interface NotADecisionRequest {
   expectedVersion: number;
   reason: string | null;
+  /** The thread that closes it, for a call from an agent's device. The app never sends one. */
+  thread?: ThreadId | null;
 }
 
 export interface ActionsResponse {

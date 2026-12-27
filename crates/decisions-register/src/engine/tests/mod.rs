@@ -2,6 +2,7 @@
 
 mod access;
 mod agent;
+mod closing;
 pub(crate) mod expectations;
 mod feed;
 mod google;

@@ -1,7 +1,8 @@
 //! The tool itself: each command, on top of the client's hub.
 //!
 //! Nothing here answers a decision. The hub opens as an agent's device,
-//! which both registers refuse for an outcome.
+//! which both registers refuse for an outcome, and hold to core's limits
+//! when it closes a decision for its person.
 
 use std::future::Future;
 use std::num::NonZeroU64;
@@ -18,9 +19,10 @@ use decisions_core::api::{
     DeviceKind, DeviceToken, EditOptionRequest, Empty, EpicFilter, EpicView, ErrorCode,
     ExpectationFilter, ExpectationView, FileDecisionRequest, FileDraftRequest,
     FileExpectationRequest, FindDecisionsQuery, ListDecisionsQuery, ListExpectationsQuery,
-    ListOrder, ListQuestionsQuery, ListRoadmapRunsQuery, MoveExpectationRequest, Page,
-    QaCoverageQuery, QuestionFilter, ReadRoadmapQuery, RegradeRequest, RoadmapView, ScopeKind,
-    StatusFilter, UpdateDecisionRequest, VersionQuery,
+    ListOrder, ListQuestionsQuery, ListRoadmapRunsQuery, MoveExpectationRequest,
+    NotADecisionRequest, Page, QaCoverageQuery, QuestionFilter, ReadRoadmapQuery, RegradeRequest,
+    ReplaceRequest, RoadmapView, ScopeKind, StatusFilter, UpdateDecisionRequest, VersionQuery,
+    WithdrawRequest,
 };
 use decisions_core::decision::{DecisionOption, OptionSource, Visibility};
 use decisions_core::edit::FieldChange;
@@ -42,9 +44,9 @@ use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
 use crate::cli::{
-    CategoryCommand, Cli, Command, EpicCommand, ExampleKind, ExpectationCommand, Input, Involving,
-    LinkCommand, OptionCommand, OptionFields, QuestionCommand, RunCommand, SchemaKind, Search,
-    Show, TeamCommand, Where,
+    CategoryCommand, Cli, Closing, Command, EpicCommand, ExampleKind, ExpectationCommand, Input,
+    Involving, LinkCommand, OptionCommand, OptionFields, QuestionCommand, RunCommand, SchemaKind,
+    Search, Show, TeamCommand, Where,
 };
 use crate::guide::{GUIDE, example_filing};
 use crate::keys::{draft_key, expectation_key, filing_key};
@@ -177,6 +179,17 @@ pub struct TextSearch {
     pub limit: Option<u32>,
 }
 
+/// The three ways to close a decision without an answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CloseAs {
+    /// Take it back.
+    Withdrawn,
+    /// It was a choice that did not need a person.
+    NotADecision,
+    /// This decision took its place.
+    ReplacedBy(DecisionId),
+}
+
 /// How many pages of [`MAX_PAGE_SIZE`] records `expectation find` and
 /// `question find` read at most, newest first.
 pub const FIND_PAGES: usize = 10;
@@ -229,6 +242,37 @@ pub(crate) fn move_receipt(view: &ExpectationView, kind: MoveKind) -> Output {
             "Made the move \"{label}\" on {id}, in {by}'s name. {mark}\n{status}\nPut this line in your last message, so {by} knows what was done in their name:\n{link}"
         ),
         json!({"moved":true,"id":id,"move":kind,"version":held.version,"markedAsAgent":marked,"link":link,"expectation":view}),
+    )
+}
+
+/// What closing a decision prints. As for a move, a missing mark is a
+/// warning after success.
+pub(crate) fn close_receipt(view: &DecisionView) -> Output {
+    let held = &view.decision;
+    let (id, decider) = (&held.id, &held.decider);
+    let marked = held.closed_by_agent.is_some();
+    let mark = if marked {
+        "It is marked as closed by an agent.".to_owned()
+    } else {
+        format!(
+            "Warning: the register did not mark it as closed by an agent. Tell {decider} in your last message."
+        )
+    };
+    let link = render::closed_link(view);
+    Output::new(
+        format!(
+            "Closed {id} in {decider}'s name. Status: {}. {mark} It cannot be opened again, and nobody who waits on it is told.\nPut this line in your last message, so {decider} knows what was closed in their name:\n{link}",
+            render::status_words(&held.status)
+        ),
+        json!({
+            "closed": true,
+            "id": id,
+            "status": held.status.kind(),
+            "version": held.version,
+            "markedAsAgent": marked,
+            "link": link,
+            "decision": view,
+        }),
     )
 }
 
@@ -573,6 +617,13 @@ impl App {
                     text.join(" ")
                 };
                 self.comment(&id, &text, comment_kind(reply)).await
+            }
+            Command::Withdraw { id, close } => self.close(&id, CloseAs::Withdrawn, close).await,
+            Command::NotADecision { id, close } => {
+                self.close(&id, CloseAs::NotADecision, close).await
+            }
+            Command::Replace { id, by, close } => {
+                self.close(&id, CloseAs::ReplacedBy(by), close).await
             }
             Command::Draft {
                 thread,
@@ -1449,6 +1500,113 @@ impl App {
         Ok(Output::new(said, json!({ "event": comment.event })))
     }
 
+    /// Checks that a call to the service goes out as this person's agent.
+    /// `DECISIONS_TOKEN` can put another token in the place of the one
+    /// `decide setup` checked: with a person's own, the register would
+    /// neither hold the call to an agent's limits nor mark it. `what` names
+    /// the step ("this move"), and `failed` words a service that did not
+    /// say who the token belongs to.
+    async fn check_sender(
+        &self,
+        hub: &Hub,
+        what: &str,
+        failed: fn(HubError) -> Failure,
+    ) -> Result<(), Failure> {
+        let connection = hub.check_connection().await;
+        let Some(me) = connection.me else {
+            return Err(failed(HubError::Unavailable(
+                decisions_client::Unavailable {
+                    state: connection.state,
+                    message: connection.message.unwrap_or_default(),
+                },
+            )));
+        };
+        if !me
+            .device
+            .is_some_and(|device| device.kind == DeviceKind::Agent)
+        {
+            return Err(Failure::not_set_up(format!(
+                "The token in use belongs to a person's own device, so {what} would not be marked as an agent's. Nothing was sent. Give the tool an agent token: check DECISIONS_TOKEN, or run `decide setup`.",
+            )));
+        }
+        if &me.login != hub.login() {
+            return Err(Failure::not_set_up(format!(
+                "The token in use belongs to {}, and this tool is set up for {}. Nothing was sent. Check DECISIONS_TOKEN, or run `decide setup`.",
+                me.login,
+                hub.login()
+            )));
+        }
+        Ok(())
+    }
+
+    /// `decide withdraw`, `decide not-a-decision` and `decide replace`:
+    /// closes a decision in the name of the person the tool works for, at
+    /// the version that was read. It is sent once and never again at a
+    /// newer version: a decision that changed may be one to keep. The
+    /// register says which decisions an agent may close, and marks it.
+    pub async fn close(&self, id: &DecisionId, how: CloseAs, close: Closing) -> Outcome {
+        if let CloseAs::ReplacedBy(by) = &how
+            && id.store() == StoreKind::Service
+            && by.store() != StoreKind::Service
+        {
+            // Core refuses it too. Here nothing about a restricted decision
+            // is sent, the reason included.
+            return Err(Failure::bad_input(format!(
+                "{by} is kept only on this computer. Name a decision in the team's register, such as D-15. Nothing was sent."
+            )));
+        }
+        let hub = self.hub().await?;
+        if id.store() == StoreKind::Service {
+            // This computer's register is always opened as an agent's.
+            self.check_sender(&hub, "closing it", Failure::from).await?;
+        }
+        let expected_version = close.version.get();
+        let reason = Some(close.reason);
+        let thread = self.thread();
+        let closed = match how {
+            CloseAs::Withdrawn => {
+                hub.withdraw(
+                    id,
+                    WithdrawRequest {
+                        expected_version,
+                        reason,
+                        thread,
+                    },
+                )
+                .await?
+            }
+            CloseAs::NotADecision => {
+                hub.not_a_decision(
+                    id,
+                    NotADecisionRequest {
+                        expected_version,
+                        reason,
+                        thread,
+                    },
+                )
+                .await?
+            }
+            CloseAs::ReplacedBy(by) => {
+                if by.store() != id.store() {
+                    // A register checks that `by` is there only among its
+                    // own decisions, and this cannot be taken back.
+                    hub.read(&by).await?;
+                }
+                hub.replace(
+                    id,
+                    ReplaceRequest {
+                        expected_version,
+                        by,
+                        reason,
+                        thread,
+                    },
+                )
+                .await?
+            }
+        };
+        Ok(close_receipt(&closed.decision))
+    }
+
     /// `decide regrade`: asks for a decision to be graded, the first time
     /// or again, on a computer of the person this tool is signed in as. The
     /// decision stays with its decider while it is graded.
@@ -1817,32 +1975,8 @@ impl App {
                 "{decision} is kept only on this computer. Name a decision in the team's register, such as D-15."
             )));
         }
-        // The environment can override the token checked at setup.
         let hub = self.hub().await?;
-        let connection = hub.check_connection().await;
-        let Some(me) = connection.me else {
-            return Err(team_only(HubError::Unavailable(
-                decisions_client::Unavailable {
-                    state: connection.state,
-                    message: connection.message.unwrap_or_default(),
-                },
-            )));
-        };
-        if !me
-            .device
-            .is_some_and(|device| device.kind == DeviceKind::Agent)
-        {
-            return Err(Failure::not_set_up(
-                "The token in use belongs to a person's own device, so this move would not be marked as an agent's. Nothing was sent. Give the tool an agent token: check DECISIONS_TOKEN, or run `decide setup`.",
-            ));
-        }
-        if &me.login != hub.login() {
-            return Err(Failure::not_set_up(format!(
-                "The token in use belongs to {}, and this tool is set up for {}. Nothing was sent. Check DECISIONS_TOKEN, or run `decide setup`.",
-                me.login,
-                hub.login()
-            )));
-        }
+        self.check_sender(&hub, "this move", team_only).await?;
         let kind = movement.kind();
         let moved = hub
             .move_expectation(

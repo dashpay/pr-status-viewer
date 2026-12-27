@@ -275,7 +275,8 @@ async fn should_let_an_agents_token_file_and_never_answer_over_http() {
     assert_eq!(graded.decision.decision.status, Status::NeedsYou);
     let version = graded.decision.decision.version;
 
-    // It can never answer, hand the decision on, or close it.
+    // It can never answer it or hand it on, and closes it only with a
+    // reason.
     let outcome = RecordOutcomeRequest {
         expected_version: version,
         answer: Answer::option(OptionId::parse("A").unwrap()),
@@ -301,16 +302,23 @@ async fn should_let_an_agents_token_file_and_never_answer_over_http() {
         .send(app)
         .await;
     assert_eq!(handed.status, StatusCode::FORBIDDEN);
+    for path in ["withdraw", "not-a-decision"] {
+        let reply = post(&format!("/api/v1/decisions/D-1/{path}"))
+            .bearer(&agent)
+            .json(&serde_json::json!({"expectedVersion": version, "reason": null}))
+            .send(app)
+            .await;
+        assert_eq!(reply.error().code, ErrorCode::InvalidInput, "{path}");
+        assert_eq!(reply.error().problems[0].field, "reason");
+    }
     for (verb, path, body) in [
         (
             Method::POST,
-            "/api/v1/decisions/D-1/withdraw",
-            serde_json::json!({"expectedVersion": version, "reason": null}),
-        ),
-        (
-            Method::POST,
-            "/api/v1/decisions/D-1/not-a-decision",
-            serde_json::json!({"expectedVersion": version, "reason": null}),
+            "/api/v1/decisions/D-1/defer",
+            serde_json::json!({
+                "expectedVersion": version,
+                "until": {"kind": "event", "name": "the release"},
+            }),
         ),
         (
             Method::POST,
@@ -353,6 +361,82 @@ async fn should_let_an_agents_token_file_and_never_answer_over_http() {
     let devices: DevicesResponse = get("/api/v1/devices").bearer(&own).send(app).await.json();
     let kinds: Vec<DeviceKind> = devices.devices.iter().map(|device| device.kind).collect();
     assert_eq!(kinds, vec![DeviceKind::Agent, DeviceKind::Person]);
+}
+
+#[tokio::test]
+async fn should_let_an_agents_token_close_its_persons_decision_over_http() {
+    let service = service(Options::default());
+    let app = &service.app;
+    let agent = service.agent_token("sam", "decide on Sam's Mac");
+    let anas = service.agent_token("ana", "decide on Ana's Mac");
+    let own = service.token("sam", "Sam's Mac");
+    for name in ["host", "region", "cache", "queue"] {
+        let filed = post("/api/v1/decisions")
+            .bearer(&anas)
+            .json(&file_request(name, filing()))
+            .send(app)
+            .await;
+        assert_eq!(filed.status, StatusCode::OK, "{}", filed.text());
+    }
+    let body = |reason: &str| {
+        serde_json::json!({
+            "expectedVersion": 1,
+            "reason": reason,
+            "thread": "thr_agent-1",
+            // Nobody can say who closed it: the service reads that from
+            // the token.
+            "closedByAgent": {"computer": "Someone else's", "thread": null, "reason": "No."},
+        })
+    };
+
+    // Ana's tool filed them, and sam decides them.
+    let reply = post("/api/v1/decisions/D-2/withdraw")
+        .bearer(&anas)
+        .json(&body("Old."))
+        .send(app)
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert_eq!(reply.error().code, ErrorCode::NotTheDecider);
+
+    let mut replace = body("Settled there.");
+    replace["by"] = serde_json::json!("D-1");
+    for (path, body, status) in [
+        (
+            "/api/v1/decisions/D-2/withdraw",
+            body("Settled there."),
+            Status::Withdrawn,
+        ),
+        (
+            "/api/v1/decisions/D-3/not-a-decision",
+            body("Settled there."),
+            Status::NotADecision,
+        ),
+        (
+            "/api/v1/decisions/D-4/replace",
+            replace,
+            Status::Replaced {
+                by: "D-1".parse().unwrap(),
+            },
+        ),
+    ] {
+        let closed: DecisionResponse = post(path).bearer(&agent).json(&body).send(app).await.json();
+        let closed = closed.decision.decision;
+        assert_eq!(closed.status, status);
+        let mark = closed.closed_by_agent.unwrap();
+        assert_eq!(mark.computer.as_deref(), Some("decide on Sam's Mac"));
+        assert_eq!(mark.thread.unwrap().as_str(), "thr_agent-1");
+        assert_eq!(mark.reason, "Settled there.");
+    }
+
+    // The same body from sam's own device leaves no mark.
+    let closed: DecisionResponse = post("/api/v1/decisions/D-1/withdraw")
+        .bearer(&own)
+        .json(&body("Old."))
+        .send(app)
+        .await
+        .json();
+    assert_eq!(closed.decision.decision.status, Status::Withdrawn);
+    assert_eq!(closed.decision.decision.closed_by_agent, None);
 }
 
 #[tokio::test]

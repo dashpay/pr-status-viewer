@@ -70,6 +70,37 @@
       "pattern": "^[^\\s/]{1,200}$",
       "type": "string"
     },
+    "ClosedByAgent": {
+      "description": "The agent that withdrew a decision, marked it \"not a decision\" or said another one replaced it, in its decider's name ([`Decision::close_by_agent`]).",
+      "properties": {
+        "computer": {
+          "description": "The name of the device whose token made the call, for people to read, such as \"decide on Sam's Mac\". `None` when the call came without one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "Why it was closed, as the agent wrote it. Never empty.",
+          "type": "string"
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The T3 Code thread the agent ran in, when it said. The register takes the agent's word for it."
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
     "CommitSha": {
       "description": "A git commit id: 7 to 64 hexadecimal digits. Equal without regard to letter case. Use the full id whenever it is known: a short id is not equal to the full one.",
       "pattern": "^[0-9A-Fa-f]{7,64}$",
@@ -1380,6 +1411,17 @@
     "cannotBeUndone": {
       "description": "Set for consensus rules, anything a shipped protocol version selects, public interfaces, cryptography and fees. Separate from importance.",
       "type": "boolean"
+    },
+    "closedByAgent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ClosedByAgent"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The agent that closed it in its decider's name, when one did. Absent while it is open, when a person closed it, and on every decision kept before agents could close one. The register fills it in from the call: nothing a caller sends can leave it out."
     },
     "createdAt": {
       "description": "When it was filed.",

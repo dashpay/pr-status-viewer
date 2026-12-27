@@ -290,6 +290,7 @@ mod tests {
                 &WithdrawRequest {
                     expected_version: 3,
                     reason: Some("Filed twice.".to_owned()),
+                    thread: None,
                 },
             )
             .await

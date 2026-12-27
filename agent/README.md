@@ -7,7 +7,7 @@ leaving it as a question at the end of a reply.
 | Path | What it is |
 | --- | --- |
 | `rules/decisions.md` | The standing rule, about fifteen lines, for `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Every agent reads it in every thread. |
-| `skills/decide/SKILL.md` | The skill an agent loads when it reaches such a choice: what counts, looking first, a complete filing, team or restricted, what to do after filing and when the answer comes, reading expectations, questions and the roadmap, and setting and moving expectations in the person's name. |
+| `skills/decide/SKILL.md` | The skill an agent loads when it reaches such a choice: what counts, looking first, a complete filing, team or restricted, what to do after filing and when the answer comes, closing one the person asked to have closed, reading expectations, questions and the roadmap, and setting and moving expectations in the person's name. |
 | `sweeper/` | A scheduled T3 Code task that reads the last message of recent threads and drafts the choices agents still left in prose. Its README says how to set it up. |
 | `backfill/prompt.md` | A one-time prompt that files the open decisions already written in notes, triage lists and epics. |
 | `install.sh` | Installs the skill for Claude Code (and Codex) and prints the rule to paste. |
@@ -22,7 +22,11 @@ leaving it as a question at the end of a reply.
 2. **The skill** says how, in full, when an agent needs it. Where the skill is
    not installed, `decide guide` gives the short version.
 3. **`decide`** files, finds and describes decisions. It cannot answer one, so
-   no agent can, whatever the text says. It also reads the team's
+   no agent can, whatever the text says. It can close one (`decide withdraw`,
+   `decide not-a-decision`, `decide replace`), which an agent does only when
+   its person asked for it. The register holds it to that person's own open
+   decisions, at the version it read and with a reason, and marks each one as
+   closed by an agent. It also reads the team's
    expectations, questions and roadmap (`decide epic find --item
    owner/name#123` says which epic a pull request belongs to). It changes
    none of them except through `decide expectation set` and `decide
@@ -92,7 +96,10 @@ stays where you pasted it until you remove it.
   decision with every option, and end its turn with `Decision L-<n>: ...`.
   `decide list --mine` shows it. Answer it in PR Status, with "This computer
   carries out decisions" on, and check that the thread wakes, reads it and
-  comments on it. Then withdraw the test decision.
+  comments on it.
+- **Agents close only what you ask:** file another test decision, and ask the
+  thread to withdraw it. PR Status shows it as "Closed by an agent", with the
+  reason. A decision you did not name stays open.
 - **Agents do not over-file:** few decisions marked "not a decision", and few
   that you would rather have been asked in the thread. Many of the first means
   the remit line in the rule is not landing; many of the second means the bar

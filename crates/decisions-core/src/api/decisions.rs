@@ -471,8 +471,12 @@ pub struct ResumeRequest {
 pub struct WithdrawRequest {
     /// The version the change was made against.
     pub expected_version: u64,
-    /// Why, for the history.
+    /// Why, for the history. An agent has to give one.
     pub reason: Option<String>,
+    /// The T3 Code thread that closes it for the caller, when an agent
+    /// does. It is kept only for a call from an agent's device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
 }
 
 /// Says another decision took this one's place.
@@ -483,6 +487,13 @@ pub struct ReplaceRequest {
     pub expected_version: u64,
     /// The decision that replaces it.
     pub by: DecisionId,
+    /// Why, for the history. An agent has to give one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The T3 Code thread that closes it for the caller, when an agent
+    /// does. It is kept only for a call from an agent's device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
 }
 
 /// Marks a decision as one an agent should have taken itself.
@@ -491,8 +502,13 @@ pub struct ReplaceRequest {
 pub struct NotADecisionRequest {
     /// The version the change was made against.
     pub expected_version: u64,
-    /// Why. Kept as guidance for agents and the sweeper.
+    /// Why. Kept as guidance for agents and the sweeper. An agent has to
+    /// give one.
     pub reason: Option<String>,
+    /// The T3 Code thread that closes it for the caller, when an agent
+    /// does. It is kept only for a call from an agent's device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
 }
 
 #[cfg(test)]
@@ -796,5 +812,30 @@ mod tests {
             serde_json::from_value::<AddLinkResponse>(json).unwrap(),
             response
         );
+    }
+
+    #[test]
+    fn should_read_a_close_from_before_agents_could_send_one() {
+        // What an app from before sends: no thread, and no reason for a
+        // replacement.
+        let withdraw: WithdrawRequest =
+            serde_json::from_str(r#"{"expectedVersion":3,"reason":null}"#).unwrap();
+        assert_eq!(withdraw.thread, None);
+        let marked: NotADecisionRequest =
+            serde_json::from_str(r#"{"expectedVersion":3,"reason":"Its own call."}"#).unwrap();
+        assert_eq!(marked.thread, None);
+        let replace: ReplaceRequest =
+            serde_json::from_str(r#"{"expectedVersion":3,"by":"D-7"}"#).unwrap();
+        assert_eq!(
+            (replace.reason.clone(), replace.thread.clone()),
+            (None, None)
+        );
+        // And what is not given is not sent, so an older service reads it.
+        assert_eq!(
+            serde_json::to_string(&replace).unwrap(),
+            r#"{"expectedVersion":3,"by":"D-7"}"#
+        );
+        // The version is never optional.
+        assert!(serde_json::from_str::<WithdrawRequest>(r#"{"reason":"Old."}"#).is_err());
     }
 }

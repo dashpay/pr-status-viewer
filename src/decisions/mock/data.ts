@@ -598,6 +598,8 @@ export function mockData(now: number): MockData {
   });
   const d7 = base("D-7", "Should the test helper be renamed?", "An agent asked; it is its own call.", { state: "notADecision" }, 24 * 11, {
     options: closedOptions,
+    // Its decider asked an agent to clear out what needed nobody.
+    closedByAgent: { computer: "decide on Sam's Mac", thread: "thr_cleanup", reason: "The name is the agent's own call. Nothing waits on it." },
   });
   const d6 = base("D-6", "Should the decisions service run on the Mac Studio?", "It decided who could reach the register.", { state: "replaced", by: "D-14" }, 24 * 10, {
     project: "dashpay/pr-status-viewer",
@@ -724,7 +726,17 @@ export function mockData(now: number): MockData {
   events.push(event("D-17", MOCK_VIEWER, 2, "gradingRequested", "Asked for a grading."));
   events.push(event("D-19", MOCK_VIEWER, 30, "deferred", "Deferred until the 5.2 release."));
   events.push(event("D-8", MOCK_VIEWER, 24 * 11, "withdrawn", "Withdrew the decision."));
-  events.push(event("D-7", MOCK_VIEWER, 24 * 10, "notADecision", "Marked as not a decision."));
+  events.push(
+    event(
+      "D-7",
+      MOCK_VIEWER,
+      24 * 10,
+      "notADecision",
+      `Marked as not a decision, through an agent on ${d7.closedByAgent!.computer}. ${d7.closedByAgent!.reason}`,
+      { reason: d7.closedByAgent!.reason, closedByAgent: { computer: d7.closedByAgent!.computer, thread: d7.closedByAgent!.thread } },
+      d7.closedByAgent!.thread,
+    ),
+  );
   events.push(event("D-6", MOCK_VIEWER, 24 * 2, "replaced", "Replaced by D-14."));
   const comment = "The rename also touches the JS SDK's wrapper, one line there too.";
   events.push(event("D-12", "lklimek", 3, "commented", comment, { text: comment }));

@@ -77,6 +77,21 @@ After filing
 - You cannot answer a decision with this tool, and you must not act as if one
   was answered. Only its decider answers it.
 
+Closing a decision
+- Close one only when your person asked for it, for that one or for a
+  clean-up they told you to do. Never on your own judgment, never to answer
+  one, and never to get around waiting. If they told you their answer in
+  chat, do not close it: ask them to record it in PR Status.
+- It must be theirs to decide and still open. Read it first, and use the
+  version you read. It cannot be opened again, and nobody who waits on it is
+  told:
+  decide withdraw D-12 --version 3 --reason \"<why>\"  (no longer matters)
+  decide not-a-decision D-12 --version 3 --reason \"<why>\"  (needed nobody)
+  decide replace D-12 --by D-15 --version 3 --reason \"<why>\"
+- The team reads the reason of a team decision: nothing restricted in it.
+- On version_conflict read again: it may be one to keep now. Put the line
+  the tool prints for each one in your last message.
+
 Expectations, questions and the roadmap
 - You can read them: decide expectation list, decide epic whats-left R-3,
   decide epic qa R-3 (what QA last showed of it), decide run read run_4,
@@ -271,6 +286,21 @@ mod tests {
         assert!(GUIDE.contains("End your turn."));
         assert!(GUIDE.contains("Do not wait in a loop"));
         assert!(GUIDE.contains("You cannot answer a decision with this tool"));
+        // Closing one is for a person who asked, and never an answer.
+        for phrase in [
+            "Close one only when your person asked for it",
+            "Never on your own judgment, never to answer",
+            "never to get around waiting",
+            "ask them to record it in PR Status",
+            "theirs to decide and still open",
+            "cannot be opened again",
+            "decide withdraw D-12 --version 3 --reason",
+            "decide not-a-decision D-12 --version 3 --reason",
+            "decide replace D-12 --by D-15 --version 3 --reason",
+            "nothing restricted in it",
+        ] {
+            assert!(GUIDE.contains(phrase), "{phrase}");
+        }
         assert!(GUIDE.contains("decide epic find --item"));
         assert!(GUIDE.contains("decide expectation set --of <login> --due"));
         assert!(GUIDE.contains("marked as set by an agent"));
@@ -294,9 +324,9 @@ mod tests {
 
     #[test]
     fn should_keep_the_guide_short_and_plain() {
-        // Allow room for when a move is authorised and how to handle a lost answer.
+        // Allow room for when closing or a move is authorised and how to handle a lost answer.
         let lines = GUIDE.lines().count();
-        assert!((35..=101).contains(&lines), "{lines} lines");
+        assert!((35..=119).contains(&lines), "{lines} lines");
         assert!(GUIDE.lines().all(|line| line.chars().count() <= 80));
         assert!(!GUIDE.contains('\u{2014}'));
         assert!(GUIDE.is_ascii());

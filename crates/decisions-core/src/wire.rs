@@ -221,6 +221,7 @@ fn example_decision() -> Decision {
         due_at: Some(at(0) + TimeDelta::days(14)),
         visibility: Visibility::Team,
         status: Status::NeedsYou,
+        closed_by_agent: None,
         outcome: None,
         grading: Some(Grading {
             report: example_report(),

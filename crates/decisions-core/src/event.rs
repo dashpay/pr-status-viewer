@@ -6,9 +6,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, ActionPlan};
-use crate::decision::{Actor, Decision};
+use crate::decision::{Actor, ClosedByAgent, Decision};
 use crate::grading::Grading;
-use crate::ids::{DecisionId, EventId, OptionId};
+use crate::ids::{DecisionId, EventId, Login, OptionId};
 use crate::limits::MAX_EVENT_SUMMARY_CHARS;
 use crate::outcome::Outcome;
 use crate::status::{DeferUntil, Status};
@@ -379,6 +379,42 @@ impl Event {
         };
         Self::new(id, decision.clone(), who, at, kind, summary)
     }
+
+    /// An agent closed the decision in `decider`'s name
+    /// ([`Decision::close_by_agent`]). The kind and the words are those of
+    /// the same move by a person ([`Event::status_changed`]), and the line
+    /// goes on to say that it was an agent, on which device, and why:
+    /// "Withdrew the decision, through an agent on decide on Sam's Mac.
+    /// Answered in the pull request." The actor is the person with the
+    /// agent's thread. The whole reason is `detail.reason`, as for a
+    /// person, and the device and thread are `detail.closedByAgent`.
+    pub fn closed_by_agent(
+        id: EventId,
+        decision: &DecisionId,
+        decider: &Login,
+        at: DateTime<Utc>,
+        from: &Status,
+        to: &Status,
+        agent: &ClosedByAgent,
+    ) -> Self {
+        let who = Actor {
+            login: decider.clone(),
+            thread: agent.thread.clone(),
+        };
+        let moved = Self::status_changed(id, decision, who, at, from, to);
+        let summary = format!(
+            "{}, through an agent{}. {}",
+            moved.summary.trim_end_matches('.'),
+            agent.suffix(),
+            agent.reason.trim()
+        );
+        Self::new(moved.id, moved.decision, moved.who, at, moved.kind, summary).with_detail(
+            serde_json::json!({
+                "reason": agent.reason,
+                "closedByAgent": { "computer": agent.computer, "thread": agent.thread },
+            }),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -563,6 +599,73 @@ mod tests {
                 "Marked as not a decision.".to_owned()
             )
         );
+    }
+
+    #[test]
+    fn should_say_that_an_agent_closed_it_where_and_why() {
+        let decision = DecisionId::service(1);
+        let agent = ClosedByAgent {
+            computer: Some("decide on Sam's Mac".to_owned()),
+            thread: Some(thread("thr_1")),
+            reason: "The release shipped without it.".to_owned(),
+        };
+        let close = |to: Status, agent: &ClosedByAgent| {
+            Event::closed_by_agent(
+                id("e4"),
+                &decision,
+                &login("sam"),
+                at(3),
+                &Status::NeedsYou,
+                &to,
+                agent,
+            )
+        };
+        let withdrawn = close(Status::Withdrawn, &agent);
+        assert_eq!(withdrawn.kind, EventKind::Withdrawn);
+        assert_eq!(withdrawn.at, at(3));
+        assert_eq!(withdrawn.who, Actor::thread(login("sam"), thread("thr_1")));
+        assert_eq!(
+            withdrawn.summary,
+            "Withdrew the decision, through an agent on decide on Sam's Mac. The release shipped without it."
+        );
+        assert_eq!(
+            withdrawn.detail,
+            Some(serde_json::json!({
+                "reason": "The release shipped without it.",
+                "closedByAgent": { "computer": "decide on Sam's Mac", "thread": "thr_1" },
+            }))
+        );
+        // Without a device's name or a thread it still says it was an agent.
+        let nowhere = ClosedByAgent {
+            computer: None,
+            thread: None,
+            ..agent.clone()
+        };
+        let marked = close(Status::NotADecision, &nowhere);
+        assert_eq!(marked.kind, EventKind::NotADecision);
+        assert_eq!(marked.who, sam());
+        assert_eq!(
+            marked.summary,
+            "Marked as not a decision, through an agent. The release shipped without it."
+        );
+        let by = DecisionId::service(9);
+        let replaced = close(Status::Replaced { by }, &agent);
+        assert_eq!(replaced.kind, EventKind::Replaced);
+        assert!(
+            replaced
+                .summary
+                .starts_with("Replaced by D-9, through an agent on decide on Sam's Mac."),
+            "{}",
+            replaced.summary
+        );
+        // A long reason is cut in the line and whole in the detail.
+        let long = ClosedByAgent {
+            reason: "x".repeat(500),
+            ..agent
+        };
+        let cut = close(Status::Withdrawn, &long);
+        assert_eq!(cut.summary.chars().count(), MAX_EVENT_SUMMARY_CHARS);
+        assert_eq!(cut.detail.unwrap()["reason"], long.reason);
     }
 
     #[test]

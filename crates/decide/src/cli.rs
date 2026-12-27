@@ -1,10 +1,12 @@
 //! The command line: what `decide` can be asked.
 //!
 //! There is no command here that answers a decision, confirms what an
-//! answer runs, puts a decision aside, closes one or settles an inbox
-//! draft, and none may be added: those are a person's. A test walks this
-//! list and fails on a name that sounds like one. Expectation moves are
-//! values of one command, never commands that could answer a decision.
+//! answer runs, puts a decision aside or settles an inbox draft, and none
+//! may be added: those are a person's. A test walks this list and fails on
+//! a name that sounds like one. Three commands close a decision without an
+//! answer, for a person who asked for it: `withdraw`, `not-a-decision` and
+//! `replace`. Expectation moves are values of one command, never commands
+//! that could answer a decision.
 
 use std::num::NonZeroU64;
 use std::path::PathBuf;
@@ -30,6 +32,8 @@ Exit codes:
 
 Start with `decide guide`. This tool files decisions and describes them. It
 cannot answer one: only the decider can, in PR Status or on the web page.
+It can close one your person decides, only when they asked for it (`decide
+withdraw`, `decide not-a-decision`, `decide replace`).
 It can set an expectation in your person's name (`decide expectation set`)
 or move one when they told you to (`decide expectation move`).
 Questions and the roadmap are read only.";
@@ -180,6 +184,36 @@ pub enum Command {
         #[arg(required = true, value_name = "TEXT")]
         text: Vec<String>,
     },
+    /// Take back a decision that no longer matters, in your person's name
+    /// and only when they asked for it. It cannot be opened again
+    Withdraw {
+        /// The decision's id, such as D-12 or L-3
+        id: DecisionId,
+        /// How it is closed.
+        #[command(flatten)]
+        close: Closing,
+    },
+    /// Close a choice that did not need a person, in your person's name and
+    /// only when they asked for it. It cannot be opened again
+    NotADecision {
+        /// The decision's id, such as D-12 or L-3
+        id: DecisionId,
+        /// How it is closed.
+        #[command(flatten)]
+        close: Closing,
+    },
+    /// Say that another decision took this one's place, in your person's
+    /// name and only when they asked for it. It cannot be opened again
+    Replace {
+        /// The decision that is closed, such as D-12 or L-3
+        id: DecisionId,
+        /// The decision that takes its place. It stays as it is
+        #[arg(long, value_name = "D-N|L-N")]
+        by: DecisionId,
+        /// How it is closed.
+        #[command(flatten)]
+        close: Closing,
+    },
     /// Put a draft in the inbox: a decision found written in prose
     Draft {
         /// The thread whose message it was found in
@@ -271,6 +305,17 @@ pub enum Command {
     Guide,
     /// Run as an MCP server on standard input and output
     Mcp,
+}
+
+/// What closing a decision takes, whichever way it is closed.
+#[derive(Debug, Clone, Args)]
+pub struct Closing {
+    /// The version you read before closing it, as `decide read` shows it
+    #[arg(long, value_name = "N")]
+    pub version: NonZeroU64,
+    /// Why, in a sentence. It shows on the decision and in its history
+    #[arg(long, value_name = "TEXT")]
+    pub reason: String,
 }
 
 /// The fields of an option, as flags.
@@ -1247,6 +1292,9 @@ mod tests {
                 "link add",
                 "link remove",
                 "comment",
+                "withdraw",
+                "not-a-decision",
+                "replace",
                 "draft",
                 "regrade",
                 "gradings",
@@ -1303,12 +1351,49 @@ mod tests {
         }
         // And asking for one is refused as an unknown command.
         for attempt in [
-            "outcome", "answer", "choose", "confirm", "defer", "resume", "withdraw", "replace",
-            "dismiss", "close",
+            "outcome", "answer", "choose", "confirm", "defer", "resume", "dismiss", "close",
         ] {
             assert!(parse(&[attempt, "D-12"]).is_err(), "{attempt}");
             assert!(parse(&[attempt]).is_err(), "{attempt}");
         }
+    }
+
+    #[test]
+    fn should_close_a_decision_only_at_a_version_and_with_a_reason() {
+        let whole = ["D-12", "--version", "3", "--reason", "It shipped."];
+        for name in ["withdraw", "not-a-decision"] {
+            let args: Vec<&str> = std::iter::once(name).chain(whole).collect();
+            match parse(&args).unwrap().command {
+                Command::Withdraw { id, close } | Command::NotADecision { id, close } => {
+                    assert_eq!(id.as_str(), "D-12");
+                    assert_eq!(close.version.get(), 3);
+                    assert_eq!(close.reason, "It shipped.");
+                }
+                other => panic!("{other:?}"),
+            }
+            assert!(parse(&[name, "D-12", "--version", "3"]).is_err());
+            assert!(parse(&[name, "D-12", "--reason", "It shipped."]).is_err());
+            assert!(parse(&[name, "D-12", "--version", "0", "--reason", "x"]).is_err());
+            assert!(parse(&[name, "E-7", "--version", "3", "--reason", "x"]).is_err());
+        }
+        let Command::Replace { id, by, close } = parse(&[
+            "replace",
+            "L-3",
+            "--by",
+            "D-12",
+            "--version",
+            "3",
+            "--reason",
+            "x",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("replace");
+        };
+        assert_eq!((id.as_str(), by.as_str()), ("L-3", "D-12"));
+        assert_eq!(close.version.get(), 3);
+        assert!(parse(&["replace", "D-3", "--version", "3", "--reason", "x"]).is_err());
     }
 
     #[test]

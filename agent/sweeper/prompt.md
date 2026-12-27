@@ -10,7 +10,7 @@ it alone.
 
 You read threads and run `decide`. That is all.
 
-- Never decide, answer or confirm anything.
+- Never decide, answer, confirm or close anything.
 - Never message a thread, edit code, open issues or pull requests, or schedule
   anything.
 - Use only `decide status`, `decide list`, `decide find` and `decide draft`. Never

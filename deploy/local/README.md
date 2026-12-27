@@ -164,7 +164,7 @@ BIN="$HOME/Library/Application Support/org.dash.decisions/bin/decisions-service"
 DECISIONS_DB="$DB" "$BIN" device create --login <your login> --name "PR Status on this Mac"
 
 # For the decide tool: an agent token, which can file decisions and can
-# never answer one.
+# never answer one. For its person it can close one too.
 DECISIONS_DB="$DB" "$BIN" device create --login <your login> --name "decide on this Mac" --agent
 
 # Only if another tool of the team's should read the feed: a feed token,

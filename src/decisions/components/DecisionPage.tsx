@@ -1,5 +1,6 @@
 // One decision: the question and the plain explanation; notices (it changed
-// while open, a grading was asked for, the grading may be out of date); the
+// while open, a grading was asked for, the grading may be out of date); why
+// an agent closed it, when one did; the
 // picks side by side; the
 // answer and what it runs; the options; the grader's reasoning; what it
 // blocks and waits on; history with a comment box. The actions the viewer may
@@ -18,6 +19,8 @@ import {
   answerText,
   ageText,
   canAskForGrading,
+  closedByAgentSource,
+  closedByAgentText,
   dueText,
   gradingAskedBy,
   isOpen,
@@ -31,7 +34,7 @@ import { focusIsBusy, isDialogActive } from "../../lib/keys";
 import { useIsPhone } from "../../lib/layout";
 import { useNow } from "../../lib/useNow";
 import { Menu, MenuItem } from "../../components/ui/Menu";
-import { IrreversibleMark, LevelPill, RestrictedTag, StatusPill } from "./Marks";
+import { ClosedByAgentTag, IrreversibleMark, LevelPill, RestrictedTag, StatusPill } from "./Marks";
 import { OptionCard } from "./OptionCard";
 import { GradingDetails, Picks } from "./Grading";
 import { LinksPanel } from "./LinksPanel";
@@ -149,6 +152,8 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   const canGrade = canAskForGrading(d.status) && !askedFor;
   const gradeLabel = grading ? "Grade again" : "Grade";
   const due = dueText(d.dueAt, now);
+  const agent = d.closedByAgent ?? null;
+  const closedText = closedByAgentText(d, me);
 
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -260,6 +265,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
           {d.cannotBeUndone && <IrreversibleMark />}
           {d.gradingDepth !== "full" && <span className="dl-head__depth dim">Grading: {d.gradingDepth}</span>}
           {restricted && <RestrictedTag />}
+          {closedText && <ClosedByAgentTag title={closedText} />}
         </div>
         <h2 className="dl-head__question selectable">{d.question}</h2>
         <p className="dl-head__why selectable">{d.whyItMatters}</p>
@@ -313,6 +319,19 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
             OK
           </button>
         </div>
+      )}
+
+      {agent && (
+        <section className="dl-section dl-outcome" aria-labelledby="dl-closed-title">
+          <h3 className="dl-section__title" id="dl-closed-title">
+            Why it was closed
+          </h3>
+          <p className="dl-outcome__answer selectable">{agent.reason}</p>
+          <p className="dl-outcome__by dim selectable">
+            {closedText}
+            {closedByAgentSource(agent)} · <span title={exactLocal(d.updatedAt) ?? undefined}>{relativeAgo(d.updatedAt, now)}</span>
+          </p>
+        </section>
       )}
 
       {askedFor && (

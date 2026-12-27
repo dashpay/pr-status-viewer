@@ -757,9 +757,12 @@ owns:
 - **Agent devices** (`agent.rs`): a device is a person's own, an agent's,
   or a feed token (`DeviceKind`). `AGENT_ACCESS` is the one table of what
   a token of an agent's device may do with each call: file and describe,
-  take work, set an expectation (`Limited`) and move one (`Allowed`).
+  take work, set an expectation (`Limited`) and move one (`Allowed`), and
+  close a decision (`withdraw`, `replace`, `markNotADecision`, `Limited`).
   `updateDecision` is the only other `Limited` call. Agents cannot answer
-  or close decisions, settle drafts, manage people or devices, or export.
+  a decision, put one aside or bring it back, settle drafts, manage people
+  or devices, or export. A step that is made of open calls and is still a
+  person's asks `check_person` (`Hub::move_to_team` does).
   A call that is added must get a row. Tests in core
   and in the register fail until it has one. `FEED_TOKEN_CALLS` is
   everything a feed token may call: `readFeed`, and nothing else (not
@@ -788,6 +791,20 @@ owns:
   model's prompt with shell or file tools. Do not add a public or
   tokenless view of the feed, or a way to push it out, without a
   decision.
+- **Closing by an agent** (`Decision::close_by_agent` in `edit.rs`): the one
+  way an agent closes a decision, and the whole limit on those three calls.
+  It is narrower than what the person may do: only a decision its own
+  person decides (who only filed it is not enough), only an open one with
+  no outcome, and only with a reason. The version is checked first, as for
+  every edit. It keeps `Decision::closed_by_agent` (a `ClosedByAgent`: the
+  device, the thread, the reason), which is absent on a decision a person
+  closed and left out of the JSON then, and
+  `Event::closed_by_agent` writes the history line. `move_to` never sets
+  the mark. There is no daily limit: a clean-up a person asks for can be
+  dozens. Closing plans no action, so nothing is messaged, commented or
+  started, and there is no nudge about a decision. Closed is final: do not
+  add a way back, and do not let an agent answer, defer or resume, without
+  a decision of its own.
 - **Meetings** (`meeting/`): a meeting someone brought in (`M-<number>`)
   and the drafts a thread made of it (`d<number>` within it). `mod.rs` is
   the record and every way it changes (`Meeting::from_filing`, `edit`,
@@ -1002,10 +1019,15 @@ Rules that must not be broken:
   not to go back past this release).
 - **Every call begins with `caller.gate(<the endpoint's name>)`.** That is
   where a caller on an agent's device or a feed token (`Caller::kind`) is
-  refused what core's `agent::check_call` refuses. `update_decision` also calls
-  `agent::check_changes`, and `file_expectation` calls
-  `agent::check_expectation_budget` for a caller on an agent's device:
-  the two `Limited` calls. The engine holds no list of its own: a new call
+  refused what core's `agent::check_call` refuses. The `Limited` calls hold
+  such a caller to more: `update_decision` calls `agent::check_changes`,
+  `file_expectation` calls `agent::check_expectation_budget`, and
+  `withdraw`, `replace` and `mark_not_a_decision` go through
+  `Ctx::close_by_agent` (core's `Decision::close_by_agent`) instead of
+  `move_status`. Whether an agent closes one is read from `Caller::is_agent`
+  and its device's name from the caller, never from the request, whose
+  `thread` counts for an agent's device only
+  (`engine/tests/closing.rs`). The engine holds no list of its own: a new call
   gets its row in core's table and its arm in `engine/tests/agent.rs`,
   which walks every endpoint.
 - No `unwrap`, `expect` or `panic!` outside tests. Its errors are the
@@ -1226,18 +1248,37 @@ front on `decisions_client::Hub` and holds no rule about decisions.
   expectations, questions and epics, `output.rs` what is printed and the
   exit codes, `reach.rs` every call of the contract the tool makes.
   `src/tests/records.rs` holds the tests of the commands for the other
-  records and seeds them as people, never as the tool.
+  records and seeds them as people, never as the tool;
+  `src/tests/closing.rs` those of closing a decision.
 
 Rules that must not be broken:
 
 - **The tool cannot decide.** There is no command, no MCP tool and no
   code path for recording an outcome, confirming a plan, deferring,
-  resuming, withdrawing, replacing, "not a decision", or settling an inbox
-  draft, and none may be added. It opens the hub as an agent's device
+  resuming, or settling an inbox draft, and none may be added. An answer a
+  person gives in chat is recorded by them, in PR Status. The tool opens
+  the hub as an agent's device
   (`DeviceKind::Agent`), and `decide setup` refuses to store a token of a
   person's device. `reach::REACHES` lists every call it makes; a test runs
   every command and every tool and fails when the tool reaches a call that
   is not listed, or one core's table denies an agent.
+- **Agents can close a decision their person asked to have closed.**
+  `withdraw`, `not-a-decision` and `replace` (`decisions_withdraw`,
+  `decisions_not_a_decision`, `decisions_replace`) share `App::close`, for
+  both registers. A version and a reason are required, and the thread is
+  sent along. For a team decision check `whoAmI` first, because
+  `DECISIONS_TOKEN` can override setup: an agent's device and the
+  configured login (`App::check_sender`, which moving an expectation uses
+  too). Send one call, never through `edit` and never at a newer version.
+  A team decision is never sent with an `L-` id as its replacement, and a
+  replacement in the other register is read before the close. Report the
+  mark from what came back (`close_receipt`). Which decisions may be closed
+  is core's to say, never the tool's. The guide, the skill, the rule in
+  `agent/rules/` and the tools' descriptions say: only when the person asked
+  for it, never on the agent's own judgment, never as a way to answer one
+  or to get around waiting. Keep all of them saying it.
+  `reach::ANSWERING_WORDS` no longer holds these three names, and `close`
+  stays on it.
 - **Agents can set and move expectations.** `expectation set`
   (`expectations_set`, `App::set_expectation`) sends one `fileExpectation`
   with the thread and a key made from the thread, party, day and words
@@ -1645,6 +1686,7 @@ Rules that must not be broken:
 - The mock (`mock/`) is the backend in a browser and in tests. Its `engine.ts` copies core's rules; only the mock may use it. The UI shows what the backend's `DecisionView` says and never works out importance, order, letters, next statuses or a plan's summary itself.
 - State lives in `state/store.ts` (`useDecisions`); without a `DecisionsProvider` the hooks read an inert store, so screens and tests that do not wire the area in see nothing of it. Every edit passes the version the person was looking at; on `version_conflict` the store reads the decision again and keeps one sentence in `notices`.
 - Navigation is `decisionScreen` in the app store (`nav.ts`); the web page mirrors it into the hash (`#/needs-me`, `#/expectations`, `#/questions`, `#/roadmap`, `#/meetings`, `#/goals`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3`, `#/m/M-4`, `#/log`, `#/inbox`).
+- A decision an agent closed (`Decision.closedByAgent`, a `ClosedByAgent`, absent on one a person closed) shows "Closed by an agent" (`ClosedByAgentTag` in `Marks.tsx`, on `DecisionRow` and in the head of `DecisionPage`), and its page has "Why it was closed" with the reason, for whom, the device and the thread. The words are `closedByAgentText` and `closedByAgentSource` in `lib/text.ts`, held to core's `ClosedByAgent::label` by its test. The history line is the backend's own. The app sends no `thread` and no reason for a replacement. The mock's D-7 was closed by an agent.
 - Expectations: `types.ts` mirrors core's `expectation/` and `api/expectations.rs` name for name (`Expectation.setByAgent`, a `SetByAgent`, is absent on one a person set). One an agent set shows "Set by an agent" (`SetByAgentTag` in `Marks.tsx`, on `ExpectationRow` and in the head of `ExpectationPage`, whose facts add "Set by" with the device and the thread); the words are `setByAgentText`, `setByAgentTitle` and `setByAgentSource` in `lib/expectationText.ts`, held to core's `SetByAgent::label` by its test. The exchange and trace name the agent with `Step.setByAgent` and `Explanation.setByAgent`. `stepAgent` uses the record's mark for an older first step. `stepAgentTitle` gives the device and thread next to the visible attribution. The app sends no `thread`. The mock's E-4 was set by an agent (`fromFilingByAgent`) and E-5 has an agent's counter (`applyMoveByAgent`). The mock's rules are `mock/expectationEngine.ts`, a port of core's filing, `moves.rs`, `trace.rs` and `ExpectationView::of`; its test replays core's fixture move by move, so change it together with core. `mock/expectations.ts` holds the made-up data (built through those rules) and the calls; `mockApi.ts` loads it on first use, which keeps it out of the main chunk. The screens show the backend's `ExpectationView` as it is sent: `standing`, `waitsOn`, `criticalForMe`, `moves` and the trace are never worked out in the UI.
 - Expectation screens: `components/Expectations.tsx` (the list; its sections and the ↳ nesting are `lib/expectationList.ts`), `ExpectationRow.tsx`, `ExpectationPage.tsx`, `ExpectationMoves.tsx` ("Your move" and the form of each move that carries text or a date), `NewExpectationDialog.tsx`, "Expectations that need you" at the top of `NeedsMe.tsx`, and Teams in `SettingsDialog.tsx`. Their words are `lib/expectationText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `expectationList`, `needsMeExpectations`, `expectations`, `subExpectations`, `traces`; an `expectation` change event reads them again. When the team's service does not answer, the screens show the one line `EXPECTATIONS_NEED_SERVICE`, never a dialog.
 - Questions: `types.ts` mirrors core's `question/` and `api/questions.rs`, with `Question` in front of the names an expectation also has (`QuestionState`, `QuestionStep`, `QuestionMove`) and `QuestionAnswer` for core's `question::Answer`. The mock's rules are `mock/questionEngine.ts`, a port of core's asking, `moves.rs`, `notice.rs` and `QuestionView::of`; its test replays core's fixture move by move, so change it together with core. `mock/questions.ts` holds the made-up data and the calls, and `mockApi.ts` loads it on first use. The screens show the backend's `QuestionView` as it is sent: `waitsOn`, `needsMe` and `moves` are never worked out in the UI.
