@@ -34,7 +34,7 @@ use chrono::{DateTime, Utc};
 use decisions_core::action::Action;
 use decisions_core::agent::{check_call, sees_change};
 use decisions_core::api::{ApiError, ChangeEvent, ChangeKind, DecisionView, DeviceKind, ErrorCode};
-use decisions_core::decision::{Actor, Decision, Level, ReadAt};
+use decisions_core::decision::{Actor, ClosedByAgent, Decision, Level, ReadAt};
 use decisions_core::edit::FieldChange;
 use decisions_core::event::{Event, EventKind};
 use decisions_core::expectation::Expectation;
@@ -819,6 +819,27 @@ impl<'c> Ctx<'c> {
             self.cancel_jobs(id, "The decision was closed.")?;
         }
         Ok(())
+    }
+
+    /// Closes a decision for an agent of `who`, within core's limits
+    /// ([`Decision::close_by_agent`]), with a line of history that says an
+    /// agent did it. What else closing does is the same as for a person.
+    pub(crate) fn close_by_agent(
+        &mut self,
+        id: &DecisionId,
+        to: Status,
+        who: &Login,
+        agent: ClosedByAgent,
+    ) -> Run<()> {
+        let now = self.now;
+        let mut decision = self.find(id)?.clone();
+        let from = decision.status.clone();
+        let agent = decision.close_by_agent(to.clone(), who, agent, now)?;
+        self.put(decision)?;
+        self.history(id, ChangeKind::StatusChanged, |event| {
+            Event::closed_by_agent(event, id, who, now, &from, &to, &agent)
+        })?;
+        self.cancel_jobs(id, "The decision was closed.")
     }
 
     /// Asks for a grading, the first or another. The job is for the

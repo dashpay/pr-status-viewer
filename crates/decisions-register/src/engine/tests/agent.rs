@@ -238,6 +238,7 @@ fn attempt(
                 WithdrawRequest {
                     expected_version: version,
                     reason: None,
+                    thread: None,
                 },
                 now,
             )
@@ -249,6 +250,8 @@ fn attempt(
                 ReplaceRequest {
                     expected_version: version,
                     by: did("D-99"),
+                    reason: None,
+                    thread: None,
                 },
                 now,
             )
@@ -260,6 +263,7 @@ fn attempt(
                 NotADecisionRequest {
                     expected_version: version,
                     reason: None,
+                    thread: None,
                 },
                 now,
             )
@@ -1141,12 +1145,14 @@ fn should_refuse_an_agent_on_a_restricted_local_register_too() {
     );
     assert!(refused_as_an_agent(&error));
     refused(
-        register.withdraw(
+        register.defer(
             &agent,
             &filed.decision.id,
-            WithdrawRequest {
+            DeferRequest {
                 expected_version: graded.decision.version,
-                reason: None,
+                until: DeferUntil::Event {
+                    name: "the release".to_owned(),
+                },
             },
             at(6),
         ),

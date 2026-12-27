@@ -321,7 +321,10 @@ impl From<RuleError> for ApiError {
             RuleError::Transition(transition) => transition.into(),
             RuleError::Invalid(problems) => Self::invalid(problems),
             RuleError::NotTheDecider { .. } => Self::new(ErrorCode::NotTheDecider, message),
-            RuleError::NotAnOwner { .. } => Self::new(ErrorCode::NotAllowed, message),
+            RuleError::NotTheAgentsPersons { .. } => Self::new(ErrorCode::NotTheDecider, message),
+            RuleError::NotAnOwner { .. } | RuleError::AnsweredAlready { .. } => {
+                Self::new(ErrorCode::NotAllowed, message)
+            }
             RuleError::Closed { .. } => Self::new(ErrorCode::InvalidTransition, message),
             RuleError::NoSuchOption(_) | RuleError::NoSuchLink(_) => {
                 Self::new(ErrorCode::NotFound, message)
@@ -472,6 +475,20 @@ mod tests {
         }
         .into();
         assert_eq!(also.code, ErrorCode::NotTheDecider);
+        let agents: ApiError = RuleError::NotTheAgentsPersons {
+            decider: decider.clone(),
+        }
+        .into();
+        assert_eq!(agents.code, ErrorCode::NotTheDecider);
+        let answered: ApiError = RuleError::AnsweredAlready {
+            status: StatusKind::Decided,
+        }
+        .into();
+        assert_eq!(answered.code, ErrorCode::NotAllowed);
+        assert_eq!(
+            answered.message,
+            "An agent cannot close a decision that has been answered: this one is \"Decided\"."
+        );
         let not_owner: ApiError = RuleError::NotAnOwner { decider }.into();
         assert_eq!(not_owner.code, ErrorCode::NotAllowed);
     }

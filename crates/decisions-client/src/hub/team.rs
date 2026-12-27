@@ -6,7 +6,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use decisions_core::agent::check_call;
+use decisions_core::agent::check_person;
 use decisions_core::api::{
     AddCommentRequest, ApiError, DecisionResponse, Empty, ErrorCode, FileDecisionRequest,
     ReplaceRequest,
@@ -15,11 +15,14 @@ use decisions_core::decision::{Decision, Visibility};
 use decisions_core::filing::NewDecision;
 use decisions_core::ids::{DecisionId, IdempotencyKey, StoreKind};
 use decisions_core::link::NewLink;
-use decisions_core::port::{self, Endpoint};
+use decisions_core::port;
 use decisions_core::status::Status;
 use sha2::{Digest, Sha256};
 
 use super::{Hub, HubError};
+
+/// What an agent's hub is told it cannot do when it tries this.
+const MOVE_TO_TEAM: &str = "moveToTeam";
 
 /// The key the team filing of a restricted decision is made with: the
 /// same for every retry of the same move, and different for any other
@@ -115,10 +118,12 @@ impl Hub {
                 format!("{id} is already in the team register."),
             )));
         }
-        // A person's step, like the replacement it ends with: a hub opened
-        // for a tool for agents is refused before anything is read or
-        // sent, by the same table the registers refuse by.
-        check_call(self.local()?.kind(), port::Replace::NAME)?;
+        // A person's step: it is the one way the text of a restricted
+        // decision leaves this computer. A hub opened for a tool for agents
+        // is refused before anything is read or sent. The table of calls
+        // does not say so by itself, because an agent may file and may say
+        // that another decision replaced one.
+        check_person(self.local()?.kind(), MOVE_TO_TEAM)?;
         let held = self
             .here::<port::ReadDecision>(id.clone(), Empty {})
             .await?
@@ -176,6 +181,8 @@ kind: Default::default(),
             ReplaceRequest {
                 expected_version,
                 by: team_id.clone(),
+                reason: None,
+                thread: None,
             },
         )
         .await?;

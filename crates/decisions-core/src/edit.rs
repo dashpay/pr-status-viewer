@@ -11,10 +11,12 @@ use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::decision::{Decision, DecisionOption, Level, LevelOverride, OptionSource, Pick, ReadAt};
+use crate::decision::{
+    ClosedByAgent, Decision, DecisionOption, Level, LevelOverride, OptionSource, Pick, ReadAt,
+};
 use crate::grading::{Grading, GradingDepth};
 use crate::ids::{DecisionId, LinkId, Login, OptionId, Repo, ThreadId};
-use crate::limits::MAX_NAME_CHARS;
+use crate::limits::{MAX_NAME_CHARS, MAX_SHORT_REASON_CHARS};
 use crate::link::{LinkTarget, NewLink, PullRequestObserved};
 use crate::outcome::{Answer, Outcome};
 use crate::status::{DeferUntil, Status, StatusKind, TransitionError};
@@ -54,6 +56,20 @@ pub enum RuleError {
     /// The decision is past the point where this can change.
     #[error("a decision in status \"{status}\" can no longer be changed this way")]
     Closed {
+        /// The status it has.
+        status: StatusKind,
+    },
+    /// An agent closes only what its own person decides.
+    #[error(
+        "an agent can close only a decision that is its own person's to answer, and this one is {decider}'s"
+    )]
+    NotTheAgentsPersons {
+        /// The decision's decider.
+        decider: Login,
+    },
+    /// An agent never closes a decision that has its answer.
+    #[error("an agent cannot close a decision that has been answered: this one is \"{status}\"")]
+    AnsweredAlready {
         /// The status it has.
         status: StatusKind,
     },
@@ -450,6 +466,65 @@ impl Decision {
         let mut changed = self.clone();
         changed.status = to;
         self.commit(changed, now)
+    }
+
+    /// Closes the decision in its decider's name, through an agent of
+    /// theirs: `to` is withdrawn, replaced or "not a decision". This is the
+    /// only way an agent closes one, and the limit on `withdraw`, `replace`
+    /// and `markNotADecision` in [`crate::agent::AGENT_ACCESS`].
+    ///
+    /// It is narrower than what `who` may do themselves
+    /// ([`Decision::move_to`]). `who` has to be the decider: whoever only
+    /// filed it may withdraw it, their agent may not. The decision has to be
+    /// open: a person may say an answered one was replaced, an agent may
+    /// not. And `agent` has to give a reason, which is kept on the record
+    /// with the mark. Answers with the mark as it was kept.
+    pub fn close_by_agent(
+        &mut self,
+        to: Status,
+        who: &Login,
+        mut agent: ClosedByAgent,
+        now: DateTime<Utc>,
+    ) -> Result<ClosedByAgent, RuleError> {
+        let (from, to_kind) = (self.status.kind(), to.kind());
+        if from.is_final() {
+            return Err(TransitionError::Closed { from }.into());
+        }
+        if !to_kind.is_final() {
+            return Err(TransitionError::NotAllowed { from, to: to_kind }.into());
+        }
+        if !self.is_decider(who) {
+            return Err(RuleError::NotTheAgentsPersons {
+                decider: self.decider.clone(),
+            });
+        }
+        if !self.is_open() || self.outcome.is_some() {
+            return Err(RuleError::AnsweredAlready { status: from });
+        }
+        agent.reason = agent.reason.trim().to_owned();
+        let mut problems = Problems::default();
+        if agent.reason.is_empty() {
+            problems.add(
+                "reason",
+                "An agent has to say why it closes a decision. Give the reason.",
+            );
+        }
+        problems.at_most(
+            "reason",
+            "The reason",
+            &agent.reason,
+            MAX_SHORT_REASON_CHARS,
+        );
+        let problems = problems.into_vec();
+        if !problems.is_empty() {
+            return Err(RuleError::Invalid(problems));
+        }
+        self.check_move(&to, who)?;
+        let mut changed = self.clone();
+        changed.status = to;
+        changed.closed_by_agent = Some(agent.clone());
+        self.commit(changed, now)?;
+        Ok(agent)
     }
 
     /// Notes what an app saw of a pull request, on every link to it.
@@ -913,6 +988,196 @@ mod tests {
                 status: StatusKind::Replaced
             })
         );
+    }
+
+    fn agent(reason: &str) -> ClosedByAgent {
+        ClosedByAgent {
+            computer: Some("decide on Sam's Mac".to_owned()),
+            thread: Some(thread("thr_1")),
+            reason: reason.to_owned(),
+        }
+    }
+
+    fn every_close() -> [Status; 3] {
+        [
+            Status::Withdrawn,
+            Status::NotADecision,
+            Status::Replaced {
+                by: DecisionId::service(2),
+            },
+        ]
+    }
+
+    #[test]
+    fn should_let_an_agent_close_an_open_decision_its_person_decides_and_mark_it() {
+        for to in every_close() {
+            let mut record = waiting();
+            let version = record.version;
+            record
+                .close_by_agent(
+                    to.clone(),
+                    &login("SAM"),
+                    agent("  The release shipped without it. "),
+                    at(5),
+                )
+                .unwrap();
+            assert_eq!(record.status, to);
+            assert_eq!(record.version, version + 1);
+            assert_eq!(record.updated_at, at(5));
+            assert_eq!(
+                record.closed_by_agent,
+                Some(agent("The release shipped without it."))
+            );
+            assert_eq!(record.outcome, None);
+        }
+        // Whatever open status it has, put aside included.
+        for from in [
+            Status::Draft,
+            Status::Grading,
+            Status::Deferred {
+                until: DeferUntil::Date { at: at(900) },
+                return_to: ResumeStatus::NeedsYou,
+            },
+        ] {
+            let mut record = decision(1);
+            record.status = from;
+            record
+                .close_by_agent(Status::Withdrawn, &sam(), agent("Old."), at(5))
+                .unwrap();
+            assert_eq!(record.status, Status::Withdrawn);
+        }
+        // A person's own close never carries the mark.
+        let mut record = waiting();
+        record.move_to(Status::Withdrawn, &sam(), at(5)).unwrap();
+        assert_eq!(record.closed_by_agent, None);
+    }
+
+    #[test]
+    fn should_refuse_an_agent_a_decision_somebody_else_decides() {
+        // Ana filed it and Sam decides it. Ana may withdraw it herself;
+        // her agent may not, and neither may a stranger's.
+        for who in [ana(), bob()] {
+            for to in every_close() {
+                let mut record = waiting();
+                let before = record.clone();
+                let error = record
+                    .close_by_agent(to, &who, agent("Old."), at(5))
+                    .unwrap_err();
+                assert_eq!(error, RuleError::NotTheAgentsPersons { decider: sam() });
+                assert_eq!(
+                    error.to_string(),
+                    "an agent can close only a decision that is its own person's to answer, and this one is sam's"
+                );
+                assert_eq!(record, before);
+            }
+        }
+        assert_eq!(waiting().move_to(Status::Withdrawn, &ana(), at(5)), Ok(()));
+    }
+
+    #[test]
+    fn should_refuse_an_agent_a_decision_that_was_answered() {
+        let mut answered = waiting();
+        answered
+            .record_outcome(Answer::option(option_id("A")), None, &sam(), at(1))
+            .unwrap();
+        for status in [Status::Decided, Status::CarriedOut, Status::Done] {
+            for to in every_close() {
+                let mut record = answered.clone();
+                record.status = status.clone();
+                let before = record.clone();
+                assert_eq!(
+                    record.close_by_agent(to, &sam(), agent("Old."), at(5)),
+                    Err(RuleError::AnsweredAlready {
+                        status: status.kind()
+                    })
+                );
+                assert_eq!(record, before);
+            }
+        }
+        // The person themselves may say another one took its place.
+        assert_eq!(
+            answered.move_to(every_close()[2].clone(), &sam(), at(5)),
+            Ok(())
+        );
+        // One that is closed stays as it was closed.
+        let mut closed = waiting();
+        closed.move_to(Status::Withdrawn, &sam(), at(5)).unwrap();
+        for to in every_close() {
+            assert_eq!(
+                closed.close_by_agent(to, &sam(), agent("Old."), at(6)),
+                Err(RuleError::Transition(TransitionError::Closed {
+                    from: StatusKind::Withdrawn
+                }))
+            );
+        }
+    }
+
+    #[test]
+    fn should_ask_an_agent_for_a_reason_of_a_sensible_length() {
+        let mut record = waiting();
+        let before = record.clone();
+        for (reason, says) in [
+            ("", "Give the reason"),
+            (" \n ", "Give the reason"),
+            (
+                "x".repeat(MAX_SHORT_REASON_CHARS + 1).as_str(),
+                "the most is",
+            ),
+        ] {
+            let RuleError::Invalid(problems) = record
+                .close_by_agent(Status::Withdrawn, &sam(), agent(reason), at(5))
+                .unwrap_err()
+            else {
+                panic!("expected Invalid for {reason:?}");
+            };
+            assert_eq!(problems.len(), 1);
+            assert_eq!(problems[0].field, "reason");
+            assert!(problems[0].message.contains(says), "{}", problems[0]);
+            assert_eq!(record, before);
+        }
+        record
+            .close_by_agent(
+                Status::Withdrawn,
+                &sam(),
+                agent(&"x".repeat(MAX_SHORT_REASON_CHARS)),
+                at(5),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn should_let_an_agent_do_nothing_but_close_this_way() {
+        for to in [
+            Status::Decided,
+            Status::NeedsYou,
+            Status::CarriedOut,
+            Status::Done,
+            Status::Deferred {
+                until: DeferUntil::Date { at: at(900) },
+                return_to: ResumeStatus::NeedsYou,
+            },
+        ] {
+            let mut record = waiting();
+            assert_eq!(
+                record.close_by_agent(to.clone(), &sam(), agent("Old."), at(5)),
+                Err(RuleError::Transition(TransitionError::NotAllowed {
+                    from: StatusKind::NeedsYou,
+                    to: to.kind()
+                }))
+            );
+        }
+        // The rules of a replacement hold for it as for a person.
+        let mut record = waiting();
+        let by = |by: DecisionId| Status::Replaced { by };
+        assert_eq!(
+            record.close_by_agent(by(record.id.clone()), &sam(), agent("Old."), at(5)),
+            Err(RuleError::Transition(TransitionError::ReplacedByItself))
+        );
+        assert_eq!(
+            record.close_by_agent(by(DecisionId::local(3)), &sam(), agent("Old."), at(5)),
+            Err(RuleError::Transition(TransitionError::ReplacedAcrossStores))
+        );
+        assert_eq!(record.closed_by_agent, None);
     }
 
     #[test]

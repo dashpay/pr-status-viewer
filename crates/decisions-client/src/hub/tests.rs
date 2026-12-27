@@ -8,8 +8,8 @@ use decisions_core::api::{
     AddCommentRequest, AddOptionRequest, ApiError, ChangeEvent, ChangeKind, ClaimRequest,
     CompleteJobRequest, DecisionView, DeviceKind, DeviceToken, DraftFilter, ErrorCode,
     FileDecisionRequest, FileDraftRequest, FindDecisionsQuery, ListDecisionsQuery, ListDraftsQuery,
-    ListEventsQuery, ListOrder, RecordOutcomeRequest, ReplaceRequest, ReportPullRequestsRequest,
-    StatusFilter, UpdateDecisionRequest, WithdrawRequest,
+    ListEventsQuery, ListOrder, NotADecisionRequest, RecordOutcomeRequest, ReplaceRequest,
+    ReportPullRequestsRequest, StatusFilter, UpdateDecisionRequest, WithdrawRequest,
 };
 use decisions_core::decision::Visibility;
 use decisions_core::edit::FieldChange;
@@ -1576,17 +1576,19 @@ async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
             .unwrap_err());
         assert_eq!(error.code, ErrorCode::NotAllowed, "{id}");
         assert!(error.message.starts_with("An agent's token cannot"), "{id}");
+        // Closing one takes a reason.
         let error = api(hub
             .withdraw(
                 id,
                 WithdrawRequest {
                     expected_version: graded.decision.version,
                     reason: None,
+                    thread: None,
                 },
             )
             .await
             .unwrap_err());
-        assert_eq!(error.code, ErrorCode::NotAllowed, "{id}");
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{id}");
         let error = api(hub
             .update(
                 id,
@@ -1603,7 +1605,8 @@ async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
             Status::NeedsYou
         );
     }
-    // Moving a restricted decision to the team is a person's step too:
+    // Moving a restricted decision to the team is a person's step too,
+    // although an agent may file and may say that one was replaced:
     // refused before a word of it is sent.
     let local = hub
         .read(&DecisionId::local(1))
@@ -1624,6 +1627,69 @@ async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
         hub.read(&local.id).await.unwrap().decision.decision.status,
         Status::NeedsYou
     );
+}
+
+#[tokio::test]
+async fn should_let_a_tool_for_agents_close_in_the_store_a_decision_lives_in() {
+    let service = TestService::new(&["sam", "ana"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    let team = file(&hub, "team", filing_for("sam")).await;
+    let local = file(&hub, "local", restricted(filing_for("sam"))).await;
+    let reason = Some("Finding 12 was fixed.".to_owned());
+
+    // The one on this computer: not a word of it goes to the service.
+    service.forget_seen();
+    let closed = hub
+        .not_a_decision(
+            &local.decision.id,
+            NotADecisionRequest {
+                expected_version: local.decision.version,
+                reason: reason.clone(),
+                thread: None,
+            },
+        )
+        .await
+        .unwrap()
+        .decision
+        .decision;
+    assert_eq!(closed.status, Status::NotADecision);
+    assert!(closed.closed_by_agent.is_some());
+    assert!(service.seen().is_empty(), "{:?}", service.seen());
+
+    // The team's is closed in the service, with the mark.
+    let withdrawn = hub
+        .withdraw(
+            &team.decision.id,
+            WithdrawRequest {
+                expected_version: team.decision.version,
+                reason,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap()
+        .decision
+        .decision;
+    assert_eq!(withdrawn.status, Status::Withdrawn);
+    assert_eq!(service.calls(), vec!["withdraw"]);
+    assert_eq!(service.decisions()[0], withdrawn);
+
+    // One ana decides stays open.
+    let anas = file(&hub, "anas", filing_for("ana")).await;
+    let error = api(hub
+        .replace(
+            &anas.decision.id,
+            ReplaceRequest {
+                expected_version: anas.decision.version,
+                by: team.decision.id.clone(),
+                reason: Some("Settled there.".to_owned()),
+                thread: None,
+            },
+        )
+        .await
+        .unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotTheDecider);
+    assert!(service.decisions()[1].is_open());
 }
 
 // ----------------------------------------------------------------------
@@ -1847,6 +1913,7 @@ async fn should_change_nothing_when_a_move_cannot_go_through() {
             WithdrawRequest {
                 expected_version: closed.decision.version,
                 reason: Some("Filed by mistake.".to_owned()),
+                thread: None,
             },
         )
         .await
@@ -1873,6 +1940,8 @@ async fn should_let_core_decide_a_replacement_across_stores() {
             ReplaceRequest {
                 expected_version: team.decision.version,
                 by: local.decision.id.clone(),
+                reason: None,
+                thread: None,
             },
         )
         .await
@@ -1884,6 +1953,8 @@ async fn should_let_core_decide_a_replacement_across_stores() {
             ReplaceRequest {
                 expected_version: local.decision.version,
                 by: team.decision.id.clone(),
+                reason: None,
+                thread: None,
             },
         )
         .await

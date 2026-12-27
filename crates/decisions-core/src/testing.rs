@@ -131,6 +131,7 @@ pub(crate) fn decision(number: u64) -> Decision {
         due_at: None,
         visibility: Visibility::Team,
         status: Status::Draft,
+        closed_by_agent: None,
         outcome: None,
         grading: None,
         version: 1,

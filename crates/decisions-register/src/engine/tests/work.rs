@@ -418,6 +418,8 @@ fn should_run_nothing_more_for_a_decision_that_was_replaced() {
             ReplaceRequest {
                 expected_version: version,
                 by: other.decision.id.clone(),
+                reason: None,
+                thread: None,
             },
             at(23),
         )

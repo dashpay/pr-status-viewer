@@ -12,10 +12,10 @@ use decisions_core::api::{
     ListDecisionsQuery, ListOrder, NotADecisionRequest, Page, ReplaceRequest, ResumeRequest,
     UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
-use decisions_core::decision::{Actor, Decision};
+use decisions_core::decision::{Actor, ClosedByAgent, Decision};
 use decisions_core::edit::{FieldChange, RuleError};
 use decisions_core::event::{CommentKind, Event, EventKind};
-use decisions_core::ids::{DecisionId, LinkId, OptionId, StoreKind};
+use decisions_core::ids::{DecisionId, LinkId, OptionId, StoreKind, ThreadId};
 use decisions_core::limits::{
     DEFAULT_FIND_LIMIT, MAX_COMMENT_CHARS, MAX_PAGE_SIZE, MAX_SEARCH_CHARS, MAX_SHORT_REASON_CHARS,
     chars, page_size,
@@ -316,8 +316,8 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
         caller.gate(port::UpdateDecision::NAME)?;
-        // The one call an agent's device may make in part: the decider and
-        // the importance set by hand stay a person's to change.
+        // An agent's device may make this call in part: the decider and the
+        // importance set by hand stay a person's to change.
         check_changes(caller.kind, &request.changes)?;
         self.write(now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
@@ -614,7 +614,9 @@ impl Register {
         })
     }
 
-    /// Withdraws a decision. Its decider or whoever filed it may.
+    /// Withdraws a decision. Its decider or whoever filed it may. A caller
+    /// on an agent's device is held to core's limits
+    /// ([`Decision::close_by_agent`]), as for the two calls below.
     pub fn withdraw(
         &self,
         caller: &Caller,
@@ -629,6 +631,7 @@ impl Register {
             request.expected_version,
             Status::Withdrawn,
             request.reason.as_deref(),
+            request.thread,
             now,
         )
     }
@@ -647,7 +650,8 @@ impl Register {
             decision,
             request.expected_version,
             Status::Replaced { by: request.by },
-            None,
+            request.reason.as_deref(),
+            request.thread,
             now,
         )
     }
@@ -668,10 +672,15 @@ impl Register {
             request.expected_version,
             Status::NotADecision,
             request.reason.as_deref(),
+            request.thread,
             now,
         )
     }
 
+    /// Closes a decision. Whether an agent does it is read from the
+    /// caller's device alone, whatever thread the request names: core then
+    /// holds it to an agent's limits and marks the record.
+    #[allow(clippy::too_many_arguments)]
     fn close(
         &self,
         caller: &Caller,
@@ -679,6 +688,7 @@ impl Register {
         expected_version: u64,
         to: Status,
         reason: Option<&str>,
+        thread: Option<ThreadId>,
         now: DateTime<Utc>,
     ) -> Result<DecisionResponse, ApiError> {
         self.write(now, |ctx| {
@@ -693,7 +703,16 @@ impl Register {
             {
                 ctx.find(by)?;
             }
-            ctx.move_status(decision, to, &caller.actor(), reason)?;
+            if caller.is_agent() {
+                let agent = ClosedByAgent {
+                    computer: caller.computer.clone(),
+                    thread,
+                    reason: reason.unwrap_or_default().to_owned(),
+                };
+                ctx.close_by_agent(decision, to, &caller.login, agent)?;
+            } else {
+                ctx.move_status(decision, to, &caller.actor(), reason)?;
+            }
             Ok(DecisionResponse {
                 decision: ctx.fresh_view(decision)?,
             })

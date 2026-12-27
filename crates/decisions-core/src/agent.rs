@@ -4,8 +4,17 @@
 //! a file, where any program the person runs could read it. Such a token
 //! belongs to a device of kind [`DeviceKind::Agent`]. A caller on one can
 //! put decisions in the register and describe them, and can take the work a
-//! headless runner would take, but it can never answer a decision, close
-//! one, or change who may sign in.
+//! headless runner would take, but it can never answer a decision or change
+//! who may sign in.
+//!
+//! An agent may close a decision in its person's name: withdraw it, mark it
+//! "not a decision" or say which one replaced it. It does so only when its
+//! person asked for it, never on its own judgment, and never as a way to
+//! answer one or to get around waiting. Which ones it can close is
+//! [`Decision::close_by_agent`]'s to say: only those its own person decides,
+//! only while they are open, only at the version it read, and only with a
+//! reason. The record keeps that an agent did it
+//! ([`crate::decision::ClosedByAgent`]).
 //!
 //! An agent may set an expectation or make a move in its person's name.
 //! Each step says so. Agents may set at most [`MAX_AGENT_EXPECTATIONS_PER_DAY`]
@@ -23,6 +32,8 @@
 use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::api::{ApiError, ChangeEvent, DeviceKind, ErrorCode};
+#[cfg(doc)]
+use crate::decision::Decision;
 use crate::edit::FieldChange;
 use crate::expectation::Expectation;
 use crate::ids::Login;
@@ -35,7 +46,8 @@ pub enum AgentAccess {
     /// The call is open to it, as to anyone signed in.
     Allowed,
     /// The call is open to it, but not everything the call can do: see
-    /// [`agent_may_set`] for a decision's fields and
+    /// [`agent_may_set`] for a decision's fields,
+    /// [`Decision::close_by_agent`] for closing one and
     /// [`check_expectation_budget`] for setting an expectation.
     Limited,
     /// The call is refused, whatever it asks.
@@ -47,8 +59,8 @@ use AgentAccess::{Allowed, Denied, Limited};
 /// Every call of the contract with what an agent device may do with it.
 ///
 /// Denied: answering (an outcome, the "confirm once"), putting a decision
-/// aside or bringing it back, closing one (withdraw, replace, "not a
-/// decision"), settling an inbox draft, asking a question of someone,
+/// aside or bringing it back, settling an inbox draft, asking a question of
+/// someone,
 /// every move on one and telling
 /// its threads the answer (only a person asks or answers, and only a
 /// person's own computer acts in T3 Code), every change to the roadmap
@@ -73,10 +85,14 @@ use AgentAccess::{Allowed, Denied, Limited};
 /// file: only the owner's own computer hands a meeting in, and only the
 /// owner reads, edits, confirms or discards its drafts),
 /// changing teams, everything about people and devices, and the export. Limited: changing fields, where the decider and
-/// the importance set by hand stay a person's; and setting an expectation
-/// in the person's name (decision D-42), which the register marks as set
-/// by an agent and holds to [`MAX_AGENT_EXPECTATIONS_PER_DAY`] a person a
-/// day. Everything else is open:
+/// the importance set by hand stay a person's; closing a decision
+/// (withdraw, replace, "not a decision"), which
+/// [`Decision::close_by_agent`] allows only for one that is open and the
+/// agent's own person decides, with a reason, and which the register marks
+/// as closed by an agent; and setting an expectation in the person's name
+/// (decision D-42), which the register marks as set by an agent and holds
+/// to [`MAX_AGENT_EXPECTATIONS_PER_DAY`] a person a day. Everything else is
+/// open:
 /// filing, finding, reading, describing, commenting, asking for a grading,
 /// moving an expectation, and taking and reporting on work.
 ///
@@ -102,9 +118,9 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::ConfirmPlan::NAME, Denied),
     (port::Defer::NAME, Denied),
     (port::Resume::NAME, Denied),
-    (port::Withdraw::NAME, Denied),
-    (port::Replace::NAME, Denied),
-    (port::MarkNotADecision::NAME, Denied),
+    (port::Withdraw::NAME, Limited),
+    (port::Replace::NAME, Limited),
+    (port::MarkNotADecision::NAME, Limited),
     (port::AddComment::NAME, Allowed),
     (port::ListActions::NAME, Allowed),
     (port::ClaimAction::NAME, Allowed),
@@ -243,8 +259,21 @@ pub fn check_call(kind: DeviceKind, call: &str) -> Result<(), ApiError> {
     }
 }
 
+/// Refuses `step` to anyone but a person on a device of their own. For a
+/// step that is not one call of the contract, so that [`AGENT_ACCESS`] has
+/// no row for it: a program that offers one asks here before it reads or
+/// sends anything. `moveToTeam`, which takes a restricted decision off the
+/// computer it is on, is one.
+pub fn check_person(kind: DeviceKind, step: &str) -> Result<(), ApiError> {
+    match kind {
+        DeviceKind::Person => Ok(()),
+        DeviceKind::Agent => Err(refusal(step)),
+        DeviceKind::Feed => Err(feed_refusal(step)),
+    }
+}
+
 /// Decides whether agents may set one more expectation in `by`'s name at
-/// `now`: the limit on `fileExpectation`, the second [`Limited`] call.
+/// `now`: the limit on `fileExpectation`.
 ///
 /// `all` is every expectation the register holds. Those agents set for
 /// `by` in the last 24 hours are counted, whatever became of them since: a
@@ -285,7 +314,7 @@ pub fn check_expectation_budget(
 }
 
 /// Decides whether a caller on a device of this kind may make these
-/// changes to a decision's fields: the limit on the first [`Limited`] call.
+/// changes to a decision's fields: the limit on `updateDecision`.
 pub fn check_changes(kind: DeviceKind, changes: &[FieldChange]) -> Result<(), ApiError> {
     match kind {
         DeviceKind::Person => return Ok(()),
@@ -363,14 +392,13 @@ mod tests {
             | "readQaCoverage"
             | "readFeed"
             | "health" => Allowed,
-            "updateDecision" | "fileExpectation" => Limited,
+            "updateDecision" | "fileExpectation" | "withdraw" | "replace" | "markNotADecision" => {
+                Limited
+            }
             "recordOutcome"
             | "confirmPlan"
             | "defer"
             | "resume"
-            | "withdraw"
-            | "replace"
-            | "markNotADecision"
             | "confirmDraft"
             | "dismissDraft"
             | "listPeople"
@@ -443,15 +471,12 @@ mod tests {
     }
 
     #[test]
-    fn should_deny_an_agent_every_way_to_answer_or_close_a_decision() {
+    fn should_deny_an_agent_every_way_to_answer_a_decision_or_put_it_aside() {
         for call in [
             "recordOutcome",
             "confirmPlan",
             "defer",
             "resume",
-            "withdraw",
-            "replace",
-            "markNotADecision",
             "confirmDraft",
             "dismissDraft",
         ] {
@@ -461,6 +486,31 @@ mod tests {
             assert!(error.message.contains("agent"), "{}", error.message);
             assert_eq!(check_call(DeviceKind::Person, call), Ok(()));
         }
+    }
+
+    #[test]
+    fn should_let_an_agent_close_a_decision_within_limits_and_keep_the_rest_a_persons() {
+        // What it may close is `Decision::close_by_agent`'s to say; the
+        // call itself is open to it.
+        for call in ["withdraw", "replace", "markNotADecision"] {
+            assert_eq!(agent_access(call), Some(Limited), "{call}");
+            assert_eq!(check_call(DeviceKind::Agent, call), Ok(()), "{call}");
+            assert!(check_call(DeviceKind::Feed, call).is_err(), "{call}");
+        }
+        // A step that is made of open calls and is still a person's.
+        assert_eq!(check_person(DeviceKind::Person, "moveToTeam"), Ok(()));
+        let error = check_person(DeviceKind::Agent, "moveToTeam").unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotAllowed);
+        assert_eq!(
+            error.message,
+            "An agent's token cannot do this (moveToTeam). Only a person can, signed in on a device of their own."
+        );
+        assert_eq!(
+            check_person(DeviceKind::Feed, "moveToTeam")
+                .unwrap_err()
+                .code,
+            ErrorCode::NotAllowed
+        );
     }
 
     #[test]
@@ -480,14 +530,23 @@ mod tests {
         ] {
             assert_eq!(check_call(DeviceKind::Agent, call), Ok(()), "{call}");
         }
-        // Only these two calls are limited: a third is a change to make
-        // here, by someone who means it.
+        // Only these calls are limited: another is a change to make here,
+        // by someone who means it.
         let limited: Vec<&str> = AGENT_ACCESS
             .iter()
             .filter(|(_, access)| *access == Limited)
             .map(|(name, _)| *name)
             .collect();
-        assert_eq!(limited, ["updateDecision", "fileExpectation"]);
+        assert_eq!(
+            limited,
+            [
+                "updateDecision",
+                "withdraw",
+                "replace",
+                "markNotADecision",
+                "fileExpectation"
+            ]
+        );
     }
 
     #[test]

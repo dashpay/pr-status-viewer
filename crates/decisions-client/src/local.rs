@@ -327,11 +327,12 @@ mod tests {
     use std::collections::HashSet;
 
     use decisions_core::api::{
-        Empty, FileDecisionRequest, FindDecisionsQuery, RecordOutcomeRequest, WithdrawRequest,
+        DeferRequest, Empty, FileDecisionRequest, FindDecisionsQuery, RecordOutcomeRequest,
     };
     use decisions_core::ids::DecisionId;
     use decisions_core::outcome::Answer;
     use decisions_core::port::ENDPOINTS;
+    use decisions_core::status::DeferUntil;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -457,11 +458,13 @@ mod tests {
                 .map(drop)
                 .unwrap_err(),
             local
-                .call::<port::Withdraw>(
+                .call::<port::Defer>(
                     filed.id.clone(),
-                    WithdrawRequest {
+                    DeferRequest {
                         expected_version: filed.version,
-                        reason: None,
+                        until: DeferUntil::Event {
+                            name: "the release".to_owned(),
+                        },
                     },
                     at(1),
                 )

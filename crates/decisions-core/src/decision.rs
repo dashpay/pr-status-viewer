@@ -60,6 +60,12 @@ pub struct Decision {
     pub visibility: Visibility,
     /// Where it stands.
     pub status: Status,
+    /// The agent that closed it in its decider's name, when one did. Absent
+    /// while it is open, when a person closed it, and on every decision kept
+    /// before agents could close one. The register fills it in from the
+    /// call: nothing a caller sends can leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_by_agent: Option<ClosedByAgent>,
     /// The answer, once the decider has given one.
     pub outcome: Option<Outcome>,
     /// The latest grading, once there is one. Earlier gradings are kept by
@@ -135,6 +141,39 @@ impl Actor {
         Self {
             login,
             thread: Some(thread),
+        }
+    }
+}
+
+/// The agent that withdrew a decision, marked it "not a decision" or said
+/// another one replaced it, in its decider's name
+/// ([`Decision::close_by_agent`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ClosedByAgent {
+    /// The name of the device whose token made the call, for people to
+    /// read, such as "decide on Sam's Mac". `None` when the call came
+    /// without one.
+    pub computer: Option<String>,
+    /// The T3 Code thread the agent ran in, when it said. The register
+    /// takes the agent's word for it.
+    pub thread: Option<ThreadId>,
+    /// Why it was closed, as the agent wrote it. Never empty.
+    pub reason: String,
+}
+
+impl ClosedByAgent {
+    /// The mark in words: "Closed by an agent for sam".
+    pub fn label(decider: &Login) -> String {
+        format!("Closed by an agent for {decider}")
+    }
+
+    /// Where it came from, after the mark: " on decide on Sam's Mac", or
+    /// nothing without a computer.
+    pub fn suffix(&self) -> String {
+        match &self.computer {
+            Some(computer) => format!(" on {computer}"),
+            None => String::new(),
         }
     }
 }
