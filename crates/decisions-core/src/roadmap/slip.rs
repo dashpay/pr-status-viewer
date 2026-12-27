@@ -1997,7 +1997,7 @@ mod tests {
     }
 
     #[test]
-    fn should_leave_out_withdrawn_expectations_and_restricted_decisions() {
+    fn should_leave_out_withdrawn_expectations_and_local_decisions() {
         let epic = imported(1, 7005);
         let mut gone = expected(1, Some(7005), day(2027, 1, 15));
         go(
@@ -2007,9 +2007,9 @@ mod tests {
             Move::Withdraw { reason: None },
             &MoveContext::default(),
         );
-        let mut restricted = waiting(1, Some(7005));
-        restricted.id = DecisionId::local(1);
-        restricted.due_at = Some(noon(2026, 12, 1));
+        let mut kept_local = waiting(1, Some(7005));
+        kept_local.id = DecisionId::local(1);
+        kept_local.due_at = Some(noon(2026, 12, 1));
         let mut answered = asked(1, Some(7005));
         answered
             .apply(
@@ -2024,7 +2024,7 @@ mod tests {
             .unwrap();
         let found = slip(
             &epic,
-            &[restricted],
+            &[kept_local],
             &[answered],
             &[gone],
             noon(2027, 1, 20),

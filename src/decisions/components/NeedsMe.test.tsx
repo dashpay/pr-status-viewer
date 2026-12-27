@@ -17,10 +17,10 @@ describe("Needs me", () => {
     expect(ids).toEqual(decisions.getState().needsMe.map((v) => v.decision.id));
     // D-14 and D-15 are both Critical: the lower number first, then D-12, which is High.
     expect(ids.slice(0, 3)).toEqual(["D-14", "D-15", "D-12"]);
-    // The restricted ones come last, below every decision of the team.
-    const restricted = ids.map((id) => id!.startsWith("L-"));
-    expect(restricted.includes(true)).toBe(true);
-    expect(restricted.indexOf(true)).toBe(restricted.lastIndexOf(false) + 1);
+    // The local ones come last, below every decision of the team.
+    const local = ids.map((id) => id!.startsWith("L-"));
+    expect(local.includes(true)).toBe(true);
+    expect(local.indexOf(true)).toBe(local.lastIndexOf(false) + 1);
     expect(screen.getByText("8 decisions waiting for you")).toBeInTheDocument();
   });
 

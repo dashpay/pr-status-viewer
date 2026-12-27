@@ -24,7 +24,7 @@ describe("the team log", () => {
     expect(d10.getByText(/^lklimek ·/)).toHaveTextContent("lklimek · 3 d ago · dashpay/platform · rs-sdk");
   });
 
-  it("should tag the viewer's own restricted decisions", async () => {
+  it("should tag the viewer's own local decisions", async () => {
     await renderDecisions(<TeamLog />);
     await waitFor(() => expect(ids()).toContain("L-2"));
     expect(within(rowOf("L-2")).getByText("Only on this Mac")).toBeInTheDocument();

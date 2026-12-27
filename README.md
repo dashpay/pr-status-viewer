@@ -484,7 +484,7 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 - **Deciding**: choose an option or give another answer. The sheet shows what the answer will run ("Choosing B messages 1 thread and starts 2 new threads.") before anything is recorded. **Record this answer**, then **Run these now** or **Not now**. A decision marked "cannot be undone" asks you to type the option's letter, or the word `decide`, first.
 - **Goals** (the roadmap by version: each version's epics, how far each has got, and an epic's tasks on a press; see below), **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
-- **Only on this Mac**: restricted decisions are kept on this computer, never sent to the team's service; only you can move one to the team register.
+- **Only on this Mac**: local decisions are kept on this computer, never sent to the team's service; only you can move one to the team register.
 - **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer", "Draft from meetings on this computer", "Answer “What's left?” on this computer" and "Run QA on this computer" under it (off by default too), Google Meet, people and devices.
 
 **An agent can close a decision for you, when you asked for it.** Tell a thread that works for you which of your decisions no longer matter, and it can withdraw them, mark them "not a decision", or say which decision took their place (`decide withdraw`, `decide not-a-decision`, `decide replace`). It cannot answer one: if you told it your answer in chat, record the answer in PR Status yourself.
@@ -1412,7 +1412,7 @@ read the register through one call, `GET /api/v1/feed`: the team's open
 decisions, questions and expectations and the ones closed in the last two
 weeks, each with whose move it is, its date, and the pull requests,
 issues and roadmap epics that wait on it, keyed as `owner/name#number`.
-Nothing restricted is ever in it. It is pull only, with an `ETag` so that
+Nothing local is ever in it. It is pull only, with an `ETag` so that
 a tool that polls gets `304 Not Modified` when nothing changed.
 
 A tool reads it with a **feed token**, which reads the feed and nothing
@@ -1562,12 +1562,12 @@ The address must start with `https://`. `http://` is accepted only for
 this computer (`localhost`, `127.0.0.1`, `[::1]`), a `.local` name, or a
 Tailscale address, because it would send the token in the clear.
 
-### Team or restricted
+### Team or local
 
 A decision is filed either in the team's register, where teammates can
 read it (`--team`, ids like `D-12`), or on this computer only
-(`--restricted`, ids like `L-3`). Without either flag the filing's own
-`visibility` decides, and a filing that does not say is restricted: when
+(`--local`, ids like `L-3`). Without either flag the filing's own
+`visibility` decides, and a filing that does not say is local: when
 unsure, a decision stays on this computer. Only you can move one to the
 team later, in PR Status.
 
@@ -1645,7 +1645,7 @@ decision in the team's register it first checks that the token in use is
 your agent's. The line it prints, such as `Decision D-12, withdrawn: Which
 host should the service run on? (why: The release shipped without it.)`,
 goes in the agent's last message. The three commands work on both
-registers. A restricted decision can be replaced by a team one, never the
+registers. A local decision can be replaced by a team one, never the
 other way round.
 
 The MCP server offers the same as tools: `decisions_find`,
@@ -1711,11 +1711,11 @@ folder.
 | --- | --- |
 | `settings.json` | The service's address and your GitHub login |
 | `agent-token` | The agent token. Read only when no other user of the computer can read it |
-| `local.sqlite3` | The restricted decisions, which never leave this computer |
+| `local.sqlite3` | The local decisions, which never leave this computer |
 | `outbox.sqlite3` | Filings that wait for the service |
 
 The folder is inside PR Status's own config folder, so that the app and
-the tool work on the same restricted decisions. The app's own token is
+the tool work on the same local decisions. The app's own token is
 not in this folder: it belongs in the system keychain.
 
 Three environment variables come before the files: `DECISIONS_URL` (the

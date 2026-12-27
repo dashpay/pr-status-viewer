@@ -13,7 +13,7 @@
 //! of this crate already holds ([`Decision::waits_on`],
 //! [`Question::waits_on`], [`Expectation::waits_on`], [`Tree::standing`],
 //! [`crate::roadmap::way`]), never stored. Only the team's records are in
-//! it: a restricted decision (an `L-` id) never is, whatever store it is
+//! it: a local decision (an `L-` id) never is, whatever store it is
 //! built from.
 //!
 //! The format is versioned by [`FEED_VERSION`] and pinned by
@@ -426,7 +426,7 @@ impl FeedTarget {
     }
 
     fn decision(id: &DecisionId) -> Option<Self> {
-        // A team record never points a reader at a restricted one.
+        // A team record never points a reader at a local one.
         (id.store() == StoreKind::Service).then(|| FeedTarget::Decision {
             id: id.clone(),
             url: None,
@@ -599,7 +599,7 @@ impl FeedFilter {
 /// Every item of the feed that `filter` allows, in the feed's order:
 /// decisions, then questions, then expectations, each by number. `world`
 /// holds every decision, question and expectation of the register, and
-/// `epics` every epic. A restricted decision is left out whatever store
+/// `epics` every epic. A local decision is left out whatever store
 /// it comes from.
 pub fn items(
     world: &RoadmapWorld<'_>,
@@ -944,11 +944,11 @@ pub(crate) mod testing {
         made
     }
 
-    /// L-4, a restricted decision: never in the feed.
-    pub(crate) fn restricted_decision() -> Decision {
+    /// L-4, a local decision: never in the feed.
+    pub(crate) fn local_decision() -> Decision {
         let mut made = decision(4);
         made.id = DecisionId::local(4);
-        made.visibility = Visibility::Restricted;
+        made.visibility = Visibility::Local;
         made
     }
 
@@ -1007,11 +1007,7 @@ pub(crate) mod testing {
     /// Everything above, as a register holds it.
     pub(crate) fn records() -> (Vec<Decision>, Vec<Question>, Vec<Expectation>, Vec<Epic>) {
         (
-            vec![
-                restricted_decision(),
-                waiting_decision(),
-                answered_decision(),
-            ],
+            vec![local_decision(), waiting_decision(), answered_decision()],
             vec![open_question(), answered_question()],
             vec![late_expectation()],
             vec![limits_epic()],
@@ -1047,7 +1043,7 @@ mod tests {
     }
 
     #[test]
-    fn should_hold_the_open_and_the_recently_closed_and_never_a_restricted_decision() {
+    fn should_hold_the_open_and_the_recently_closed_and_never_a_local_decision() {
         let all = read(ReadFeedQuery::default());
         assert_eq!(ids(&all), vec!["D-35", "D-36", "Q-3", "Q-4", "E-7"]);
         let open = read(ReadFeedQuery {

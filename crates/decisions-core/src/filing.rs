@@ -55,7 +55,7 @@ pub struct NewDecision {
     pub read_at: Vec<ReadAt>,
     /// When an answer is needed by, if there is a date.
     pub due_at: Option<DateTime<Utc>>,
-    /// Who may see it. Restricted when the filing does not say, so that a
+    /// Who may see it. Local when the filing does not say, so that a
     /// filer who is unsure keeps it private.
     #[serde(default)]
     pub visibility: Visibility,
@@ -204,9 +204,9 @@ mod tests {
     }
 
     #[test]
-    fn should_refuse_a_restricted_filing_in_the_service_and_a_team_one_locally() {
+    fn should_refuse_a_local_filing_in_the_service_and_a_team_one_locally() {
         let mut new = filing();
-        new.visibility = Visibility::Restricted;
+        new.visibility = Visibility::Local;
         let problems =
             Decision::from_filing(new.clone(), DecisionId::service(1), filer(), at(0)).unwrap_err();
         assert_eq!(problems.len(), 1);
@@ -233,7 +233,7 @@ mod tests {
             }"#,
         )
         .unwrap();
-        assert_eq!(new.visibility, Visibility::Restricted);
+        assert_eq!(new.visibility, Visibility::Local);
         assert!(!new.cannot_be_undone);
         assert_eq!(new.grading_depth, GradingDepth::Full);
         assert!(new.links.is_empty());

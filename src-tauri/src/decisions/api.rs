@@ -144,7 +144,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
 
     // ---- Filing and describing ----
 
-    /// Files a decision where its visibility says: a restricted one in the
+    /// Files a decision where its visibility says: a local one in the
     /// register on this computer, a team one in the service. A team filing
     /// the service cannot be reached for is kept and sent later; the caller
     /// is told so, because there is no decision to show yet.
@@ -449,7 +449,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
 
     // ---- Desktop only ----
 
-    /// Moves a restricted decision to the team register. Desktop only: it
+    /// Moves a local decision to the team register. Desktop only: it
     /// is a step taken on the computer that keeps the decision.
     pub async fn move_to_team(
         &self,

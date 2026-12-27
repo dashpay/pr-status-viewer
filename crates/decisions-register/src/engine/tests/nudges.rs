@@ -391,7 +391,7 @@ fn should_let_the_operator_link_and_unlink_only_people_on_the_list() {
 }
 
 #[test]
-fn should_refuse_every_nudge_call_on_a_restricted_local_register() {
+fn should_refuse_every_nudge_call_on_a_local_register() {
     let register = local();
     refused(
         register.read_nudge_settings(&mac("sam")),

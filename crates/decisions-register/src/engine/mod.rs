@@ -232,7 +232,7 @@ impl Register {
     /// A register over `store`. `kind` says which ids it hands out and
     /// which decisions it takes: [`StoreKind::Service`] is the team's
     /// register (`D-` ids, team decisions only), [`StoreKind::Local`] a
-    /// restricted one on a person's computer (`L-` ids, restricted
+    /// local one on a person's computer (`L-` ids, local
     /// decisions only). The kind is noted in the file the first time, and a
     /// file of the other kind is refused.
     pub fn new(mut store: SqliteStore, kind: StoreKind) -> Result<Self, StoreError> {

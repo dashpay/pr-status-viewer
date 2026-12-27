@@ -72,7 +72,7 @@ pub enum ActionKind {
         brief: WorkBrief,
     },
     /// Comment on an issue or a pull request, as the decider. Never made
-    /// for a restricted decision.
+    /// for a local decision.
     Comment {
         /// The repository.
         repo: Repo,
@@ -374,7 +374,7 @@ impl ActionPlan {
 /// waiting thread is messaged and a question card is answered, unless the
 /// link says to skip the chosen option. Prepared work is started only when
 /// the link says to run it for the chosen option, and never twice. An
-/// issue, epic or pull request gets a comment, but never for a restricted
+/// issue, epic or pull request gets a comment, but never for a local
 /// decision. Every open decision waiting on this one is released, whichever
 /// of the two the link is written on (`register` supplies the others).
 /// Nothing is planned twice for the same thread, card, issue or decision.
@@ -767,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn should_never_comment_for_a_restricted_decision() {
+    fn should_never_comment_for_a_local_decision() {
         let links = || {
             vec![
                 waiting_thread("t1"),
@@ -787,10 +787,10 @@ mod tests {
         let team = with_links(1, links());
         assert_eq!(plan(&team, "A").counts().comments, 3);
 
-        let mut restricted = with_links(1, links());
-        restricted.id = DecisionId::local(1);
-        restricted.visibility = Visibility::Restricted;
-        let planned = plan(&restricted, "A");
+        let mut kept_local = with_links(1, links());
+        kept_local.id = DecisionId::local(1);
+        kept_local.visibility = Visibility::Local;
+        let planned = plan(&kept_local, "A");
         assert_eq!(planned.counts().comments, 0);
         assert_eq!(planned.counts().messages, 1);
         assert!(
@@ -800,9 +800,9 @@ mod tests {
                 .any(|action| matches!(action.kind, ActionKind::Comment { .. }))
         );
 
-        // Either sign of a restricted decision is enough.
+        // Either sign of a local decision is enough.
         let mut marked = with_links(1, links());
-        marked.visibility = Visibility::Restricted;
+        marked.visibility = Visibility::Local;
         assert_eq!(plan(&marked, "A").counts().comments, 0);
         let mut local = with_links(1, links());
         local.id = DecisionId::local(1);

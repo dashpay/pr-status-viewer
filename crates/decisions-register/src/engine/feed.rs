@@ -4,7 +4,7 @@
 //! Every rule is core's: which records are in it, what each says and in
 //! what order ([`decisions_core::feed`]). The engine loads the records and
 //! the epics on one consistent view of the file, asks core, and pages the
-//! answer. The feed lives only in the team's register: a restricted store
+//! answer. The feed lives only in the team's register: a local store
 //! on one computer refuses the call, so nothing of one ever reaches it.
 
 use chrono::{DateTime, Utc};

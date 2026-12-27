@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
-use decisions_client::fixtures::{asking, report_for, restricted};
+use decisions_client::fixtures::{asking, kept_local, report_for};
 use decisions_core::action::{ActionKind, ActionResult, ActionState};
 use decisions_core::api::{
     ApiError, ConfirmPlanRequest, DecisionView, ErrorCode, ListEventsQuery, LogEntry,
@@ -1038,14 +1038,14 @@ async fn should_grade_with_the_default_models_when_the_file_names_none() {
 }
 
 #[tokio::test]
-async fn should_grade_a_restricted_decision_without_the_service_hearing_of_it() {
+async fn should_grade_a_local_decision_without_the_service_hearing_of_it() {
     let bench = Bench::new();
     let filed = bench
         .world
         .file_to_grade(
             "secret",
             asking(
-                restricted(World::filing()),
+                kept_local(World::filing()),
                 "Should the unannounced finding be fixed first?",
             ),
         )
@@ -1703,7 +1703,7 @@ async fn should_grade_at_most_two_decisions_at_a_time() {
     // One more, on this computer only: the limit counts both registers.
     bench
         .world
-        .file_to_grade("local", restricted(World::filing()))
+        .file_to_grade("local", kept_local(World::filing()))
         .await;
 
     bench.runner.pass().await;

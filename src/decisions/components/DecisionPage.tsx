@@ -15,7 +15,7 @@ import { useDecisions } from "../state/store";
 import type { DecisionView } from "../types";
 import {
   LEVEL_LABEL,
-  RESTRICTED_LABEL,
+  LOCAL_LABEL,
   answerText,
   ageText,
   canAskForGrading,
@@ -24,7 +24,7 @@ import {
   dueText,
   gradingAskedBy,
   isOpen,
-  isRestricted,
+  isLocal,
   letterOf,
   sameLogin,
   staleText,
@@ -34,7 +34,7 @@ import { focusIsBusy, isDialogActive } from "../../lib/keys";
 import { useIsPhone } from "../../lib/layout";
 import { useNow } from "../../lib/useNow";
 import { Menu, MenuItem } from "../../components/ui/Menu";
-import { ClosedByAgentTag, IrreversibleMark, LevelPill, RestrictedTag, StatusPill } from "./Marks";
+import { ClosedByAgentTag, IrreversibleMark, LevelPill, LocalTag, StatusPill } from "./Marks";
 import { OptionCard } from "./OptionCard";
 import { GradingDetails, Picks } from "./Grading";
 import { LinksPanel } from "./LinksPanel";
@@ -139,7 +139,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   const isOwner = isDecider || sameLogin(d.filedBy.login, me);
   const next = view.nextStatuses;
   const open = isOpen(d.status);
-  const restricted = isRestricted(d);
+  const local = isLocal(d);
   const canDecide = isDecider && next.includes("decided");
   const grading = d.grading;
   // A decision is graded only when someone asks. While a grading asked for
@@ -173,7 +173,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   if (isDecider && open) more.push({ key: "hand", label: "Hand to a teammate…", run: () => setDialog("hand") });
   if (isDecider && next.includes("replaced")) more.push({ key: "replace", label: "Replace…", run: () => setDialog("replace") });
   if (isDecider && next.includes("notADecision")) more.push({ key: "notADecision", label: "Not a decision…", run: () => setDialog("notADecision") });
-  if (features.restricted && !isPhone && restricted && isDecider && open) {
+  if (features.local && !isPhone && local && isDecider && open) {
     more.push({ key: "moveToTeam", label: "Move to the team register…", run: () => setDialog("moveToTeam") });
   }
   if (isOwner && next.includes("withdrawn")) more.push({ key: "withdraw", label: "Withdraw…", run: () => setDialog("withdraw"), danger: true });
@@ -264,7 +264,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
           {open && d.importance.overridden && <span className="dl-head__rules dim">The rules say {LEVEL_LABEL[view.computedLevel]}</span>}
           {d.cannotBeUndone && <IrreversibleMark />}
           {d.gradingDepth !== "full" && <span className="dl-head__depth dim">Grading: {d.gradingDepth}</span>}
-          {restricted && <RestrictedTag />}
+          {local && <LocalTag />}
           {closedText && <ClosedByAgentTag title={closedText} />}
         </div>
         <h2 className="dl-head__question selectable">{d.question}</h2>
@@ -303,9 +303,9 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
             <dd>{view.freesText.replace(/^Frees: /, "")}</dd>
           </div>
         </dl>
-        {restricted && (
-          <p className="dl-head__restricted dim">
-            {RESTRICTED_LABEL}: kept and graded on this computer, never sent to the team's service, and never commented on GitHub.
+        {local && (
+          <p className="dl-head__local dim">
+            {LOCAL_LABEL}: kept and graded on this computer, never sent to the team's service, and never commented on GitHub.
           </p>
         )}
       </header>

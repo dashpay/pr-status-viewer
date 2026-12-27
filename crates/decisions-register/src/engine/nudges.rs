@@ -9,7 +9,7 @@
 //! is sent, and notes how each try ended.
 //!
 //! Nudges live only in the team's register: they are about expectations
-//! and questions, which live only there, and a restricted store on one
+//! and questions, which live only there, and a local store on one
 //! computer refuses every call here. Nothing in this module sends
 //! anything; the service does, and reports back.
 //!
@@ -58,7 +58,7 @@ fn listed_settings(conn: &Connection, login: &Login) -> Run<NudgeSettings> {
 }
 
 impl Register {
-    /// Refuses a call about nudges on a restricted local register.
+    /// Refuses a call about nudges on a local register.
     fn nudges_are_the_teams(&self) -> Result<(), ApiError> {
         match self.kind {
             StoreKind::Service => Ok(()),

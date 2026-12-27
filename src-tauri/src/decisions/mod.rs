@@ -4,7 +4,7 @@
 //! The app holds no rule about a decision. Every rule is core's
 //! (`crates/decisions-core`), applied by the register a decision lives in:
 //! the team's service, or the register kept on this computer for
-//! restricted decisions. `decisions_client::Hub` routes each call to the
+//! local decisions. `decisions_client::Hub` routes each call to the
 //! right one and merges the two where a screen shows both. This module
 //! connects the UI to the hub and adds what only the app knows.
 //!
@@ -30,7 +30,7 @@
 //!
 //! - **Never log a token.** The token goes from the paste to the keychain
 //!   and to the client, and nowhere else.
-//! - **The text of a restricted decision never leaves this computer.** The
+//! - **The text of a local decision never leaves this computer.** The
 //!   hub sees to it; do not add a path around the hub.
 //! - **A phone never acts and keeps no register.** `runner/` is not part of
 //!   a phone build, and the hub is built without a local register and

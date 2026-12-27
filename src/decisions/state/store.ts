@@ -538,7 +538,7 @@ export interface DecisionsState {
 export type DecisionsStore = StoreApi<DecisionsState>;
 
 const NO_FEATURES: DecisionsFeatures = {
-  restricted: false,
+  local: false,
   followUp: false,
   runner: false,
   connectionSettings: false,

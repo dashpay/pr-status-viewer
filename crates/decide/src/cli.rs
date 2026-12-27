@@ -72,12 +72,13 @@ pub struct Input {
 #[derive(Debug, Clone, Copy, Args, Default)]
 pub struct Where {
     /// File it in the team's register, where teammates can read it
-    #[arg(long, conflicts_with = "restricted")]
+    #[arg(long, conflicts_with = "local")]
     pub team: bool,
     /// Keep it on this computer only. This is also what happens when
     /// neither flag is given and the JSON does not say
-    #[arg(long)]
-    pub restricted: bool,
+    // `--restricted` is what the flag was called before.
+    #[arg(long, alias = "restricted")]
+    pub local: bool,
 }
 
 /// One command.
@@ -915,33 +916,33 @@ mod tests {
         let Command::File { place, input, key } = cli.command else {
             panic!("file");
         };
-        assert!(place.team && !place.restricted);
+        assert!(place.team && !place.local);
         assert_eq!(input.file, Some(PathBuf::from("filing.json")));
         assert_eq!(key, None);
-        let Command::File { place, input, key } = parse(&[
-            "file",
-            "--restricted",
-            "--file",
-            "-",
-            "--key",
-            "my-own-key-1",
-        ])
-        .unwrap()
-        .command
+        let Command::File { place, input, key } =
+            parse(&["file", "--local", "--file", "-", "--key", "my-own-key-1"])
+                .unwrap()
+                .command
         else {
             panic!("file");
         };
-        assert!(place.restricted && !place.team);
+        assert!(place.local && !place.team);
         assert_eq!(input.file, Some(PathBuf::from("-")));
         assert_eq!(key.unwrap().as_str(), "my-own-key-1");
-        // Neither flag: the filing's own word, or restricted.
+        // The name the flag had before.
+        let Command::File { place, .. } = parse(&["file", "--restricted"]).unwrap().command else {
+            panic!("not a filing");
+        };
+        assert!(place.local && !place.team);
+        assert!(parse(&["file", "--team", "--restricted"]).is_err());
+        // Neither flag: the filing's own word, or local.
         let Command::File { place, input, .. } = parse(&["file"]).unwrap().command else {
             panic!("file");
         };
-        assert!(!place.team && !place.restricted);
+        assert!(!place.team && !place.local);
         assert_eq!(input.file, None);
         // Never both.
-        assert!(parse(&["file", "--team", "--restricted"]).is_err());
+        assert!(parse(&["file", "--team", "--local"]).is_err());
         assert!(parse(&["file", "--key", "short"]).is_err());
     }
 
@@ -1238,7 +1239,7 @@ mod tests {
         };
         assert_eq!(thread.as_str(), "thr_9");
         assert_eq!(quote, "Should we ship it as it is?");
-        assert!(!place.team && !place.restricted);
+        assert!(!place.team && !place.local);
         assert_eq!(input.file, Some(PathBuf::from("draft.json")));
         assert_eq!(key, None);
         assert!(parse(&["draft", "--quote", "x"]).is_err());

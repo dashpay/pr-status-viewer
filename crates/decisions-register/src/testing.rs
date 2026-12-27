@@ -86,7 +86,7 @@ pub(crate) fn team() -> Register {
     register
 }
 
-/// A restricted local register in memory.
+/// A local register in memory.
 pub(crate) fn local() -> Register {
     Register::new(SqliteStore::in_memory().unwrap(), StoreKind::Local).unwrap()
 }
@@ -130,10 +130,10 @@ pub(crate) fn filing() -> NewDecision {
     }
 }
 
-/// The same filing as a restricted one.
-pub(crate) fn restricted_filing() -> NewDecision {
+/// The same filing as a local one.
+pub(crate) fn local_filing() -> NewDecision {
     NewDecision {
-        visibility: Visibility::Restricted,
+        visibility: Visibility::Local,
         ..filing()
     }
 }

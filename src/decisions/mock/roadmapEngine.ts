@@ -733,7 +733,7 @@ function namesAnchor(epic: Epic, about: { kind: string; repo?: string; number?: 
 
 /** Core's `decision_is_tied`: a decision of the team's register joined to the epic or blocking its GitHub issue, open or not. */
 export function decisionIsTied(epic: Epic, d: Decision): boolean {
-  // A restricted decision never is: the team's register does not hold it.
+  // A local decision never is: the team's register does not hold it.
   return (
     d.id.startsWith("D-") &&
     (hasItem(epic, { kind: "decision", decision: d.id }) || d.links.some((link) => link.direction === "blocks" && namesAnchor(epic, link.target)))

@@ -5,7 +5,7 @@
 //!
 //! - [`ServiceClient`] calls the team's service: one generic call for
 //!   every endpoint of [`decisions_core::port`], and the change stream.
-//! - [`LocalRegister`] is the restricted register on this computer: the
+//! - [`LocalRegister`] is the local register on this computer: the
 //!   same engine the service runs, over a SQLite file.
 //! - [`Outbox`] keeps the filings the service could not be reached for,
 //!   and sends them later.
@@ -17,7 +17,7 @@
 //!
 //! Rules that must not be broken:
 //!
-//! - **The text of a restricted decision never reaches the service.** A
+//! - **The text of a local decision never reaches the service.** A
 //!   filing goes where its visibility says, an `L-` id is only ever asked
 //!   of this computer's register, and the one way out,
 //!   [`Hub::move_to_team`], is a step a person takes.

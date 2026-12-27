@@ -1025,8 +1025,8 @@ impl App {
                     (false, Visibility::Team) => {
                         format!("Filed {id} in the team's register. Status: {status}.")
                     }
-                    (false, Visibility::Restricted) => {
-                        format!("Filed {id} on this computer only (restricted). Status: {status}.")
+                    (false, Visibility::Local) => {
+                        format!("Filed {id} on this computer only (local). Status: {status}.")
                     }
                 };
                 let link = render::link_line(view);
@@ -1103,7 +1103,7 @@ impl App {
             Filed::Done(filed) => {
                 let place = match visibility {
                     Visibility::Team => "the inbox of the team's register",
-                    Visibility::Restricted => "the inbox on this computer",
+                    Visibility::Local => "the inbox on this computer",
                 };
                 let text = if filed.already_existed {
                     format!(
@@ -1549,7 +1549,7 @@ impl App {
             && id.store() == StoreKind::Service
             && by.store() != StoreKind::Service
         {
-            // Core refuses it too. Here nothing about a restricted decision
+            // Core refuses it too. Here nothing about a local decision
             // is sent, the reason included.
             return Err(Failure::bad_input(format!(
                 "{by} is kept only on this computer. Name a decision in the team's register, such as D-15. Nothing was sent."
@@ -2478,17 +2478,17 @@ pub fn comment_kind(reply: bool) -> CommentKind {
     }
 }
 
-/// What `--team` and `--restricted` say, when either was given.
+/// What `--team` and `--local` say, when either was given.
 pub fn visibility_of(place: Where) -> Option<Visibility> {
-    match (place.team, place.restricted) {
+    match (place.team, place.local) {
         (true, _) => Some(Visibility::Team),
-        (false, true) => Some(Visibility::Restricted),
+        (false, true) => Some(Visibility::Local),
         (false, false) => None,
     }
 }
 
 /// Reads a filing. A filing that does not say who may see it is
-/// restricted: that is the type's own default, so it holds however the
+/// local: that is the type's own default, so it holds however the
 /// filing arrives. A draft (`lenient`) may leave out what a person
 /// completes before confirming it.
 pub fn parse_filing(text: &str, lenient: bool) -> Result<NewDecision, Failure> {

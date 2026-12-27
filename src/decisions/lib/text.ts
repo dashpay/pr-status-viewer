@@ -199,14 +199,14 @@ export function sameLogin(a: string | null | undefined, b: string | null | undef
 }
 
 /**
- * True for a decision kept only on this computer: an `L-` id or restricted
+ * True for a decision kept only on this computer: an `L-` id or local
  * visibility. Such a decision is never offered for sharing.
  */
-export function isRestricted(decision: Pick<Decision, "id" | "visibility">): boolean {
-  return decision.id.startsWith("L-") || decision.visibility === "restricted";
+export function isLocal(decision: Pick<Decision, "id" | "visibility">): boolean {
+  return decision.id.startsWith("L-") || decision.visibility === "local";
 }
 
-export const RESTRICTED_LABEL = "Only on this Mac";
+export const LOCAL_LABEL = "Only on this Mac";
 
 /** The team service's connection, in words. */
 export const CONNECTION_LABEL: Record<ConnectionState, string> = {

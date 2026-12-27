@@ -537,7 +537,7 @@ export function createMockRoadmap(deps: MockRoadmapDeps): MockRoadmapApi {
   const itemProblem = async (item: EpicItem): Promise<string | null> => {
     if (item.kind === "decision") {
       if (item.decision.startsWith("L-")) {
-        return `${item.decision} is a restricted decision on one computer. Only a decision in the team's register can be named here.`;
+        return `${item.decision} is a local decision, kept on one computer. Only a decision in the team's register can be named here.`;
       }
       return deps.decisions().some((d) => d.id === item.decision) ? null : `There is no decision ${item.decision}.`;
     }

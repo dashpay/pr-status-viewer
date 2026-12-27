@@ -9,7 +9,7 @@
 //! and read the answer as the response type, or as an
 //! [`crate::api::ApiError`] when the status is not a success. A server is
 //! the mirror image: one route per endpoint, each handler taking the
-//! endpoint's request type and returning its response type. The restricted
+//! endpoint's request type and returning its response type. The local
 //! local store offers the same calls without HTTP.
 
 use serde::Serialize;

@@ -11,7 +11,7 @@
 //! announces the change.
 //!
 //! The roadmap lives only in the team's register: it is the team's shared
-//! plan, so a restricted store on one computer refuses these calls.
+//! plan, so a local store on one computer refuses these calls.
 //! Nothing here reads GitHub or writes to it. What is known of an epic's
 //! issue is what an app reported ([`Register::report_epic_issues`]), and so
 //! is what is known of the issues and pull requests in it
@@ -256,7 +256,7 @@ impl Book {
 }
 
 impl Register {
-    /// Refuses a call about the roadmap on a restricted local register.
+    /// Refuses a call about the roadmap on a local register.
     pub(super) fn roadmap_is_the_teams(&self) -> Result<(), ApiError> {
         match self.kind {
             StoreKind::Service => Ok(()),

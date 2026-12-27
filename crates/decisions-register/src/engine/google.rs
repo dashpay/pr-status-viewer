@@ -3,7 +3,7 @@
 //!
 //! Nothing of it is stored: the service is given the client when it starts
 //! ([`Register::set_google_client`]) and the register holds it in memory,
-//! so it is in no table, no event and no export. A restricted store on one
+//! so it is in no table, no event and no export. A local store on one
 //! computer has none and refuses the call.
 
 use std::sync::PoisonError;

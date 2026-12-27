@@ -14,7 +14,7 @@
 //! closed ones too, see [`super::slip`]). Only open ones are in its way: a
 //! decision that still waits for its answer, a question that still waits
 //! on one of the two, an expectation that is still between the two. A
-//! restricted decision (an `L-` id) is never tied: the team's register
+//! local decision (an `L-` id) is never tied: the team's register
 //! does not hold it.
 
 use serde::{Deserialize, Serialize};
@@ -381,9 +381,9 @@ mod tests {
     }
 
     #[test]
-    fn should_never_show_a_restricted_decision() {
-        let mut restricted = waiting(1, Some(7005));
-        restricted.id = DecisionId::local(1);
+    fn should_never_show_a_local_decision() {
+        let mut kept_local = waiting(1, Some(7005));
+        kept_local.id = DecisionId::local(1);
         let mut epic = imported(1, 7005);
         // Even one that somehow got among the items.
         epic.items.push(super::super::Join {
@@ -394,6 +394,6 @@ mod tests {
             at: noon(2026, 12, 18),
             seen: None,
         });
-        assert!(in_the_way(&epic, &[restricted], &[], &[]).is_empty());
+        assert!(in_the_way(&epic, &[kept_local], &[], &[]).is_empty());
     }
 }

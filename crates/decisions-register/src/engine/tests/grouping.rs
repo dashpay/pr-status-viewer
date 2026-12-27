@@ -900,7 +900,7 @@ fn should_refuse_an_agents_device_every_grouping_call() {
 }
 
 #[test]
-fn should_keep_the_grouping_out_of_a_restricted_local_register() {
+fn should_keep_the_grouping_out_of_a_local_register() {
     let register = local();
     let sam = mac("sam");
     let now = noon(2026, 12, 20);

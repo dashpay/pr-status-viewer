@@ -30,7 +30,7 @@ fn own_draft(conn: &Connection, id: &DraftId, caller: &Caller) -> Run<InboxDraft
 impl Register {
     /// Puts a draft in the caller's inbox. A retry with the same key
     /// answers with the first draft. A draft is refused by the store its
-    /// decision could not live in, so the text of a restricted decision
+    /// decision could not live in, so the text of a local decision
     /// never reaches the team's service, not even as a draft.
     pub fn file_draft(
         &self,

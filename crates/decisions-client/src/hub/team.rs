@@ -1,6 +1,6 @@
-//! Moving a restricted decision to the team's register.
+//! Moving a local decision to the team's register.
 //!
-//! It is the one way the text of a restricted decision leaves this
+//! It is the one way the text of a local decision leaves this
 //! computer, and it is only ever a person's step: nothing calls it by
 //! itself, and nothing moves a decision the other way.
 
@@ -24,7 +24,7 @@ use super::{Hub, HubError};
 /// What an agent's hub is told it cannot do when it tries this.
 const MOVE_TO_TEAM: &str = "moveToTeam";
 
-/// The key the team filing of a restricted decision is made with: the
+/// The key the team filing of a local decision is made with: the
 /// same for every retry of the same move, and different for any other
 /// decision, also one with the same `L-` id on another computer. It is
 /// made from what never changes about the decision: its id, the moment it
@@ -52,10 +52,10 @@ pub(crate) fn move_key(decision: &Decision) -> Result<IdempotencyKey, HubError> 
         .map_err(|error| HubError::Failed(error.to_string()))
 }
 
-/// The restricted decision as a team filing: its question, options (each
+/// The local decision as a team filing: its question, options (each
 /// kept as it stands), links, picks and "read at" references. What a
 /// store gives is left behind (the id, the status, the grading, the
-/// history), and so is everything that names another restricted
+/// history), and so is everything that names another local
 /// decision, which a team decision may not point at.
 pub(crate) fn team_filing(decision: &Decision) -> NewDecision {
     let stays_here = |id: &DecisionId| id.store() == StoreKind::Local;
@@ -95,15 +95,15 @@ pub(crate) fn team_filing(decision: &Decision) -> NewDecision {
 }
 
 impl Hub {
-    /// Moves the restricted decision `id` to the team's register: files
+    /// Moves the local decision `id` to the team's register: files
     /// it in the service as a team decision (a new `D-` id, graded there
     /// afresh), then marks the one on this computer as replaced by it.
     /// Answers with the team decision.
     ///
     /// Only the decider may, as for any replacement. `expected_version`
-    /// is the version of the restricted decision the person was looking
+    /// is the version of the local decision the person was looking
     /// at. The step can be tried again after any failure: the team filing
-    /// carries a key made from the restricted decision, so it is filed
+    /// carries a key made from the local decision, so it is filed
     /// once however often this runs, and a move that already finished
     /// answers with the same team decision. When the service cannot be
     /// reached nothing is queued and nothing changes.
@@ -118,7 +118,7 @@ impl Hub {
                 format!("{id} is already in the team register."),
             )));
         }
-        // A person's step: it is the one way the text of a restricted
+        // A person's step: it is the one way the text of a local
         // decision leaves this computer. A hub opened for a tool for agents
         // is refused before anything is read or sent. The table of calls
         // does not say so by itself, because an agent may file and may say
@@ -168,7 +168,7 @@ impl Hub {
                     &AddCommentRequest {
 kind: Default::default(),
                         text: format!(
-                            "Moved here from a restricted decision on {}'s computer ({id}), first filed on {}.",
+                            "Moved here from a local decision on {}'s computer ({id}), first filed on {}.",
                             held.decider,
                             held.created_at.format("%Y-%m-%d")
                         ),

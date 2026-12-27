@@ -161,7 +161,7 @@ export type Unsubscribe = () => void;
 // `ApiError` body (`code`, `message`, `problems`, `currentVersion`,
 // `retryAfterSeconds`); a plain string is read as code `unavailable`.
 //
-// Restricted decisions (`L-` ids, visibility `restricted`) come through the
+// Local decisions (`L-` ids, visibility `local`) come through the
 // same commands: the backend merges the local store into every list and
 // routes calls on an `L-` id to it. They never reach the service.
 //
@@ -302,37 +302,37 @@ const TEAM_WRITE: readonly ErrorCode[] = [...TEAM_READ, "invalid_input", "rate_l
 export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   decisions_who_am_i: {
     method: "whoAmI",
-    when: "At start-up and after the connection changes. Core's `whoAmI`. With no service connected, answers with the app user's GitHub login, admin false, device null, so the restricted store still works.",
+    when: "At start-up and after the connection changes. Core's `whoAmI`. With no service connected, answers with the app user's GitHub login, admin false, device null, so the local store still works.",
     errors: ["unauthorized", "unavailable"],
     definedBy: "core",
   },
   decisions_needs_me: {
     method: "needsMe",
-    when: "Needs me, the sidebar count and the palette. The viewer's decisions in status needsYou, team and restricted together, in core's Needs me order (`Register::needs_me` over both stores).",
+    when: "Needs me, the sidebar count and the palette. The viewer's decisions in status needsYou, team and local together, in core's Needs me order (`Register::needs_me` over both stores).",
     errors: ["unauthorized", "unavailable"],
     definedBy: "ui",
   },
   decisions_list: {
     method: "list",
-    when: "Needs me's Grading and Deferred sections and the pull request tags (status `draft,grading,needsYou,deferred`, importance order). Core's `listDecisions`, restricted decisions merged in.",
+    when: "Needs me's Grading and Deferred sections and the pull request tags (status `draft,grading,needsYou,deferred`, importance order). Core's `listDecisions`, local decisions merged in.",
     errors: LIST,
     definedBy: "core",
   },
   decisions_read: {
     method: "read",
-    when: "Opening a decision, and again after any change event for it. Core's `readDecision`; an `L-` id reads the restricted store.",
+    when: "Opening a decision, and again after any change event for it. Core's `readDecision`; an `L-` id reads the local store.",
     errors: READ,
     definedBy: "core",
   },
   decisions_find: {
     method: "find",
-    when: "The new-decision form, before filing, to show similar questions. Core's `findDecisions`, restricted decisions included.",
+    when: "The new-decision form, before filing, to show similar questions. Core's `findDecisions`, local decisions included.",
     errors: LIST,
     definedBy: "core",
   },
   decisions_file: {
     method: "file",
-    when: "New decision. Core's `fileDecision`. Visibility `restricted` files into the local store (an `L-` id) and never reaches the service.",
+    when: "New decision. Core's `fileDecision`. Visibility `local` files into the local store (an `L-` id) and never reaches the service.",
     errors: [...SERVICE, "invalid_input"],
     definedBy: "core",
   },
@@ -406,19 +406,19 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_comment: {
     method: "comment",
-    when: "The comment box under a decision's history. Core's `addComment`; restricted decisions keep theirs in the local store.",
+    when: "The comment box under a decision's history. Core's `addComment`; local decisions keep theirs in the local store.",
     errors: [...READ, "invalid_input", "invalid_transition"],
     definedBy: "core",
   },
   decisions_move_to_team: {
     method: "moveToTeam",
-    when: "Desktop only, the decider of a restricted decision: \"Move to the team register\". Files the decision in the service as a team decision (a new `D-` id, history kept as one event), then marks the local one replaced by it. Never runs by itself, and nothing moves the other way.",
+    when: "Desktop only, the decider of a local decision: \"Move to the team register\". Files the decision in the service as a team decision (a new `D-` id, history kept as one event), then marks the local one replaced by it. Never runs by itself, and nothing moves the other way.",
     errors: [...DECIDER, "rate_limited"],
     definedBy: "ui",
   },
   decisions_events: {
     method: "events",
-    when: "A decision's history (`decision` set) and the team log (`kind: decided` with filters, paged). Core's `listEvents`, restricted events merged in for their decider only. `area` is an extra filter defined by the UI.",
+    when: "A decision's history (`decision` set) and the team log (`kind: decided` with filters, paged). Core's `listEvents`, local events merged in for their decider only. `area` is an extra filter defined by the UI.",
     errors: LIST,
     definedBy: "core",
   },
@@ -760,8 +760,8 @@ export const TAURI_EVENT = "decisions-changed";
 
 /** What this backend can do beyond the shared register. The UI offers nothing it does not have. */
 export interface DecisionsFeatures {
-  /** Restricted ("Only on this Mac") decisions, and moving one to the team register. */
-  restricted: boolean;
+  /** Local ("Only on this Mac") decisions, and moving one to the team register. */
+  local: boolean;
   /** "Ask the grader": a question to the grading's thread. */
   followUp: boolean;
   /** The runner switch. */
@@ -987,7 +987,7 @@ export function isTauri(): boolean {
 }
 
 const ALL_FEATURES: DecisionsFeatures = {
-  restricted: true,
+  local: true,
   followUp: true,
   runner: true,
   connectionSettings: true,
@@ -1282,7 +1282,7 @@ export interface HttpOptions {
 }
 
 const WEB_FEATURES: DecisionsFeatures = {
-  restricted: false,
+  local: false,
   followUp: false,
   runner: false,
   connectionSettings: false,

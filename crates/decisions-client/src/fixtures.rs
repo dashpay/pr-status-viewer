@@ -77,10 +77,10 @@ pub fn filing_for(decider: &str) -> NewDecision {
     }
 }
 
-/// The same filing as a restricted one.
-pub fn restricted(filing: NewDecision) -> NewDecision {
+/// The same filing as a local one.
+pub fn kept_local(filing: NewDecision) -> NewDecision {
     NewDecision {
-        visibility: Visibility::Restricted,
+        visibility: Visibility::Local,
         ..filing
     }
 }

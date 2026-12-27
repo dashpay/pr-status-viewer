@@ -7,7 +7,7 @@
 //! allowed and announces the change.
 //!
 //! Expectations live only in the team's register: one is always between
-//! two parties, so a restricted store on one computer refuses these calls.
+//! two parties, so a local store on one computer refuses these calls.
 //!
 //! An agent can set an expectation or make a move in its person's name.
 //! The caller's device determines the mark. Only filings count towards
@@ -135,7 +135,7 @@ fn mark_of(caller: &Caller, thread: Option<ThreadId>) -> Option<SetByAgent> {
 }
 
 impl Register {
-    /// Refuses a call about expectations on a restricted local register.
+    /// Refuses a call about expectations on a local register.
     fn team_only(&self) -> Result<(), ApiError> {
         match self.kind {
             StoreKind::Service => Ok(()),
@@ -405,7 +405,7 @@ impl Ctx<'_> {
     pub(super) fn decision_problem(&self, decision: &DecisionId) -> Option<String> {
         if decision.store() != self.kind {
             return Some(format!(
-                "{decision} is a restricted decision on one computer. Only a decision in the \
+                "{decision} is a local decision, kept on one computer. Only a decision in the \
                  team's register can be named here."
             ));
         }

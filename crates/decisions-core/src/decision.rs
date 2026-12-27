@@ -18,7 +18,7 @@ use crate::status::Status;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Decision {
-    /// `D-<number>` in the team's service, `L-<number>` in a restricted
+    /// `D-<number>` in the team's service, `L-<number>` in a local
     /// store on one computer.
     pub id: DecisionId,
     /// One plain sentence ending in a question mark.
@@ -358,8 +358,11 @@ pub enum Visibility {
     Team,
     /// Only its decider, on their own computer. Never sent to the service.
     /// This is the default, so a filing that does not say is kept private.
+    // It was called `restricted` before, and is still read by that name:
+    // agents and their notes go on saying it until they are updated.
     #[default]
-    Restricted,
+    #[serde(alias = "restricted")]
+    Local,
 }
 
 impl Visibility {
@@ -367,7 +370,7 @@ impl Visibility {
     pub fn store(self) -> StoreKind {
         match self {
             Visibility::Team => StoreKind::Service,
-            Visibility::Restricted => StoreKind::Local,
+            Visibility::Local => StoreKind::Local,
         }
     }
 }
@@ -401,9 +404,20 @@ mod tests {
     }
 
     #[test]
-    fn should_default_a_filing_to_restricted() {
-        assert_eq!(Visibility::default(), Visibility::Restricted);
-        assert_eq!(Visibility::Restricted.store(), StoreKind::Local);
+    fn should_read_the_word_a_local_decision_was_filed_with_before() {
+        // What agents and their notes still say, until they are updated.
+        let read: Visibility = serde_json::from_str("\"restricted\"").unwrap();
+        assert_eq!(read, Visibility::Local);
+    }
+
+    #[test]
+    fn should_default_a_filing_to_local() {
+        assert_eq!(Visibility::default(), Visibility::Local);
+        assert_eq!(Visibility::Local.store(), StoreKind::Local);
+        assert_eq!(
+            serde_json::to_string(&Visibility::Local).unwrap(),
+            "\"local\""
+        );
         assert_eq!(Visibility::Team.store(), StoreKind::Service);
     }
 

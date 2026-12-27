@@ -128,16 +128,16 @@ pub struct Ranked<'a> {
 }
 
 /// The order of "Needs me": the team's decisions (`D-`) before the
-/// restricted ones (`L-`), and within each the higher level first, then
+/// local ones (`L-`), and within each the higher level first, then
 /// the lower number first. The id settles what is still equal, so the
 /// order never flickers.
 ///
 /// What a decision frees and its date are not in the order themselves:
 /// they are what its level is worked out from ([`level_for`]).
 pub fn compare_ranked(a: &Ranked<'_>, b: &Ranked<'_>) -> Ordering {
-    let restricted = |ranked: &Ranked<'_>| ranked.decision.id.store() == StoreKind::Local;
-    restricted(a)
-        .cmp(&restricted(b))
+    let kept_local = |ranked: &Ranked<'_>| ranked.decision.id.store() == StoreKind::Local;
+    kept_local(a)
+        .cmp(&kept_local(b))
         .then_with(|| b.level.rank().cmp(&a.level.rank()))
         .then_with(|| a.decision.id.number().cmp(&b.decision.id.number()))
         .then_with(|| a.decision.id.cmp(&b.decision.id))
@@ -145,7 +145,7 @@ pub fn compare_ranked(a: &Ranked<'_>, b: &Ranked<'_>) -> Ordering {
 
 /// A set of decisions, indexed so that questions across them are cheap.
 ///
-/// Build one from every decision at hand (team and restricted together on
+/// Build one from every decision at hand (team and local together on
 /// the computer that has both) and ask it what each holds up.
 #[derive(Debug, Clone)]
 pub struct Register<'a> {
@@ -837,17 +837,17 @@ mod tests {
     }
 
     #[test]
-    fn should_put_restricted_decisions_below_every_decision_of_the_team() {
+    fn should_put_local_decisions_below_every_decision_of_the_team() {
         let now = at(0);
-        let restricted = |number: u64, targets: Vec<LinkTarget>| {
+        let kept_local = |number: u64, targets: Vec<LinkTarget>| {
             let mut record = blocking(number, targets);
             record.id = DecisionId::local(number);
-            record.visibility = crate::decision::Visibility::Restricted;
+            record.visibility = crate::decision::Visibility::Local;
             record
         };
-        // Critical, and with the lowest number, but restricted.
-        let critical_local = restricted(1, vec![pr(1), pr(2), pr(3), pr(4), pr(5)]);
-        let low_local = restricted(2, vec![]);
+        // Critical, and with the lowest number, but local.
+        let critical_local = kept_local(1, vec![pr(1), pr(2), pr(3), pr(4), pr(5)]);
+        let low_local = kept_local(2, vec![]);
         let low_team = blocking(7, vec![]);
         let high_team = blocking(9, vec![pr(11), pr(12)]);
         let all = [low_local, low_team, critical_local, high_team];

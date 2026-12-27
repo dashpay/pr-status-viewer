@@ -6,7 +6,7 @@
 //! `$XDG_CONFIG_HOME/org.dash.prstatus/` or `~/.config/org.dash.prstatus/`
 //! on Linux), which only its owner can enter:
 //!
-//! - `local.sqlite3`: the restricted register.
+//! - `local.sqlite3`: the local register.
 //! - `outbox.sqlite3`: filings that wait for the service.
 //! - `settings.json`: the service's address and the person's GitHub login.
 //! - `agent-token`: the token of the tool agents use. An agent device's
@@ -32,7 +32,7 @@ use crate::address::{AddressError, ServiceAddress};
 pub const APP_FOLDER: &str = "org.dash.prstatus";
 /// The client's folder inside the app's.
 pub const DATA_FOLDER: &str = "decisions";
-/// The file of the restricted register.
+/// The file of the local register.
 pub const LOCAL_REGISTER_FILE: &str = "local.sqlite3";
 /// The file of the outbox.
 pub const OUTBOX_FILE: &str = "outbox.sqlite3";
@@ -126,7 +126,7 @@ pub fn config_base() -> Option<PathBuf> {
 pub struct Settings {
     /// The address of the team's service, as it was entered and checked.
     pub address: Option<String>,
-    /// The person's GitHub login: who the restricted register acts as, and
+    /// The person's GitHub login: who the local register acts as, and
     /// who files what the tool files.
     pub login: Option<Login>,
 }
@@ -163,7 +163,7 @@ impl DataDir {
         &self.dir
     }
 
-    /// The file of the restricted register.
+    /// The file of the local register.
     pub fn local_register(&self) -> PathBuf {
         self.dir.join(LOCAL_REGISTER_FILE)
     }

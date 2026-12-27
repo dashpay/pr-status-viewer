@@ -10,7 +10,7 @@
 //! change.
 //!
 //! Questions live only in the team's register: one is always between two
-//! people, so a restricted store on one computer refuses these calls.
+//! people, so a local store on one computer refuses these calls.
 //!
 //! [`NewQuestion::problems`]: decisions_core::question::NewQuestion::problems
 
@@ -100,7 +100,7 @@ pub(super) fn file_question_in(
 }
 
 impl Register {
-    /// Refuses a call about questions on a restricted local register.
+    /// Refuses a call about questions on a local register.
     fn questions_are_the_teams(&self) -> Result<(), ApiError> {
         match self.kind {
             StoreKind::Service => Ok(()),
