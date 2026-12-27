@@ -877,7 +877,7 @@ owns:
   `Decision::moved_by_agent` (a `MovedByAgent`: the `L-` id, the device, the
   thread) when `FileDecisionRequest::moved` is set and an agent's device
   makes the call; it is left out of the JSON otherwise, and a person's move
-  sets An agent moves one to the whole
+  sets none. Moving never asks for a grading. An agent moves one to the whole
   team and nowhere else: do not add another destination, the way back, or a
   way to move all of them for an agent without a decision of its own.
 - **Moving by a person** (`moving.rs`, decided by the owner on 2026-12-27:

@@ -1300,6 +1300,17 @@ move` prints a warning. Do not roll the service back past this release
 after a move: an older one loses the mark the next time it saves that
 decision.
 
+**Upgrading to 0.6.0, for restricted decisions.** Upgrade the service first,
+then PR Status and `decide` together on each computer, then the agents'
+texts (`agent/install.sh`, and paste the rule it prints). Mark the DCG team
+members in Settings, "People who may sign in": nobody is one until then,
+admins included. An older app or `decide` keeps working with the new
+service and is told of no restricted decision. In an older `decide`,
+`--restricted` still means "this computer only"; from this release on that
+is `--local`, and `--restricted` sends the decision to the service. Take a
+backup before upgrading: an older service, app or `decide` does not open a
+database that this release has opened.
+
 ### Run it on your own computer
 
 ```sh
