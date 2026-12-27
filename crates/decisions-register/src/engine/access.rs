@@ -4,6 +4,7 @@
 //! A token, a session id and a sign-in id are never stored: only their
 //! SHA-256 is, and a lookup compares hashes in constant time.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -12,7 +13,7 @@ use decisions_core::api::{
     DevicesResponse, Empty, ErrorCode, ExportResponse, HealthResponse, ListDevicesQuery,
     MeResponse, PeopleResponse, Person, PersonResponse,
 };
-use decisions_core::ids::{DeviceId, Login, StoreKind};
+use decisions_core::ids::{DecisionId, DeviceId, Login, StoreKind};
 use decisions_core::limits::{MAX_DEVICES_PER_PERSON, MAX_NAME_CHARS, chars};
 use decisions_core::port::{self, Endpoint};
 use rusqlite::Connection;
@@ -80,6 +81,7 @@ fn add(
     conn: &Connection,
     login: &Login,
     admin: bool,
+    dcg: Option<bool>,
     added_by: Option<&Login>,
     now: DateTime<Utc>,
 ) -> Run<Person> {
@@ -88,11 +90,18 @@ fn add(
             rows::set_admin(conn, login, true)?;
             person.admin = true;
         }
+        if let Some(dcg) = dcg
+            && dcg != person.dcg
+        {
+            rows::set_dcg(conn, login, dcg)?;
+            person.dcg = dcg;
+        }
         return Ok(person);
     }
     let person = Person {
         login: login.clone(),
         admin,
+        dcg: dcg.unwrap_or(false),
         added_by: added_by.cloned(),
         added_at: now,
     };
@@ -203,6 +212,7 @@ impl Register {
             Ok(MeResponse {
                 login: caller.login.clone(),
                 admin: caller.admin,
+                dcg: caller.dcg,
                 device,
             })
         })
@@ -219,8 +229,9 @@ impl Register {
         })
     }
 
-    /// Lets a person sign in. Admins only. Adding someone who is already
-    /// on the list answers with them as they are.
+    /// Lets a person sign in, and says whether they are a DCG team member.
+    /// Admins only. Adding someone who is already on the list changes only
+    /// what the request says about that, and answers with them.
     pub fn add_person(
         &self,
         caller: &Caller,
@@ -231,7 +242,14 @@ impl Register {
         self.plain_write(|conn| {
             caller.require_admin()?;
             Ok(PersonResponse {
-                person: add(conn, &request.login, false, Some(&caller.login), now)?,
+                person: add(
+                    conn,
+                    &request.login,
+                    false,
+                    request.dcg,
+                    Some(&caller.login),
+                    now,
+                )?,
             })
         })
     }
@@ -343,6 +361,8 @@ impl Register {
             computer: Some(device.name),
             kind: device.kind,
             admin: person.admin,
+            dcg: person.dcg,
+            knows_restricted: true,
         })
     }
 
@@ -441,6 +461,8 @@ impl Register {
                 computer: None,
                 kind: DeviceKind::Person,
                 admin: person.admin,
+                dcg: person.dcg,
+                knows_restricted: true,
             }))
         })
         .ok()
@@ -462,11 +484,24 @@ impl Register {
     }
 
     /// Everything in the register as one document, for an admin. Tokens,
-    /// their hashes, sessions and sign-ins under way are not part of it.
+    /// their hashes, sessions and sign-ins under way are not part of it, nor
+    /// are the restricted decisions the admin may not read.
     pub fn export(&self, caller: &Caller, now: DateTime<Utc>) -> Result<ExportResponse, ApiError> {
         caller.gate(port::Export::NAME)?;
         caller.require_admin().map_err(ApiError::from)?;
-        self.operator_export(now)
+        let mut all = self.operator_export(now)?;
+        let hidden: HashSet<DecisionId> = all
+            .decisions
+            .iter()
+            .filter(|decision| !caller.may_read(decision))
+            .map(|decision| decision.id.clone())
+            .collect();
+        all.decisions.retain(|held| !hidden.contains(&held.id));
+        all.gradings.retain(|held| !hidden.contains(&held.decision));
+        all.actions.retain(|held| !hidden.contains(&held.decision));
+        all.jobs.retain(|held| !hidden.contains(&held.decision));
+        all.events.retain(|held| !hidden.contains(&held.decision));
+        Ok(all)
     }
 
     // ------------------------------------------------------------------
@@ -476,16 +511,18 @@ impl Register {
 
     /// Adds a person, as the operator: `added_by` stays empty. The first
     /// person on an empty list is made an admin whatever `admin` says.
-    /// Adding with `admin` set makes an existing person an admin.
+    /// Adding with `admin` set makes an existing person an admin, and `dcg`,
+    /// when given, says whether they are a DCG team member.
     pub fn operator_add_person(
         &self,
         login: &Login,
         admin: bool,
+        dcg: Option<bool>,
         now: DateTime<Utc>,
     ) -> Result<Person, ApiError> {
         self.plain_write(|conn| {
             let first = rows::people(conn)?.is_empty();
-            add(conn, login, admin || first, None, now)
+            add(conn, login, admin || first, dcg, None, now)
         })
     }
 

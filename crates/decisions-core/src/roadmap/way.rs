@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::{Epic, IssueRef, Item};
 use crate::decision::Decision;
 use crate::expectation::{About, Expectation};
-use crate::ids::{DecisionId, ExpectationId, QuestionId, StoreKind};
+use crate::ids::{DecisionId, ExpectationId, QuestionId};
 use crate::link::{Direction, LinkTarget};
 use crate::question::Question;
 
@@ -72,10 +72,11 @@ fn blocks(decision: &Decision, anchor: Option<&IssueRef>) -> bool {
     })
 }
 
-/// True when `decision` is tied to `epic`, open or not: a decision of the
-/// team's register that was joined to the epic or blocks its GitHub issue.
+/// True when `decision` is tied to `epic`, open or not: a team decision
+/// that was joined to the epic or blocks its GitHub issue. Everyone reads
+/// the roadmap, so a restricted decision is never tied to one.
 pub fn decision_is_tied(epic: &Epic, decision: &Decision) -> bool {
-    decision.id.store() == StoreKind::Service
+    decision.is_the_teams()
         && (epic.has(&Item::Decision {
             decision: decision.id.clone(),
         }) || blocks(decision, epic.anchor.as_ref()))
@@ -395,5 +396,10 @@ mod tests {
             seen: None,
         });
         assert!(in_the_way(&epic, &[kept_local], &[], &[]).is_empty());
+        // Nor one the service keeps for some people only.
+        let mut restricted = waiting(1, Some(7005));
+        restricted.id = DecisionId::restricted(1);
+        restricted.visibility = crate::decision::Visibility::Restricted;
+        assert!(in_the_way(&epic, &[restricted], &[], &[]).is_empty());
     }
 }

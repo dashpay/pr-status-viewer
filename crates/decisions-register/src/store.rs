@@ -338,6 +338,12 @@ const MIGRATIONS: &[&str] = &[
         WHERE json_extract(record, '$.filing.visibility') = 'restricted'
           AND EXISTS (SELECT 1 FROM meta WHERE key = 'store_kind' AND value = 'local');
     ",
+    // 12: who is a DCG team member, and so reads every restricted decision.
+    // Nobody is until an admin says so. A decision's rows stay under the id
+    // `D-<number>` whatever its type is; `visibility` says which it is.
+    "
+    ALTER TABLE people ADD COLUMN dcg INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 /// Why a store could not be opened, pinned to a kind, or copied.

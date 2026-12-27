@@ -289,7 +289,7 @@ export function ReplaceDialog({ view, onClose }: DialogProps) {
   const [by, setBy] = useState("");
   const id = useId();
   const d = view.decision;
-  const valid = /^[DL]-[1-9][0-9]*$/i.test(by.trim());
+  const valid = /^[DSL]-[1-9][0-9]*$/i.test(by.trim());
   return (
     <Frame
       title={`Replace ${d.id}`}

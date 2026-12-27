@@ -90,7 +90,7 @@ impl Register {
         caller.gate(port::AskRoadmapRun::NAME)?;
         self.roadmap_is_the_teams()?;
         let asked = qa::ask_of(request.kind, request.qa.clone())?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let mut runs = rows::open_roadmap_runs(ctx.conn, request.kind, &request.scope)?;
             if let Some(open) = open_run(&runs, request.kind, &request.scope, &caller.login, now) {
                 return Ok(AskRoadmapRunResponse {
@@ -223,7 +223,7 @@ impl Register {
     ) -> Result<ClaimRoadmapRunResponse, ApiError> {
         caller.gate(port::ClaimRoadmapRun::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let (device, computer) = caller.computer()?;
             match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
                 Some(Filed::RoadmapRun(earlier)) if &earlier == id => {
@@ -298,7 +298,7 @@ impl Register {
     ) -> Result<RoadmapRunResponse, ApiError> {
         caller.gate(port::CompleteRoadmapRun::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut run = held_run(ctx.conn, id)?;
             if let Some(gone) = given_up(ctx, &mut run, now)? {
@@ -335,7 +335,7 @@ impl Register {
     ) -> Result<RoadmapRunResponse, ApiError> {
         caller.gate(port::FailRoadmapRun::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let (device, _) = caller.computer()?;
             let mut run = held_run(ctx.conn, id)?;
             if let Some(gone) = given_up(ctx, &mut run, now)? {
@@ -361,7 +361,7 @@ impl Register {
     ) -> Result<RoadmapRunResponse, ApiError> {
         caller.gate(port::StopRoadmapRun::NAME)?;
         self.roadmap_is_the_teams()?;
-        self.write(now, |ctx| {
+        self.write_team(now, |ctx| {
             let mut run = held_run(ctx.conn, id)?;
             if let Some(gone) = given_up(ctx, &mut run, now)? {
                 return Ok(Err(gone));

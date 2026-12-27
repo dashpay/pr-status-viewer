@@ -14,6 +14,7 @@ mod lists;
 mod meetings;
 mod nudges;
 pub(crate) mod questions;
+mod restricted;
 pub(crate) mod roadmap;
 mod runs;
 mod stream;

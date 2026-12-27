@@ -317,6 +317,9 @@ pub enum TransitionError {
     /// A team decision cannot point at a local one.
     #[error("a decision in the team register cannot be replaced by a local one")]
     ReplacedAcrossStores,
+    /// A team decision cannot point at a restricted one.
+    #[error("a team decision cannot be replaced by a restricted one, which not everyone can read")]
+    ReplacedByRestricted,
 }
 
 /// True when the table of moves has a row from `from` to `to`.
@@ -439,6 +442,9 @@ impl Decision {
             }
             if self.store() == StoreKind::Service && by.store() == StoreKind::Local {
                 return Err(TransitionError::ReplacedAcrossStores);
+            }
+            if self.is_the_teams() && by.says_restricted() {
+                return Err(TransitionError::ReplacedByRestricted);
             }
         }
         Ok(())

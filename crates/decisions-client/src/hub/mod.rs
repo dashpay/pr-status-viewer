@@ -684,6 +684,7 @@ impl Hub {
             Err(HubError::Unavailable(_)) => Ok(MeResponse {
                 login: self.inner.login.clone(),
                 admin: false,
+                dcg: false,
                 device: None,
             }),
             Err(error) => Err(error),
@@ -896,13 +897,15 @@ impl Hub {
             Visibility::Local => Ok(Filed::Done(
                 self.here::<port::FileDecision>((), request).await?,
             )),
-            Visibility::Team => match self.team::<port::FileDecision>(&(), &request).await {
-                Ok(filed) => Ok(Filed::Done(filed)),
-                Err(error) if can_queue(&error) => {
-                    self.queue(QueuedRequest::Decision(request)).await
+            Visibility::Team | Visibility::Restricted => {
+                match self.team::<port::FileDecision>(&(), &request).await {
+                    Ok(filed) => Ok(Filed::Done(filed)),
+                    Err(error) if can_queue(&error) => {
+                        self.queue(QueuedRequest::Decision(request)).await
+                    }
+                    Err(error) => Err(error),
                 }
-                Err(error) => Err(error),
-            },
+            }
         }
     }
 
@@ -917,7 +920,10 @@ impl Hub {
             Visibility::Local => Ok(Filed::Done(
                 self.here::<port::FileDraft>((), request).await?,
             )),
-            Visibility::Team => match self.team::<port::FileDraft>(&(), &request).await {
+            Visibility::Team | Visibility::Restricted => match self
+                .team::<port::FileDraft>(&(), &request)
+                .await
+            {
                 Ok(filed) => Ok(Filed::Done(filed)),
                 Err(error) if can_queue(&error) => self.queue(QueuedRequest::Draft(request)).await,
                 Err(error) => Err(error),

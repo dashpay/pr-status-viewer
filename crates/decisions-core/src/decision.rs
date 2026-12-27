@@ -18,8 +18,9 @@ use crate::status::Status;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Decision {
-    /// `D-<number>` in the team's service, `L-<number>` in a local
-    /// store on one computer.
+    /// `D-<number>` for a team decision and `S-<number>` for a restricted
+    /// one, both in the team's service; `L-<number>` in a local store on
+    /// one computer.
     pub id: DecisionId,
     /// One plain sentence ending in a question mark.
     pub question: String,
@@ -100,6 +101,27 @@ impl Decision {
     /// two may edit the record; anyone else may only propose options.
     pub fn is_owner(&self, who: &Login) -> bool {
         self.is_decider(who) || &self.filed_by.login == who
+    }
+
+    /// True when `who` may read it, and so learn that it exists. `dcg` says
+    /// whether they are a DCG team member. This is the one rule: a store
+    /// asks it before it answers anyone about a decision.
+    ///
+    /// Everyone signed in reads a team decision. A restricted one is read
+    /// by DCG team members and by the two people it is between. A local
+    /// one is on its reader's own computer already.
+    pub fn may_read(&self, who: &Login, dcg: bool) -> bool {
+        match self.visibility {
+            Visibility::Team | Visibility::Local => true,
+            Visibility::Restricted => dcg || self.is_owner(who),
+        }
+    }
+
+    /// True for a decision the whole team may read. Only such a one is ever
+    /// shown where everybody looks: the roadmap, the feed, a comment on
+    /// GitHub, an expectation or a question.
+    pub fn is_the_teams(&self) -> bool {
+        self.visibility == Visibility::Team && self.store() == StoreKind::Service
     }
 
     /// True while the decision still waits for its answer: draft, grading,
@@ -356,12 +378,12 @@ pub enum ReadAt {
 pub enum Visibility {
     /// Everyone on the team. Kept in the team's service.
     Team,
+    /// DCG team members, its decider and whoever filed it. Kept in the
+    /// team's service, which shows it to nobody else.
+    Restricted,
     /// Only its decider, on their own computer. Never sent to the service.
     /// This is the default, so a filing that does not say is kept private.
-    // It was called `restricted` before, and is still read by that name:
-    // agents and their notes go on saying it until they are updated.
     #[default]
-    #[serde(alias = "restricted")]
     Local,
 }
 
@@ -369,7 +391,7 @@ impl Visibility {
     /// The store a decision with this visibility must live in.
     pub fn store(self) -> StoreKind {
         match self {
-            Visibility::Team => StoreKind::Service,
+            Visibility::Team | Visibility::Restricted => StoreKind::Service,
             Visibility::Local => StoreKind::Local,
         }
     }
@@ -404,10 +426,25 @@ mod tests {
     }
 
     #[test]
-    fn should_read_the_word_a_local_decision_was_filed_with_before() {
-        // What agents and their notes still say, until they are updated.
-        let read: Visibility = serde_json::from_str("\"restricted\"").unwrap();
-        assert_eq!(read, Visibility::Local);
+    fn should_let_dcg_members_and_its_own_people_read_a_restricted_decision() {
+        let mut record = decision(1);
+        record.decider = login("ana");
+        record.filed_by = Actor::person(login("sam"));
+        // Everyone reads a team decision.
+        assert!(record.may_read(&login("eve"), false));
+        assert!(record.is_the_teams());
+
+        record.visibility = Visibility::Restricted;
+        assert!(record.may_read(&login("max"), true));
+        assert!(record.may_read(&login("ana"), false));
+        assert!(record.may_read(&login("Sam"), false));
+        assert!(!record.may_read(&login("eve"), false));
+        assert!(!record.is_the_teams());
+        assert_eq!(Visibility::Restricted.store(), StoreKind::Service);
+        assert_eq!(
+            serde_json::to_string(&Visibility::Restricted).unwrap(),
+            "\"restricted\""
+        );
     }
 
     #[test]

@@ -229,7 +229,7 @@ async fn should_say_who_the_viewer_is_with_and_without_a_service() {
     });
     assert_eq!(
         serde_json::to_value(alone.area.who_am_i().await.unwrap()).unwrap(),
-        json!({"login": VIEWER, "admin": false, "device": null})
+        json!({"login": VIEWER, "admin": false, "dcg": false, "device": null})
     );
     // Nothing was asked of any service.
     assert!(alone.service.seen().is_empty());

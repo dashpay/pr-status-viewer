@@ -18,7 +18,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use decisions_core::api::{ApiError, ErrorCode};
+use decisions_core::api::{ApiError, ErrorCode, TYPES_HEADER, knows_restricted};
 use decisions_register::{Caller, Change, Register};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use tokio::sync::{broadcast, watch};
@@ -159,9 +159,18 @@ impl AppState {
         let now = now();
         if parts.headers.contains_key(header::AUTHORIZATION) {
             let token = bearer(&parts.headers).ok_or_else(unauthorized)?.to_owned();
+            // A browser runs the page this service sent it. A program with
+            // a token may be older than restricted decisions, and says so
+            // by not naming them.
+            let types = parts
+                .headers
+                .get(TYPES_HEADER)
+                .and_then(|value| value.to_str().ok());
+            let knows_restricted = knows_restricted(types);
             return self
                 .run(move |register| register.authenticate_token(&token, now))
                 .await?
+                .map(|caller| caller.knowing_restricted(knows_restricted))
                 .ok_or_else(unauthorized);
         }
         let signin = self.signin().ok_or_else(unauthorized)?;

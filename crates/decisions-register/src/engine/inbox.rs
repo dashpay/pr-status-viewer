@@ -39,7 +39,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<FileDraftResponse, ApiError> {
         caller.gate(port::FileDraft::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             match rows::filed_before(ctx.conn, &caller.login, &request.key)? {
                 Some(Filed::Draft(id)) => {
                     return Ok(FileDraftResponse {
@@ -174,7 +174,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<ConfirmDraftResponse, ApiError> {
         caller.gate(port::ConfirmDraft::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let mut draft = own_draft(ctx.conn, draft, caller)?;
             if !draft.is_new() {
                 return Err(DraftSettled.into());
@@ -202,7 +202,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<DraftResponse, ApiError> {
         caller.gate(port::DismissDraft::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let mut draft = own_draft(ctx.conn, draft, caller)?;
             let reason = request.reason.trim();
             if reason.is_empty() {

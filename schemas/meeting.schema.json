@@ -1,8 +1,8 @@
 {
   "$defs": {
     "DecisionId": {
-      "description": "The id of a decision: `D-<number>` when the team's service gave it, `L-<number>` when a local store on a person's computer did. The number starts at 1 and has no leading zeros. The two kinds can never be equal, so an id says by itself where its decision lives.",
-      "pattern": "^[DL]-[1-9][0-9]*$",
+      "description": "The id of a decision. The letter says who can read it: `D-<number>` is a team decision and `S-<number>` a restricted one, both kept in the team's service, and `L-<number>` is kept in a local store on one person's computer. The number starts at 1 and has no leading zeros. The service numbers its decisions in one row, whatever their type, so `D-57` and `S-57` name the same decision.",
+      "pattern": "^[DSL]-[1-9][0-9]*$",
       "type": "string"
     },
     "DraftContent": {

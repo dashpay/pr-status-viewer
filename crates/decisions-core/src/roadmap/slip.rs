@@ -30,7 +30,7 @@ use crate::decision::Decision;
 use crate::expectation::{
     About, Cause, Expectation, Party, Standing, State, StepKind, TraceStep, Tree, Trouble,
 };
-use crate::ids::{DecisionId, ExpectationId, Login, StoreKind};
+use crate::ids::{DecisionId, ExpectationId, Login};
 use crate::limits::{MAX_SLIP_EVENTS, MAX_TRACE_DEPTH};
 use crate::question::Question;
 
@@ -826,10 +826,7 @@ impl EpicSlip {
             })
             .collect();
         let mut held: Vec<SlipDecision> = Vec::new();
-        let mut ordered: Vec<&Decision> = decisions
-            .iter()
-            .filter(|d| d.id.store() == StoreKind::Service)
-            .collect();
+        let mut ordered: Vec<&Decision> = decisions.iter().filter(|d| d.is_the_teams()).collect();
         ordered.sort_by_key(|d| d.id.number());
         for decision in ordered {
             let is_tied = decision_is_tied(epic, decision);

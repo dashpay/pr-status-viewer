@@ -80,7 +80,7 @@ pub(crate) fn team() -> Register {
     let register = Register::new(SqliteStore::in_memory().unwrap(), StoreKind::Service).unwrap();
     for name in ["sam", "ana", "bob"] {
         register
-            .operator_add_person(&login(name), false, at(-60))
+            .operator_add_person(&login(name), false, None, at(-60))
             .unwrap();
     }
     register

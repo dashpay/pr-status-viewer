@@ -33,13 +33,18 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<PlanResponse, ApiError> {
         caller.gate(port::PreviewPlan::NAME)?;
-        self.read(now, |ctx| {
+        self.read(caller, now, |ctx| {
             let held = ctx.find(decision)?;
             let problems = answer_problems(held, &request.answer, request.note.as_deref());
             if !problems.is_empty() {
                 return Err(ApiError::invalid(problems).into());
             }
-            let plan = plan_actions(held, &request.answer, request.note.as_deref(), &ctx.index());
+            let plan = plan_actions(
+                held,
+                &request.answer,
+                request.note.as_deref(),
+                &ctx.index_around(held),
+            );
             Ok(PlanResponse {
                 summary: plan.summary(&request.answer),
                 plan,
@@ -58,7 +63,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<RecordOutcomeResponse, ApiError> {
         caller.gate(port::RecordOutcome::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(request.expected_version)?;
             changed.record_outcome(request.answer, request.note.as_deref(), &caller.login, now)?;
@@ -72,7 +77,7 @@ impl Register {
                 &decided,
                 &outcome.answer,
                 outcome.note.as_deref(),
-                &ctx.index(),
+                &ctx.index_around(&decided),
             );
             let summary = plan.summary(&outcome.answer);
             let mut actions = Vec::with_capacity(plan.actions.len());
@@ -80,7 +85,7 @@ impl Register {
                 let number = rows::next_number(ctx.conn, Numbered::Actions)?;
                 let action = planned.into_action(
                     ctx.new_id("a", number, ActionId::parse)?,
-                    decision.clone(),
+                    decided.id.clone(),
                     now,
                 );
                 rows::insert_work(ctx.conn, number, &action)?;
@@ -110,7 +115,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<ActionsResponse, ApiError> {
         caller.gate(port::ListDecisionActions::NAME)?;
-        self.read(now, |ctx| {
+        self.read(caller, now, |ctx| {
             ctx.find(decision)?;
             Ok(ActionsResponse {
                 actions: rows::work_of(ctx.conn, decision)?,
@@ -130,7 +135,7 @@ impl Register {
         now: DateTime<Utc>,
     ) -> Result<ActionsResponse, ApiError> {
         caller.gate(port::ConfirmPlan::NAME)?;
-        self.write(now, |ctx| {
+        self.write(caller, now, |ctx| {
             let held = ctx.find(decision)?;
             if !held.is_decider(&caller.login) {
                 return Err(RuleError::NotTheDecider {
@@ -216,10 +221,14 @@ impl Ctx<'_> {
         rows::update_work(self.conn, action)?;
         self.action_history(action, actor)?;
 
-        let waiting = self.find(target).is_ok_and(|held| held.is_open());
+        let private = !self.held(source)?.is_the_teams();
+        // The team is not told that a decision it may not read was answered.
+        let waiting = self
+            .find(target)
+            .is_ok_and(|held| held.is_open() && !(private && held.is_the_teams()));
         if !waiting {
             // Not in this store, or answered or closed meanwhile: there is
-            // nothing left to release.
+            // nothing left to release, or nothing to say about it.
             return Ok(());
         }
         self.history(target, ChangeKind::Edited, |event| {

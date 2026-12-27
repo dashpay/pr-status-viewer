@@ -18,7 +18,10 @@
 // Ids (ids.rs). Checked strings in core; plain strings here.
 // ---------------------------------------------------------------------------
 
-/** `D-<number>` in the team's service, `L-<number>` in the local store on one computer. */
+/**
+ * `D-<number>` for a team decision and `S-<number>` for a restricted one, both in the team's service and numbered
+ * together (a decision keeps its number when its type changes); `L-<number>` in the local store on one computer.
+ */
 export type DecisionId = string;
 /** A GitHub login. Compare without regard to letter case. */
 export type Login = string;
@@ -138,7 +141,7 @@ export type ReadAt =
   | { kind: "commit"; repo: Repo; commit: CommitSha }
   | { kind: "pullRequest"; repo: Repo; number: number; head: CommitSha };
 
-export type Visibility = "team" | "local";
+export type Visibility = "team" | "restricted" | "local";
 
 // ---------------------------------------------------------------------------
 // Status (status.rs).
@@ -1463,12 +1466,16 @@ export interface CommentResponse {
 export interface MeResponse {
   login: Login;
   admin: boolean;
+  /** A DCG team member, who reads every restricted decision. A service from before there were any leaves it out. */
+  dcg?: boolean;
   device: Device | null;
 }
 
 export interface Person {
   login: Login;
   admin: boolean;
+  /** A DCG team member, who reads every restricted decision. A service from before there were any leaves it out. */
+  dcg?: boolean;
   addedBy: Login | null;
   addedAt: string;
 }
@@ -1479,6 +1486,8 @@ export interface PeopleResponse {
 
 export interface AddPersonRequest {
   login: Login;
+  /** Whether they are a DCG team member. Not given: as they are, and no for someone new. */
+  dcg?: boolean;
 }
 
 export interface PersonResponse {

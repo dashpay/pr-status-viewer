@@ -7,6 +7,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{StatusCode, header};
 use common::*;
+use decisions_core::Visibility;
 use decisions_core::api::{ChangeEvent, ChangeKind};
 use decisions_service::app::Options;
 use http_body_util::BodyExt;
@@ -95,6 +96,36 @@ fn kind(change: &ChangeEvent) -> Option<ChangeKind> {
         | ChangeEvent::RoadmapRun { .. }
         | ChangeEvent::Meeting { .. } => None,
     }
+}
+
+#[tokio::test]
+async fn should_tell_of_a_restricted_decision_only_those_who_may_read_it() {
+    let service = service(Options::default());
+    let ana = service.token("ana", "Ana's Mac");
+    let bob = service.token("bob", "Bob's Mac");
+    // For sam, as every filing here: ana filed it, and bob may not read it.
+    let mut filing = filing();
+    filing.visibility = Visibility::Restricted;
+    let reply = post("/api/v1/decisions")
+        .bearer(&ana)
+        .types()
+        .json(&file_request("secret", filing))
+        .send(&service.app)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let replay = "/api/v1/stream?after=0";
+
+    let mut hers = Reader::open(get(replay).bearer(&ana).types(), &service.app).await;
+    let told = hers.next().await.expect("she filed it");
+    assert!(matches!(
+        &told.change,
+        ChangeEvent::Decision { decision, .. } if decision.as_str() == "S-1"
+    ));
+    let mut his = Reader::open(get(replay).bearer(&bob).types(), &service.app).await;
+    assert!(his.idle().await);
+    // Her older program could not read the id, and is not sent it.
+    let mut older = Reader::open(get(replay).bearer(&ana), &service.app).await;
+    assert!(older.idle().await);
 }
 
 async fn file(service: &Fixture, token: &str, name: &str) {

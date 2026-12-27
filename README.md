@@ -1311,7 +1311,7 @@ runs:
 | Command | What it does |
 | --- | --- |
 | `serve` | Serves the register over HTTP |
-| `person add <login> [--admin]` | Puts a GitHub login on the list of people who may sign in |
+| `person add <login> [--admin] [--dcg true]` | Puts a GitHub login on the list of people who may sign in. `--dcg true` marks a DCG team member, who reads every restricted decision (`S-`), and `--dcg false` takes the mark away; it works for someone already on the list too |
 | `person remove <login>` | Takes a login off the list, ends their sessions and revokes their devices. The last admin cannot be removed |
 | `person list` | Lists everyone on the list |
 | `device create --login <login> --name <computer> [--agent \| --feed]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one. In that person's name it can also close a decision they decide, and set and move expectations. With `--feed`, a token for another tool that reads the feed and does nothing else; `--login` must be an admin |

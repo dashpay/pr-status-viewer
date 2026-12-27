@@ -27,6 +27,10 @@ pub enum PersonCommand {
         /// Make them an admin: they may add and remove people.
         #[arg(long)]
         admin: bool,
+        /// Whether they are a DCG team member, who reads every restricted
+        /// decision. Not given: as they are, and no for someone new.
+        #[arg(long, value_name = "true|false")]
+        dcg: Option<bool>,
     },
     /// Take a login off the list. Their sessions end and their devices
     /// are revoked. The last admin cannot be removed.
@@ -161,14 +165,19 @@ pub fn run(
     notes: &mut dyn Write,
 ) -> Result<(), CommandError> {
     match command {
-        Operator::Person(PersonCommand::Add { login, admin }) => {
-            let person = register.operator_add_person(&login, admin, now)?;
+        Operator::Person(PersonCommand::Add { login, admin, dcg }) => {
+            let person = register.operator_add_person(&login, admin, dcg, now)?;
             let role = if person.admin {
                 "an admin"
             } else {
                 "on the list"
             };
-            writeln!(notes, "{} is {role}.", person.login)?;
+            let dcg = if person.dcg {
+                " and a DCG team member, who reads every restricted decision"
+            } else {
+                ""
+            };
+            writeln!(notes, "{} is {role}{dcg}.", person.login)?;
         }
         Operator::Person(PersonCommand::Remove { login }) => {
             register.operator_remove_person(&login, now)?;
@@ -181,9 +190,10 @@ pub fn run(
             for person in register.operator_people()? {
                 writeln!(
                     out,
-                    "{}\t{}\tadded {}",
+                    "{}\t{}\t{}\tadded {}",
                     person.login,
                     if person.admin { "admin" } else { "member" },
+                    if person.dcg { "dcg" } else { "-" },
                     date(person.added_at)
                 )?;
             }
