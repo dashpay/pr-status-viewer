@@ -12,7 +12,7 @@ use decisions_core::agent::{AgentAccess, agent_access};
 use decisions_core::api::{ApiError, DeviceKind, ErrorCode};
 use decisions_core::decision::Visibility;
 use decisions_core::filing::NewDecision;
-use decisions_core::ids::{DecisionId, StoreKind};
+use decisions_core::ids::DecisionId;
 use decisions_core::status::Status;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -24,6 +24,7 @@ use crate::output::{Exit, Output};
 use crate::reach::{ANSWERING_WORDS, REACHES};
 use crate::{present, usage_failure};
 
+mod closing;
 mod records;
 
 const THREAD: &str = "thr_agent-1";
@@ -1764,6 +1765,22 @@ async fn use_everything(world: &World) {
     call("decisions_list", json!({})).await;
     call("decisions_list", json!({"needsMe": true})).await;
     records::read_everything(world).await;
+
+    // Last, the three ways to close one, in both stores.
+    for (kind, closed) in [("--team", "D"), ("--restricted", "L")] {
+        for (number, command) in [(3, "withdraw"), (4, "not-a-decision"), (5, "replace")] {
+            let question = format!("Is number {number} still needed?");
+            let filed = world.file(&[kind], &team_filing(&question)).await;
+            let id = format!("{closed}-{number}");
+            assert_eq!(filed.json["id"], id.as_str());
+            let by = format!("{closed}-1");
+            let mut args = vec![command, &id, "--version", "1", "--reason", "It is not."];
+            if command == "replace" {
+                args.extend(["--by", &by]);
+            }
+            world.ok(&args).await;
+        }
+    }
 }
 
 #[tokio::test]
@@ -1799,25 +1816,26 @@ async fn should_reach_only_the_calls_it_lists_and_none_an_agent_is_denied() {
         "confirmPlan",
         "defer",
         "resume",
-        "withdraw",
-        "replace",
-        "markNotADecision",
         "confirmDraft",
         "dismissDraft",
     ] {
         assert!(!reached.contains(call), "{call}");
         assert!(!at_the_service.contains(call), "{call}");
     }
-    // After all that, no decision anywhere has an answer or was closed.
-    for decision in world.service.decisions() {
-        assert_eq!(decision.outcome, None, "{}", decision.id);
-        assert!(decision.is_open(), "{}", decision.id);
+    // After all that, no decision anywhere has an answer. Only those it was
+    // told to close are closed, and each of them says who did it.
+    let mut held = world.service.decisions();
+    for number in 1..=5 {
+        let id = DecisionId::local(number);
+        held.push(hub.read(&id).await.unwrap().decision.decision);
     }
-    for id in [DecisionId::local(1), DecisionId::local(2)] {
-        let held = hub.read(&id).await.unwrap().decision.decision;
-        assert_eq!(held.outcome, None);
-        assert!(held.is_open());
-        assert_eq!(held.id.store(), StoreKind::Local);
+    assert_eq!(held.len(), 10);
+    for decision in held {
+        let id = &decision.id;
+        assert_eq!(decision.outcome, None, "{id}");
+        let told_to = id.number() > 2;
+        assert_eq!(decision.is_open(), !told_to, "{id}");
+        assert_eq!(decision.closed_by_agent.is_some(), told_to, "{id}");
     }
 }
 
@@ -1876,6 +1894,9 @@ fn should_offer_its_tools_and_none_that_answers_a_decision() {
             "decisions_add_option",
             "decisions_add_link",
             "decisions_comment",
+            "decisions_withdraw",
+            "decisions_not_a_decision",
+            "decisions_replace",
             "decisions_draft",
             "decisions_guide",
             "expectations_list",
@@ -1898,6 +1919,32 @@ fn should_offer_its_tools_and_none_that_answers_a_decision() {
             "teams_list",
         ]
     );
+    // The three that close one say whose call it is, before anything else
+    // they say.
+    for name in [
+        "decisions_withdraw",
+        "decisions_not_a_decision",
+        "decisions_replace",
+    ] {
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        for phrase in [
+            "in the name of the person you work for",
+            "nly when",
+            "asked for it",
+            "never",
+            "to answer",
+            "still open",
+            "cannot be opened again",
+            "last message",
+        ] {
+            assert!(tool.description.contains(phrase), "{name}: {phrase}");
+        }
+        let required = tool.input_schema["required"].as_array().unwrap();
+        for key in ["id", "version", "reason"] {
+            assert!(required.contains(&json!(key)), "{name}: {key}");
+        }
+        assert_eq!(tool.input_schema["properties"]["version"]["minimum"], 1);
+    }
     let moving = tools
         .iter()
         .find(|tool| tool.name == "expectations_move")
@@ -2290,7 +2337,7 @@ async fn should_behave_through_mcp_as_through_the_command_line() {
     assert_eq!(refused.exit, Exit::Refused);
     assert_eq!(refused.api.unwrap().code, ErrorCode::NotAllowed);
     assert!(
-        mcp::call_tool(&world.app, "decisions_withdraw", json!({}))
+        mcp::call_tool(&world.app, "decisions_answer", json!({}))
             .await
             .is_none()
     );

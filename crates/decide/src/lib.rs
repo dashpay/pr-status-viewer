@@ -3,11 +3,13 @@
 //!
 //! It files decisions and describes them. It can never answer one: there
 //! is no command, no MCP tool and no code path here for recording an
-//! outcome, confirming what an answer runs, putting a decision aside,
-//! closing one or settling an inbox draft. On top of that it runs as an
-//! agent's device, which both registers refuse for each of those. It also
-//! reads the team's questions and roadmap, and can read, set and move
-//! expectations in its person's name.
+//! outcome, confirming what an answer runs, putting a decision aside or
+//! settling an inbox draft. On top of that it runs as an agent's device,
+//! which both registers refuse for each of those. It can close a decision
+//! for a person who asked for it: withdraw it, mark it "not a decision" or
+//! say which one replaced it, within core's limits. It also reads the
+//! team's questions and roadmap, and can read, set and move expectations
+//! in its person's name.
 //!
 //! - [`cli`]: the command line.
 //! - [`app`]: each command, on top of `decisions_client::Hub`.

@@ -5,8 +5,8 @@
 //! app's own MCP client: `initialize`, `notifications/initialized`,
 //! `ping`, `tools/list` and `tools/call`. Each tool does what the command
 //! of the same name does, through the same code. No tool answers a
-//! decision. Agents may set and move expectations in their person's
-//! name. Questions and the roadmap are read only. Standard output
+//! decision. Agents may close one, and set and move expectations, in
+//! their person's name. Questions and the roadmap are read only. Standard output
 //! carries only messages; anything else goes to standard error.
 
 use std::num::NonZeroU64;
@@ -27,10 +27,10 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::app::{
-    App, EpicListArgs, ExpectationListArgs, ListArgs, Outcome, QuestionListArgs, TextSearch,
-    comment_kind, guide_output, parse_filing,
+    App, CloseAs, EpicListArgs, ExpectationListArgs, ListArgs, Outcome, QuestionListArgs,
+    TextSearch, comment_kind, guide_output, parse_filing,
 };
-use crate::cli::Show;
+use crate::cli::{Closing, Show};
 use crate::links::{EpicFlags, parse_on, parse_target, parse_wanted};
 use crate::output::Failure;
 
@@ -121,6 +121,29 @@ fn flag(description: &str) -> Value {
 
 fn id_property() -> Value {
     text("The decision's id, such as D-12 (in the team's register) or L-3 (on this computer only).")
+}
+
+/// The arguments of the three tools that close a decision.
+fn closing_arguments(by: Option<Value>) -> Value {
+    let mut properties = vec![
+        ("id", id_property()),
+        (
+            "version",
+            json!({"type": "integer", "minimum": 1, "description": "The version you read before closing it: `decision.decision.version` of decisions_read."}),
+        ),
+        (
+            "reason",
+            text(
+                "Why, in a sentence, at most 500 characters. It shows on the decision and in its history, so for a team decision put nothing in it that the team may not read.",
+            ),
+        ),
+    ];
+    let mut required = vec!["id", "version", "reason"];
+    if let Some(by) = by {
+        properties.push(("by", by));
+        required.push("by");
+    }
+    arguments(properties, &required, vec![])
 }
 
 fn visibility_property() -> Value {
@@ -359,6 +382,23 @@ pub fn tools() -> Vec<Tool> {
                 &["id", "text"],
                 vec![],
             ),
+        },
+        Tool {
+            name: "decisions_withdraw",
+            description: "Take back a decision that no longer matters, in the name of the person you work for. Only when they asked for it, for this one or for a clean-up they told you to do: never on your own judgment, never to answer one, and never to get around waiting for an answer. If they told you their answer, do not close it: they record it in PR Status. It must be theirs to decide and still open. It cannot be opened again, whoever waits on it is told nothing, and it is marked as closed by an agent, with your thread. Read it first with decisions_read and give the version you read. On version_conflict read it again before you decide. Then put the returned `link` line in your last message.",
+            input_schema: closing_arguments(None),
+        },
+        Tool {
+            name: "decisions_not_a_decision",
+            description: "Close a decision as a choice that did not need a person, in the name of the person you work for. The reason guides agents and the sweep that looks for decisions. Only when your person asked for it, and with the same limits as decisions_withdraw: theirs to decide, still open, at the version you read, never as a way to answer it. It cannot be opened again. Then put the returned `link` line in your last message.",
+            input_schema: closing_arguments(None),
+        },
+        Tool {
+            name: "decisions_replace",
+            description: "Say that another decision took the place of this one, in the name of the person you work for: `id` is closed and `by` stays as it is. Only when your person asked for it, and with the same limits as decisions_withdraw: theirs to decide, still open, at the version you read, never as a way to answer it. It cannot be opened again. Then put the returned `link` line in your last message.",
+            input_schema: closing_arguments(Some(text(
+                "The decision that takes its place, such as D-12. A team decision cannot be replaced by one that is on this computer only.",
+            ))),
         },
         Tool {
             name: "decisions_draft",
@@ -676,6 +716,23 @@ struct CommentArgs {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CloseArgs {
+    id: DecisionId,
+    version: NonZeroU64,
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReplaceArgs {
+    id: DecisionId,
+    version: NonZeroU64,
+    reason: String,
+    by: DecisionId,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DraftArgs {
     thread: ThreadId,
     quote: String,
@@ -909,6 +966,43 @@ pub async fn call_tool(app: &App, name: &str, arguments: Value) -> Option<Outcom
         "decisions_comment" => match read_arguments::<CommentArgs>(name, arguments) {
             Ok(args) => {
                 app.comment(&args.id, &args.text, comment_kind(args.reply))
+                    .await
+            }
+            Err(failure) => Err(failure),
+        },
+        // Serde also reads a list as a struct, by position.
+        "decisions_withdraw" | "decisions_not_a_decision" | "decisions_replace"
+            if !arguments.is_object() =>
+        {
+            Err(Failure::bad_input(format!(
+                "The arguments of {name} must be an object."
+            )))
+        }
+        "decisions_withdraw" | "decisions_not_a_decision" => {
+            match read_arguments::<CloseArgs>(name, arguments) {
+                Ok(CloseArgs {
+                    id,
+                    version,
+                    reason,
+                }) => {
+                    let how = if name == "decisions_withdraw" {
+                        CloseAs::Withdrawn
+                    } else {
+                        CloseAs::NotADecision
+                    };
+                    app.close(&id, how, Closing { version, reason }).await
+                }
+                Err(failure) => Err(failure),
+            }
+        }
+        "decisions_replace" => match read_arguments::<ReplaceArgs>(name, arguments) {
+            Ok(ReplaceArgs {
+                id,
+                version,
+                reason,
+                by,
+            }) => {
+                app.close(&id, CloseAs::ReplacedBy(by), Closing { version, reason })
                     .await
             }
             Err(failure) => Err(failure),

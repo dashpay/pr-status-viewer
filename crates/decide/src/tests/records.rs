@@ -44,7 +44,7 @@ fn dues() -> (NaiveDate, NaiveDate) {
 }
 
 /// A person's own client, as PR Status would hold it.
-fn person(world: &World, who: &str) -> ServiceClient {
+pub(super) fn person(world: &World, who: &str) -> ServiceClient {
     let token = world
         .service
         .token(who, &format!("{who}'s Mac"), DeviceKind::Person);

@@ -1,7 +1,8 @@
 //! What the tool can reach in a register, written down so that it can be
 //! checked: every call of the contract the tool ever makes. None of them
 //! answers a decision or changes a question or the roadmap. The tool
-//! can set and move expectations in its person's name.
+//! can close a decision and set and move expectations in its person's
+//! name.
 
 use decisions_core::port::{self, Endpoint};
 
@@ -26,6 +27,11 @@ pub const REACHES: &[&str] = &[
     port::RequestRegrade::NAME,
     port::CancelGrading::NAME,
     port::ListJobs::NAME,
+    // Closing one, for a person who asked for it, within core's limits
+    // (`Decision::close_by_agent`).
+    port::Withdraw::NAME,
+    port::Replace::NAME,
+    port::MarkNotADecision::NAME,
     port::FileExpectation::NAME,
     port::MoveExpectation::NAME,
     // Otherwise expectations, questions and the roadmap: reading only.
@@ -46,22 +52,10 @@ pub const REACHES: &[&str] = &[
 ];
 
 /// Words no command and no MCP tool may have in its name: each names
-/// something only a person does to a decision.
+/// something only a person does to a decision. Closing one has three names
+/// and no general one, so `close` is among them.
 pub const ANSWERING_WORDS: &[&str] = &[
-    "outcome",
-    "answer",
-    "choose",
-    "confirm",
-    "defer",
-    "resume",
-    "withdraw",
-    "replace",
-    "dismiss",
-    "close",
-    "not-a-decision",
-    "not_a_decision",
-    "notadecision",
-    "decided",
+    "outcome", "answer", "choose", "confirm", "defer", "resume", "dismiss", "close", "decided",
 ];
 
 #[cfg(test)]
@@ -92,15 +86,12 @@ mod tests {
     }
 
     #[test]
-    fn should_reach_nothing_that_answers_or_closes_a_decision() {
+    fn should_reach_nothing_that_answers_a_decision_or_puts_it_aside() {
         for denied in [
             port::RecordOutcome::NAME,
             port::ConfirmPlan::NAME,
             port::Defer::NAME,
             port::Resume::NAME,
-            port::Withdraw::NAME,
-            port::Replace::NAME,
-            port::MarkNotADecision::NAME,
             port::ConfirmDraft::NAME,
             port::DismissDraft::NAME,
             port::PreviewPlan::NAME,
