@@ -25,6 +25,7 @@ use crate::reach::{ANSWERING_WORDS, REACHES};
 use crate::{present, usage_failure};
 
 mod closing;
+mod moving;
 mod records;
 
 const THREAD: &str = "thr_agent-1";
@@ -1772,6 +1773,19 @@ async fn use_everything(world: &World) {
             world.ok(&args).await;
         }
     }
+
+    // And moving one to the team, by either way in.
+    for (id, question) in [("L-6", "Which cache?"), ("L-7", "Which log?")] {
+        let filed = world.file(&["--local"], &team_filing(question)).await;
+        assert_eq!(filed.json["id"], id);
+    }
+    world
+        .ok(&["move", "L-6", "--to", "team", "--preview"])
+        .await;
+    world.ok(&["move", "L-6@1", "--to", "team"]).await;
+    let one = json!({"to": "team", "decisions": [{"id": "L-7", "version": 1}]});
+    call("decisions_move_preview", one.clone()).await;
+    call("decisions_move", one).await;
 }
 
 #[tokio::test]
@@ -1814,13 +1828,19 @@ async fn should_reach_only_the_calls_it_lists_and_none_an_agent_is_denied() {
         assert!(!at_the_service.contains(call), "{call}");
     }
     // After all that, no decision anywhere has an answer. Only those it was
-    // told to close are closed, and each of them says who did it.
+    // told to close or to move are closed, and each of them says who did it.
     let mut held = world.service.decisions();
-    for number in 1..=5 {
+    let moved = held.split_off(5);
+    assert_eq!(moved.len(), 2);
+    for decision in &moved {
+        assert!(decision.is_open() && decision.outcome.is_none());
+        assert!(decision.moved_by_agent.is_some(), "{}", decision.id);
+    }
+    for number in 1..=7 {
         let id = DecisionId::local(number);
         held.push(hub.read(&id).await.unwrap().decision.decision);
     }
-    assert_eq!(held.len(), 10);
+    assert_eq!(held.len(), 12);
     for decision in held {
         let id = &decision.id;
         assert_eq!(decision.outcome, None, "{id}");
@@ -1888,6 +1908,8 @@ fn should_offer_its_tools_and_none_that_answers_a_decision() {
             "decisions_withdraw",
             "decisions_not_a_decision",
             "decisions_replace",
+            "decisions_move_preview",
+            "decisions_move",
             "decisions_draft",
             "decisions_guide",
             "expectations_list",
@@ -1936,6 +1958,30 @@ fn should_offer_its_tools_and_none_that_answers_a_decision() {
         }
         assert_eq!(tool.input_schema["properties"]["version"]["minimum"], 1);
     }
+    // The one that shows a decision to the whole team says whose call it is,
+    // and what to do before it.
+    let tool = tools
+        .iter()
+        .find(|tool| tool.name == "decisions_move")
+        .unwrap();
+    for phrase in [
+        "in the name of the person you work for",
+        "Everyone on the team can read them",
+        "cannot be taken back",
+        "Only when your person asked for those decisions to be moved",
+        "never on your own judgment",
+        "Read the full text first",
+        "security finding that is not public",
+        "confirm that one by name",
+        "no grading is asked for",
+        "last message",
+    ] {
+        assert!(tool.description.contains(phrase), "{phrase}");
+    }
+    assert_eq!(tool.input_schema["required"], json!(["to", "decisions"]));
+    let item = &tool.input_schema["properties"]["decisions"]["items"];
+    assert_eq!(item["required"], json!(["id", "version"]));
+    assert_eq!(item["additionalProperties"], false);
     let moving = tools
         .iter()
         .find(|tool| tool.name == "expectations_move")

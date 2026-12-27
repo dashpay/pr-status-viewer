@@ -3,7 +3,7 @@ import coreDecision from "../../../crates/decisions-core/src/decision.rs?raw";
 import coreGrading from "../../../crates/decisions-core/src/grading.rs?raw";
 import { mockViews } from "../mock/mockApi";
 import type { ActionView, DecisionView, EventKind, LogEntry } from "../types";
-import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isLocal, SCORE_NAMES, SCORE_WEIGHT, scoreGroups, staleText, statusText, WAITING_FOR_SLOT } from "./text";
+import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isLocal, movedByAgentSource, movedByAgentText, SCORE_NAMES, SCORE_WEIGHT, scoreGroups, staleText, statusText, WAITING_FOR_SLOT } from "./text";
 
 const byId = (id: string): DecisionView => mockViews().find((v) => v.decision.id === id)!;
 
@@ -63,6 +63,25 @@ describe("a decision an agent closed", () => {
     expect(closedByAgentSource(agent)).toBe(" on decide on Sam's Mac, in thread thr_1");
     expect(closedByAgentSource({ ...agent, thread: null })).toBe(" on decide on Sam's Mac");
     expect(closedByAgentSource({ ...agent, computer: null, thread: null })).toBe("");
+  });
+});
+
+describe("a decision an agent moved to the team", () => {
+  const agent = { from: "L-3", computer: "decide on Sam's Mac", thread: "thr_1" };
+  const filedBy = { login: "sam", thread: null };
+
+  it("should be marked as MovedByAgent::label does, and one nobody's agent moved not at all", () => {
+    // Core's own words.
+    expect(coreDecision).toContain('format!("Moved here by an agent for {person}")');
+    expect(movedByAgentText({ filedBy, movedByAgent: agent })).toBe("Moved here by an agent for sam");
+    expect(movedByAgentText({ filedBy, movedByAgent: agent }, "SAM")).toBe("Moved here by an agent for you");
+    expect(movedByAgentText({ filedBy, movedByAgent: null })).toBeNull();
+    expect(movedByAgentText({ filedBy })).toBeNull();
+  });
+
+  it("should say what moved it, when that is known, and which one it was", () => {
+    expect(movedByAgentSource(agent)).toBe(" on decide on Sam's Mac, in thread thr_1. It was L-3");
+    expect(movedByAgentSource({ ...agent, computer: null, thread: null })).toBe(". It was L-3");
   });
 });
 

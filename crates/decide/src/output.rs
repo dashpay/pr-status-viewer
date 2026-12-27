@@ -69,6 +69,10 @@ pub struct Failure {
     /// The register's own refusal, for exit code 1. Boxed, so that a
     /// failure stays small to hand around.
     pub api: Option<Box<ApiError>>,
+    /// What came of each thing the command was asked to do, when it was
+    /// asked for several and not all of them were done. It is printed as an
+    /// output is, beside the failure.
+    pub report: Option<Box<Output>>,
 }
 
 impl Failure {
@@ -79,6 +83,7 @@ impl Failure {
             kind: "badInput",
             message: message.into(),
             api: None,
+            report: None,
         }
     }
 
@@ -89,6 +94,7 @@ impl Failure {
             kind: "notSetUp",
             message: message.into(),
             api: None,
+            report: None,
         }
     }
 
@@ -99,6 +105,7 @@ impl Failure {
             kind: "refused",
             message: error.message.clone(),
             api: Some(Box::new(error)),
+            report: None,
         }
     }
 
@@ -109,14 +116,30 @@ impl Failure {
             kind: "unreachable",
             message: message.into(),
             api: None,
+            report: None,
         }
     }
 
     /// The failure as the one JSON document `--json` prints:
     /// `{"error": {...}}`. A refusal carries the register's error body
     /// whole (`code`, `message`, `problems`, `currentVersion`,
-    /// `retryAfterSeconds`).
+    /// `retryAfterSeconds`). A command that did part of what it was asked
+    /// has its report beside `error`.
     pub fn json(&self) -> Value {
+        let error = self.error_json();
+        let mut document = match self.report.as_deref() {
+            Some(Output {
+                json: Value::Object(report),
+                ..
+            }) => report.clone(),
+            _ => serde_json::Map::new(),
+        };
+        document.insert("error".to_owned(), error);
+        Value::Object(document)
+    }
+
+    /// The failure alone, as the value of `error`.
+    pub(crate) fn error_json(&self) -> Value {
         let mut error = match &self.api {
             Some(api) => serde_json::to_value(api).unwrap_or_else(|_| json!({})),
             None => json!({}),
@@ -126,7 +149,7 @@ impl Failure {
             object.insert("kind".to_owned(), json!(self.kind));
             object.insert("message".to_owned(), json!(self.message));
         }
-        json!({ "error": error })
+        error
     }
 
     /// The failure as plain text, for standard error: the message, and
@@ -165,6 +188,7 @@ impl From<Unavailable> for Failure {
                     unavailable.message
                 ),
                 api: None,
+                report: None,
             },
             ConnectionState::Unreachable | ConnectionState::Connected => {
                 Failure::unreachable(unavailable.message)
@@ -181,6 +205,7 @@ impl From<HubError> for Failure {
                 kind: "unreachable",
                 message: error.message.clone(),
                 api: Some(Box::new(error)),
+                report: None,
             },
             HubError::Api(error) => Failure::refused(error),
             HubError::Unavailable(unavailable) => unavailable.into(),
@@ -189,6 +214,7 @@ impl From<HubError> for Failure {
                 kind: "failed",
                 message: format!("The call to the decisions register failed: {text}."),
                 api: None,
+                report: None,
             },
         }
     }

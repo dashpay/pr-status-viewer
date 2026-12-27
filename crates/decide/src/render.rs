@@ -4,7 +4,9 @@
 use chrono::{DateTime, Utc};
 use decisions_client::Unavailable;
 use decisions_core::api::{DecisionView, EpicView, ExpectationView, QuestionView, RoadmapRunView};
-use decisions_core::decision::{ClosedByAgent, DecisionOption, OptionEffort, Visibility};
+use decisions_core::decision::{
+    ClosedByAgent, DecisionOption, MovedByAgent, OptionEffort, Visibility,
+};
 use decisions_core::expectation::{
     About, Cause, Expectation, SetByAgent, Step as ExpectationStep,
     StepKind as ExpectationStepKind, Team, Trace,
@@ -63,6 +65,17 @@ fn closed_by_line(decider: &Login, agent: &ClosedByAgent) -> String {
     )
 }
 
+/// Who moved it here, when an agent did: whose name it was in, from where,
+/// and on which device.
+fn moved_by_line(person: &Login, agent: &MovedByAgent) -> String {
+    format!(
+        "{}{}. It was {} on {person}'s computer.",
+        MovedByAgent::label(person),
+        source(agent.computer.as_deref(), agent.thread.as_ref()),
+        agent.from
+    )
+}
+
 /// The status in words, with what a deferred or replaced decision waits
 /// for or was replaced by.
 pub fn status_words(status: &Status) -> String {
@@ -99,7 +112,7 @@ pub fn row(view: &DecisionView) -> String {
     )
 }
 
-fn effort(effort: OptionEffort) -> &'static str {
+pub(crate) fn effort(effort: OptionEffort) -> &'static str {
     match effort {
         OptionEffort::None => "no work",
         OptionEffort::Small => "small effort",
@@ -165,6 +178,9 @@ pub fn decision(view: &DecisionView) -> String {
     ));
     if let Some(agent) = &decision.closed_by_agent {
         lines.push(closed_by_line(&decision.decider, agent));
+    }
+    if let Some(agent) = &decision.moved_by_agent {
+        lines.push(moved_by_line(&decision.filed_by.login, agent));
     }
     lines.push(match decision.visibility {
         Visibility::Team => "Kept in the team's register.".to_owned(),

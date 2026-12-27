@@ -49,6 +49,10 @@ pub const MAX_URL_CHARS: usize = 2_000;
 pub const MAX_QUOTE_CHARS: usize = 4_000;
 /// Longest reason for dismissing a draft, withdrawing, or "not a decision".
 pub const MAX_SHORT_REASON_CHARS: usize = 500;
+/// Longest words of a person that an agent gives when it moves a decision
+/// that may hold something not public. With where the decision went they
+/// fit in a short reason.
+pub const MAX_PERSON_SAID_CHARS: usize = 300;
 /// Longest text of a failure reported for an action or a job.
 pub const MAX_FAILURE_CHARS: usize = 2_000;
 /// Longest summary line of a history event.

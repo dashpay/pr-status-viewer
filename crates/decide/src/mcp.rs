@@ -5,9 +5,10 @@
 //! app's own MCP client: `initialize`, `notifications/initialized`,
 //! `ping`, `tools/list` and `tools/call`. Each tool does what the command
 //! of the same name does, through the same code. No tool answers a
-//! decision. Agents may close one, and set and move expectations, in
-//! their person's name. Questions and the roadmap are read only. Standard output
-//! carries only messages; anything else goes to standard error.
+//! decision. Agents may close one, move one from this computer to the
+//! team's register, and set and move expectations, in their person's name.
+//! Questions and the roadmap are read only. Standard output carries only
+//! messages; anything else goes to standard error.
 
 use std::num::NonZeroU64;
 
@@ -30,7 +31,7 @@ use crate::app::{
     App, CloseAs, EpicListArgs, ExpectationListArgs, ListArgs, Outcome, QuestionListArgs,
     TextSearch, comment_kind, guide_output, parse_filing,
 };
-use crate::cli::{Closing, Show};
+use crate::cli::{Closing, Destination, Moving, Show};
 use crate::links::{EpicFlags, parse_on, parse_target, parse_wanted};
 use crate::output::Failure;
 
@@ -144,6 +145,48 @@ fn closing_arguments(by: Option<Value>) -> Value {
         required.push("by");
     }
     arguments(properties, &required, vec![])
+}
+
+/// The arguments of the two tools that move decisions.
+fn moving_arguments(preview: bool) -> Value {
+    let version = if preview {
+        "The version you read. Give it to see whether that is still the one it is at."
+    } else {
+        "The version you read, as decisions_move_preview gives it."
+    };
+    let required = if preview {
+        json!(["id"])
+    } else {
+        json!(["id", "version"])
+    };
+    arguments(
+        vec![
+            (
+                "to",
+                json!({"type": "string", "enum": ["team"], "description": "Where they go: `team` is the team's register, which everyone on the team can read."}),
+            ),
+            (
+                "decisions",
+                json!({
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "The decisions your person named, each once.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": text("The decision's id on this computer, such as L-3."),
+                            "version": {"type": "integer", "minimum": 1, "description": version},
+                            "personSaid": text("Your person's own words that confirm this decision by name, copied from what they wrote to you. Needed when the decision may hold something that is not public. Never write them yourself. They are kept on the decision on this computer, where your person sees them, and are not sent to the team."),
+                        },
+                        "required": required,
+                        "additionalProperties": false,
+                    },
+                }),
+            ),
+        ],
+        &["to", "decisions"],
+        vec![],
+    )
 }
 
 fn visibility_property() -> Value {
@@ -399,6 +442,16 @@ pub fn tools() -> Vec<Tool> {
             input_schema: closing_arguments(Some(text(
                 "The decision that takes its place, such as D-12. A team decision cannot be replaced by one that is on this computer only.",
             ))),
+        },
+        Tool {
+            name: "decisions_move_preview",
+            description: "See what moving decisions from this computer (L-3) to the team's register would do. Nothing is sent and nothing changes. It gives the exact text the team would read, what would stay behind (gradings, history, links to other decisions on this computer), what would make no sense there, wording that suggests something that is not public, and whether the move would be refused. Always call it, and read the whole text, before decisions_move.",
+            input_schema: moving_arguments(true),
+        },
+        Tool {
+            name: "decisions_move",
+            description: "Move decisions from this computer (L-3) to the team's register (D-7), in the name of the person you work for. Everyone on the team can read them then, and it cannot be taken back. Only when your person asked for those decisions to be moved: never on your own judgment, and never one they did not name. Each must be theirs to decide, still open, and at the version you read. Read the full text first, with decisions_move_preview. When it holds a security finding that is not public, or may, tell your person so and move it only after they confirm that one by name: `personSaid` then holds what they wrote. The decision here is closed as replaced by the new one, both say that an agent did it, and no grading is asked for. Each decision has a result of its own: read them all. The same move can be made again and files nothing twice. Then put the returned `link` lines in your last message.",
+            input_schema: moving_arguments(false),
         },
         Tool {
             name: "decisions_draft",
@@ -732,6 +785,50 @@ struct ReplaceArgs {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveArgs {
+    to: Destination,
+    decisions: Vec<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MovingArgs {
+    id: DecisionId,
+    version: Option<NonZeroU64>,
+    person_said: Option<String>,
+}
+
+/// The decisions to move, from the arguments of either tool. Serde reads a
+/// list as a struct too, by position, so each is held to be an object.
+fn read_moving(tool: &str, arguments: Value) -> Result<(Destination, Vec<Moving>), Failure> {
+    if !arguments.is_object() {
+        return Err(Failure::bad_input(format!(
+            "The arguments of {tool} must be an object."
+        )));
+    }
+    let args: MoveArgs = read_arguments(tool, arguments)?;
+    let decisions = args
+        .decisions
+        .into_iter()
+        .map(|one| {
+            if !one.is_object() {
+                return Err(Failure::bad_input(
+                    "Give each decision as an object, such as {\"id\": \"L-3\", \"version\": 2}.",
+                ));
+            }
+            let one: MovingArgs = read_arguments(tool, one)?;
+            Ok(Moving {
+                id: one.id,
+                version: one.version,
+                person_said: one.person_said,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((args.to, decisions))
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DraftArgs {
     thread: ThreadId,
@@ -1007,6 +1104,14 @@ pub async fn call_tool(app: &App, name: &str, arguments: Value) -> Option<Outcom
             }
             Err(failure) => Err(failure),
         },
+        "decisions_move_preview" => match read_moving(name, arguments) {
+            Ok((to, decisions)) => app.preview_moves(to, decisions).await,
+            Err(failure) => Err(failure),
+        },
+        "decisions_move" => match read_moving(name, arguments) {
+            Ok((to, decisions)) => app.move_decisions(to, decisions).await,
+            Err(failure) => Err(failure),
+        },
         "decisions_draft" => match read_arguments::<DraftArgs>(name, arguments) {
             Ok(args) => match parse_filing(&args.filing.to_string(), true) {
                 Ok(filing) => {
@@ -1200,7 +1305,9 @@ fn result(id: Value, result: Value) -> Value {
 
 /// What a tool call answers with: the text for a person or a model to
 /// read, and the same document `--json` prints. A failure is a result
-/// with `isError`, not a protocol error, so the agent can read why.
+/// with `isError`, not a protocol error, so the agent can read why. What
+/// was done before it, when a call was asked for several things, comes
+/// first.
 fn tool_result(outcome: Outcome) -> Value {
     match outcome {
         Ok(output) => json!({
@@ -1209,7 +1316,10 @@ fn tool_result(outcome: Outcome) -> Value {
             "isError": false,
         }),
         Err(failure) => json!({
-            "content": [{"type": "text", "text": failure.text()}],
+            "content": [{"type": "text", "text": match &failure.report {
+                Some(report) => format!("{}\n{}", report.text, failure.text()),
+                None => failure.text(),
+            }}],
             "structuredContent": failure.json(),
             "isError": true,
         }),
@@ -1268,7 +1378,7 @@ pub async fn handle(app: &App, line: &str) -> Option<Value> {
                         "title": "Decisions register",
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. Call decisions_guide once before the first filing. expectations_set sets an expectation of someone in your person's name, marked as set by an agent. Use expectations_move only when your person told you to. Otherwise the expectations_, questions_, epics_, categories_, runs_ and teams_ tools only read: use epics_find with `item` to see which epic your work belongs to, epics_whats_left for what a person last learned is left of it, and epics_qa for what QA last showed of it.",
+                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. decisions_move shows a decision on this computer to the whole team: only when your person asked for that one to be moved, after decisions_move_preview. Call decisions_guide once before the first filing. expectations_set sets an expectation of someone in your person's name, marked as set by an agent. Use expectations_move only when your person told you to. Otherwise the expectations_, questions_, epics_, categories_, runs_ and teams_ tools only read: use epics_find with `item` to see which epic your work belongs to, epics_whats_left for what a person last learned is left of it, and epics_qa for what QA last showed of it.",
                 }),
             )
         }

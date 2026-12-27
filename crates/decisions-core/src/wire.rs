@@ -222,6 +222,7 @@ fn example_decision() -> Decision {
         visibility: Visibility::Team,
         status: Status::NeedsYou,
         closed_by_agent: None,
+        moved_by_agent: None,
         outcome: None,
         grading: Some(Grading {
             report: example_report(),

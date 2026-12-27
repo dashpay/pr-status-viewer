@@ -802,8 +802,8 @@ mod tests {
     #[test]
     fn should_agree_with_serde_on_the_fields_of_a_decision() {
         let schema = decision_schema();
-        // Every field is written for one an agent closed; any other leaves
-        // out the mark and nothing else.
+        // Every field is written for one an agent moved and closed; any
+        // other leaves out the marks and nothing else.
         let mut held = graded(decision(1));
         let by_a_person = keys_of(&serde_json::to_value(&held).unwrap());
         held.closed_by_agent = Some(crate::decision::ClosedByAgent {
@@ -811,14 +811,23 @@ mod tests {
             thread: None,
             reason: "The release shipped without it.".to_owned(),
         });
+        held.moved_by_agent = Some(crate::decision::MovedByAgent {
+            from: crate::ids::DecisionId::local(3),
+            computer: Some("decide on Sam's Mac".to_owned()),
+            thread: None,
+        });
         let record = serde_json::to_value(held).unwrap();
         assert_eq!(
             keys_of(&record),
             property_names(schema.as_object().unwrap())
         );
-        let mut without_the_mark = keys_of(&record);
-        without_the_mark.retain(|key| key != "closedByAgent");
-        assert_eq!(by_a_person, without_the_mark);
+        let mut without_the_marks = keys_of(&record);
+        without_the_marks.retain(|key| key != "closedByAgent" && key != "movedByAgent");
+        assert_eq!(by_a_person, without_the_marks);
+        assert_eq!(
+            keys_of(&record["movedByAgent"]),
+            property_names(schema["$defs"]["MovedByAgent"].as_object().unwrap())
+        );
         assert_eq!(
             keys_of(&record["closedByAgent"]),
             property_names(schema["$defs"]["ClosedByAgent"].as_object().unwrap())
