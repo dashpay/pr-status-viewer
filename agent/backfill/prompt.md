@@ -13,7 +13,7 @@ Load the `decide` skill first (or run `decide guide`). Every filing follows it.
 
 ## What you never do
 
-- Answer a decision, or record anything as answered.
+- Answer a decision, close one, or record anything as answered.
 - Edit, move or delete a note.
 - Comment on an issue or pull request, message a thread, push, or open a pull
   request or issue.

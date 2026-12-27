@@ -487,6 +487,14 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 - **Only on this Mac**: restricted decisions are kept on this computer, never sent to the team's service; only you can move one to the team register.
 - **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer", "Draft from meetings on this computer", "Answer “What's left?” on this computer" and "Run QA on this computer" under it (off by default too), Google Meet, people and devices.
 
+**An agent can close a decision for you, when you asked for it.** Tell a thread that works for you which of your decisions no longer matter, and it can withdraw them, mark them "not a decision", or say which decision took their place (`decide withdraw`, `decide not-a-decision`, `decide replace`). It cannot answer one: if you told it your answer in chat, record the answer in PR Status yourself.
+
+- It can close only a decision that is yours to answer and still open. One that waits on somebody else, or that has been answered, is refused.
+- It has to give a reason, and the version it read. If the decision changed since then, the close is refused and the agent has to look again.
+- The decision is marked **Closed by an agent** on its row and its page. The page says why, on which device and in which thread, and so does the history. The register takes the device from the token that made the call. What you close yourself never carries the mark.
+- Closing is final, for an agent as for you. Whoever waits on the decision is told nothing: no thread is messaged, nothing is commented on GitHub and no Slack message goes out. A grading that was asked for is cancelled.
+- There is no limit on how many an agent closes in a day.
+
 The decisions service also serves these screens as a web page for teammates who do not run PR Status (`npm run build:decisions-web`, see Development).
 
 ### This computer carries out decisions
@@ -1262,6 +1270,15 @@ and new tokens. Older apps and tools can show a step without its mark.
 Do not roll the service back past this release. An older service ignores
 the marks on steps and loses them the next time it saves that expectation.
 
+**Upgrading for agents that close decisions.** Upgrade the service first,
+then PR Status, then `decide`. Every agent token already issued can close
+its person's open decisions once the service is upgraded. An older service
+refuses a newer `decide` with "An agent's token cannot do this", and
+nothing changes. An older app shows the decision as closed without the
+mark. Do not roll the service or the app back past this release: an older
+one ignores the mark, and loses it the next time it saves that decision.
+The history keeps its own line.
+
 ### Run it on your own computer
 
 ```sh
@@ -1295,7 +1312,7 @@ runs:
 | `person add <login> [--admin]` | Puts a GitHub login on the list of people who may sign in |
 | `person remove <login>` | Takes a login off the list, ends their sessions and revokes their devices. The last admin cannot be removed |
 | `person list` | Lists everyone on the list |
-| `device create --login <login> --name <computer> [--agent \| --feed]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one. It can also set and move expectations in that person's name. With `--feed`, a token for another tool that reads the feed and does nothing else; `--login` must be an admin |
+| `device create --login <login> --name <computer> [--agent \| --feed]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one. In that person's name it can also close a decision they decide, and set and move expectations. With `--feed`, a token for another tool that reads the feed and does nothing else; `--login` must be an admin |
 | `device list` | Lists every device, with its kind (`person`, `agent` or `feed`) and when it was last seen |
 | `device revoke <id>` | Revokes a device's token |
 | `nudge link <login> <member id>` | Links a person's Slack account and turns their nudges on. They get a welcome message there first |
@@ -1512,7 +1529,9 @@ within five minutes.
 T3 Code) use to put a decision in the register instead of leaving it as
 prose at the end of a reply. It files decisions and describes them. It can
 never answer one: it has no command for that, and it works with an agent
-token, which the service refuses for an answer anyway. It also reads the
+token, which the service refuses for an answer anyway. It can close one of
+your open decisions when you asked for it (`decide withdraw`, `decide
+not-a-decision`, `decide replace`). It also reads the
 team's expectations, questions and roadmap. It can set an expectation
 in your name (`decide expectation set`) or make a move you authorised
 (`decide expectation move`). The service marks each step an agent makes.
@@ -1523,7 +1542,7 @@ in your name (`decide expectation set`) or make a move you authorised
 cargo install --path crates/decide
 
 # On the computer that runs the service: a token for the tool. `--agent`
-# makes a token that can file and never answer.
+# makes a token that can file and close, and never answer.
 decisions-service device create --login your-github-login --name "decide on my Mac" --agent
 
 # On your computer: the token goes in on standard input, never as an
@@ -1573,6 +1592,9 @@ document, also for an error (`{"error": {...}}`).
 | `link add` | Links what waits on the decision, or what it waits on | `decide link add D-12 dashpay/platform#7044 --on A=run --on B=skip` |
 | `link remove` | Removes a link | `decide link remove D-12 2` |
 | `comment` | Adds a comment to the history. `--reply` posts it as the grader's reply to a question the decider asked. A text of `-` reads the comment from standard input | `decide comment D-12 "Measured: 40 ms on the plain server."` |
+| `withdraw` | Takes back a decision that no longer matters, in your name, at the version it read and with a reason. It must be yours to answer and still open. It cannot be opened again | `decide withdraw D-12 --version 3 --reason "The release shipped without it."` |
+| `not-a-decision` | Closes a choice that did not need you, with the same limits. The reason guides agents and the sweep | `decide not-a-decision D-12 --version 3 --reason "The thread could name it itself."` |
+| `replace` | Says that the decision `--by` names took this one's place, with the same limits. `--by` stays as it is | `decide replace D-12 --by D-15 --version 3 --reason "D-15 asks the same with newer facts."` |
 | `draft` | Puts a decision found in prose into the inbox, to confirm or dismiss | `decide draft --thread thr_9 --quote "Should we ship it as it is?" --file draft.json` |
 | `regrade` | Asks for the decision to be graded, the first time or again. It stays with its decider meanwhile | `decide regrade D-12 --reason "The pull request has new commits."` |
 | `gradings` | Lists the gradings asked for that wait for a computer of yours, failed, or run on one now | `decide gradings` |
@@ -1613,9 +1635,21 @@ After `decide file`, the tool prints the line to put in the agent's last
 message, such as `Decision D-12: Which host should the service run on?`.
 The agent then ends its turn. It does not wait for the answer.
 
+**Closing a decision** needs your instruction, for that one or for a
+clean-up you asked for. The agent reads the decision first (`decide read
+D-12`, or `decide list --json` for many) and gives the version it read. The
+tool sends the close once and never tries again at a newer version. For a
+decision in the team's register it first checks that the token in use is
+your agent's. The line it prints, such as `Decision D-12, withdrawn: Which
+host should the service run on? (why: The release shipped without it.)`,
+goes in the agent's last message. The three commands work on both
+registers. A restricted decision can be replaced by a team one, never the
+other way round.
+
 The MCP server offers the same as tools: `decisions_find`,
 `decisions_file`, `decisions_read`, `decisions_list`, `decisions_update`,
 `decisions_add_option`, `decisions_add_link`, `decisions_comment`,
+`decisions_withdraw`, `decisions_not_a_decision`, `decisions_replace`,
 `decisions_draft` and `decisions_guide`, and for the other records
 `expectations_list`, `expectations_read`, `expectations_trace`,
 `expectations_find`, `expectations_set`, `expectations_move`,
@@ -1660,7 +1694,7 @@ searched only with `--include-closed` (`includeClosed` over MCP).
 | 1 | A register refused it. The refusal is printed as the register gave it |
 | 2 | The service could not be reached, and nothing was queued |
 | 3 | What was given to the tool is not usable: an argument, a file, JSON |
-| 4 | The tool is not set up or signed in, or a move needs the configured person's agent token |
+| 4 | The tool is not set up or signed in, or a move or a close needs the configured person's agent token |
 
 ### Where its files are
 
@@ -1685,7 +1719,7 @@ not in this folder: it belongs in the system keychain.
 Three environment variables come before the files: `DECISIONS_URL` (the
 address), `DECISIONS_TOKEN` (the agent token) and `DECISIONS_HOME`
 (another folder, also `--home`). When `T3CODE_THREAD_ID` is set, the tool
-records that thread as the one that filed.
+records that thread as the one that filed or closed.
 
 ## Development
 
