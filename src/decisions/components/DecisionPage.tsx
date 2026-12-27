@@ -52,6 +52,7 @@ import {
   AddOptionDialog,
   DeferDialog,
   HandDialog,
+  ChangeTypeDialog,
   MoveToTeamDialog,
   NotADecisionDialog,
   ReplaceDialog,
@@ -182,6 +183,8 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   if (features.local && !isPhone && local && isDecider && open) {
     more.push({ key: "moveToTeam", label: "Move to the team register…", run: () => setDialog("moveToTeam") });
   }
+  // Whatever its status: one that was answered can still hold something not everyone should read.
+  if (isDecider && !local) more.push({ key: "changeType", label: restricted ? "Show it to the whole team…" : "Make it restricted…", run: () => setDialog("changeType") });
   if (isOwner && next.includes("withdrawn")) more.push({ key: "withdraw", label: "Withdraw…", run: () => setDialog("withdraw"), danger: true });
 
   const firstPick = grading?.report.pick.option ?? d.authorPick?.option ?? d.options[0]?.id;
@@ -454,6 +457,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
       {dialog === "withdraw" && <WithdrawDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "notADecision" && <NotADecisionDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "replace" && <ReplaceDialog view={view} onClose={() => setDialog(null)} />}
+      {dialog === "changeType" && <ChangeTypeDialog view={view} onClose={() => setDialog(null)} onChanged={onOpenDecision} />}
       {dialog === "moveToTeam" && <MoveToTeamDialog view={view} onClose={() => setDialog(null)} onMoved={onOpenDecision} />}
       {dialog === "addOption" && <AddOptionDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "addLink" && <AddLinkDialog view={view} onClose={() => setDialog(null)} />}

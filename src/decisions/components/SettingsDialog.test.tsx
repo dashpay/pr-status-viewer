@@ -244,6 +244,20 @@ describe("Decisions settings", () => {
     await waitFor(() => expect(within(people).queryByText("lklimek")).toBeNull());
   });
 
+  it("should let an admin say who is a DCG team member, and nobody is one until then", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderDecisions(<SettingsDialog onClose={() => undefined} />);
+    const people = section("People who may sign in");
+    const box = await within(people).findByRole("checkbox", { name: "lklimek is a DCG team member" });
+    expect(box).not.toBeChecked();
+    expect(people).toHaveTextContent("A DCG team member reads every restricted decision (S-).");
+    await user.click(box);
+    await waitFor(() => expect(box).toBeChecked());
+    expect((await api.people()).find((p) => p.login === "lklimek")?.dcg).toBe(true);
+    await user.click(box);
+    await waitFor(() => expect(box).not.toBeChecked());
+  });
+
   it("should list the teams with their lead and members, and let an admin add, edit and remove one", async () => {
     const user = userEvent.setup();
     const { api } = await renderDecisions(<SettingsDialog onClose={() => undefined} />);

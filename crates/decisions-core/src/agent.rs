@@ -59,7 +59,7 @@ use AgentAccess::{Allowed, Denied, Limited};
 /// Every call of the contract with what an agent device may do with it.
 ///
 /// Denied: answering (an outcome, the "confirm once"), putting a decision
-/// aside or bringing it back, settling an inbox draft, asking a question of
+/// aside or bringing it back, changing who can read one, settling an inbox draft, asking a question of
 /// someone,
 /// every move on one and telling
 /// its threads the answer (only a person asks or answers, and only a
@@ -121,6 +121,7 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::Withdraw::NAME, Limited),
     (port::Replace::NAME, Limited),
     (port::MarkNotADecision::NAME, Limited),
+    (port::ChangeDecisionType::NAME, Denied),
     (port::AddComment::NAME, Allowed),
     (port::ListActions::NAME, Allowed),
     (port::ClaimAction::NAME, Allowed),
@@ -396,6 +397,7 @@ mod tests {
                 Limited
             }
             "recordOutcome"
+            | "changeDecisionType"
             | "confirmPlan"
             | "defer"
             | "resume"

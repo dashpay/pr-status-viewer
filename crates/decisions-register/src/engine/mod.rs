@@ -663,6 +663,8 @@ impl<'c> Ctx<'c> {
                 epic: None,
                 meeting: None,
                 roadmap_run: None,
+                restricted: restricted_to.is_some(),
+                everyone: false,
                 only_for: None,
                 version: Some(version),
                 change: Some(change),
@@ -685,11 +687,25 @@ impl<'c> Ctx<'c> {
 
     /// Announces a change to a decision that is not a line of history.
     pub(crate) fn notify(&mut self, id: &DecisionId, change: ChangeKind) -> Run<()> {
+        self.announce(id, change, false)
+    }
+
+    /// Tells everyone who could read a decision until now that it changed,
+    /// under the id they know it by. Their apps read it again and find it
+    /// gone. It says no more than that.
+    pub(crate) fn announce_gone(&mut self, id: &DecisionId) -> Run<()> {
+        self.announce(id, ChangeKind::Edited, true)
+    }
+
+    fn announce(&mut self, id: &DecisionId, change: ChangeKind, everyone: bool) -> Run<()> {
         let seq = self.next_seq()?;
         let held = self.held(id)?;
         let version = held.version;
-        let restricted_to = restricted_to(held);
-        let id = &held.id.clone();
+        let (id, restricted_to) = if everyone {
+            (&held.id.typed(Visibility::Team), None)
+        } else {
+            (&held.id.clone(), restricted_to(held))
+        };
         rows::insert_event(
             self.conn,
             &NewEvent {
@@ -703,6 +719,8 @@ impl<'c> Ctx<'c> {
                 epic: None,
                 meeting: None,
                 roadmap_run: None,
+                restricted: restricted_to.is_some(),
+                everyone,
                 only_for: None,
                 version: Some(version),
                 change: Some(change),
@@ -739,6 +757,8 @@ impl<'c> Ctx<'c> {
                 epic: None,
                 meeting: None,
                 roadmap_run: None,
+                restricted: false,
+                everyone: false,
                 only_for: Some(owner),
                 version: None,
                 change: None,
@@ -773,6 +793,8 @@ impl<'c> Ctx<'c> {
                 epic: None,
                 meeting: None,
                 roadmap_run: None,
+                restricted: false,
+                everyone: false,
                 only_for: None,
                 version: Some(expectation.version),
                 change: None,
@@ -809,6 +831,8 @@ impl<'c> Ctx<'c> {
                 epic: None,
                 meeting: None,
                 roadmap_run: None,
+                restricted: false,
+                everyone: false,
                 only_for: None,
                 version: Some(question.version),
                 change: None,
@@ -862,6 +886,8 @@ impl<'c> Ctx<'c> {
                 epic,
                 meeting: None,
                 roadmap_run: None,
+                restricted: false,
+                everyone: false,
                 only_for: None,
                 version: None,
                 change: None,
@@ -898,6 +924,8 @@ impl<'c> Ctx<'c> {
                 epic: None,
                 meeting: None,
                 roadmap_run: Some(run),
+                restricted: false,
+                everyone: false,
                 only_for: None,
                 version: None,
                 change: None,
@@ -933,6 +961,8 @@ impl<'c> Ctx<'c> {
                 epic: None,
                 meeting: Some(meeting),
                 roadmap_run: None,
+                restricted: false,
+                everyone: false,
                 only_for: Some(owner),
                 version: None,
                 change: None,

@@ -351,6 +351,9 @@ owns:
   every call answers "not found", in the words of one never filed. A
   program says which types it can read in the header `TYPES_HEADER`; one
   that does not send it is answered as if there were no restricted ones.
+  `Decision::change_type` changes who can read one, between team and
+  restricted, whatever its status: its decider only, never an agent
+  (`changeDecisionType` is `Denied`). A local one is moved, not changed.
 - **The status rules**: `status::check_transition` is the one table of
   moves, `Decision::check_move` adds who may make each (only the decider
   records an outcome), and `edit.rs` holds every way a stored decision
@@ -954,7 +957,12 @@ Rules that must not be broken:
   level, its plan, what its grader is given) is counted with
   `Ctx::index_around`. A read that goes straight to SQL filters by itself:
   the log (`rows::events`), the change stream (`Change::restricted_to`),
-  work and the export. `engine/tests/restricted.rs` makes every call as an
+  work and the export. When a decision changes its type
+  (`change_decision_type`), a line of history made while it was restricted
+  stays with its readers (`events.restricted`), everyone who could read it
+  until then is told once that it changed (`events.everyone`,
+  `Ctx::announce_gone`), and a comment on GitHub not posted yet is dropped.
+  `engine/tests/restricted.rs` makes every call as an
   outsider: add a new call there.
 - **Each kind of decision stays in its store.** A team register refuses a
   local filing, and a local draft too, so the text of a
@@ -1874,6 +1882,7 @@ Rules that must not be broken:
 - Slack nudges: `types.ts` mirrors core's `nudge/` and `api/nudges.rs`, with `Nudge` in front of `Subject` (`NudgeSubject`). The viewer's own settings are "Slack nudges" in `SettingsDialog.tsx`, whose body is `components/NudgeSettings.tsx`, loaded as a chunk of its own so the web page stays under 500 kB; it shows on the desktop, a phone and the web page whenever the team's service is connected. It checks a member ID's form before sending (the service cannot read a body with a bad one), saves at the version read and reads the settings again on `version_conflict`. Its words are `lib/nudgeText.ts`; a test reads core's `NudgeKind::label` and `NudgeState::label` and fails when they differ. The mock's rules are `mock/nudges.ts`, a port of core's `NudgeSettings::apply`; its test makes core's fixture again.
 - Meetings: `types.ts` mirrors core's `meeting/` and `api/meetings.rs` (with `MeetingDraftState` for core's draft state, `DraftKind`, `DraftProposal`, `DraftFiling`), and defines `BringInMeetingRequest`, `MeetingQueue`, `MeetingQueueEntry`, `GoogleMeetStatus` and `GoogleReadingSettings` under "Defined by the UI" (mirrored in Rust's `types.rs`). The mock's rules are `mock/meetingEngine.ts`, a port of core's `meeting/mod.rs` (`from_filing`, `check_open`, `filing_for`, `edit`, `confirm`, `discard`, `expire`, `DraftProposal::filing`, `MeetingView::of`); its test rebuilds core's `meeting.json` change by change, so change it together with core. `mock/meetings.ts` holds the made-up data and calls, loaded on first use. Words are in `lib/meetingText.ts`; a test reads core's `label` functions of `MeetingSource`, `DraftKind` and `MeetingDraftState`. The screens show the backend's `MeetingView` as sent: whether a draft can be confirmed as it stands is the backend's `invalid_input`, never worked out in the UI, except that a decision always opens the completion form ("Complete and confirm") and is filed with `visibility: "team"`.
 - Meeting screens: `components/Meetings.tsx` (the list, "Waiting for you" and all; on the desktop "Bring in a meeting" and "On this computer", the queue in `MeetingQueue.tsx`, read again every 10 seconds while it shows), `MeetingRow.tsx`, `MeetingPage.tsx` (the drafting thread's notes as plain text, never markup), `MeetingDraftCard.tsx` (the kind in words, the proposal, the quote, Confirm or "Complete and confirm", Edit, Discard; a settled draft shows only where it ended), `DraftEditForm.tsx`, `CompleteDraftDialog.tsx` (builds the whole filing from the proposal), `BringInMeetingDialog.tsx`, and `GoogleMeetSettings.tsx` in Settings. Navigation `meetings` and `meeting` (`#/meetings`, `#/m/M-4`). In the store: `meetingList`, `meetingDrafts` (the sidebar count), `meetings`, `meetingNotices`, `meetingQueue`; a `meeting` change event reads them again. `features.meetings` shows the screens; `features.bringInMeeting` (desktop app only, never on a phone or the web page) shows bringing in, the queue and Google. Without the team's service the list shows the one line `MEETINGS_NEED_SERVICE`; on the desktop the queue stays below it, because it is on this computer.
+- Who can read a decision: `RestrictedTag` and `LocalTag` in `Marks.tsx`, `READERS_TEXT` in `lib/text.ts`, "Who can read it" in `NewDecisionDialog.tsx` (a draft keeps the type it came with), and `ChangeTypeDialog` in `ActionDialogs.tsx` ("Make it restricted…" and "Show it to the whole team…" under "More…", for the decider, in any status). The answer has the decision under its new id (the same number, the other letter), so the store lets the old one go (`letGo`), as it does with one the service says is not there any more. An admin marks DCG team members under "People who may sign in" in Settings (`setDcg`).
 - Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
 - `L-` ids and `visibility: "local"` are "Only on this Mac": never offered for sharing, except "Move to the team register" on the desktop.
 - On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, a question's threads to tell, "Group now", and bringing a meeting in, the meetings on this computer and Google Meet.

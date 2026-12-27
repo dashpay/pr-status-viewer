@@ -2253,6 +2253,12 @@ export interface PrepareQuestionResponse {
   thread: ThreadId;
 }
 
+/** Changes who can read a decision of the team's register. Only its decider may. Core's `ChangeTypeRequest`. */
+export interface ChangeTypeRequest {
+  expectedVersion: number;
+  visibility: Exclude<Visibility, "local">;
+}
+
 /** Defined by the UI. Body of `decisions_move_to_team`. */
 export interface MoveToTeamRequest {
   expectedVersion: number;

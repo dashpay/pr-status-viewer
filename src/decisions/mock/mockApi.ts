@@ -800,6 +800,28 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       guardWeb();
       return move(id, request.expectedVersion, { state: "notADecision" }, "notADecision", "Marked as not a decision.");
     },
+    async changeType(id, request) {
+      await wait();
+      guardService();
+      const d = find(id);
+      requireDecider(d);
+      checkVersion(d, request.expectedVersion);
+      if (d.id.startsWith("L-")) throw fail("invalid_transition", `${d.id} is kept on one computer. Move it to the team's register instead.`);
+      if (d.visibility === request.visibility) {
+        const message = request.visibility === "team" ? "The whole team can read it already." : "It is restricted already.";
+        throw fail("invalid_input", `visibility: ${message}`, { problems: [{ field: "visibility", message }] });
+      }
+      // The same number, with the letter of its new type.
+      const newId = `${request.visibility === "team" ? "D" : "S"}-${d.id.slice(2)}`;
+      const next: Decision = { ...d, id: newId, visibility: request.visibility, version: d.version + 1, updatedAt: iso() };
+      decisions = decisions.map((x) => (x.id === d.id ? next : x));
+      events = events.map((e) => (e.decision === d.id ? { ...e, decision: newId } : e));
+      actions = actions.map((a) => (a.decision === d.id ? { ...a, decision: newId } : a));
+      record(newId, "updated", request.visibility === "team" ? "Shown to the whole team. Before, it was restricted." : "Made restricted. Only DCG team members, its decider and whoever filed it can read it now.");
+      changed(next, "edited");
+      return view(next);
+    },
+
     async cancelGrading(id, request) {
       await wait();
       guardWeb();
@@ -995,8 +1017,14 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(login)) {
         throw fail("invalid_input", `"${request.login}" is not a valid GitHub login.`, { problems: [{ field: "login", message: `"${request.login}" is not a valid GitHub login.` }] });
       }
-      if (people.some((p) => same(p.login, login))) throw fail("invalid_input", `${login} is already on the list.`);
-      const person: Person = { login, admin: false, addedBy: MOCK_VIEWER, addedAt: iso() };
+      const listed = people.find((p) => same(p.login, login));
+      if (listed && request.dcg == null) throw fail("invalid_input", `${login} is already on the list.`);
+      if (listed) {
+        const marked: Person = { ...listed, dcg: request.dcg };
+        people = people.map((p) => (p === listed ? marked : p));
+        return marked;
+      }
+      const person: Person = { login, admin: false, dcg: request.dcg ?? false, addedBy: MOCK_VIEWER, addedAt: iso() };
       people = [...people, person];
       return person;
     },

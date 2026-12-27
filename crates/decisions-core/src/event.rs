@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, ActionPlan};
-use crate::decision::{Actor, ClosedByAgent, Decision};
+use crate::decision::{Actor, ClosedByAgent, Decision, Visibility};
 use crate::grading::Grading;
 use crate::ids::{DecisionId, EventId, Login, OptionId};
 use crate::limits::MAX_EVENT_SUMMARY_CHARS;
@@ -148,6 +148,32 @@ impl Event {
             detail["reason"] = serde_json::Value::String(why.to_owned());
         }
         Self::new(id, decision, who, at, EventKind::StatusChanged, summary).with_detail(detail)
+    }
+
+    /// The decision's type changed: who can read it is different from now on.
+    pub fn type_changed(
+        id: EventId,
+        decision: DecisionId,
+        who: Actor,
+        at: DateTime<Utc>,
+        to: Visibility,
+    ) -> Self {
+        let summary = match to {
+            Visibility::Team => "Shown to the whole team. Before, it was restricted.",
+            Visibility::Restricted => {
+                "Made restricted. Only DCG team members, its decider and whoever filed it can read it now."
+            }
+            Visibility::Local => "Kept on one computer only.",
+        };
+        Self::new(
+            id,
+            decision,
+            who,
+            at,
+            EventKind::Updated,
+            summary.to_owned(),
+        )
+        .with_detail(serde_json::json!({ "visibility": to }))
     }
 
     /// True for the event [`Event::grading_cancelled`] makes: after it, no

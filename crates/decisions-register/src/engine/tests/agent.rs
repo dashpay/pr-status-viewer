@@ -2,6 +2,7 @@
 //! describes them, and can never answer one.
 
 use decisions_core::agent::{AgentAccess, agent_access};
+use decisions_core::api::ChangeTypeRequest;
 use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddOptionRequest, AddPersonRequest, ApiError,
     CancelGradingRequest, ClaimRequest, CompleteActionRequest, CompleteJobRequest,
@@ -20,7 +21,7 @@ use decisions_core::link::{LinkTarget, NewLink};
 use decisions_core::outcome::Answer;
 use decisions_core::port::ENDPOINTS;
 use decisions_core::status::{DeferUntil, Status};
-use decisions_core::{ActionResult, Level};
+use decisions_core::{ActionResult, Level, Visibility};
 use pretty_assertions::assert_eq;
 
 use super::refused;
@@ -169,6 +170,17 @@ fn attempt(
             .map(drop),
         "requestRegrade" => register
             .request_regrade(caller, id, RegradeRequest::default(), now)
+            .map(drop),
+        "changeDecisionType" => register
+            .change_decision_type(
+                caller,
+                id,
+                ChangeTypeRequest {
+                    expected_version: 1,
+                    visibility: Visibility::Restricted,
+                },
+                now,
+            )
             .map(drop),
         "cancelGrading" => register
             .cancel_grading(caller, id, CancelGradingRequest::default(), now)

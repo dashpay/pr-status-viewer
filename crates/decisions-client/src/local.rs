@@ -127,6 +127,8 @@ pub const NOT_LOCAL: &[&str] = &[
     port::CreateDevice::NAME,
     port::RevokeDevice::NAME,
     port::Export::NAME,
+    // A local decision is moved to the team's register, not changed.
+    port::ChangeDecisionType::NAME,
     // An expectation is between two people, so it is never restricted to
     // one computer: these go to the team's service only.
     port::FileExpectation::NAME,

@@ -344,6 +344,14 @@ const MIGRATIONS: &[&str] = &[
     "
     ALTER TABLE people ADD COLUMN dcg INTEGER NOT NULL DEFAULT 0;
     ",
+    // 13: what the history needs when a decision changes who can read it.
+    // `restricted` marks a line made while it was restricted, which stays
+    // with its readers. `everyone` marks the change that takes it away from
+    // the others: they are told, so that their screens let it go.
+    "
+    ALTER TABLE events ADD COLUMN restricted INTEGER;
+    ALTER TABLE events ADD COLUMN everyone INTEGER;
+    ",
 ];
 
 /// Why a store could not be opened, pinned to a kind, or copied.

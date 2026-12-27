@@ -516,6 +516,20 @@ fn should_refuse_every_call_about_it_from_someone_else_as_not_found() {
                     .err(),
             ),
             (
+                "change who can read it",
+                register
+                    .change_decision_type(
+                        &bob,
+                        id,
+                        ChangeTypeRequest {
+                            expected_version: version,
+                            visibility: Visibility::Team,
+                        },
+                        now,
+                    )
+                    .err(),
+            ),
+            (
                 "mark it not a decision",
                 register
                     .mark_not_a_decision(
@@ -773,6 +787,233 @@ fn should_keep_the_names_of_restricted_decisions_out_of_team_records() {
         );
         assert!(!format!("{error:?}").contains(SECRET));
     }
+}
+
+fn change(
+    register: &Register,
+    who: &Caller,
+    id: &str,
+    visibility: Visibility,
+    minute: i64,
+) -> Result<DecisionView, ApiError> {
+    let expected_version = read(register, who, id)?.decision.version;
+    register
+        .change_decision_type(
+            who,
+            &did(id),
+            ChangeTypeRequest {
+                expected_version,
+                visibility,
+            },
+            at(minute),
+        )
+        .map(|answer| answer.decision)
+}
+
+fn history(register: &Register, who: &Caller, id: &str) -> Vec<String> {
+    let query = ListEventsQuery {
+        decision: Some(did(id)),
+        ..Default::default()
+    };
+    let page = register.list_events(who, query).unwrap();
+    page.items
+        .into_iter()
+        .map(|entry| entry.event.summary)
+        .collect()
+}
+
+#[test]
+fn should_take_a_team_decision_away_from_everyone_else_and_keep_its_number() {
+    let register = register();
+    let bob = person("bob");
+    let last = register.latest_seq().unwrap();
+    let made = change(&register, &person("sam"), "D-1", Visibility::Restricted, 5).unwrap();
+    assert_eq!(made.decision.id.as_str(), "S-1");
+    assert_eq!(made.decision.version, 2);
+    // The old id still opens it, for those who may read it.
+    let found = read(&register, &max(), "D-1").unwrap();
+    assert_eq!(found.decision.id.as_str(), "S-1");
+    for id in ["D-1", "S-1"] {
+        refused(read(&register, &bob, id), ErrorCode::NotFound);
+        assert!(history(&register, &bob, id).is_empty());
+    }
+    let list = register
+        .list_decisions(&bob, ListDecisionsQuery::default(), at(6))
+        .unwrap();
+    assert!(list.items.is_empty());
+
+    // Bob is told that the one he knew changed, and nothing about what it
+    // is now, so that his screens let it go.
+    let told: Vec<ChangeEvent> = register
+        .changes_after(last, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|change| change.visible_to_caller(&bob))
+        .map(|change| change.event)
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(matches!(
+        &told[0],
+        ChangeEvent::Decision { decision, .. } if decision.as_str() == "D-1"
+    ));
+    assert_eq!(
+        history(&register, &max(), "S-1")[0],
+        "Made restricted. Only DCG team members, its decider and whoever filed it can read it now."
+    );
+}
+
+#[test]
+fn should_keep_what_was_said_while_it_was_restricted_with_its_readers() {
+    let register = register();
+    let comment = |text: String, minute: i64| {
+        register
+            .add_comment(
+                &max(),
+                &did("S-2"),
+                AddCommentRequest {
+                    text,
+                    kind: Default::default(),
+                },
+                at(minute),
+            )
+            .unwrap()
+    };
+    comment(format!("{SECRET} is fixed in the fork."), 4);
+    let shown = change(&register, &person("sam"), "S-2", Visibility::Team, 5).unwrap();
+    assert_eq!(shown.decision.id.as_str(), "D-2");
+    comment("It is public now.".to_owned(), 6);
+
+    let bob = person("bob");
+    assert!(read(&register, &bob, "D-2").is_ok());
+    let seen = history(&register, &bob, "D-2");
+    assert_eq!(
+        seen,
+        vec![
+            "It is public now.".to_owned(),
+            "Shown to the whole team. Before, it was restricted.".to_owned(),
+        ]
+    );
+    assert_eq!(history(&register, &max(), "D-2").len(), 4);
+    assert_eq!(history(&register, &person("sam"), "D-2").len(), 4);
+    // The export of an admin who could not read it then leaves it out too.
+    let export = register.export(&bob.with_admin(), at(7)).unwrap();
+    assert!(
+        !export
+            .events
+            .iter()
+            .any(|event| event.summary.contains("fixed in the fork"))
+    );
+}
+
+#[test]
+fn should_let_only_the_decider_on_their_own_device_change_the_type() {
+    let register = register();
+    for (who, code) in [
+        // Who filed it is not enough, and nor is being a DCG team member.
+        (mac("ana"), ErrorCode::NotTheDecider),
+        (max(), ErrorCode::NotTheDecider),
+        (
+            mac("sam").with_kind(DeviceKind::Agent),
+            ErrorCode::NotAllowed,
+        ),
+        (mac("sam").knowing_restricted(false), ErrorCode::NotAllowed),
+    ] {
+        refused(
+            change(&register, &who, "D-1", Visibility::Restricted, 5),
+            code,
+        );
+    }
+    let sam = person("sam");
+    for to in [Visibility::Team, Visibility::Local] {
+        refused(
+            change(&register, &sam, "D-1", to, 5),
+            ErrorCode::InvalidInput,
+        );
+    }
+    // Shown to everyone it may not name a restricted one.
+    let mut other = filing();
+    other.visibility = Visibility::Restricted;
+    other.linked_decisions = vec![did("S-2")];
+    file(&register, &mac("ana"), "names-one", other, 5);
+    let error = refused(
+        change(&register, &sam, "S-3", Visibility::Team, 6),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(
+        error.problems[0].message,
+        "A team decision cannot name the restricted decision S-2."
+    );
+    // One that was closed long ago can still be made restricted.
+    let held = read(&register, &sam, "D-1").unwrap().decision;
+    register
+        .withdraw(
+            &sam,
+            &held.id,
+            WithdrawRequest {
+                expected_version: held.version,
+                reason: None,
+                thread: None,
+            },
+            at(7),
+        )
+        .unwrap();
+    assert!(change(&register, &sam, "D-1", Visibility::Restricted, 8).is_ok());
+}
+
+#[test]
+fn should_not_post_an_answer_on_github_once_it_is_restricted() {
+    let register = register();
+    let sam = person("sam");
+    let actions = |minute: i64| {
+        register
+            .list_decision_actions(&person("sam"), &did("D-1"), Empty {}, at(minute))
+            .unwrap()
+            .actions
+    };
+    let view = read(&register, &sam, "D-1").unwrap();
+    let planned = decide(&register, &view, "A", 3);
+    // One on the pull request, one on the epic's issue.
+    assert_eq!(planned.len(), 2);
+    let decided = read(&register, &sam, "D-1").unwrap().decision;
+    register
+        .confirm_plan(
+            &sam,
+            &did("D-1"),
+            ConfirmPlanRequest {
+                expected_version: decided.version,
+            },
+            at(4),
+        )
+        .unwrap();
+    // One is being posted: too late to stop it, so the change waits.
+    let mine = mac("sam");
+    register
+        .claim_action(&mine, &planned[0].id, ClaimRequest::default(), at(5))
+        .unwrap();
+    refused(
+        change(&register, &sam, "D-1", Visibility::Restricted, 5),
+        ErrorCode::InvalidTransition,
+    );
+    register
+        .complete_action(
+            &mine,
+            &planned[0].id,
+            CompleteActionRequest {
+                result: decisions_core::action::ActionResult::Commented { url: None },
+            },
+            at(6),
+        )
+        .unwrap();
+    // The other is dropped. That was all that was left to do.
+    let now = change(&register, &sam, "D-1", Visibility::Restricted, 7).unwrap();
+    let left = actions(8);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, planned[0].id);
+    assert_eq!(left[0].decision.as_str(), "S-1");
+    assert_eq!(
+        now.decision.status,
+        decisions_core::status::Status::CarriedOut
+    );
 }
 
 #[test]

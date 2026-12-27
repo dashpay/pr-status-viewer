@@ -18,18 +18,18 @@ use std::sync::Arc;
 
 use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddLinkResponse, AddOptionRequest, AddPersonRequest,
-    ApiError, CancelGradingRequest, CommentResponse, ConfirmDraftRequest, ConfirmDraftResponse,
-    ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse, DecisionResponse, DecisionView,
-    DeferRequest, DevicesResponse, DismissDraftRequest, DraftResponse, EditOptionRequest, Empty,
-    ExpectationResponse, ExpectationView, FileDecisionRequest, FileDecisionResponse,
-    FileExpectationRequest, FileExpectationResponse, FileQuestionRequest, FileQuestionResponse,
-    FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListDevicesQuery,
-    ListDraftsQuery, ListExpectationsQuery, ListQuestionsQuery, LogEntry, MeResponse,
-    MoveExpectationRequest, MoveQuestionRequest, NotADecisionRequest, Page, PeopleResponse,
-    PersonResponse, PlanResponse, PreviewPlanRequest, PutTeamRequest, QuestionResponse,
-    QuestionView, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
-    ReplaceRequest, ResumeRequest, TeamResponse, TeamsResponse, UpdateDecisionRequest,
-    VersionQuery, WithdrawRequest,
+    ApiError, CancelGradingRequest, ChangeTypeRequest, CommentResponse, ConfirmDraftRequest,
+    ConfirmDraftResponse, ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse,
+    DecisionResponse, DecisionView, DeferRequest, DevicesResponse, DismissDraftRequest,
+    DraftResponse, EditOptionRequest, Empty, ExpectationResponse, ExpectationView,
+    FileDecisionRequest, FileDecisionResponse, FileExpectationRequest, FileExpectationResponse,
+    FileQuestionRequest, FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse,
+    ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListExpectationsQuery,
+    ListQuestionsQuery, LogEntry, MeResponse, MoveExpectationRequest, MoveQuestionRequest,
+    NotADecisionRequest, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
+    PutTeamRequest, QuestionResponse, QuestionView, RecordOutcomeRequest, RecordOutcomeResponse,
+    RegradeRequest, RegradeResponse, ReplaceRequest, ResumeRequest, TeamResponse, TeamsResponse,
+    UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
 use decisions_core::api::{
     AskRoadmapRunRequest, AskRoadmapRunResponse, ListRoadmapRunsQuery, QaCoverageQuery,
@@ -97,6 +97,7 @@ pub const COMMANDS: &[&str] = &[
     "decisions_not_a_decision",
     "decisions_request_regrade",
     "decisions_cancel_grading",
+    "decisions_change_type",
     "decisions_ask_follow_up",
     "decisions_comment",
     "decisions_move_to_team",
@@ -352,6 +353,15 @@ pub async fn decisions_cancel_grading(
     request: CancelGradingRequest,
 ) -> Result<DecisionResponse, ApiError> {
     area.cancel_grading(id, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_change_type(
+    area: Area<'_>,
+    id: DecisionId,
+    request: ChangeTypeRequest,
+) -> Result<DecisionResponse, ApiError> {
+    area.change_type(id, request).await
 }
 
 #[tauri::command]
