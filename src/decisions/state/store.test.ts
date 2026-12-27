@@ -472,3 +472,21 @@ describe("dayBound", () => {
     expect(dayBound("16/12/2026", false)).toBeNull();
   });
 });
+
+describe("a decision that is no longer there for the viewer", () => {
+  it("should let go of what was read before, so that no screen goes on showing it", async () => {
+    const { api, store } = await loaded();
+    const id = store.getState().open.find((v) => v.decision.id.startsWith("D-"))!.decision.id;
+    await store.getState().load(id);
+    expect(store.getState().views[id]).toBeDefined();
+    // Its decider made it restricted, and the viewer is not one of its readers.
+    vi.spyOn(api, "read").mockRejectedValue(new DecisionsError({ code: "not_found", message: `There is no decision ${id}.` }));
+    await store.getState().load(id);
+    const after = store.getState();
+    expect(after.views[id]).toBeUndefined();
+    expect(after.history[id]).toBeUndefined();
+    expect(after.open.map((v) => v.decision.id)).not.toContain(id);
+    expect(after.needsMe.map((v) => v.decision.id)).not.toContain(id);
+    expect(after.missing[id]).toBe(`There is no decision ${id}.`);
+  });
+});

@@ -282,6 +282,7 @@ serve! {
     SubmitGrading => |r, c, id, q, now| r.submit_grading(c, &id, q, now);
     RequestRegrade => |r, c, id, q, now| r.request_regrade(c, &id, q, now);
     CancelGrading => |r, c, id, q, now| r.cancel_grading(c, &id, q, now);
+    ChangeDecisionType => |r, c, id, q, now| r.change_decision_type(c, &id, q, now);
     PreviewPlan => |r, c, id, q, now| r.preview_plan(c, &id, q, now);
     RecordOutcome => |r, c, id, q, now| r.record_outcome(c, &id, q, now);
     ListDecisionActions => |r, c, id, q, now| r.list_decision_actions(c, &id, q, now);

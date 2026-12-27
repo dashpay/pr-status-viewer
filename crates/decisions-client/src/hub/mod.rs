@@ -27,15 +27,15 @@ use chrono::{DateTime, Utc};
 use decisions_core::api::{
     ActionResponse, ActionsResponse, AddCommentRequest, AddLinkRequest, AddLinkResponse,
     AddOptionRequest, AddPersonRequest, ApiError, AskRoadmapRunRequest, AskRoadmapRunResponse,
-    CancelGradingRequest, CategoryResponse, ClaimGroupingRequest, ClaimGroupingResponse,
-    ClaimJobResponse, ClaimQuestionNoticeResponse, ClaimRequest, ClaimRoadmapRunRequest,
-    ClaimRoadmapRunResponse, CommentResponse, CompleteActionRequest, CompleteGroupingRequest,
-    CompleteJobRequest, CompleteJobResponse, CompleteRoadmapRunRequest, ConfirmDraftRequest,
-    ConfirmDraftResponse, ConfirmMeetingDraftRequest, ConfirmMeetingDraftResponse,
-    ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse, CreateEpicRequest,
-    CreateEpicResponse, DecisionResponse, DecisionView, DeferRequest, DeviceKind, DeviceToken,
-    DevicesResponse, DiscardMeetingDraftRequest, DismissDraftRequest, DraftResponse,
-    EditMeetingDraftRequest, EditOptionRequest, Empty, EpicResponse, ErrorCode,
+    CancelGradingRequest, CategoryResponse, ChangeTypeRequest, ClaimGroupingRequest,
+    ClaimGroupingResponse, ClaimJobResponse, ClaimQuestionNoticeResponse, ClaimRequest,
+    ClaimRoadmapRunRequest, ClaimRoadmapRunResponse, CommentResponse, CompleteActionRequest,
+    CompleteGroupingRequest, CompleteJobRequest, CompleteJobResponse, CompleteRoadmapRunRequest,
+    ConfirmDraftRequest, ConfirmDraftResponse, ConfirmMeetingDraftRequest,
+    ConfirmMeetingDraftResponse, ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse,
+    CreateEpicRequest, CreateEpicResponse, DecisionResponse, DecisionView, DeferRequest,
+    DeviceKind, DeviceToken, DevicesResponse, DiscardMeetingDraftRequest, DismissDraftRequest,
+    DraftResponse, EditMeetingDraftRequest, EditOptionRequest, Empty, EpicResponse, ErrorCode,
     ExpectationResponse, ExpectationView, FailGroupingRequest, FailRequest, FailRoadmapRunRequest,
     FileDecisionRequest, FileDecisionResponse, FileDraftRequest, FileDraftResponse,
     FileExpectationRequest, FileExpectationResponse, FileMeetingRequest, FileMeetingResponse,
@@ -1037,6 +1037,23 @@ impl Hub {
     ) -> Result<RegradeResponse, HubError> {
         self.on::<port::RequestRegrade>(id.store(), id.clone(), request)
             .await
+    }
+
+    /// Changes who can read a decision of the team's register: the whole
+    /// team, or its readers only. A local one is moved instead
+    /// ([`Hub::move_to_team`]).
+    pub async fn change_decision_type(
+        &self,
+        id: &DecisionId,
+        request: ChangeTypeRequest,
+    ) -> Result<DecisionResponse, HubError> {
+        if id.store() == StoreKind::Local {
+            return Err(HubError::Api(ApiError::new(
+                ErrorCode::InvalidTransition,
+                format!("{id} is kept on one computer. Move it to the team's register instead."),
+            )));
+        }
+        self.team::<port::ChangeDecisionType>(id, &request).await
     }
 
     /// Cancels the grading of a decision that waits for a computer.

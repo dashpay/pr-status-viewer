@@ -143,6 +143,7 @@ function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknow
     notADecision: () => api.notADecision("D-12", { expectedVersion: 4, reason: "Duplicate" }),
     requestRegrade: () => api.requestRegrade("D-12", { reason: null }),
     cancelGrading: () => api.cancelGrading("D-12", { reason: null }),
+    changeType: () => api.changeType("D-12", { expectedVersion: 4, visibility: "restricted" }),
     askFollowUp: () => api.askFollowUp("D-12", { text: "Why?" }),
     comment: () => api.comment("D-12", { text: "Looks right." }),
     moveToTeam: () => api.moveToTeam("L-3", { expectedVersion: 2 }),
@@ -509,6 +510,7 @@ describe("the HTTP implementation", () => {
     await expectCall("notADecision", "POST", "/api/v1/decisions/D-12/not-a-decision");
     await expectCall("requestRegrade", "POST", "/api/v1/decisions/D-12/regrade");
     await expectCall("cancelGrading", "POST", "/api/v1/decisions/D-12/grading/cancel", { reason: null });
+    await expectCall("changeType", "POST", "/api/v1/decisions/D-12/type", { expectedVersion: 4, visibility: "restricted" });
     await expectCall("comment", "POST", "/api/v1/decisions/D-12/comments", { text: "Looks right." });
     await expectCall("events", "GET", "/api/v1/events?kind=decided&person=sam");
     await expectCall("inbox", "GET", "/api/v1/inbox?state=new");

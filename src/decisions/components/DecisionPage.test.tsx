@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { createMockDecisionsApi, MOCK_QUEUED_REASON } from "../mock/mockApi";
@@ -224,6 +224,46 @@ describe("the decision page", () => {
     expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).not.toContain("Move to the team register…");
   });
 
+  it("should let the decider make a team decision restricted and show it to the team again, under the same number", async () => {
+    const user = userEvent.setup();
+    const { app } = await open("D-12");
+    const choose = async (item: string) => {
+      await user.click(screen.getByRole("button", { name: "More…" }));
+      await user.click(screen.getByRole("menuitem", { name: item }));
+    };
+    await choose("Make it restricted…");
+    const dialog = screen.getByRole("dialog", { name: "Make it restricted?" });
+    expect(dialog).toHaveTextContent("For everyone else it is gone");
+    expect(dialog).toHaveTextContent("What they read before, and what is already on GitHub or in a backup, stays.");
+    await user.click(within(dialog).getByRole("button", { name: "Make it restricted" }));
+    await waitFor(() => expect(app.getState().decisionScreen).toMatchObject({ kind: "decision", id: "S-12" }));
+    expect((await screen.findAllByText("Restricted")).length).toBeGreaterThan(0);
+
+    await choose("Show it to the whole team…");
+    const back = screen.getByRole("dialog", { name: "Show it to the whole team?" });
+    expect(back).toHaveTextContent("Its history until now stays with those who can read it today.");
+    await user.click(within(back).getByRole("button", { name: "Show it to the whole team" }));
+    await waitFor(() => expect(app.getState().decisionScreen).toMatchObject({ kind: "decision", id: "D-12" }));
+  });
+
+  it("should offer nobody but the decider to change who can read it, and nobody for a local one", async () => {
+    const user = userEvent.setup();
+    const api = createMockDecisionsApi({ latencyMs: 0 });
+    const page = await api.list({ limit: 200 });
+    const others = page.items.find((v) => v.decision.decider !== "QuantumExplorer" && v.decision.id.startsWith("D-"));
+    for (const id of [others!.decision.id, "L-3"]) {
+      await open(id, { api });
+      const more = screen.queryByRole("button", { name: "More…" });
+      if (more) {
+        await user.click(more);
+        const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
+        expect(items).not.toContain("Make it restricted…");
+        expect(items).not.toContain("Show it to the whole team…");
+      }
+      cleanup();
+    }
+  });
+
   it("should never offer to move a team decision, nor anything of the desktop on a phone", async () => {
     const user = userEvent.setup();
     await open("L-3", { appInfo: PHONE });
@@ -295,6 +335,7 @@ describe("the decision page", () => {
   });
 
   it("should say that an agent closed it, for whom, from where and why", async () => {
+    const user = userEvent.setup();
     await open("D-7");
     expect(screen.getByText("Closed by an agent").closest(".dl-head__marks")).not.toBeNull();
     const why = screen.getByRole("region", { name: "Why it was closed" });
@@ -304,7 +345,9 @@ describe("the decision page", () => {
     const line = await screen.findByText(/^Marked as not a decision, through an agent on decide on Sam's Mac\. The name is/);
     expect(line.closest("li")).toHaveTextContent("QuantumExplorer through thread thr_cleanup");
     // Closed is final: nothing is offered.
-    expect(screen.queryByRole("group", { name: "Actions" })).toBeNull();
+    // Closed is final. Who can read it is still its decider's to change.
+    await user.click(screen.getByRole("button", { name: "More…" }));
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Make it restricted…"]);
   });
 
   it("should not say so of one a person closed", async () => {

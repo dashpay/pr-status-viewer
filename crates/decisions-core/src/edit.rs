@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::decision::{
     ClosedByAgent, Decision, DecisionOption, Level, LevelOverride, OptionSource, Pick, ReadAt,
+    Visibility,
 };
 use crate::grading::{Grading, GradingDepth};
 use crate::ids::{DecisionId, LinkId, Login, OptionId, Repo, ThreadId};
@@ -230,6 +231,48 @@ impl Decision {
                 }
             }
         }
+        self.commit(changed, now)
+    }
+
+    /// Changes who can read the decision, between the whole team and its
+    /// readers. Only its decider may, whatever its status: one that was
+    /// answered long ago can still hold something not everyone should read.
+    ///
+    /// It keeps its number, and its id gets the letter of its new type
+    /// ([`DecisionId::typed`]). One shown to the whole team may not name a
+    /// restricted decision, so a link to one has to go first. A local
+    /// decision is in another register: it is moved, not changed.
+    pub fn change_type(
+        &mut self,
+        to: Visibility,
+        who: &Login,
+        now: DateTime<Utc>,
+    ) -> Result<(), RuleError> {
+        if !self.is_decider(who) {
+            return Err(RuleError::NotTheDecider {
+                decider: self.decider.clone(),
+            });
+        }
+        let refused = |message: &str| {
+            Err(RuleError::Invalid(vec![Problem::new(
+                "visibility",
+                message,
+            )]))
+        };
+        if to == Visibility::Local || self.visibility == Visibility::Local {
+            return refused(
+                "A local decision is kept on one computer, so it is moved to or from the team's register, not changed.",
+            );
+        }
+        if to == self.visibility {
+            return refused(match to {
+                Visibility::Team => "The whole team can read it already.",
+                _ => "It is restricted already.",
+            });
+        }
+        let mut changed = self.clone();
+        changed.visibility = to;
+        changed.id = changed.id.typed(to);
         self.commit(changed, now)
     }
 

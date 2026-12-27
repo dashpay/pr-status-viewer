@@ -214,6 +214,7 @@ pub fn run() {
             decisions::commands::decisions_not_a_decision,
             decisions::commands::decisions_request_regrade,
             decisions::commands::decisions_cancel_grading,
+            decisions::commands::decisions_change_type,
             decisions::commands::decisions_ask_follow_up,
             decisions::commands::decisions_comment,
             decisions::commands::decisions_move_to_team,

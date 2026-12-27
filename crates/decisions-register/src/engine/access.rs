@@ -489,7 +489,7 @@ impl Register {
     pub fn export(&self, caller: &Caller, now: DateTime<Utc>) -> Result<ExportResponse, ApiError> {
         caller.gate(port::Export::NAME)?;
         caller.require_admin().map_err(ApiError::from)?;
-        let mut all = self.operator_export(now)?;
+        let mut all = self.export_with(now, caller.knows_restricted && caller.dcg)?;
         let hidden: HashSet<DecisionId> = all
             .decisions
             .iter()
@@ -577,6 +577,16 @@ impl Register {
 
     /// Everything in the register as one document, as the operator.
     pub fn operator_export(&self, now: DateTime<Utc>) -> Result<ExportResponse, ApiError> {
+        self.export_with(now, true)
+    }
+
+    /// The export, with or without the lines of history from when a
+    /// decision was restricted.
+    fn export_with(
+        &self,
+        now: DateTime<Utc>,
+        restricted_lines: bool,
+    ) -> Result<ExportResponse, ApiError> {
         self.plain_read(|conn| {
             Ok(ExportResponse {
                 exported_at: now,
@@ -585,7 +595,7 @@ impl Register {
                 gradings: rows::all_gradings(conn)?,
                 actions: rows::all_work(conn)?,
                 jobs: rows::all_work(conn)?,
-                events: rows::all_events(conn)?,
+                events: rows::all_events(conn, restricted_lines)?,
                 drafts: rows::all_drafts(conn)?,
                 people: rows::people(conn)?,
                 devices: rows::devices(conn, None)?,

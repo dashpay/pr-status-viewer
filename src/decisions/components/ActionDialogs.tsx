@@ -9,7 +9,7 @@ import { toDecisionsError } from "../api";
 import { CHANGED_NOTICE, useDecisions } from "../state/store";
 import type { DecisionView, Direction, Problem } from "../types";
 import { LINK_KIND_HINT, LINK_KIND_LABEL, parseLinkInput, type LinkKind } from "../lib/linkInput";
-import { DIRECTION_LABEL } from "../lib/text";
+import { DIRECTION_LABEL, isRestricted } from "../lib/text";
 import { emptyOption, nextOptionId, OptionFields, optionFromDraft, type OptionDraft } from "./OptionFields";
 import "./ActionDialogs.css";
 
@@ -20,6 +20,7 @@ export type PageDialog =
   | "notADecision"
   | "replace"
   | "moveToTeam"
+  | "changeType"
   | "addOption"
   | "addLink";
 
@@ -306,6 +307,44 @@ export function ReplaceDialog({ view, onClose }: DialogProps) {
       </label>
       <input id={id} className="input mono" autoComplete="off" spellCheck={false} placeholder="D-24" value={by} onChange={(e) => setBy(e.target.value)} />
     </Frame>
+  );
+}
+
+/** Changes who can read a decision of the team's register, and says first what that means for the others. */
+export function ChangeTypeDialog({ view, onClose, onChanged }: DialogProps & { onChanged(id: string): void }) {
+  const changeType = useDecisions((s) => s.changeType);
+  const { busy, error, run } = useRun(onClose);
+  const d = view.decision;
+  const to = isRestricted(d) ? "team" : "restricted";
+  const words =
+    to === "restricted"
+      ? {
+          title: "Make it restricted?",
+          description: `Only DCG team members, ${d.decider} and ${d.filedBy.login} can read ${d.id} from now on. For everyone else it is gone, and its answer is not posted on GitHub. What they read before, and what is already on GitHub or in a backup, stays.`,
+          submit: "Make it restricted",
+        }
+      : {
+          title: "Show it to the whole team?",
+          description: `Everyone on the team can read ${d.id} from now on: the question, the options, the grading and the answer. They may keep what they read, even if you make it restricted again. Its history until now stays with those who can read it today.`,
+          submit: "Show it to the whole team",
+        };
+  return (
+    <Frame
+      title={words.title}
+      description={words.description}
+      onClose={onClose}
+      onSubmit={() =>
+        void run(async () => {
+          const changed = await changeType(d.id, d.version, to);
+          onChanged(changed.decision.id);
+        })
+      }
+      submit={words.submit}
+      danger={to === "team"}
+      busy={busy}
+      error={error}
+      size="sm"
+    />
   );
 }
 

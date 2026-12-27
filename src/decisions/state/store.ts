@@ -45,6 +45,7 @@ import { createContext, createElement, useContext, type ReactNode } from "react"
 import { createStore, useStore, type StoreApi } from "zustand";
 import { toDecisionsError, type DecisionsApi, type DecisionsFeatures, type Unsubscribe } from "../api";
 import type {
+  ChangeTypeRequest,
   ActionView,
   Answer,
   Category,
@@ -446,6 +447,8 @@ export interface DecisionsState {
   regrade(id: DecisionId, reason: string | null): Promise<void>;
   /** Cancels the grading that waits for a computer, so that none takes it. */
   cancelGrading(id: DecisionId, reason: string | null): Promise<void>;
+  /** Changes who can read a decision. Answers with it under its new id. */
+  changeType(id: DecisionId, version: number, visibility: ChangeTypeRequest["visibility"]): Promise<DecisionView>;
   handTo(id: DecisionId, version: number, login: string): Promise<void>;
   addOption(id: DecisionId, version: number, option: DecisionOption): Promise<void>;
   addLink(id: DecisionId, version: number, link: NewLink): Promise<void>;
@@ -461,6 +464,8 @@ export interface DecisionsState {
   find(text: string): Promise<DecisionView[]>;
   people(): Promise<Person[]>;
   addPerson(login: string): Promise<Person>;
+  /** Says whether someone on the list is a DCG team member, who reads every restricted decision. */
+  setDcg(login: string, dcg: boolean): Promise<Person>;
   removePerson(login: string): Promise<void>;
   devices(): Promise<Device[]>;
   createDevice(name: string): Promise<CreateDeviceResponse>;
@@ -714,6 +719,13 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         open: replaceIn(s.open, view),
       });
       void refreshLists();
+    };
+
+    /** Forgets a decision that is no longer there under this id. */
+    const letGo = (id: DecisionId) => {
+      const s = get();
+      const others = (views: DecisionView[]) => views.filter((v) => v.decision.id !== id);
+      set({ views: without(s.views, id), history: without(s.history, id), needsMe: others(s.needsMe), open: others(s.open) });
     };
 
     const versionOf = (id: DecisionId, version: number) => version ?? get().views[id]?.decision.version;
@@ -1101,7 +1113,10 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
           const view = await api.read(id);
           set({ views: { ...get().views, [id]: view }, missing: without(get().missing, id) });
         } catch (e) {
-          set({ missing: { ...get().missing, [id]: toDecisionsError(e).message } });
+          const error = toDecisionsError(e);
+          // Made restricted, or taken away: what was read before is not shown any longer.
+          if (error.code === "not_found") letGo(id);
+          set({ missing: { ...get().missing, [id]: error.message } });
           return;
         }
         await Promise.all([loadActions(id), loadHistory(id)]);
@@ -1407,6 +1422,15 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         accept(result.decision);
         void loadHistory(id);
       },
+      async changeType(id, version, visibility) {
+        const changed = await edit(id, () => api.changeType(id, { expectedVersion: version, visibility }));
+        // It has another id now: the old one is let go, so that no screen shows both.
+        letGo(id);
+        accept(changed);
+        void loadHistory(changed.decision.id);
+        return changed;
+      },
+
       async cancelGrading(id, reason) {
         accept(await edit(id, () => api.cancelGrading(id, { reason })));
         // The page reads "a grading waits" from the history, so it is read
@@ -1488,6 +1512,7 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
 
       people: () => api.people(),
       addPerson: (login) => api.addPerson({ login: login.trim().replace(/^@/, "") }),
+      setDcg: (login, dcg) => api.addPerson({ login, dcg }),
       removePerson: (login) => api.removePerson(login),
       devices: () => api.devices(),
       createDevice: (name) => api.createDevice({ name: name.trim() }),

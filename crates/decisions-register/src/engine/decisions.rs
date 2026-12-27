@@ -4,18 +4,20 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
+use decisions_core::action::{Action, ActionKind, ActionState};
 use decisions_core::agent::check_changes;
 use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddLinkResponse, AddOptionRequest, ApiError, ChangeKind,
-    CommentResponse, DecisionResponse, DecisionView, DeferRequest, EditOptionRequest, ErrorCode,
-    FileDecisionRequest, FileDecisionResponse, FindDecisionsQuery, FindDecisionsResponse,
-    ListDecisionsQuery, ListOrder, NotADecisionRequest, Page, ReplaceRequest, ResumeRequest,
-    UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+    ChangeTypeRequest, CommentResponse, DecisionResponse, DecisionView, DeferRequest,
+    EditOptionRequest, ErrorCode, FileDecisionRequest, FileDecisionResponse, FindDecisionsQuery,
+    FindDecisionsResponse, ListDecisionsQuery, ListOrder, NotADecisionRequest, Page,
+    ReplaceRequest, ResumeRequest, UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
 use decisions_core::decision::{Actor, ClosedByAgent, Decision};
 use decisions_core::edit::{FieldChange, RuleError};
 use decisions_core::event::{CommentKind, Event, EventKind};
 use decisions_core::ids::{DecisionId, LinkId, OptionId, StoreKind, ThreadId};
+use decisions_core::job::GradingJob;
 use decisions_core::limits::{
     DEFAULT_FIND_LIMIT, MAX_COMMENT_CHARS, MAX_PAGE_SIZE, MAX_SEARCH_CHARS, MAX_SHORT_REASON_CHARS,
     chars, page_size,
@@ -687,6 +689,74 @@ impl Register {
             request.thread,
             now,
         )
+    }
+
+    /// Changes who can read a decision: the whole team, or its readers
+    /// only. Only its decider may, on a device of their own.
+    ///
+    /// Made restricted, it is gone for everyone else at once: they are told
+    /// that it changed, and a comment on GitHub that was planned and not
+    /// posted yet is dropped. Shown to the whole team, what was written in
+    /// its history while it was restricted stays with those who could read
+    /// it then.
+    pub fn change_decision_type(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        request: ChangeTypeRequest,
+        now: DateTime<Utc>,
+    ) -> Result<DecisionResponse, ApiError> {
+        caller.gate(port::ChangeDecisionType::NAME)?;
+        self.write(caller, now, |ctx| {
+            let mut changed = ctx.find(decision)?.clone();
+            changed.check_version(request.expected_version)?;
+            if !caller.knows_restricted {
+                return Err(Fail::refused(
+                    ErrorCode::NotAllowed,
+                    "This program is too old to read a restricted decision, so it cannot make one. Update it first.",
+                ));
+            }
+            changed.change_type(request.visibility, &caller.login, now)?;
+            ctx.check_names(&changed)?;
+            let id = changed.id.clone();
+            let private = !changed.is_the_teams();
+            for mut action in rows::work_of::<Action>(ctx.conn, &id)? {
+                if private && matches!(action.kind, ActionKind::Comment { .. }) && !action.is_done()
+                {
+                    if matches!(&action.state, ActionState::Claimed { claim } if !claim.is_expired(now))
+                    {
+                        return Err(Fail::refused(
+                            ErrorCode::InvalidTransition,
+                            "Its answer is being posted on GitHub right now. Try again in a minute.",
+                        ));
+                    }
+                    rows::delete_action(ctx.conn, &action.id)?;
+                    continue;
+                }
+                action.decision = id.clone();
+                rows::update_work(ctx.conn, &action)?;
+            }
+            for mut job in rows::work_of::<GradingJob>(ctx.conn, &id)? {
+                job.decision = id.clone();
+                rows::update_work(ctx.conn, &job)?;
+            }
+            ctx.put(changed)?;
+            let actor = caller.actor();
+            ctx.history(&id, ChangeKind::Edited, |event| {
+                Event::type_changed(event, id.clone(), actor.clone(), now, request.visibility)
+            })?;
+            if private {
+                ctx.announce_gone(&id)?;
+                // The comment may have been all that was left of a confirmed
+                // plan. With no action left, the decider confirms as usual.
+                if !rows::work_of::<Action>(ctx.conn, &id)?.is_empty() {
+                    ctx.carry_out_if_finished(&id, &actor)?;
+                }
+            }
+            Ok(DecisionResponse {
+                decision: ctx.fresh_view(&id)?,
+            })
+        })
     }
 
     /// Closes a decision. Whether an agent does it is read from the

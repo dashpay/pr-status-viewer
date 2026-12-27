@@ -335,6 +335,10 @@ endpoints! {
     /// Marks a decision "not a decision".
     MarkNotADecision = "markNotADecision": Post routes::DECISION_NOT_A_DECISION,
         (DecisionId) api::NotADecisionRequest => api::DecisionResponse;
+    /// Changes who can read a decision: the whole team, or its readers
+    /// only. Only its decider may.
+    ChangeDecisionType = "changeDecisionType": Post routes::DECISION_TYPE,
+        (DecisionId) api::ChangeTypeRequest => api::DecisionResponse;
     /// Comments on a decision. The comment joins its history.
     AddComment = "addComment": Post routes::DECISION_COMMENTS,
         (DecisionId) api::AddCommentRequest => api::CommentResponse;
@@ -715,7 +719,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 92);
+        assert_eq!(ENDPOINTS.len(), 93);
     }
 
     #[test]

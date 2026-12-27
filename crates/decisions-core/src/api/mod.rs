@@ -33,12 +33,12 @@ pub use access::{
     MeResponse, PeopleResponse, Person, PersonResponse, TYPES, TYPES_HEADER, knows_restricted,
 };
 pub use decisions::{
-    AddLinkRequest, AddLinkResponse, AddOptionRequest, CancelGradingRequest, DecisionResponse,
-    DecisionView, DeferRequest, EditOptionRequest, FileDecisionRequest, FileDecisionResponse,
-    FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListOrder, NotADecisionRequest,
-    OptionLetter, PlanResponse, PreviewPlanRequest, RecordOutcomeRequest, RecordOutcomeResponse,
-    RegradeRequest, RegradeResponse, ReplaceRequest, ResumeRequest, StatusFilter,
-    SubmitGradingRequest, UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+    AddLinkRequest, AddLinkResponse, AddOptionRequest, CancelGradingRequest, ChangeTypeRequest,
+    DecisionResponse, DecisionView, DeferRequest, EditOptionRequest, FileDecisionRequest,
+    FileDecisionResponse, FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListOrder,
+    NotADecisionRequest, OptionLetter, PlanResponse, PreviewPlanRequest, RecordOutcomeRequest,
+    RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest, ResumeRequest,
+    StatusFilter, SubmitGradingRequest, UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
 pub use error::{ApiError, ErrorCode};
 pub use expectations::{

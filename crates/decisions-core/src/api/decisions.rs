@@ -9,7 +9,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::action::{Action, ActionPlan};
-use crate::decision::{Decision, DecisionOption, Level, ReadAt};
+use crate::decision::{Decision, DecisionOption, Level, ReadAt, Visibility};
 use crate::edit::FieldChange;
 use crate::filing::NewDecision;
 use crate::grading::{GradingEffort, GradingReport, Letter, PickAgreement, StaleReason};
@@ -495,6 +495,17 @@ pub struct ReplaceRequest {
     /// does. It is kept only for a call from an agent's device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadId>,
+}
+
+/// Changes who can read a decision of the team's register: the whole team,
+/// or its readers only. Only its decider may, and never an agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeTypeRequest {
+    /// The version the change was made against.
+    pub expected_version: u64,
+    /// Who can read it from now on: `team` or `restricted`.
+    pub visibility: Visibility,
 }
 
 /// Marks a decision as one an agent should have taken itself.

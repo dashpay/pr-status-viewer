@@ -16,18 +16,18 @@ use decisions_core::Action;
 use decisions_core::action::ActionState;
 use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddLinkResponse, AddOptionRequest, AddPersonRequest,
-    ApiError, CancelGradingRequest, CommentResponse, ConfirmDraftRequest, ConfirmDraftResponse,
-    ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse, DecisionResponse, DecisionView,
-    DeferRequest, DevicesResponse, DismissDraftRequest, DraftResponse, EditOptionRequest, Empty,
-    ErrorCode, ExpectationResponse, ExpectationView, FileDecisionRequest, FileDecisionResponse,
-    FileExpectationRequest, FileExpectationResponse, FileQuestionRequest, FileQuestionResponse,
-    FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListDevicesQuery,
-    ListDraftsQuery, ListExpectationsQuery, ListQuestionsQuery, LogEntry, MeResponse,
-    MoveExpectationRequest, MoveQuestionRequest, NotADecisionRequest, Page, PeopleResponse,
-    PersonResponse, PlanResponse, PreviewPlanRequest, PutTeamRequest, QuestionResponse,
-    QuestionView, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
-    ReplaceRequest, ResumeRequest, TeamResponse, TeamsResponse, UpdateDecisionRequest,
-    VersionQuery, WithdrawRequest,
+    ApiError, CancelGradingRequest, ChangeTypeRequest, CommentResponse, ConfirmDraftRequest,
+    ConfirmDraftResponse, ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse,
+    DecisionResponse, DecisionView, DeferRequest, DevicesResponse, DismissDraftRequest,
+    DraftResponse, EditOptionRequest, Empty, ErrorCode, ExpectationResponse, ExpectationView,
+    FileDecisionRequest, FileDecisionResponse, FileExpectationRequest, FileExpectationResponse,
+    FileQuestionRequest, FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse,
+    ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListExpectationsQuery,
+    ListQuestionsQuery, LogEntry, MeResponse, MoveExpectationRequest, MoveQuestionRequest,
+    NotADecisionRequest, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
+    PutTeamRequest, QuestionResponse, QuestionView, RecordOutcomeRequest, RecordOutcomeResponse,
+    RegradeRequest, RegradeResponse, ReplaceRequest, ResumeRequest, TeamResponse, TeamsResponse,
+    UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
 use decisions_core::api::{
     AskRoadmapRunRequest, AskRoadmapRunResponse, ListRoadmapRunsQuery, QaCoverageQuery,
@@ -263,6 +263,20 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         self.hub()
             .await?
             .cancel_grading(&id, request)
+            .await
+            .map_err(api)
+    }
+
+    /// Changes who can read a decision of the team's register. On any
+    /// device: it is the decider's word, like an answer.
+    pub async fn change_type(
+        &self,
+        id: DecisionId,
+        request: ChangeTypeRequest,
+    ) -> Result<DecisionResponse, ApiError> {
+        self.hub()
+            .await?
+            .change_decision_type(&id, request)
             .await
             .map_err(api)
     }

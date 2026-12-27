@@ -1576,9 +1576,14 @@ Without a flag the filing's own `visibility` decides (`team`,
 when unsure, a decision is not shown to the whole team. Local is for
 something trivial, or for a tool with no team service.
 
-An admin says who is a DCG team member (`person add <login> --dcg true` on
-the server). Until then a restricted decision is read by its decider and
-its filer only. The server stores a restricted decision readably, so
+An admin says who is a DCG team member, in PR Status under Decisions
+settings, "People who may sign in", or with `person add <login> --dcg true`
+on the server. Until then a restricted decision is read by its decider and
+its filer only.
+
+Its decider can change a decision between team and restricted in PR Status
+("Make it restricted", "Show it to the whole team"). It keeps its number:
+`D-57` becomes `S-57`, and the old id still opens it. The server stores a restricted decision readably, so
 whoever runs it or holds a backup can read it too.
 
 Up to version 0.5.4, `--restricted` was the name of what is now `--local`.

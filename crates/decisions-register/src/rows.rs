@@ -352,6 +352,12 @@ pub(crate) fn update_work<W: Work>(conn: &Connection, work: &W) -> Run<()> {
     Ok(())
 }
 
+/// Forgets an action that will never run.
+pub(crate) fn delete_action(conn: &Connection, id: &ActionId) -> Run<()> {
+    conn.execute("DELETE FROM actions WHERE id = ?1", [id.as_str()])?;
+    Ok(())
+}
+
 fn work_rows<W: Work>(conn: &Connection, sql: &str, arg: Option<&str>) -> Run<Vec<W>> {
     let mut statement = conn.prepare_cached(sql)?;
     let records: Vec<String> = match arg {
@@ -413,6 +419,12 @@ pub(crate) struct NewEvent<'a> {
     pub(crate) meeting: Option<&'a MeetingId>,
     /// The run of a roadmap job a change is about.
     pub(crate) roadmap_run: Option<&'a RoadmapRunId>,
+    /// True for one made while its decision was restricted: the line stays
+    /// with its readers when the decision is shown to the whole team.
+    pub(crate) restricted: bool,
+    /// True for one that everybody is told, whoever may read the decision
+    /// now: it is no longer there for some of them.
+    pub(crate) everyone: bool,
     pub(crate) only_for: Option<&'a Login>,
     pub(crate) version: Option<u64>,
     pub(crate) change: Option<ChangeKind>,
@@ -439,9 +451,10 @@ pub(crate) fn insert_event(conn: &Connection, new: &NewEvent<'_>) -> Run<()> {
     conn.prepare_cached(
         "INSERT INTO events
              (seq, at, decision, draft, only_for, version, change, id, kind, who, thread,
-              summary, detail, expectation, question, roadmap, epic, meeting, roadmap_run)
+              summary, detail, expectation, question, roadmap, epic, meeting, roadmap_run,
+              restricted, everyone)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                 ?18, ?19)",
+                 ?18, ?19, ?20, ?21)",
     )?
     .execute(params![
         int(new.seq),
@@ -465,6 +478,8 @@ pub(crate) fn insert_event(conn: &Connection, new: &NewEvent<'_>) -> Run<()> {
         new.epic.map(EpicId::as_str),
         new.meeting.map(MeetingId::as_str),
         new.roadmap_run.map(RoadmapRunId::as_str),
+        new.restricted.then_some(1_i64),
+        new.everyone.then_some(1_i64),
     ])?;
     Ok(())
 }
@@ -498,7 +513,8 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
     let mut statement = conn.prepare_cached(
         "SELECT e.seq, e.at, e.decision, e.draft, e.only_for, e.version, e.change,
                 e.expectation, e.question, e.roadmap, e.epic, e.meeting, e.roadmap_run,
-                d.visibility, d.decider, d.filer
+                CASE WHEN e.everyone IS NULL THEN d.visibility ELSE 'team' END,
+                d.decider, d.filer
          FROM events e LEFT JOIN decisions d ON d.id = e.decision
          WHERE e.seq > ?1 ORDER BY e.seq LIMIT ?2",
     )?;
@@ -728,12 +744,14 @@ pub(crate) fn events(
     };
     // Core's `Decision::may_read`, as a condition: it has to come before the
     // limit, or a page would be short by the lines left out.
+    // A line from when the decision was restricted stays with its readers.
+    const FOR_ALL: &str = "(d.visibility <> 'restricted' AND e.restricted IS NULL)";
     if !caller.knows_restricted {
-        sql.push_str(" AND d.visibility <> 'restricted'");
+        sql.push_str(&format!(" AND {FOR_ALL}"));
     } else if !caller.dcg {
         clause(
             &mut sql,
-            "(d.visibility <> 'restricted' OR d.decider = ? OR d.filer = ?)",
+            &format!("({FOR_ALL} OR d.decider = ? OR d.filer = ?)"),
             Value::Text(caller.login.to_string()),
         );
     }
@@ -790,14 +808,15 @@ pub(crate) fn events(
         .collect()
 }
 
-/// The whole history, oldest first.
-pub(crate) fn all_events(conn: &Connection) -> Run<Vec<Event>> {
+/// The whole history, oldest first. Without `restricted`, the lines made
+/// while their decision was a restricted one are left out.
+pub(crate) fn all_events(conn: &Connection, restricted: bool) -> Run<Vec<Event>> {
     let mut statement = conn.prepare(&format!(
         "SELECT {EVENT_COLUMNS} FROM events e JOIN decisions d ON d.id = e.decision
-         WHERE e.kind IS NOT NULL ORDER BY e.seq"
+         WHERE e.kind IS NOT NULL AND (?1 OR e.restricted IS NULL) ORDER BY e.seq"
     ))?;
     let rows: Vec<RawEvent> = statement
-        .query_map([], event_from)?
+        .query_map([restricted], event_from)?
         .collect::<Result<_, _>>()?;
     rows.into_iter()
         .map(|raw| raw.into_event().map(|(_, event)| event))
