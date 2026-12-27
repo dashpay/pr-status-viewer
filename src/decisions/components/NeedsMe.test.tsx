@@ -15,7 +15,12 @@ describe("Needs me", () => {
     const { decisions } = await renderDecisions(<NeedsMe />);
     const ids = rows().map((r) => r.dataset.dlRow);
     expect(ids).toEqual(decisions.getState().needsMe.map((v) => v.decision.id));
-    expect(ids.slice(0, 3)).toEqual(["D-15", "D-14", "D-12"]);
+    // D-14 and D-15 are both Critical: the lower number first, then D-12, which is High.
+    expect(ids.slice(0, 3)).toEqual(["D-14", "D-15", "D-12"]);
+    // The restricted ones come last, below every decision of the team.
+    const restricted = ids.map((id) => id!.startsWith("L-"));
+    expect(restricted.includes(true)).toBe(true);
+    expect(restricted.indexOf(true)).toBe(restricted.lastIndexOf(false) + 1);
     expect(screen.getByText("8 decisions waiting for you")).toBeInTheDocument();
   });
 
@@ -90,7 +95,7 @@ describe("Needs me", () => {
     expect(screen.queryByRole("heading", { name: /^Questions for you/ })).toBeNull();
     expect(screen.queryByText(/questions? for you/)).toBeNull();
     // The expectations are still above the decisions.
-    expect(allRows().slice(0, 4)).toEqual(["E-7", "E-5", "E-4", "D-15"]);
+    expect(allRows().slice(0, 4)).toEqual(["E-7", "E-5", "E-4", "D-14"]);
   });
 
   it("should open an expectation and come back to Needs me from it", async () => {
@@ -113,7 +118,7 @@ describe("Needs me", () => {
     expect(screen.queryByRole("list", { name: /^Expectations that need you/ })).toBeNull();
     expect(screen.queryByRole("heading", { name: /^Expectations that need you/ })).toBeNull();
     // The questions for the viewer are now the first list, so the decisions keep their heading.
-    expect(allRows().slice(0, 3)).toEqual(["Q-3", "Q-1", "D-15"]);
+    expect(allRows().slice(0, 3)).toEqual(["Q-3", "Q-1", "D-14"]);
     // Once those are answered too, the decisions stand alone, without a heading.
     await act(async () => {
       await api.moveQuestion("Q-1", { version: 1, move: "answer", choice: 0, text: null });
@@ -121,7 +126,7 @@ describe("Needs me", () => {
     });
     await waitFor(() => expect(decisions.getState().needsMeQuestions).toEqual([]));
     expect(screen.queryByRole("heading", { name: /^Decisions waiting for you/ })).toBeNull();
-    expect(allRows()[0]).toBe("D-15");
+    expect(allRows()[0]).toBe("D-14");
   });
 
   it("should show no expectations, and still the decisions on this Mac, while the team's service is away", async () => {

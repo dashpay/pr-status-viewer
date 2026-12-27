@@ -189,7 +189,7 @@ describe("the app with decisions", () => {
     }
     await user.type(screen.getByRole("combobox"), "decide the top");
     await user.keyboard("{Enter}");
-    expect(app.getState().decisionScreen).toEqual({ kind: "decision", id: "D-15", back: { kind: "needsMe" } });
+    expect(app.getState().decisionScreen).toEqual({ kind: "decision", id: "D-14", back: { kind: "needsMe" } });
     // A pull request view from the palette leaves the area, even the one already chosen.
     act(() => app.getState().setPaletteOpen(true));
     await user.type(screen.getByRole("combobox"), "go to mine");

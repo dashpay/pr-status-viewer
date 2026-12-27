@@ -9,7 +9,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{Decision, Level};
-use crate::ids::{DecisionId, Login};
+use crate::ids::{DecisionId, Login, StoreKind};
 use crate::limits::{CRITICAL_DUE_DAYS, CRITICAL_HELD_UP, HIGH_HELD_UP};
 use crate::link::{Direction, LinkTarget, TargetKey};
 
@@ -127,21 +127,18 @@ pub struct Ranked<'a> {
     pub frees: Frees,
 }
 
-/// The order of "Needs me": higher level first, then most freed, then
-/// nearest date (a decision with a date before one without), then oldest.
-/// The id settles what is still equal, so the order never flickers.
+/// The order of "Needs me": the team's decisions (`D-`) before the
+/// restricted ones (`L-`), and within each the higher level first, then
+/// the lower number first. The id settles what is still equal, so the
+/// order never flickers.
+///
+/// What a decision frees and its date are not in the order themselves:
+/// they are what its level is worked out from ([`level_for`]).
 pub fn compare_ranked(a: &Ranked<'_>, b: &Ranked<'_>) -> Ordering {
-    b.level
-        .rank()
-        .cmp(&a.level.rank())
-        .then_with(|| b.frees.work_items().cmp(&a.frees.work_items()))
-        .then_with(|| match (a.decision.due_at, b.decision.due_at) {
-            (Some(a), Some(b)) => a.cmp(&b),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        })
-        .then_with(|| a.decision.created_at.cmp(&b.decision.created_at))
+    let restricted = |ranked: &Ranked<'_>| ranked.decision.id.store() == StoreKind::Local;
+    restricted(a)
+        .cmp(&restricted(b))
+        .then_with(|| b.level.rank().cmp(&a.level.rank()))
         .then_with(|| a.decision.id.number().cmp(&b.decision.id.number()))
         .then_with(|| a.decision.id.cmp(&b.decision.id))
 }
@@ -777,54 +774,98 @@ mod tests {
     }
 
     #[test]
-    fn should_order_needs_me_by_level_then_freed_then_date_then_age() {
+    fn should_order_needs_me_by_level_then_number() {
         let now = at(0);
-        // Critical by count.
-        let critical = blocking(1, vec![pr(1), pr(2), pr(3), pr(4), pr(5)]);
-        // High, frees three.
-        let high_three = blocking(2, vec![pr(11), pr(12), pr(13)]);
-        // High, frees two, has a far date.
+        // Low, the lowest number of all.
+        let low = blocking(1, vec![]);
+        // High, frees two, no date, the newest filed.
+        let mut high_two_new = blocking(2, vec![pr(41), pr(42)]);
+        high_two_new.created_at = at(-100);
+        // High, frees two, has a date.
         let mut high_two_dated = blocking(3, vec![pr(21), pr(22)]);
         high_two_dated.due_at = Some(now + TimeDelta::days(30));
-        // High, frees two, no date, older.
-        let mut high_two_old = blocking(4, vec![pr(31), pr(32)]);
-        high_two_old.created_at = at(-500);
-        // High, frees two, no date, newer.
-        let mut high_two_new = blocking(5, vec![pr(41), pr(42)]);
-        high_two_new.created_at = at(-100);
-        // Low.
-        let low = blocking(6, vec![]);
-        let all = [
-            low,
-            high_two_new,
-            high_two_old,
-            high_two_dated,
-            high_three,
-            critical,
-        ];
+        // High, frees three, the oldest filed.
+        let mut high_three_old = blocking(4, vec![pr(11), pr(12), pr(13)]);
+        high_three_old.created_at = at(-500);
+        // Critical by count, the highest number of all.
+        let critical = blocking(5, vec![pr(1), pr(2), pr(3), pr(4), pr(5)]);
+        let all = [high_three_old, low, critical, high_two_dated, high_two_new];
         let register = Register::new(&all);
-        let order: Vec<u64> = register
+        let order: Vec<(u64, Level)> = register
             .needs_me(&login("sam"), now)
             .iter()
-            .map(|ranked| ranked.decision.id.number())
+            .map(|ranked| (ranked.decision.id.number(), ranked.level))
             .collect();
-        assert_eq!(order, vec![1, 2, 3, 4, 5, 6]);
+        // The level first. Within High the lower number, whatever each
+        // frees, whether it has a date and whenever it was filed.
+        assert_eq!(
+            order,
+            vec![
+                (5, Level::Critical),
+                (2, Level::High),
+                (3, Level::High),
+                (4, Level::High),
+                (1, Level::Low),
+            ]
+        );
     }
 
     #[test]
-    fn should_put_the_nearer_date_first_within_a_level() {
+    fn should_put_the_lower_number_first_within_a_level_whatever_the_date() {
         let now = at(0);
-        let mut near = blocking(1, vec![pr(1), pr(2)]);
-        near.due_at = Some(now + TimeDelta::days(10));
-        let mut far = blocking(2, vec![pr(3), pr(4)]);
+        let mut far = blocking(1, vec![pr(3), pr(4)]);
         far.due_at = Some(now + TimeDelta::days(20));
-        let all = [far, near];
+        let mut near = blocking(2, vec![pr(1), pr(2)]);
+        near.due_at = Some(now + TimeDelta::days(10));
+        let all = [near, far];
         let order: Vec<u64> = Register::new(&all)
             .needs_me(&login("sam"), now)
             .iter()
             .map(|ranked| ranked.decision.id.number())
             .collect();
         assert_eq!(order, vec![1, 2]);
+        // A date within seven days still counts: it makes the level.
+        let mut soon = blocking(3, vec![]);
+        soon.due_at = Some(now + TimeDelta::days(2));
+        let all = [blocking(1, vec![pr(3), pr(4)]), soon];
+        let order: Vec<u64> = Register::new(&all)
+            .needs_me(&login("sam"), now)
+            .iter()
+            .map(|ranked| ranked.decision.id.number())
+            .collect();
+        assert_eq!(order, vec![3, 1]);
+    }
+
+    #[test]
+    fn should_put_restricted_decisions_below_every_decision_of_the_team() {
+        let now = at(0);
+        let restricted = |number: u64, targets: Vec<LinkTarget>| {
+            let mut record = blocking(number, targets);
+            record.id = DecisionId::local(number);
+            record.visibility = crate::decision::Visibility::Restricted;
+            record
+        };
+        // Critical, and with the lowest number, but restricted.
+        let critical_local = restricted(1, vec![pr(1), pr(2), pr(3), pr(4), pr(5)]);
+        let low_local = restricted(2, vec![]);
+        let low_team = blocking(7, vec![]);
+        let high_team = blocking(9, vec![pr(11), pr(12)]);
+        let all = [low_local, low_team, critical_local, high_team];
+        let register = Register::new(&all);
+        let order: Vec<(String, Level)> = register
+            .needs_me(&login("sam"), now)
+            .iter()
+            .map(|ranked| (ranked.decision.id.to_string(), ranked.level))
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                ("D-9".to_owned(), Level::High),
+                ("D-7".to_owned(), Level::Low),
+                ("L-1".to_owned(), Level::Critical),
+                ("L-2".to_owned(), Level::Low),
+            ]
+        );
     }
 
     #[test]

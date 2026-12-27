@@ -507,8 +507,9 @@ async fn should_read_and_list_decisions() {
             .map(|view| view["decision"]["id"].as_str().unwrap().to_owned())
             .collect()
     };
-    // The one that holds up a pull request comes first.
-    assert_eq!(ids(&all), vec!["D-1", "L-1", "D-2"]);
+    // The team's first, the one that holds up a pull request before the
+    // other; the restricted one last.
+    assert_eq!(ids(&all), vec!["D-1", "D-2", "L-1"]);
     assert_eq!(
         ids(&world.ok(&["list", "--mine"]).await),
         vec!["D-1", "L-1"]
@@ -522,7 +523,7 @@ async fn should_read_and_list_decisions() {
         "No decisions match."
     );
     let paged = world.ok(&["list", "--limit", "2"]).await;
-    assert_eq!(ids(&paged), vec!["D-1", "L-1"]);
+    assert_eq!(ids(&paged), vec!["D-1", "D-2"]);
     let cursor = paged.json["nextCursor"].as_str().unwrap().to_owned();
     assert!(
         paged
@@ -533,7 +534,7 @@ async fn should_read_and_list_decisions() {
         ids(&world
             .ok(&["list", "--limit", "2", "--cursor", &cursor])
             .await),
-        vec!["D-2"]
+        vec!["L-1"]
     );
 
     // Both of sam's wait for sam as filed, graded or not.

@@ -1,11 +1,12 @@
 // The mock's copy of core's grading table (`needed_grading`) and of the
-// letter (`Scores::letter`), both in `crates/decisions-core/src/grading.rs`.
+// letter (`Scores::letter`), both in `crates/decisions-core/src/grading.rs`,
+// and of the order of "Needs me" (`compare_ranked` in `importance.rs`).
 // Change the two together: the cases below are core's own.
 
 import { describe, expect, it } from "vitest";
-import type { GradingDepth, Level } from "../types";
+import type { DecisionView, GradingDepth, Level } from "../types";
 import { createMockDecisionsApi } from "./mockApi";
-import { letterFor, neededGrading } from "./engine";
+import { compareViews, freesMost, letterFor, neededGrading } from "./engine";
 
 const LEVELS: Level[] = ["low", "medium", "high", "critical"];
 
@@ -111,5 +112,37 @@ describe("letterFor", () => {
       [[10, 5, 10, 10, 10, 10], "C"],
     ];
     for (const [values, letter] of cases) expect(letterFor(six(values)), String(values)).toBe(letter);
+  });
+});
+
+describe("compareViews", () => {
+  const view = (id: string, level: Level, pullRequests = 0, dueAt: string | null = null, createdAt = "2026-12-01T00:00:00Z") =>
+    ({
+      decision: { id, dueAt, createdAt },
+      level,
+      frees: { pullRequests, threads: 0, questionCards: 0, workToStart: 0, issues: 0, epics: 0, decisions: 0 },
+    }) as unknown as DecisionView;
+  const sorted = (views: DecisionView[], by = compareViews) => [...views].sort(by).map((v) => v.decision.id);
+
+  it("should order by level, then by number, whatever each frees, its date or its age", () => {
+    const views = [
+      view("D-4", "high", 3, null, "2026-01-01T00:00:00Z"),
+      view("D-1", "low"),
+      view("D-5", "critical", 5),
+      view("D-3", "high", 2, "2027-01-20T00:00:00Z"),
+      view("D-2", "high", 2),
+      view("D-10", "high", 9),
+    ];
+    expect(sorted(views)).toEqual(["D-5", "D-2", "D-3", "D-4", "D-10", "D-1"]);
+  });
+
+  it("should put restricted decisions below every decision of the team", () => {
+    const views = [view("L-2", "low"), view("D-7", "low"), view("L-1", "critical", 5), view("D-9", "high", 2)];
+    expect(sorted(views)).toEqual(["D-9", "D-7", "L-1", "L-2"]);
+  });
+
+  it("should still put what frees the most first in the order that asks for it", () => {
+    const views = [view("D-1", "critical"), view("L-3", "high", 3), view("D-2", "high", 2), view("D-3", "low")];
+    expect(sorted(views, freesMost)).toEqual(["L-3", "D-2", "D-1", "D-3"]);
   });
 });

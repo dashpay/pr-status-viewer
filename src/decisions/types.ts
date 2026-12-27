@@ -1240,7 +1240,7 @@ export interface ListDecisionsQuery {
   limit?: number | null;
 }
 
-/** `frees`: what frees the most first, then as `importance`; "Decide these first" on Goals is the first few open decisions in it. */
+/** `importance`: the team's decisions before the restricted ones, then the higher level, then the lower number. `frees`: what frees the most first, then as `importance`; "Decide these first" on Goals is the first few open decisions in it. */
 export type ListOrder = "importance" | "recent" | "frees";
 
 export type FieldChange =

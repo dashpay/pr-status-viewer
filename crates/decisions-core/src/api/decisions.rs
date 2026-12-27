@@ -200,8 +200,8 @@ pub struct ListDecisionsQuery {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ListOrder {
-    /// As "Needs me" orders them: level, then most freed, then nearest
-    /// date, then oldest.
+    /// As "Needs me" orders them: the team's decisions before the
+    /// restricted ones, then the higher level, then the lower number.
     #[default]
     Importance,
     /// Most recently changed first.
@@ -215,10 +215,11 @@ pub enum ListOrder {
 
 impl ListOrder {
     /// Compares two views as a list in this order holds them: for
-    /// importance, exactly as "Needs me" does ([`compare_ranked`]); for
-    /// recent, the one changed last first; for frees, the one that frees
-    /// more work first, then as importance. The id settles what is still
-    /// equal. A program that merges lists from two stores uses this, so
+    /// importance, exactly as "Needs me" does ([`compare_ranked`]: the
+    /// team's before the restricted ones, then the level, then the
+    /// number); for recent, the one changed last first; for frees, the one
+    /// that frees more work first, then as importance. The id settles what
+    /// is still equal. A program that merges lists from two stores uses this, so
     /// the merged list has the order each store's own list has.
     pub fn compare(self, a: &DecisionView, b: &DecisionView) -> Ordering {
         match self {
@@ -631,7 +632,7 @@ mod tests {
     #[test]
     fn should_order_views_from_two_stores_as_each_store_orders_its_own() {
         // A team decision that frees two pull requests, and a restricted
-        // one that frees nothing but was filed first.
+        // one that frees nothing, has the lower number and was filed first.
         let mut team = decision(2);
         team.status = Status::NeedsYou;
         for number in [5, 6] {
@@ -654,7 +655,7 @@ mod tests {
 
         assert_eq!(team_view.ranked().level, Level::High);
         assert_eq!(team_view.ranked().frees.pull_requests, 2);
-        // Importance: the higher level first, whichever store it is in.
+        // Importance: the team's first.
         assert_eq!(
             ListOrder::Importance.compare(&team_view, &local_view),
             Ordering::Less
@@ -662,6 +663,20 @@ mod tests {
         assert_eq!(
             ListOrder::Importance.compare(&local_view, &team_view),
             Ordering::Greater
+        );
+        // And still so when the restricted one has the higher level.
+        let mut raised = local_view.clone();
+        raised.level = Level::Critical;
+        assert_eq!(
+            ListOrder::Importance.compare(&team_view, &raised),
+            Ordering::Less
+        );
+        // Frees: what frees more first, in whichever store it is.
+        let mut freeing = local_view.clone();
+        freeing.frees.pull_requests = 3;
+        assert_eq!(
+            ListOrder::Frees.compare(&freeing, &team_view),
+            Ordering::Less
         );
         // Recent: the one changed last first.
         assert_eq!(

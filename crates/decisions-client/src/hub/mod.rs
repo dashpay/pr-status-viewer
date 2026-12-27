@@ -691,8 +691,8 @@ impl Hub {
     }
 
     /// "Needs me": the person's decisions waiting for their answer, from
-    /// both stores, in core's order (the higher level first, then most
-    /// freed, then nearest date, then oldest).
+    /// both stores, in core's order (the team's before the restricted
+    /// ones, then the higher level, then the lower number).
     pub async fn needs_me(&self) -> Result<Merged<Vec<DecisionView>>, HubError> {
         let query = |cursor: Option<String>| ListDecisionsQuery {
             decider: Some(self.inner.login.clone()),
