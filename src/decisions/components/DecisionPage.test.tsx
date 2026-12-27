@@ -48,7 +48,7 @@ describe("the decision page", () => {
     expect(screen.getByText("They agree.")).toBeInTheDocument();
   });
 
-  it("should draw each option with its letter, marks and six labelled scores", async () => {
+  it("should draw each option with its letter, marks and seven labelled scores", async () => {
     await open("D-12");
     const b = within(option("Rename it now"));
     expect(b.getByText("Grader's pick")).toBeInTheDocument();
@@ -57,10 +57,38 @@ describe("the decision page", () => {
     const fit = b.getByRole("meter", { name: "Fit to the goal" });
     expect(fit).toHaveAttribute("aria-valuenow", "9");
     expect(fit).toHaveAttribute("aria-valuetext", "9 out of 10");
-    expect(b.getAllByRole("meter")).toHaveLength(6);
+    expect(b.getByRole("meter", { name: "Long term value" })).toHaveAttribute("aria-valuenow", "8");
+    expect(b.getAllByRole("meter")).toHaveLength(7);
     expect(b.getAllByText("9/10").length).toBeGreaterThan(0);
     expect(within(option("Keep the old name")).getByText("Author's pick")).toBeInTheDocument();
     expect(within(option("Decide after the release is cut")).getByText("Added by the grader")).toBeInTheDocument();
+  });
+
+  it("should say in words how much each score counts, and still show the ones that count least", async () => {
+    await open("D-12");
+    const b = within(option("Rename it now"));
+    const names = (heading: string) =>
+      within(b.getByRole("list", { name: heading }))
+        .getAllByRole("meter")
+        .map((meter) => meter.getAttribute("aria-label"));
+    expect(names("Counts most")).toEqual(["Fit to the goal", "Long term value"]);
+    expect(names("Counts a little less")).toEqual(["Consensus and security", "Agrees with the rules"]);
+    expect(names("Counts least")).toEqual(["Easy to undo", "Little work", "Frees the work fast"]);
+    expect(b.queryByText(/Graded before long term value/)).toBeNull();
+    // Quick, free and easy to undo, but worth little later: it no longer makes a B.
+    const a = within(option("Keep the old name"));
+    expect(a.getByRole("meter", { name: "Little work" })).toHaveAttribute("aria-valuenow", "10");
+    expect(a.getByText("The grader gives it C")).toBeInTheDocument();
+  });
+
+  it("should show a grading from before long term value with its six scores, and say they count the same", async () => {
+    await open("D-19");
+    const a = within(option("Make them the default"));
+    expect(a.getAllByRole("meter")).toHaveLength(6);
+    expect(a.queryByRole("meter", { name: "Long term value" })).toBeNull();
+    expect(a.queryByText("Counts most")).toBeNull();
+    expect(a.getByText("Graded before long term value was scored. These six count the same.")).toBeInTheDocument();
+    expect(a.getByText("The grader gives it B")).toBeInTheDocument();
   });
 
   it("should offer the decider the choices, and nobody else", async () => {

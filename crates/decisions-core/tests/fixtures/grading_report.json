@@ -4,6 +4,7 @@
       "option": "A",
       "scores": {
         "fit": 6,
+        "longTerm": 4,
         "safety": 9,
         "undo": 9,
         "effort": 10,
@@ -21,6 +22,7 @@
       "option": "B",
       "scores": {
         "fit": 9,
+        "longTerm": 8,
         "safety": 8,
         "undo": 7,
         "effort": 7,
@@ -38,6 +40,7 @@
       "option": "C",
       "scores": {
         "fit": 7,
+        "longTerm": 6,
         "safety": 8,
         "undo": 9,
         "effort": 8,

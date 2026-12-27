@@ -94,14 +94,29 @@ impl JsonSchema for Score {
     }
 }
 
-/// The six scores of one option. Each is a whole number from 0 to 10, and
-/// in every one of them 10 is the good end.
+/// The seven scores of one option. Each is a whole number from 0 to 10,
+/// and in every one of them 10 is the good end.
+///
+/// They do not count the same. `fit` and `longTerm` count the most.
+/// `safety` and `rules` count a little less. `undo`, `effort` and `speed`
+/// count far less: give them honestly, they are shown to the decider, but
+/// an option that is quick, cheap and easy to undo is not a better option
+/// for that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Scores {
     /// Fit to the goal: how well the option does what the question is
     /// really after. A whole number from 0 to 10; 10 is a complete fit.
     pub fit: Score,
+    /// Long term value: what the option is worth to the project in a year
+    /// and later, once the work is done and the blocked work has long been
+    /// freed. A whole number from 0 to 10; 10 is the result the project
+    /// would still choose then and 0 leaves a lasting cost.
+    // A grading made before this score existed has none, so it is read as
+    // absent; the schema a grader is held to still requires it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Score")]
+    pub long_term: Option<Score>,
     /// Risk to consensus and security. A whole number from 0 to 10; 10 is
     /// the safest (no risk you can find) and 0 the most dangerous.
     pub safety: Score,
@@ -120,45 +135,121 @@ pub struct Scores {
     pub rules: Score,
 }
 
-impl Scores {
-    /// The six scores added up, 0 to 60.
-    pub fn total(&self) -> u8 {
-        [
-            self.fit,
-            self.safety,
-            self.undo,
-            self.effort,
-            self.speed,
-            self.rules,
-        ]
-        .into_iter()
-        .map(Score::get)
-        .sum()
+/// How much a score counts towards the letter.
+///
+/// What an option is worth counts in full. What it risks counts a little
+/// less. What it costs to take and to take back counts far less: those
+/// scores are still given and shown, but they hardly move the letter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Weight {
+    /// `undo`, `effort` and `speed`: a quarter of the full weight.
+    Least,
+    /// `safety` and `rules`: three quarters of the full weight.
+    Less,
+    /// `fit` and `longTerm`: the full weight.
+    Most,
+}
+
+impl Weight {
+    /// The weight as a number: 4, 3 or 1.
+    pub fn get(self) -> u16 {
+        match self {
+            Weight::Most => 4,
+            Weight::Less => 3,
+            Weight::Least => 1,
+        }
     }
+}
+
+impl Scores {
+    /// The seven scores with their weights, the heaviest first. `None`
+    /// for a grading made before the long term value existed: it has six
+    /// scores and keeps the rule it was graded under (see
+    /// [`Scores::letter`]).
+    pub fn weighted(&self) -> Option<[(Score, Weight); 7]> {
+        Some([
+            (self.fit, Weight::Most),
+            (self.long_term?, Weight::Most),
+            (self.safety, Weight::Less),
+            (self.rules, Weight::Less),
+            (self.undo, Weight::Least),
+            (self.effort, Weight::Least),
+            (self.speed, Weight::Least),
+        ])
+    }
+
+    /// The seven scores added up, each times its weight: 0 to 170, since
+    /// the weights add up to [`Scores::WEIGHTS`]. `None` without a long
+    /// term value.
+    pub fn weighted_total(&self) -> Option<u16> {
+        Some(
+            self.weighted()?
+                .into_iter()
+                .map(|(score, weight)| u16::from(score.get()) * weight.get())
+                .sum(),
+        )
+    }
+
+    /// The weights of the seven scores added up: two of 4, two of 3 and
+    /// three of 1.
+    pub const WEIGHTS: u16 = 17;
 
     /// The letter for these scores. This is the one rule that makes it, and
     /// the letter is never stored, so it cannot disagree with the scores.
     ///
-    /// Add the six scores (0 to 60). 51 or more is A, 42 or more is B, 33
-    /// or more is C, 24 or more is D, and anything lower is F: a mean of
-    /// 8.5, 7.0, 5.5 and 4.0. Then the cap for risk: an option whose safety
-    /// score or rules score is 5 or lower can be no better than C, and one
-    /// whose safety score or rules score is 3 or lower can be no better
-    /// than D, whatever its other scores.
+    /// Take the mean of the seven scores, each counted by its [`Weight`]:
+    /// `fit` and `longTerm` four times, `safety` and `rules` three times,
+    /// `undo`, `effort` and `speed` once. A mean of 8.5 or more is A, 7.0
+    /// or more is B, 5.5 or more is C, 4.0 or more is D, and anything
+    /// lower is F. Then the cap for risk: an option whose safety score or
+    /// rules score is 5 or lower can be no better than C, and one whose
+    /// safety score or rules score is 3 or lower can be no better than D,
+    /// whatever its other scores.
+    ///
+    /// A grading made before the long term value existed keeps the letter
+    /// it was shown with: the plain mean of its six scores against the
+    /// same four marks, and the same cap. Its grader chose under that
+    /// rule, so its letters do not move until someone asks for a new
+    /// grading.
     pub fn letter(&self) -> Letter {
-        let by_total = match self.total() {
-            51.. => Letter::A,
-            42.. => Letter::B,
-            33.. => Letter::C,
-            24.. => Letter::D,
-            _ => Letter::F,
+        // (total, how many tens a full score is): the mean is their ratio.
+        let (total, weights) = match self.weighted_total() {
+            Some(total) => (total, Self::WEIGHTS),
+            None => (
+                [
+                    self.fit,
+                    self.safety,
+                    self.undo,
+                    self.effort,
+                    self.speed,
+                    self.rules,
+                ]
+                .into_iter()
+                .map(|score| u16::from(score.get()))
+                .sum(),
+                6,
+            ),
+        };
+        // The mean against 8.5, 7.0, 5.5 and 4.0, in tenths, without
+        // dividing.
+        let at_least = |tenths: u16| total * 10 >= tenths * weights;
+        let by_mean = if at_least(85) {
+            Letter::A
+        } else if at_least(70) {
+            Letter::B
+        } else if at_least(55) {
+            Letter::C
+        } else if at_least(40) {
+            Letter::D
+        } else {
+            Letter::F
         };
         let cap = match self.safety.get().min(self.rules.get()) {
             0..=3 => Letter::D,
             4..=5 => Letter::C,
             _ => Letter::A,
         };
-        by_total.max(cap)
+        by_mean.max(cap)
     }
 }
 
@@ -204,8 +295,8 @@ pub struct OptionGrade {
     /// The id of the option this grades: one of the decision's options, or
     /// one you added in `addedOptions`.
     pub option: OptionId,
-    /// The six scores. A letter from A to F is worked out from them later;
-    /// do not give one yourself.
+    /// The seven scores. A letter from A to F is worked out from them
+    /// later; do not give one yourself.
     pub scores: Scores,
     /// Reasons for this option, each one plain sentence. At least one.
     /// Write your own after checking the code; do not copy the author's.
@@ -309,7 +400,12 @@ pub struct GradingReport {
     /// "decide later"; add them if they are real choices and not listed.
     /// Empty when the list was complete.
     pub added_options: Vec<ProposedOption>,
-    /// The option you would choose and why. It must be one you graded. Give
+    /// The option you would choose and why. It must be one you graded.
+    /// Choose for the long run: what fits the goal and is worth the most
+    /// to the project later comes first, risk to consensus and security
+    /// and agreement with the rules a little after that, and how little
+    /// work it is, how easily it is undone and how fast it frees the
+    /// blocked work only between options that are otherwise close. Give
     /// the reason in a few plain sentences that someone who has not read
     /// the code can follow.
     pub pick: Pick,
@@ -343,6 +439,15 @@ impl GradingReport {
     /// The grade of the option with this id, if the report has one.
     pub fn grade(&self, option: &OptionId) -> Option<&OptionGrade> {
         self.grades.iter().find(|grade| &grade.option == option)
+    }
+
+    /// True when every grade has all seven scores. A grader is held to
+    /// that by the schema; a report read from plain text is not, and one
+    /// handed in by an app from before the long term value has six.
+    pub fn has_every_score(&self) -> bool {
+        self.grades
+            .iter()
+            .all(|grade| grade.scores.long_term.is_some())
     }
 
     /// The letter of the option the grader picked, if it graded it.
@@ -987,7 +1092,8 @@ mod tests {
     use crate::link::{NewLink, PullRequestObserved, PullRequestState};
     use crate::outcome::Outcome;
     use crate::testing::{
-        at, decision, graded, link_id, login, option, option_id, repo, report_for, scores, sha,
+        at, decision, graded, link_id, login, older_scores, option, option_id, repo, report_for,
+        scores, sha,
     };
 
     fn fields(problems: &[Problem]) -> Vec<&str> {
@@ -1033,43 +1139,134 @@ mod tests {
     }
 
     #[test]
-    fn should_derive_the_letter_from_the_total() {
-        // (fit, safety, undo, effort, speed, rules) -> total -> letter
+    fn should_derive_the_letter_from_the_weighted_mean() {
+        // (fit, long term, safety, undo, effort, speed, rules) -> weighted
+        // total of 170 -> letter. 144.5, 119, 93.5 and 68 are the marks.
         let cases = [
-            ([10, 10, 10, 10, 10, 10], 60, Letter::A),
-            ([9, 9, 9, 8, 8, 8], 51, Letter::A),
-            ([9, 9, 8, 8, 8, 8], 50, Letter::B),
-            ([7, 7, 7, 7, 7, 7], 42, Letter::B),
-            ([7, 7, 7, 7, 7, 6], 41, Letter::C),
-            ([6, 6, 6, 5, 5, 6], 34, Letter::C),
-            ([5, 6, 6, 5, 5, 6], 33, Letter::C),
-            ([4, 6, 6, 5, 5, 6], 32, Letter::D),
-            ([4, 4, 4, 4, 4, 4], 24, Letter::D),
-            ([4, 4, 4, 4, 4, 3], 23, Letter::F),
-            ([0, 0, 0, 0, 0, 0], 0, Letter::F),
+            ([10, 10, 10, 10, 10, 10, 10], 170, Letter::A),
+            ([9, 9, 9, 0, 0, 0, 9], 126, Letter::B),
+            ([9, 9, 9, 7, 6, 6, 9], 145, Letter::A),
+            ([9, 9, 9, 6, 6, 6, 9], 144, Letter::B),
+            ([7, 7, 7, 7, 7, 7, 7], 119, Letter::B),
+            ([7, 7, 7, 7, 7, 6, 7], 118, Letter::C),
+            ([6, 6, 6, 3, 3, 4, 6], 94, Letter::C),
+            ([6, 6, 6, 3, 3, 3, 6], 93, Letter::D),
+            ([4, 4, 4, 4, 4, 4, 4], 68, Letter::D),
+            ([4, 4, 4, 4, 4, 3, 4], 67, Letter::F),
+            ([0, 0, 0, 0, 0, 0, 0], 0, Letter::F),
         ];
         for (values, total, letter) in cases {
             let scores = scores(values);
-            assert_eq!(scores.total(), total, "{values:?}");
+            assert_eq!(scores.weighted_total(), Some(total), "{values:?}");
             assert_eq!(scores.letter(), letter, "{values:?}");
         }
+        let weights: u16 = scores([0; 7])
+            .weighted()
+            .unwrap()
+            .into_iter()
+            .map(|(_, weight)| weight.get())
+            .sum();
+        assert_eq!(weights, Scores::WEIGHTS);
+    }
+
+    #[test]
+    fn should_hardly_count_what_is_quick_cheap_and_easy_to_undo() {
+        // Quick, free and undone at no cost, but a poor fit that is worth
+        // little later: a D. Counted evenly, as before the long term value,
+        // the same scores made a B.
+        assert_eq!(scores([3, 2, 6, 10, 10, 10, 6]).letter(), Letter::D);
+        assert_eq!(older_scores([3, 6, 10, 10, 10, 6]).letter(), Letter::B);
+        // Weeks of work that cannot be undone and frees nothing soon, but
+        // the right result for the long run: a B, where it made a D.
+        assert_eq!(scores([10, 10, 9, 0, 0, 0, 9]).letter(), Letter::B);
+        assert_eq!(older_scores([10, 9, 0, 0, 0, 9]).letter(), Letter::D);
+        // One point of fit or of long term value moves the letter as far
+        // as four points of effort.
+        let base = scores([7, 7, 7, 5, 5, 5, 7]);
+        let more_fit = scores([8, 7, 7, 5, 5, 5, 7]);
+        let less_work = scores([7, 7, 7, 5, 9, 5, 7]);
+        assert_eq!(
+            more_fit.weighted_total().unwrap() - base.weighted_total().unwrap(),
+            less_work.weighted_total().unwrap() - base.weighted_total().unwrap()
+        );
+        // Safety and the rules count a little less than fit, and far more
+        // than the work.
+        assert!(Weight::Most > Weight::Less && Weight::Less > Weight::Least);
+        assert_eq!(
+            [Weight::Most, Weight::Less, Weight::Least].map(Weight::get),
+            [4, 3, 1]
+        );
     }
 
     #[test]
     fn should_cap_the_letter_of_a_risky_option() {
-        // Everything else perfect: the total alone would say A.
-        assert_eq!(scores([10, 6, 10, 10, 10, 10]).letter(), Letter::A);
-        assert_eq!(scores([10, 5, 10, 10, 10, 10]).letter(), Letter::C);
-        assert_eq!(scores([10, 4, 10, 10, 10, 10]).letter(), Letter::C);
-        assert_eq!(scores([10, 3, 10, 10, 10, 10]).letter(), Letter::D);
-        assert_eq!(scores([10, 0, 10, 10, 10, 10]).letter(), Letter::D);
+        // Everything else perfect: the mean alone would say A.
+        assert_eq!(scores([10, 10, 6, 10, 10, 10, 10]).letter(), Letter::A);
+        assert_eq!(scores([10, 10, 5, 10, 10, 10, 10]).letter(), Letter::C);
+        assert_eq!(scores([10, 10, 4, 10, 10, 10, 10]).letter(), Letter::C);
+        assert_eq!(scores([10, 10, 3, 10, 10, 10, 10]).letter(), Letter::D);
+        assert_eq!(scores([10, 10, 0, 10, 10, 10, 10]).letter(), Letter::D);
         // The rules score caps the same way.
-        assert_eq!(scores([10, 10, 10, 10, 10, 5]).letter(), Letter::C);
-        assert_eq!(scores([10, 10, 10, 10, 10, 3]).letter(), Letter::D);
+        assert_eq!(scores([10, 10, 10, 10, 10, 10, 5]).letter(), Letter::C);
+        assert_eq!(scores([10, 10, 10, 10, 10, 10, 3]).letter(), Letter::D);
         // The other scores do not cap.
-        assert_eq!(scores([10, 10, 3, 10, 10, 10]).letter(), Letter::A);
+        assert_eq!(scores([10, 10, 10, 3, 10, 10, 10]).letter(), Letter::A);
+        assert_eq!(scores([10, 3, 10, 10, 10, 10, 10]).letter(), Letter::B);
         // The cap never raises a letter.
-        assert_eq!(scores([0, 5, 0, 0, 0, 5]).letter(), Letter::F);
+        assert_eq!(scores([0, 0, 5, 0, 0, 0, 5]).letter(), Letter::F);
+    }
+
+    #[test]
+    fn should_keep_the_letters_of_a_grading_from_before_the_long_term_value() {
+        // (fit, safety, undo, effort, speed, rules) -> letter, as they
+        // were worked out then: 51, 42, 33 and 24 of 60.
+        let cases = [
+            ([10, 10, 10, 10, 10, 10], Letter::A),
+            ([9, 9, 9, 8, 8, 8], Letter::A),
+            ([9, 9, 8, 8, 8, 8], Letter::B),
+            ([7, 7, 7, 7, 7, 7], Letter::B),
+            ([7, 7, 7, 7, 7, 6], Letter::C),
+            ([5, 6, 6, 5, 5, 6], Letter::C),
+            ([4, 6, 6, 5, 5, 6], Letter::D),
+            ([4, 4, 4, 4, 4, 4], Letter::D),
+            ([4, 4, 4, 4, 4, 3], Letter::F),
+            ([10, 5, 10, 10, 10, 10], Letter::C),
+            ([10, 10, 10, 10, 10, 3], Letter::D),
+        ];
+        for (values, letter) in cases {
+            let older = older_scores(values);
+            assert_eq!(older.weighted(), None, "{values:?}");
+            assert_eq!(older.letter(), letter, "{values:?}");
+        }
+    }
+
+    #[test]
+    fn should_read_scores_from_before_the_long_term_value_and_write_them_back_unchanged() {
+        let json = serde_json::json!({
+            "fit": 9, "safety": 8, "undo": 7, "effort": 7, "speed": 9, "rules": 9
+        });
+        let older: Scores = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(older, older_scores([9, 8, 7, 7, 9, 9]));
+        assert_eq!(serde_json::to_value(older).unwrap(), json);
+
+        let now = serde_json::to_value(scores([9, 8, 8, 7, 7, 9, 9])).unwrap();
+        assert_eq!(now["longTerm"], 8);
+        assert_eq!(now.as_object().unwrap().len(), 7);
+        assert_eq!(
+            serde_json::from_value::<Scores>(now).unwrap(),
+            scores([9, 8, 8, 7, 7, 9, 9])
+        );
+    }
+
+    #[test]
+    fn should_say_whether_a_report_has_every_score() {
+        let mut report = report_for(&decision(1));
+        assert!(report.has_every_score());
+        report.grades[1].scores.long_term = None;
+        assert!(!report.has_every_score());
+        // It is still a report the register keeps: an app from before the
+        // long term value hands in six scores.
+        assert_eq!(report.problems(&decision(1)), Vec::new());
     }
 
     #[test]

@@ -154,18 +154,22 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> Runner<A, B, T, 
     }
 
     /// The report in a finished thread's last message, when what was found
-    /// there reads as a grading report AND passes core's own check of a
-    /// report against the decision. `None` when it does not: nothing was
-    /// found, it is not a report, or it does not fit the decision (it
-    /// grades an option the decision does not have, say).
+    /// there reads as a grading report with every score AND passes core's
+    /// own check of a report against the decision. `None` when it does
+    /// not: nothing was found, it is not a report, a score is missing
+    /// (nothing held that message to the schema, and a report without the
+    /// long term value would be graded as one from before it), or it does
+    /// not fit the decision (it grades an option the decision does not
+    /// have, say).
     async fn report_in_reply(
         &self,
         hub: &Hub,
         run: &GradingRun,
         reply: Option<Value>,
     ) -> Result<Option<GradingReport>, Later> {
-        let Some(report) =
-            reply.and_then(|found| serde_json::from_value::<GradingReport>(found).ok())
+        let Some(report) = reply
+            .and_then(|found| serde_json::from_value::<GradingReport>(found).ok())
+            .filter(GradingReport::has_every_score)
         else {
             return Ok(None);
         };

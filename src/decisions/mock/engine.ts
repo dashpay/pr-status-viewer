@@ -23,6 +23,7 @@ import type {
   Status,
   StatusKind,
 } from "../types";
+import { SCORE_WEIGHT } from "../lib/text";
 
 const ALL_STATUSES: StatusKind[] = [
   "draft",
@@ -44,14 +45,26 @@ export function isOpenStatus(status: Status): boolean {
   return OPEN.includes(status.state);
 }
 
-/** Core's `Scores::letter`. */
+/**
+ * Core's `Scores::letter`: the mean of the seven scores, each counted by its
+ * weight, against 8.5, 7.0, 5.5 and 4.0, then the cap for risk. A grading from
+ * before the long term value keeps the plain mean of its six scores.
+ */
 export function letterFor(scores: Scores): Letter {
-  const total = scores.fit + scores.safety + scores.undo + scores.effort + scores.speed + scores.rules;
-  const byTotal: Letter = total >= 51 ? "A" : total >= 42 ? "B" : total >= 33 ? "C" : total >= 24 ? "D" : "F";
-  const low = Math.min(scores.safety, scores.rules);
+  const { fit, longTerm, safety, undo, effort, speed, rules } = scores;
+  const [total, weights] =
+    longTerm === undefined
+      ? [fit + safety + undo + effort + speed + rules, 6]
+      : [
+          SCORE_WEIGHT.most * (fit + longTerm) + SCORE_WEIGHT.less * (safety + rules) + SCORE_WEIGHT.least * (undo + effort + speed),
+          2 * SCORE_WEIGHT.most + 2 * SCORE_WEIGHT.less + 3 * SCORE_WEIGHT.least,
+        ];
+  const atLeast = (tenths: number) => total * 10 >= tenths * weights;
+  const byMean: Letter = atLeast(85) ? "A" : atLeast(70) ? "B" : atLeast(55) ? "C" : atLeast(40) ? "D" : "F";
+  const low = Math.min(safety, rules);
   const cap: Letter = low <= 3 ? "D" : low <= 5 ? "C" : "A";
   const order: Letter[] = ["A", "B", "C", "D", "F"];
-  return order[Math.max(order.indexOf(byTotal), order.indexOf(cap))];
+  return order[Math.max(order.indexOf(byMean), order.indexOf(cap))];
 }
 
 /**

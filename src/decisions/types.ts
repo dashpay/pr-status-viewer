@@ -272,9 +272,13 @@ export interface OptionGrade {
   cons: string[];
 }
 
-/** Six whole numbers from 0 to 10; 10 is the good end of each. */
+/**
+ * Seven whole numbers from 0 to 10; 10 is the good end of each. A grading
+ * made before the long term value existed has no `longTerm`.
+ */
 export interface Scores {
   fit: number;
+  longTerm?: number;
   safety: number;
   undo: number;
   effort: number;

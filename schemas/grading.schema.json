@@ -57,7 +57,7 @@
         },
         "scores": {
           "$ref": "#/$defs/Scores",
-          "description": "The six scores. A letter from A to F is worked out from them later; do not give one yourself."
+          "description": "The seven scores. A letter from A to F is worked out from them later; do not give one yourself."
         }
       },
       "required": [
@@ -151,7 +151,7 @@
     },
     "Scores": {
       "additionalProperties": false,
-      "description": "The six scores of one option. Each is a whole number from 0 to 10, and in every one of them 10 is the good end.",
+      "description": "The seven scores of one option. Each is a whole number from 0 to 10, and in every one of them 10 is the good end.\n\nThey do not count the same. `fit` and `longTerm` count the most. `safety` and `rules` count a little less. `undo`, `effort` and `speed` count far less: give them honestly, they are shown to the decider, but an option that is quick, cheap and easy to undo is not a better option for that.",
       "properties": {
         "effort": {
           "description": "The work it takes. A whole number from 0 to 10; 10 is the least effort (nothing to do) and 0 the most.",
@@ -159,6 +159,10 @@
         },
         "fit": {
           "description": "Fit to the goal: how well the option does what the question is really after. A whole number from 0 to 10; 10 is a complete fit.",
+          "type": "integer"
+        },
+        "longTerm": {
+          "description": "Long term value: what the option is worth to the project in a year and later, once the work is done and the blocked work has long been freed. A whole number from 0 to 10; 10 is the result the project would still choose then and 0 leaves a lasting cost.",
           "type": "integer"
         },
         "rules": {
@@ -181,6 +185,7 @@
       "required": [
         "effort",
         "fit",
+        "longTerm",
         "rules",
         "safety",
         "speed",
@@ -242,7 +247,7 @@
     },
     "pick": {
       "$ref": "#/$defs/Pick",
-      "description": "The option you would choose and why. It must be one you graded. Give the reason in a few plain sentences that someone who has not read the code can follow."
+      "description": "The option you would choose and why. It must be one you graded. Choose for the long run: what fits the goal and is worth the most to the project later comes first, risk to consensus and security and agreement with the rules a little after that, and how little work it is, how easily it is undone and how fast it frees the blocked work only between options that are otherwise close. Give the reason in a few plain sentences that someone who has not read the code can follow."
     },
     "proposedCannotBeUndone": {
       "description": "True when the decision cannot be undone once taken: it sets a consensus rule, touches anything a shipped protocol version selects, or fixes a public interface, cryptography or fees.",

@@ -129,15 +129,69 @@ export const CONFIDENCE_LABEL: Record<Confidence, string> = {
   high: "High confidence",
 };
 
-/** The six scores in the grader's order, each with its name and what 10 means. */
-export const SCORE_NAMES: { key: keyof Scores; name: string; high: string }[] = [
-  { key: "fit", name: "Fit to the goal", high: "10 is a complete fit" },
-  { key: "safety", name: "Consensus and security", high: "10 is the safest" },
-  { key: "undo", name: "Easy to undo", high: "10 is undone at no cost" },
-  { key: "effort", name: "Little work", high: "10 is nothing to do" },
-  { key: "speed", name: "Frees the work fast", high: "10 frees it at once" },
-  { key: "rules", name: "Agrees with the rules", high: "10 agrees with all of them" },
+/** How much a score counts towards the letter: core's `Weight`. */
+export type ScoreWeight = "most" | "less" | "least";
+
+/** Core's `Weight::get`: what each weight counts. */
+export const SCORE_WEIGHT: Record<ScoreWeight, number> = { most: 4, less: 3, least: 1 };
+
+/** The heading of each group of scores, the heaviest first. */
+export const SCORE_WEIGHT_LABEL: Record<ScoreWeight, string> = {
+  most: "Counts most",
+  less: "Counts a little less",
+  least: "Counts least",
+};
+
+export interface ScoreName {
+  key: keyof Scores;
+  name: string;
+  high: string;
+  weight: ScoreWeight;
+}
+
+/** The seven scores, the heaviest first, each with its name, what 10 means and how much it counts. */
+export const SCORE_NAMES: ScoreName[] = [
+  { key: "fit", name: "Fit to the goal", high: "10 is a complete fit", weight: "most" },
+  { key: "longTerm", name: "Long term value", high: "10 is what the project would still choose later", weight: "most" },
+  { key: "safety", name: "Consensus and security", high: "10 is the safest", weight: "less" },
+  { key: "rules", name: "Agrees with the rules", high: "10 agrees with all of them", weight: "less" },
+  { key: "undo", name: "Easy to undo", high: "10 is undone at no cost", weight: "least" },
+  { key: "effort", name: "Little work", high: "10 is nothing to do", weight: "least" },
+  { key: "speed", name: "Frees the work fast", high: "10 frees it at once", weight: "least" },
 ];
+
+/** One score as it is shown: its name and its value. */
+export interface ShownScore extends ScoreName {
+  value: number;
+}
+
+/** Scores under one heading. No heading for a grading whose scores all counted the same. */
+export interface ScoreGroup {
+  weight: ScoreWeight | null;
+  scores: ShownScore[];
+}
+
+/**
+ * The scores of one grade as they are shown. With a long term value: three
+ * groups by how much each counts, the heaviest first. A grading from before
+ * it has six scores that counted the same, so they come as one group with no
+ * heading, in the order they always had.
+ */
+export function scoreGroups(scores: Scores): ScoreGroup[] {
+  const shown = (keys: (keyof Scores)[]): ShownScore[] =>
+    keys.flatMap((key) => {
+      const name = SCORE_NAMES.find((n) => n.key === key);
+      const value = scores[key];
+      return name && value !== undefined ? [{ ...name, value }] : [];
+    });
+  if (scores.longTerm === undefined) {
+    return [{ weight: null, scores: shown(["fit", "safety", "undo", "effort", "speed", "rules"]) }];
+  }
+  return (["most", "less", "least"] as const).map((weight) => ({
+    weight,
+    scores: shown(SCORE_NAMES.filter((n) => n.weight === weight).map((n) => n.key)),
+  }));
+}
 
 /** GitHub logins are case-insensitive. */
 export function sameLogin(a: string | null | undefined, b: string | null | undefined): boolean {
