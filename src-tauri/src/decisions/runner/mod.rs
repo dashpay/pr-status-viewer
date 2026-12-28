@@ -39,12 +39,15 @@
 //!   within a day whatever happens; a pass deletes what is due even with
 //!   the switch off.
 //!
-//! Outside a pass it does four things when the person asks: it keeps a
+//! Outside a pass it does five things when the person asks: it keeps a
 //! meeting they pasted until it is drafted (`meetings.rs`), it sends
 //! their follow-up question to the thread that graded a decision, it
 //! starts one thread that prepares a question for a teammate as a decision
-//! (`questions.rs`, with the brief in `question_brief.md`), and it takes
-//! a grouping run of the roadmap at once ("Group now", `grouping.rs`).
+//! (`questions.rs`, with the brief in `question_brief.md`), it starts one
+//! thread that works on an expectation of theirs ("Task an agent",
+//! `expectations.rs`, with the brief in `expectation_brief.md`), and it
+//! takes a grouping run of the roadmap at once ("Group now",
+//! `grouping.rs`).
 //!
 //! This is the ONLY code in the app that acts in T3 Code. It does so
 //! through the app's one gate, `t3::cli::run`, with an [`ActPermit`] it
@@ -59,6 +62,7 @@
 
 mod actions;
 pub mod brief;
+mod expectations;
 mod follow;
 mod google;
 mod grading;
@@ -85,7 +89,9 @@ use decisions_client::Hub;
 use decisions_core::Action;
 use decisions_core::api::{AddCommentRequest, ApiError, ErrorCode};
 use decisions_core::event::CommentKind;
-use decisions_core::ids::{ActionId, DecisionId, GroupingRunId, RoadmapRunId, ThreadId};
+use decisions_core::ids::{
+    ActionId, DecisionId, ExpectationId, GroupingRunId, RoadmapRunId, ThreadId,
+};
 use decisions_core::limits::MAX_COMMENT_CHARS;
 use decisions_core::roadmap::GroupingInput;
 use decisions_core::roadmap::runs::RunInput;
@@ -101,8 +107,8 @@ pub use state::{RunnerState, STATE_FILE, StateFile};
 use super::service::{Decisions, api, invalid, refusal};
 use super::source::{AppSide, Boxed, HubBuilder, OpenUrl, RunnerSide};
 use super::types::{
-    BringInMeetingRequest, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue,
-    MeetingQueueEntry, PrepareQuestionRequest,
+    BringInMeetingRequest, ExpectationTaskingResponse, GoogleMeetStatus, GoogleReadingSettings,
+    MeetingQueue, MeetingQueueEntry, PrepareQuestionRequest, TaskExpectationRequest,
 };
 use crate::model::RunnerConfig;
 use crate::t3::actions::{ActFailure, T3Actions};
@@ -556,6 +562,21 @@ impl<A: AppSide, B: HubBuilder, T: T3Actions, P: ProjectSource> RunnerSide for R
         request: &'a PrepareQuestionRequest,
     ) -> Boxed<'a, Result<ThreadId, ApiError>> {
         Box::pin(self.prepare(hub, request))
+    }
+
+    fn expectation_tasking<'a>(
+        &'a self,
+        id: &'a ExpectationId,
+    ) -> Boxed<'a, ExpectationTaskingResponse> {
+        Box::pin(self.tasking(id))
+    }
+
+    fn task_expectation<'a>(
+        &'a self,
+        hub: &'a Hub,
+        request: &'a TaskExpectationRequest,
+    ) -> Boxed<'a, Result<ThreadId, ApiError>> {
+        Box::pin(self.task(hub, request))
     }
 
     fn group_roadmap_now<'a>(&'a self, hub: &'a Hub) -> Boxed<'a, Result<(), ApiError>> {

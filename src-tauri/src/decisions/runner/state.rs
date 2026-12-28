@@ -21,7 +21,8 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use decisions_core::action::ActionResult;
 use decisions_core::decision::ReadAt;
 use decisions_core::ids::{
-    DecisionId, DeviceId, GroupingRunId, IdempotencyKey, JobId, RoadmapRunId, ThreadId,
+    DecisionId, DeviceId, ExpectationId, GroupingRunId, IdempotencyKey, JobId, RoadmapRunId,
+    ThreadId,
 };
 use decisions_core::roadmap::runs::RunKind;
 use serde::{Deserialize, Serialize};
@@ -102,6 +103,20 @@ pub struct StartedWork {
     /// for this thread, or found not to be attachable.
     #[serde(default)]
     pub linked: Vec<String>,
+}
+
+/// A thread the runner started because the person tasked an agent with an
+/// expectation of theirs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskedExpectation {
+    pub expectation: ExpectationId,
+    /// The thread. `None` when T3 Code gave no clear answer to the start:
+    /// a thread may run all the same.
+    pub thread: Option<ThreadId>,
+    /// The folder of the T3 Code project it was started in.
+    pub project: String,
+    pub started_at: DateTime<Utc>,
 }
 
 /// What the runner remembers about telling the threads of one question its
@@ -298,6 +313,9 @@ pub struct RunnerState {
     pub google: GoogleNote,
     /// Runs of roadmap jobs ("What's left?").
     pub roadmap_runs: RoadmapRunsNote,
+    /// The threads started for expectations the person tasked an agent
+    /// with, oldest first.
+    pub tasked: Vec<TaskedExpectation>,
 }
 
 impl RunnerState {
@@ -346,6 +364,7 @@ impl RunnerState {
         self.actions
             .retain(|_, note| note.ran.is_some() || fresh(note.at));
         self.started.retain(|work| fresh(Some(work.started_at)));
+        self.tasked.retain(|task| fresh(Some(task.started_at)));
         self.failed_jobs.retain(|_, at| fresh(Some(*at)));
         // A note of tries that failed is what keeps an answer from being
         // tried for ever: it stays until the answer changes.
@@ -668,6 +687,14 @@ mod tests {
             started_at: at(1, 0) - TimeDelta::days(90),
             linked: Vec::new(),
         });
+        for started_at in [at(1, 0) - TimeDelta::days(90), at(16, 0)] {
+            state.tasked.push(TaskedExpectation {
+                expectation: ExpectationId::parse("E-2").unwrap(),
+                thread: None,
+                project: "/src/platform".into(),
+                started_at,
+            });
+        }
         state.stopped_jobs = (0..250).map(|n| format!("j_{n}")).collect();
         state
             .failed_jobs
@@ -712,6 +739,14 @@ mod tests {
             vec!["new".to_owned(), "old-but-owed".to_owned()]
         );
         assert!(state.started.is_empty());
+        assert_eq!(
+            state
+                .tasked
+                .iter()
+                .map(|task| task.started_at)
+                .collect::<Vec<_>>(),
+            vec![at(16, 0)]
+        );
         assert_eq!(state.stopped_jobs.len(), 200);
         assert_eq!(state.stopped_jobs[0], "j_50");
     }

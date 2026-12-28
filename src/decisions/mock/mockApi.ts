@@ -33,9 +33,12 @@ import type {
   QuestionView,
   RunnerSettings,
   Status,
+  T3ProjectChoice,
+  TaskedThread,
 } from "../types";
 import { MOCK_ADDRESS, MOCK_COMPUTER, MOCK_STANDARD_MODEL, MOCK_TOP_MODEL, MOCK_VIEWER, mockData, type MockData } from "./data";
 import { isGradingCancelled } from "../lib/text";
+import { answersFor, isOpenExpectation, partyText } from "../lib/expectationText";
 import { actionsFrom, compareViews, freesMost, isOpenStatus, neededGrading, planFor, planSummary, viewOf } from "./engine";
 import type { MockExpectationsApi } from "./expectations";
 import type { MockMeetingsApi } from "./meetings";
@@ -57,6 +60,8 @@ export interface MockDecisionsOptions {
   state?: MockDecisionsState;
   /** Pretend a computer carries out confirmed actions a moment later. Default: when `latencyMs` is above 0. */
   simulateRunner?: boolean;
+  /** Whether T3 Code is installed on the mock's computer. Default: it is. */
+  t3Installed?: boolean;
 }
 
 export interface MockDecisionsApi extends DecisionsApi, Pick<MockExpectationsApi, "simulateExpectationMove"> {
@@ -89,6 +94,7 @@ const APP_FEATURES: DecisionsFeatures = {
   expectations: true,
   questions: true,
   prepareQuestion: true,
+  taskExpectation: true,
   roadmap: true,
   groupRoadmap: true,
   meetings: true,
@@ -102,11 +108,19 @@ const WEB_FEATURES: DecisionsFeatures = {
   expectations: true,
   questions: true,
   prepareQuestion: false,
+  taskExpectation: false,
   roadmap: true,
   groupRoadmap: false,
   meetings: true,
   bringInMeeting: false,
 };
+
+/** T3 Code's projects on the mock's computer, in its order. One has no known repository. */
+export const MOCK_T3_PROJECTS: readonly T3ProjectChoice[] = [
+  { root: "/Users/sam/src/platform", repo: "dashpay/platform" },
+  { root: "/Users/sam/src/pr-status-viewer", repo: "dashpay/pr-status-viewer" },
+  { root: "/Users/sam/src/scratch", repo: null },
+];
 
 /** Why "Group now" cannot run: the runner's own sentences (`runner/grouping.rs`). */
 export const MOCK_GROUP_RUNNER_OFF =
@@ -183,6 +197,10 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
   let actionNo = 100;
   let eventNo = 1000;
   let runner: RunnerSettings = { enabled: false, maxStartsPerDay: 5, gradeNewDecisions: true, groupRoadmap: false, draftMeetings: false, answerWhatsLeft: false, runQa: false };
+  /** The threads started for expectations the viewer tasked an agent with, newest first, and how many today. */
+  const tasked = new Map<string, TaskedThread[]>();
+  let taskedToday = 0;
+  const t3Installed = options.t3Installed ?? true;
   let connection: DecisionsConnection =
     state === "signedOut"
       ? { address: MOCK_ADDRESS, state: "signedOut", login: null, message: "The service did not accept this computer's token. Sign in again." }
@@ -1081,6 +1099,38 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       await wait();
       // The runner's settings as they are now, or none on the web page, which never acts in T3 Code.
       return (await questionsMock()).prepareQuestion(request, mode === "app" ? runner : null);
+    },
+    async expectationTasking(id) {
+      await wait();
+      if (mode !== "app") throw fail("not_allowed", "Tasking an agent with an expectation is only in the PR Status app.");
+      return { projects: t3Installed ? [...MOCK_T3_PROJECTS] : null, started: [...(tasked.get(id) ?? [])] };
+    },
+    async taskExpectation(request) {
+      await wait();
+      // As the runner (`runner/expectations.rs`): the switch, the note, the expectation as the register has it, the folder, the day's cap.
+      if (mode !== "app") throw fail("not_allowed", "Tasking an agent with an expectation is only in the PR Status app.");
+      if (!runner.enabled) {
+        throw fail("not_allowed", 'Turn on "This computer carries out decisions" in the Decisions settings to task an agent with an expectation.');
+      }
+      if (request.note.trim().length > 4000) {
+        throw fail("invalid_input", "What was sent is not acceptable.", { problems: [{ field: "note", message: "The note is longer than 4000 characters." }] });
+      }
+      const { expectation } = await (await expectationsMock()).expectation(request.id);
+      if (!same(answersFor(expectation.expectedOf), MOCK_VIEWER)) {
+        throw fail("not_allowed", `${request.id} is expected of ${partyText(expectation.expectedOf)}, so it is theirs to task an agent with.`);
+      }
+      if (!isOpenExpectation(expectation.state)) {
+        throw fail("invalid_transition", `${request.id} is closed, so there is nothing left to work on.`);
+      }
+      if (!t3Installed) throw fail("unavailable", "T3 Code is not installed on this computer, so no thread can be started here.");
+      if (!MOCK_T3_PROJECTS.some((project) => project.root === request.project.trim())) {
+        throw fail("invalid_input", "What was sent is not acceptable.", { problems: [{ field: "project", message: "Choose one of T3 Code's projects on this computer." }] });
+      }
+      if (taskedToday >= runner.maxStartsPerDay) throw fail("rate_limited", `Today's limit of ${runner.maxStartsPerDay} started threads is reached.`);
+      taskedToday += 1;
+      const thread = `thr_task_${taskedToday}`;
+      tasked.set(request.id, [{ thread, project: request.project.trim(), startedAt: iso() }, ...(tasked.get(request.id) ?? [])]);
+      return { thread };
     },
     simulateQuestionMove(id, notify = true) {
       // Before whatever call is made next: that one waits for the same load.

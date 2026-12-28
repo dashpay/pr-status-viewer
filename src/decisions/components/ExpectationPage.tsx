@@ -2,7 +2,9 @@
 // agent" with where it came from when one set it; the date, with the
 // first date when it moved and by how much it is late; who expects it of
 // whom; why; what it is about, as links; the expectation it serves. Then
-// "Your move", the moves the backend offers the viewer. Below: the exchange,
+// "Your move", the moves the backend offers the viewer, and "Agent", where
+// the viewer can have a T3 Code thread work on one that is expected of them
+// (`TaskAgent.tsx`, desktop app only). Below: the exchange,
 // oldest first, each step as one plain sentence; the sub-expectations; and,
 // when it is at risk, late, met late or not met, why: the trace down to
 // where it slipped first.
@@ -39,6 +41,7 @@ import { useNow } from "../../lib/useNow";
 import { AnswerOverdueTag, SetByAgentTag, StandingPill } from "./Marks";
 import { ExpectationRow } from "./ExpectationRow";
 import { YourMove } from "./ExpectationMoves";
+import { TaskAgent } from "./TaskAgent";
 import { PhoneScreen } from "./PhoneScreen";
 import { ExternalLink } from "./PrLine";
 import "./DecisionPage.css";
@@ -224,6 +227,8 @@ function ExpectationBody({
       {e.about.length > 0 && <AboutPanel about={e.about} onOpenDecision={onOpenDecision} />}
 
       <YourMove view={view} />
+
+      <TaskAgent view={view} />
 
       <Exchange expectation={e} now={now} />
 

@@ -36,6 +36,7 @@ import type {
   NewExpectation,
   NewQuestion,
   PrepareQuestionRequest,
+  TaskExpectationRequest,
   RunnerSettings,
 } from "./types";
 
@@ -86,6 +87,7 @@ const QUESTION: NewQuestion = {
   blocks: [],
   threads: ["thr_wallet"],
 };
+const TO_TASK: TaskExpectationRequest = { id: "E-7", project: "/Users/sam/src/platform", note: "Rebase it first." };
 const TO_PREPARE: PrepareQuestionRequest = {
   question: "Are we using ML-DSA-44 for voting keys?",
   context: "",
@@ -169,6 +171,8 @@ function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknow
     fileQuestion: () => api.fileQuestion({ key: "ui-key-0003", question: QUESTION }),
     moveQuestion: () => api.moveQuestion("Q-3", { version: 1, move: "answer", choice: 0, text: null }),
     prepareQuestion: () => api.prepareQuestion(TO_PREPARE),
+    expectationTasking: () => api.expectationTasking("E-7"),
+    taskExpectation: () => api.taskExpectation(TO_TASK),
     roadmap: () => api.roadmap({ show: "closed" }),
     epic: () => api.epic("R-3"),
     createEpic: () => api.createEpic({ key: "ui-key-0004", epic: EPIC }),
@@ -307,6 +311,21 @@ describe("the Tauri implementation", () => {
     invoke.mockResolvedValue({ thread: "thr_9" });
     expect(await api.prepareQuestion(TO_PREPARE)).toEqual({ thread: "thr_9" });
     expect(invoke).toHaveBeenLastCalledWith("decisions_prepare_question", { request: TO_PREPARE });
+  });
+
+  it("should send an expectation to task whole, and read what there is to choose from by its id", async () => {
+    const api = createTauriDecisionsApi();
+    const tasking = { projects: [{ root: "/Users/sam/src/platform", repo: "dashpay/platform" }], started: [] };
+    invoke.mockResolvedValue(tasking);
+    expect(await api.expectationTasking("E-7")).toEqual(tasking);
+    expect(invoke).toHaveBeenLastCalledWith("decisions_expectation_tasking", { id: "E-7" });
+    invoke.mockResolvedValue({ thread: "thr_9" });
+    expect(await api.taskExpectation(TO_TASK)).toEqual({ thread: "thr_9" });
+    expect(invoke).toHaveBeenLastCalledWith("decisions_task_expectation", { request: TO_TASK });
+    for (const command of ["decisions_expectation_tasking", "decisions_task_expectation"] as const) {
+      expect(TAURI_CONTRACT[command].definedBy, command).toBe("ui");
+      expect(TAURI_CONTRACT[command].when, command).toMatch(/^Desktop only\./);
+    }
   });
 
   it("should send a roadmap call as core's request, and answer with the view inside core's response", async () => {
@@ -623,6 +642,7 @@ describe("the HTTP implementation", () => {
       expectations: true,
       questions: true,
       prepareQuestion: false,
+      taskExpectation: false,
       roadmap: true,
       groupRoadmap: false,
       meetings: true,
@@ -633,6 +653,8 @@ describe("the HTTP implementation", () => {
       api.signIn("t"),
       api.setRunnerSettings(RUNNER),
       api.prepareQuestion(TO_PREPARE),
+      api.expectationTasking("E-7"),
+      api.taskExpectation(TO_TASK),
       api.groupRoadmapNow(),
       // A meeting's text is only ever on its owner's own computer.
       api.bringInMeeting(BRING_IN),

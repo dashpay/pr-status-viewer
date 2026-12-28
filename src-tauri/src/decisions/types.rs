@@ -10,7 +10,7 @@ use decisions_client::ConnectionState;
 use decisions_core::Action;
 use decisions_core::api::{ChangeEvent, ListEventsQuery};
 use decisions_core::expectation::About;
-use decisions_core::ids::{Login, Repo, ThreadId};
+use decisions_core::ids::{ExpectationId, Login, Repo, ThreadId};
 use decisions_core::meeting::MeetingSource;
 use serde::{Deserialize, Serialize};
 
@@ -162,6 +162,64 @@ pub struct PrepareQuestionRequest {
 pub struct PrepareQuestionResponse {
     /// The thread that prepares the decision.
     pub thread: ThreadId,
+}
+
+/// The body of `decisions_task_expectation`: an expectation of the viewer's
+/// that they want a T3 Code thread on this computer to work on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskExpectationRequest {
+    /// The expectation. It must be open, and expected of the viewer.
+    pub id: ExpectationId,
+    /// The folder of the T3 Code project the thread is started in, as
+    /// `decisions_expectation_tasking` listed it.
+    pub project: String,
+    /// What the person adds for the thread. May be empty.
+    #[serde(default)]
+    pub note: String,
+}
+
+/// The answer of `decisions_task_expectation`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskExpectationResponse {
+    /// The thread that works on it.
+    pub thread: ThreadId,
+}
+
+/// One of T3 Code's projects on this computer, to start a thread in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct T3ProjectChoice {
+    /// Its folder.
+    pub root: String,
+    /// The GitHub repository it is a clone of, when its origin says.
+    pub repo: Option<String>,
+}
+
+/// A thread this computer started for an expectation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskedThread {
+    /// The thread. Absent when T3 Code gave no clear answer to the start:
+    /// a thread may run all the same.
+    pub thread: Option<ThreadId>,
+    /// The folder of the T3 Code project it was started in.
+    pub project: String,
+    pub started_at: DateTime<Utc>,
+}
+
+/// The answer of `decisions_expectation_tasking`: what "Task an agent"
+/// has to offer for one expectation on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpectationTaskingResponse {
+    /// T3 Code's projects on this computer, in its order. Absent when T3
+    /// Code is not installed here, or its projects could not be read.
+    pub projects: Option<Vec<T3ProjectChoice>>,
+    /// The threads this computer started for the expectation, newest
+    /// first.
+    pub started: Vec<TaskedThread>,
 }
 
 /// The query of `decisions_events`: core's, plus the `area` filter the UI

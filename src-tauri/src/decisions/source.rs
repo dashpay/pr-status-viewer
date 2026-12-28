@@ -12,13 +12,14 @@ use decisions_client::{
 };
 use decisions_core::Action;
 use decisions_core::api::{ApiError, DeviceToken, Empty, MeResponse};
-use decisions_core::ids::{ActionId, DecisionId, RoadmapRunId, ThreadId};
+use decisions_core::ids::{ActionId, DecisionId, ExpectationId, RoadmapRunId, ThreadId};
 use decisions_core::port;
 use tauri::{AppHandle, Emitter};
 
 use super::types::{
-    BringInMeetingRequest, DecisionsChange, EVENT_DECISIONS_CHANGED, GoogleMeetStatus,
-    GoogleReadingSettings, MeetingQueue, MeetingQueueEntry, PrepareQuestionRequest,
+    BringInMeetingRequest, DecisionsChange, EVENT_DECISIONS_CHANGED, ExpectationTaskingResponse,
+    GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry,
+    PrepareQuestionRequest, TaskExpectationRequest,
 };
 use crate::error::AppResult;
 use crate::github::decisions::{GhPrObserved, GhRef};
@@ -216,6 +217,20 @@ pub trait RunnerSide: Send + Sync + 'static {
         &'a self,
         hub: &'a Hub,
         request: &'a PrepareQuestionRequest,
+    ) -> Boxed<'a, Result<ThreadId, ApiError>>;
+    /// What "Task an agent" has to offer for one expectation on this
+    /// computer: T3 Code's projects, and the threads already started for
+    /// it here. Reads only.
+    fn expectation_tasking<'a>(
+        &'a self,
+        id: &'a ExpectationId,
+    ) -> Boxed<'a, ExpectationTaskingResponse>;
+    /// Starts one thread that works on an expectation of the viewer's, in
+    /// the T3 Code project they chose. Answers with the thread.
+    fn task_expectation<'a>(
+        &'a self,
+        hub: &'a Hub,
+        request: &'a TaskExpectationRequest,
     ) -> Boxed<'a, Result<ThreadId, ApiError>>;
     /// The person asked for a run of a roadmap job ("What's left?") on
     /// this computer: look for runs that wait at once, not within the

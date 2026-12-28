@@ -2254,6 +2254,50 @@ export interface PrepareQuestionResponse {
 }
 
 /**
+ * Defined by the UI. Body of `decisions_task_expectation`: an expectation of
+ * the viewer's that they want a T3 Code thread on this computer to work on.
+ */
+export interface TaskExpectationRequest {
+  /** The expectation. It must be open, and expected of the viewer. */
+  id: ExpectationId;
+  /** The folder of the T3 Code project the thread is started in, as `decisions_expectation_tasking` listed it. */
+  project: string;
+  /** What the person adds for the thread. May be empty. */
+  note: string;
+}
+
+/** Defined by the UI. Answer of `decisions_task_expectation`. */
+export interface TaskExpectationResponse {
+  /** The thread that works on it. */
+  thread: ThreadId;
+}
+
+/** Defined by the UI. One of T3 Code's projects on this computer, to start a thread in. */
+export interface T3ProjectChoice {
+  /** Its folder. */
+  root: string;
+  /** The GitHub repository it is a clone of, when its origin says. */
+  repo: string | null;
+}
+
+/** Defined by the UI. A thread this computer started for an expectation. */
+export interface TaskedThread {
+  /** The thread. null when T3 Code gave no clear answer to the start: a thread may run all the same. */
+  thread: ThreadId | null;
+  /** The folder of the T3 Code project it was started in. */
+  project: string;
+  startedAt: string;
+}
+
+/** Defined by the UI. Answer of `decisions_expectation_tasking`: what "Task an agent" has to offer for one expectation on this computer. */
+export interface ExpectationTasking {
+  /** T3 Code's projects on this computer, in its order. null when T3 Code is not installed here, or its projects could not be read. */
+  projects: T3ProjectChoice[] | null;
+  /** The threads this computer started for the expectation, newest first. */
+  started: TaskedThread[];
+}
+
+/**
  * Changes who can read a decision. Only its decider may. Core's `ChangeTypeRequest`, which the service takes with
  * `team` or `restricted`; the app also moves a decision to this computer with `local`, and one of this computer to the
  * team's register with either of the others.

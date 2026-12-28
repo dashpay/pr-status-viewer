@@ -52,6 +52,7 @@ const PLATFORM: &str = "dashpay/platform";
 const PROJECT_ROOT: &str = "/src/platform";
 const DEFAULT_REF: &str = "origin/v5.1-dev";
 
+mod expectations;
 mod google;
 mod grouping;
 mod meetings;

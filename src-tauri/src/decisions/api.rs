@@ -54,9 +54,10 @@ use super::service::{Decisions, api, app_error, invalid, refusal};
 use super::source::OpenUrl;
 use super::source::{AppSide, HubBuilder};
 use super::types::{
-    ActionView, BringInMeetingRequest, DecisionActionsResponse, EventsQuery, FollowUpRequest,
-    GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry,
-    PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings, RunnerSettingsInput,
+    ActionView, BringInMeetingRequest, DecisionActionsResponse, EventsQuery,
+    ExpectationTaskingResponse, FollowUpRequest, GoogleMeetStatus, GoogleReadingSettings,
+    MeetingQueue, MeetingQueueEntry, PrepareQuestionRequest, PrepareQuestionResponse,
+    RunnerSettings, RunnerSettingsInput, TaskExpectationRequest, TaskExpectationResponse,
 };
 use crate::config::STARTS_PER_DAY_RANGE;
 
@@ -66,6 +67,8 @@ const MSG_DESKTOP_ONLY_FOLLOW_UP: &str =
     "Asking the grader a follow-up is only in PR Status on a desktop computer.";
 const MSG_DESKTOP_ONLY_PREPARE: &str =
     "Having an agent prepare a question as a decision is only in PR Status on a desktop computer.";
+const MSG_DESKTOP_ONLY_TASK: &str =
+    "Tasking an agent with an expectation is only in PR Status on a desktop computer.";
 const MSG_DESKTOP_ONLY_GROUP: &str =
     "Grouping the roadmap is only started from PR Status on a desktop computer.";
 pub(crate) const MSG_DESKTOP_ONLY_MEETINGS: &str =
@@ -496,6 +499,35 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         let hub = self.hub().await?;
         let thread = runner.prepare_question(&hub, &request).await?;
         Ok(PrepareQuestionResponse { thread })
+    }
+
+    /// What "Task an agent" has to offer for one expectation on this
+    /// computer: T3 Code's projects, and the threads already started for
+    /// it here. Reads only. Desktop only.
+    pub async fn expectation_tasking(
+        &self,
+        id: ExpectationId,
+    ) -> Result<ExpectationTaskingResponse, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_TASK));
+        };
+        Ok(runner.expectation_tasking(&id).await)
+    }
+
+    /// Starts one T3 Code thread that works on an expectation of the
+    /// viewer's, in the T3 Code project they chose. Desktop only, and only
+    /// while "This computer carries out decisions" is on: the runner
+    /// starts it, and refuses otherwise.
+    pub async fn task_expectation(
+        &self,
+        request: TaskExpectationRequest,
+    ) -> Result<TaskExpectationResponse, ApiError> {
+        let Some(runner) = self.runner().filter(|_| self.desktop) else {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_TASK));
+        };
+        let hub = self.hub().await?;
+        let thread = runner.task_expectation(&hub, &request).await?;
+        Ok(TaskExpectationResponse { thread })
     }
 
     /// "Group now": asks the runner to take a grouping run of the roadmap

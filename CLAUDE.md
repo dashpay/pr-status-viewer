@@ -276,7 +276,11 @@ Acting in T3 Code happens in exactly one place, the decisions runner
   start, and one request to hand the report in again); the actions of an
   answer the person confirmed (a message, a start); the person's follow-up
   question to the grader (a message); a question the person asked to have
-  prepared as a decision (ONE start, `runner/questions.rs`); telling the
+  prepared as a decision (ONE start, `runner/questions.rs`); an open
+  expectation of the viewer's that the person pressed "Task an agent" on
+  (ONE start per press, in the T3 project they chose,
+  `runner/expectations.rs`; that thread may make the person's moves on
+  that one expectation); telling the
   threads a question of the viewer's names its answer (one message each,
   after core's claim); and a grouping run of the roadmap it claimed (ONE
   start, and one request to hand the report in again,
@@ -1501,7 +1505,11 @@ call and merges the two registers.
   service only: nothing of an expectation is kept on this computer or
   waits in the outbox. Without the service they answer `unavailable`, or
   `unauthorized` when signed out. Their change events reach the UI through
-  the same `decisions-changed` feed.
+  the same `decisions-changed` feed. Two more are desktop only and go to
+  the runner (below): `decisions_expectation_tasking` reads what "Task an
+  agent" has to offer for one expectation (T3 Code's projects on this
+  computer, and the threads this computer started for it), and
+  `decisions_task_expectation` starts one thread for it.
 - Questions: `decisions_questions`, `decisions_question`,
   `decisions_file_question` and `decisions_move_question` are each one
   call on the hub, to the team's service only, as the expectation commands
@@ -1627,6 +1635,26 @@ call and merges the two registers.
   (`RunnerState::take_start`, one step under the state's lock) and given
   back only when the start certainly did not happen, so starts that run
   side by side cannot go over it.
+  `expectations.rs` is "Task an agent" (`RunnerSide::task_expectation`,
+  when the person asks): the switch, the note's length, then the
+  expectation read from the team's service (never what the UI held), which
+  must be open and expected of the viewer or of a team they answer for;
+  the folder must be one of T3 Code's own project roots, exactly; its
+  default base; the daily cap as a prepared question counts it; then ONE
+  `start_thread` with the grader's provider and top model at effort `high`,
+  no output schema, and the brief in `expectation_brief.md`. What the
+  expectation says was written by someone else, so it goes into the brief
+  as JSON in the one fenced block the brief calls data, with the person's
+  note beside it (`brief::render_expectation`), and a test holds the
+  brief's rules: the thread may make its person's moves on that one
+  expectation (`deliver` only when all of it is done and verified,
+  `counter`, `agree`, `ask`, `explain`; never `decline`) and on no other,
+  sets none, and outside those moves never gives its person's word. It
+  makes them with `decide`, so the register marks each as an agent's;
+  the runner itself writes nothing to the register.
+  The thread is noted in the state file (`RunnerState::tasked`, a
+  `TaskedExpectation`; without a thread when the start gave no clear
+  answer), which is what `RunnerSide::expectation_tasking` lists.
   `questions.rs` is the two things the runner does for questions.
   Preparing one as a decision (`RunnerSide::prepare_question`, when the
   person asks): core's own checks of the question, the T3 project of the
@@ -1822,6 +1850,7 @@ Rules that must not be broken:
 - A decision an agent moved from its decider's computer (`Decision.movedByAgent`, a `MovedByAgent`, absent otherwise) says so on its page only, as the fact "Moved here" (`movedByAgentText` and `movedByAgentSource` in `lib/text.ts`, held to core's `MovedByAgent::label` by its test): it is still open, and a tag on every row after a clean-up would say little. The app sends no `moved`, so what a person moves carries no mark. The mock's D-23 was moved by an agent.
 - Expectations: `types.ts` mirrors core's `expectation/` and `api/expectations.rs` name for name (`Expectation.setByAgent`, a `SetByAgent`, is absent on one a person set). One an agent set shows "Set by an agent" (`SetByAgentTag` in `Marks.tsx`, on `ExpectationRow` and in the head of `ExpectationPage`, whose facts add "Set by" with the device and the thread); the words are `setByAgentText`, `setByAgentTitle` and `setByAgentSource` in `lib/expectationText.ts`, held to core's `SetByAgent::label` by its test. The exchange and trace name the agent with `Step.setByAgent` and `Explanation.setByAgent`. `stepAgent` uses the record's mark for an older first step. `stepAgentTitle` gives the device and thread next to the visible attribution. The app sends no `thread`. The mock's E-4 was set by an agent (`fromFilingByAgent`) and E-5 has an agent's counter (`applyMoveByAgent`). The mock's rules are `mock/expectationEngine.ts`, a port of core's filing, `moves.rs`, `trace.rs` and `ExpectationView::of`; its test replays core's fixture move by move, so change it together with core. `mock/expectations.ts` holds the made-up data (built through those rules) and the calls; `mockApi.ts` loads it on first use, which keeps it out of the main chunk. The screens show the backend's `ExpectationView` as it is sent: `standing`, `waitsOn`, `criticalForMe`, `moves` and the trace are never worked out in the UI.
 - Expectation screens: `components/Expectations.tsx` (the list; its sections and the ↳ nesting are `lib/expectationList.ts`), `ExpectationRow.tsx`, `ExpectationPage.tsx`, `ExpectationMoves.tsx` ("Your move" and the form of each move that carries text or a date), `NewExpectationDialog.tsx`, "Expectations that need you" at the top of `NeedsMe.tsx`, and Teams in `SettingsDialog.tsx`. Their words are `lib/expectationText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `expectationList`, `needsMeExpectations`, `expectations`, `subExpectations`, `traces`; an `expectation` change event reads them again. When the team's service does not answer, the screens show the one line `EXPECTATIONS_NEED_SERVICE`, never a dialog.
+- "Task an agent" is the section "Agent" on an expectation's page (`components/TaskAgent.tsx`), below "Your move" and never one of its buttons: the moves are core's. It is shown only where `features.taskExpectation` is true, in the app and not on a phone, for an open expectation that is expected of the viewer, and only once `expectationTasking` listed at least one T3 Code project. It lists the threads this computer started for it, and its form takes the T3 Code project (started on `suggestedProject`: the clone of the expectation's repository, else of one it is about, else the only one) and a note. The start button is not usable while the runner's switch is off (`TASK_NEEDS_RUNNER`). The list and the form's state are the component's own, not the store's.
 - Questions: `types.ts` mirrors core's `question/` and `api/questions.rs`, with `Question` in front of the names an expectation also has (`QuestionState`, `QuestionStep`, `QuestionMove`) and `QuestionAnswer` for core's `question::Answer`. The mock's rules are `mock/questionEngine.ts`, a port of core's asking, `moves.rs`, `notice.rs` and `QuestionView::of`; its test replays core's fixture move by move, so change it together with core. `mock/questions.ts` holds the made-up data and the calls, and `mockApi.ts` loads it on first use. The screens show the backend's `QuestionView` as it is sent: `waitsOn`, `needsMe` and `moves` are never worked out in the UI.
 - Question screens: `components/AskedQuestions.tsx` (the list; its sections are `lib/questionList.ts`), `QuestionRow.tsx`, `QuestionPage.tsx`, `QuestionMoves.tsx` ("Your move": one button per choice, and the forms), `AskQuestionDialog.tsx`, and "Questions for you" on `NeedsMe.tsx`, below the expectations and above the decisions. Their words are `lib/questionText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `questionList`, `needsMeQuestions`, `questions`; a `question` change event reads them again. Without the team's service the screens show the one line `QUESTIONS_NEED_SERVICE`. These are not "Ask the grader" (`components/Questions.tsx`, below), which is a question put to a grading thread: do not merge or rename the two.
 - "Have an agent prepare it as a decision" is a switch in `AskQuestionDialog.tsx`, offered only where `features.prepareQuestion` is true and the layout is not a phone, and usable only while the runner's switch is on (else disabled, with `PREPARE_NEEDS_RUNNER`). With it on the form calls `prepareQuestion` and files no question. The threads to tell are offered in the desktop app only, too.
@@ -1895,7 +1924,7 @@ Rules that must not be broken:
 - Who can read a decision: `RestrictedTag` and `LocalTag` in `Marks.tsx`, `READERS_TEXT` in `lib/text.ts`, "Who can read it" in `NewDecisionDialog.tsx` (a draft keeps the type it came with), and `ChangeTypeDialog` in `ActionDialogs.tsx` ("Change who can read it…" under "More…", for the decider: between the team and its readers in any status and on any device; to or from "Only on this Mac" on a desktop, while it is open). One command does all of it (`decisions_change_type`, `Hub::change_decision_type`). Between team and restricted the answer has the decision under its new id (the same number, the other letter), so the store lets the old one go (`letGo`), as it does with one the service says is not there any more. To or from this computer it is moved: the one it was stays, closed, and is read again. An admin marks DCG team members under "People who may sign in" in Settings (`setDcg`).
 - Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
 - `L-` ids and `visibility: "local"` are "Only on this Mac": never offered for sharing, except by "Change who can read it…" on the desktop.
-- On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, a question's threads to tell, "Group now", and bringing a meeting in, the meetings on this computer and Google Meet.
+- On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, "Task an agent" on an expectation, a question's threads to tell, "Group now", and bringing a meeting in, the meetings on this computer and Google Meet.
 - "Ask the grader" (`components/Questions.tsx`) is read from the history: a comment whose `detail.kind` is `question` or `reply` (core's `CommentKind`). The runner sends the question to the grading's thread and then records it; the grader replies with `decide comment <id> --reply -`. A register refuses a `question` from an agent's tool, and `decide` has no way to post one. The history shows one line for each and keeps their text in the panel.
 - The screens and dialogs are loaded lazily from `App.tsx`; keep the main chunk under 500 kB. The web page loads its dialogs the same way (`web/WebApp.tsx`: `DecisionsDialogs` is a chunk of its own, fetched as the page opens, which keeps the page's main chunk under 500 kB); when that chunk cannot be fetched, a dialog that is asked for says so in one line and the rest of the page stays (`WebApp.notLoaded.test.tsx`). The mock is loaded lazily too: `backend.ts` hands the app a stand-in that loads `mock/mockApi.ts` on its first call (`createLazyMockDecisionsApi`), so nothing in the app's own code may import `mock/` directly. Tests build the mock themselves.
 - Same UI rules as the rest: tokens only, one `.css` per component, every state in words, sentence case, tests beside the code.

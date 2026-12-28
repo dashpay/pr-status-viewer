@@ -249,7 +249,8 @@ function RunnerSection() {
       </label>
       <p className="dl-settings__text dim" id={explainId}>
         When it is on, PR Status on this computer may act in T3 Code for your answered decisions: message the threads that wait, start
-        prepared threads, answer question cards, and start gradings. Each action is shown to you before it runs and written to the
+        prepared threads, answer question cards, and start gradings. It may also start a thread you ask for, such as one you task
+        with an expectation. Each action is shown to you before it runs and written to the
         decision's history. Off, it only reads.
       </p>
       <fieldset className="dl-settings__sub" disabled={!current.enabled}>
