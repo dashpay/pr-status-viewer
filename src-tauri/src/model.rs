@@ -520,7 +520,8 @@ pub enum T3ThreadState {
 }
 
 /// The T3 Code on another computer that PR Status reads threads from, signed
-/// in as a read-only client of that T3 Code's server.
+/// in as a client of that T3 Code's server: read-only, or with the access
+/// to start threads there as well.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct T3Remote {
@@ -532,6 +533,11 @@ pub struct T3Remote {
     pub state: T3RemoteState,
     /// When the sign-in ends and the user has to approve PR Status again.
     pub expires_at: Option<DateTime<Utc>>,
+    /// True when the sign-in also lets PR Status start a thread there (the
+    /// user approved Supervised, Auto-accept edits or Auto, not Read-only)
+    /// and the last read worked. Only "Task an agent" uses it.
+    #[serde(default)]
+    pub can_start: bool,
     /// For every state but `connected`: one plain sentence saying what is
     /// wrong and what to do, e.g. "The sign-in has ended. Sign in again.".
     pub message: Option<String>,

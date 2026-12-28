@@ -33,6 +33,7 @@ import type {
   QuestionView,
   RunnerSettings,
   Status,
+  OtherComputerChoice,
   T3ProjectChoice,
   TaskedThread,
 } from "../types";
@@ -62,6 +63,12 @@ export interface MockDecisionsOptions {
   simulateRunner?: boolean;
   /** Whether T3 Code is installed on the mock's computer. Default: it is. */
   t3Installed?: boolean;
+  /**
+   * T3 Code on another computer, as "Task an agent" sees it: `true` for
+   * `MOCK_OTHER_COMPUTER`, or one given whole. Default: none is connected
+   * with a sign-in that can start threads.
+   */
+  otherComputer?: boolean | OtherComputerChoice;
 }
 
 export interface MockDecisionsApi extends DecisionsApi, Pick<MockExpectationsApi, "simulateExpectationMove"> {
@@ -121,6 +128,16 @@ export const MOCK_T3_PROJECTS: readonly T3ProjectChoice[] = [
   { root: "/Users/sam/src/pr-status-viewer", repo: "dashpay/pr-status-viewer" },
   { root: "/Users/sam/src/scratch", repo: null },
 ];
+
+/** The T3 Code on another computer in the mock, when `otherComputer` asks for one: connected with a sign-in that can start threads. */
+export const MOCK_OTHER_COMPUTER: OtherComputerChoice = {
+  label: "Sam's Mac Studio",
+  projects: [
+    { id: "7c1d2e3f-0000-4000-8000-000000000001", title: "platform", root: "/Users/sam/src/platform", repo: "dashpay/platform" },
+    { id: "7c1d2e3f-0000-4000-8000-000000000002", title: "infra", root: "/Users/sam/src/infra", repo: "dashpay/infra" },
+  ],
+  message: null,
+};
 
 /** Why "Group now" cannot run: the runner's own sentences (`runner/grouping.rs`). */
 export const MOCK_GROUP_RUNNER_OFF =
@@ -201,6 +218,8 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
   const tasked = new Map<string, TaskedThread[]>();
   let taskedToday = 0;
   const t3Installed = options.t3Installed ?? true;
+  const otherComputer: OtherComputerChoice | null =
+    options.otherComputer === true ? MOCK_OTHER_COMPUTER : options.otherComputer ? options.otherComputer : null;
   let connection: DecisionsConnection =
     state === "signedOut"
       ? { address: MOCK_ADDRESS, state: "signedOut", login: null, message: "The service did not accept this computer's token. Sign in again." }
@@ -1103,7 +1122,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     async expectationTasking(id) {
       await wait();
       if (mode !== "app") throw fail("not_allowed", "Tasking an agent with an expectation is only in the PR Status app.");
-      return { projects: t3Installed ? [...MOCK_T3_PROJECTS] : null, started: [...(tasked.get(id) ?? [])] };
+      return { projects: t3Installed ? [...MOCK_T3_PROJECTS] : null, other: otherComputer, started: [...(tasked.get(id) ?? [])] };
     },
     async taskExpectation(request) {
       await wait();
@@ -1122,14 +1141,27 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       if (!isOpenExpectation(expectation.state)) {
         throw fail("invalid_transition", `${request.id} is closed, so there is nothing left to work on.`);
       }
-      if (!t3Installed) throw fail("unavailable", "T3 Code is not installed on this computer, so no thread can be started here.");
-      if (!MOCK_T3_PROJECTS.some((project) => project.root === request.project.trim())) {
-        throw fail("invalid_input", "What was sent is not acceptable.", { problems: [{ field: "project", message: "Choose one of T3 Code's projects on this computer." }] });
+      const badProject = (where: string) =>
+        fail("invalid_input", "What was sent is not acceptable.", { problems: [{ field: "project", message: `Choose one of T3 Code's projects on ${where}.` }] });
+      let folder = request.project.trim();
+      let environment: string | null = null;
+      if (request.on === "otherComputer") {
+        if (!otherComputer) {
+          throw fail("unavailable", "PR Status is not connected to T3 Code on another computer with a sign-in that can start threads.");
+        }
+        if (otherComputer.message) throw fail("unavailable", `${otherComputer.label} cannot be asked now. ${otherComputer.message}`);
+        const there = otherComputer.projects.find((project) => project.id === folder);
+        if (!there) throw badProject(otherComputer.label);
+        folder = there.root;
+        environment = otherComputer.label;
+      } else {
+        if (!t3Installed) throw fail("unavailable", "T3 Code is not installed on this computer, so no thread can be started here.");
+        if (!MOCK_T3_PROJECTS.some((project) => project.root === folder)) throw badProject("this computer");
       }
       if (taskedToday >= runner.maxStartsPerDay) throw fail("rate_limited", `Today's limit of ${runner.maxStartsPerDay} started threads is reached.`);
       taskedToday += 1;
       const thread = `thr_task_${taskedToday}`;
-      tasked.set(request.id, [{ thread, project: request.project.trim(), startedAt: iso() }, ...(tasked.get(request.id) ?? [])]);
+      tasked.set(request.id, [{ thread, project: folder, environment, startedAt: iso() }, ...(tasked.get(request.id) ?? [])]);
       return { thread };
     },
     simulateQuestionMove(id, notify = true) {

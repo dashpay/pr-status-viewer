@@ -394,9 +394,17 @@ pub struct ExpectationBrief<'a> {
     pub project: &'a Path,
     /// The GitHub repository that project is a clone of, when known.
     pub repo: Option<&'a str>,
-    /// What the thread's worktree is based on.
+    /// The other computer the thread is started on, as its T3 Code calls
+    /// itself. `None` for a thread on this computer.
+    pub computer: Option<&'a str>,
+    /// What the thread's worktree is based on: a ref such as
+    /// `origin/main`, or [`DEFAULT_BRANCH_WORDS`] where T3 Code picks it.
     pub base: &'a str,
 }
+
+/// What the brief says a worktree is based on when T3 Code on another
+/// computer picks the base itself.
+pub const DEFAULT_BRANCH_WORDS: &str = "the project's default branch";
 
 /// The brief for working on an expectation.
 pub fn render_expectation(brief: &ExpectationBrief<'_>) -> Result<String, String> {
@@ -412,10 +420,13 @@ pub fn render_expectation(brief: &ExpectationBrief<'_>) -> Result<String, String
             .join("\n")
     };
     let folder = brief.project.display();
-    let place = match brief.repo {
-        Some(repo) => format!("the T3 Code project at {folder}, a clone of {repo}"),
-        None => format!("the T3 Code project at {folder}"),
-    };
+    let mut place = format!("the T3 Code project at {folder}");
+    if let Some(computer) = brief.computer {
+        place.push_str(&format!(" on {computer}"));
+    }
+    if let Some(repo) = brief.repo {
+        place.push_str(&format!(", a clone of {repo}"));
+    }
     let typed = serde_json::json!({
         "what": expectation.what.trim(),
         "why": expectation.why.trim(),
@@ -426,9 +437,9 @@ pub fn render_expectation(brief: &ExpectationBrief<'_>) -> Result<String, String
         // As in `typed_as_data`: no run of backticks can end the block.
         .replace('`', "\\u0060");
     // Everything filled in here is a checked id, a name or a date of the
-    // register's, or a folder of T3 Code's. The folder goes in last of
-    // those, and what people wrote after it, so that neither is ever read
-    // as a placeholder.
+    // register's, or a folder, a repository or a computer's name as T3 Code
+    // gives them. Those of T3 Code go in last, and what people wrote after
+    // them, so that neither is ever read as a placeholder.
     let filled = |part: &str| {
         part.replace("{{PERSON}}", brief.person.as_str())
             .replace("{{ID}}", expectation.id.as_str())
@@ -839,6 +850,7 @@ mod tests {
             note: " Check the fingerprint first. ",
             project: Path::new("/src/infra"),
             repo: Some("dashpay/infra"),
+            computer: None,
             base: "origin/main",
         })
         .unwrap();
@@ -871,6 +883,23 @@ mod tests {
         // Nothing is left to fill in.
         assert!(!brief.contains("{{"));
 
+        // On another computer: the brief says which, and that T3 Code
+        // there picks the base.
+        let elsewhere = render_expectation(&ExpectationBrief {
+            expectation: &expected,
+            person: &sam,
+            note: "",
+            project: Path::new("/Users/sam/src/infra"),
+            repo: Some("dashpay/infra"),
+            computer: Some("Sam's Mac Studio"),
+            base: DEFAULT_BRANCH_WORDS,
+        })
+        .unwrap();
+        assert!(elsewhere.contains(
+            "You are in a fresh worktree of the T3 Code project at /Users/sam/src/infra on Sam's Mac Studio, a clone of dashpay/infra, based on the project's default branch."
+        ));
+        assert!(!elsewhere.contains("{{"));
+
         // A project with no known repository, a team, and nothing named.
         let mut of_a_team = expectation("Ship it.", "", json!([]));
         of_a_team.expected_of =
@@ -882,6 +911,7 @@ mod tests {
             note: "",
             project: Path::new("/src/scratch"),
             repo: None,
+            computer: None,
             base: "origin/main",
         })
         .unwrap();
@@ -910,6 +940,7 @@ mod tests {
             // A folder whose name looks like a placeholder is not one.
             project: Path::new("/src/{{DATA}}"),
             repo: None,
+            computer: None,
             base: "origin/main",
         })
         .unwrap();

@@ -116,6 +116,10 @@ pub struct TaskedExpectation {
     pub thread: Option<ThreadId>,
     /// The folder of the T3 Code project it was started in.
     pub project: String,
+    /// The other computer it was started on, as that T3 Code calls itself.
+    /// `None` for a thread on this computer.
+    #[serde(default)]
+    pub environment: Option<String>,
     pub started_at: DateTime<Utc>,
 }
 
@@ -692,6 +696,7 @@ mod tests {
                 expectation: ExpectationId::parse("E-2").unwrap(),
                 thread: None,
                 project: "/src/platform".into(),
+                environment: None,
                 started_at,
             });
         }

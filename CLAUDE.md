@@ -174,19 +174,30 @@ working (`t3/parse.rs`); unfinished commands and watches do not.
 T3 Code on another computer (`t3/remote/`, `Config::t3_remote_url`,
 `Snapshot::t3_remote`): PR Status signs in to that T3 Code's server as an
 MCP client (OAuth with PKCE, a one-shot `127.0.0.1` redirect listener, the
-user approves in their browser) and keeps the token only when its scope is
-exactly `orchestration:read`. The token lasts 30 days with no refresh and
+user approves in their browser and picks the access level there) and keeps
+the token only when its scope is exactly `orchestration:read` (Read-only),
+or exactly that with `orchestration:operate` (T3 Code's levels Supervised,
+Auto-accept edits and Auto: PR Status may then start a thread there, and
+the level is the most such a thread may do). `oauth::access_of` is the one
+place that decides; Full access, which adds `settings:write` and
+`source-control:write`, is never kept, and a phone keeps Read-only alone
+(`oauth::refusal_of`). `T3Remote::can_start` says which the sign-in is.
+The token lasts 30 days with no refresh and
 lives in the system keychain (`keyring`; service `org.dash.prstatus`,
 account `t3-remote:<address>`), read once per run, never in the config.
 Each sync it lists every unsettled thread with `t3_thread_list`
 (`allProjects`, `includeSubagents`), at most 20 pages of 100 and 15 s;
 those links carry the computer's label as `environment`. Every endpoint
 must be on the host the user entered, and no redirect is followed. Only the
-messages in `mcp::ALLOWED_CALLS` can ever be sent (`initialize`,
-`notifications/initialized`, and the read-only tools `t3_thread_list` and
-`t3_environment_read`). Never sign in to, register with, or call tools on a
-real T3 Code server from tests, examples or scripts: it is exercised on
-fakes only (`t3/remote/fake.rs`).
+messages in `mcp::ALLOWED_CALLS` can be sent without a permit (`initialize`,
+`notifications/initialized`, and the read-only tools `t3_thread_list`,
+`t3_environment_read` and `t3_project_list`). One message acts,
+`t3_thread_launch` (`mcp::ACTING_CALLS`), and only `mcp::acting_message`
+can write it, with the decisions runner's `ActPermit` (see "Acting in T3
+Code" below); `t3/remote/act.rs` is the one caller, for "Task an agent".
+Never sign in to, register with, or call tools on a real T3 Code server
+from tests, examples or scripts, and never start a thread in one: it is
+exercised on fakes only (`t3/remote/fake.rs`).
 
 Neither format is ours: any surprise means "unavailable" (for the other
 computer, a state and one plain sentence in its sidebar line), never an
@@ -254,7 +265,7 @@ real keychain from tests, examples or scripts: it is exercised on fakes
 only (`google::fake::FakeGoogle`, and the HTTP fake its own tests use).
 
 Reading T3 Code is as it always was: the sync engine runs `thread list`
-and nothing else, and T3 Code on another computer is only ever read.
+and nothing else, and its read of T3 Code on another computer only reads.
 Acting in T3 Code happens in exactly one place, the decisions runner
 (`decisions/runner/`), and only like this:
 
@@ -266,19 +277,32 @@ Acting in T3 Code happens in exactly one place, the decisions runner
   `ActPermit`, and only the runner can make one, from settings that have
   the switch on (`runner/permit.rs`). Do not add another way to make one,
   and do not keep one: it is made right before each acting call.
+- On T3 Code on another computer, exactly one thing: starting the thread
+  the person asked for with "Task an agent" and chose to run there
+  (`t3_thread_launch`, ONE call, with a `clientRequestId` made up for that
+  press). It needs the same permit, taken by `mcp::acting_message`, and a
+  sign-in the person approved at a level that can start threads. No
+  message is ever sent to a thread there, nothing of a project or a
+  setting is changed, and no model or runtime mode is asked for: T3 Code
+  there holds the thread to the level of the sign-in. The runner reaches
+  it through `AppSide::t3_remote_start` (the engine, then
+  `T3RemoteSource::start_thread`, then `RemoteClient::start_thread`). A
+  start whose answer is lost is unclear and is never sent again.
 - Never from tests, examples, scripts or by hand. A real `t3 thread start`
   or `t3 thread send` starts an agent thread and costs money. Everything
   that acts is behind `t3::actions::T3Actions` and runs on fakes; the gate
   itself is tested against a shell script that stands in for the command.
-- Never on a phone, never on T3 Code on another computer, and nothing ever
-  writes to T3 Code's files.
+- Never on a phone, and nothing ever writes to T3 Code's files. On a
+  phone the permit has no value, so neither gate can be passed there, and
+  a phone keeps no sign-in that could start a thread.
 - Only for these things, and nothing else: a grading job it claimed (a
   start, and one request to hand the report in again); the actions of an
   answer the person confirmed (a message, a start); the person's follow-up
   question to the grader (a message); a question the person asked to have
   prepared as a decision (ONE start, `runner/questions.rs`); an open
   expectation of the viewer's that the person pressed "Task an agent" on
-  (ONE start per press, in the T3 project they chose,
+  (ONE start per press, in the T3 project they chose, on this computer
+  or on the T3 Code on another computer,
   `runner/expectations.rs`; that thread may make the person's moves on
   that one expectation); telling the
   threads a question of the viewer's names its answer (one message each,
@@ -1513,8 +1537,10 @@ call and merges the two registers.
   the same `decisions-changed` feed. Two more are desktop only and go to
   the runner (below): `decisions_expectation_tasking` reads what "Task an
   agent" has to offer for one expectation (T3 Code's projects on this
-  computer, and the threads this computer started for it), and
-  `decisions_task_expectation` starts one thread for it.
+  computer, those of the T3 Code on another computer when its sign-in can
+  start threads, and the threads this computer started for it), and
+  `decisions_task_expectation` starts one thread for it, here or there
+  (`TaskTarget`).
 - Questions: `decisions_questions`, `decisions_question`,
   `decisions_file_question` and `decisions_move_question` are each one
   call on the hub, to the team's service only, as the expectation commands
@@ -1660,6 +1686,14 @@ call and merges the two registers.
   The thread is noted in the state file (`RunnerState::tasked`, a
   `TaskedExpectation`; without a thread when the start gave no clear
   answer), which is what `RunnerSide::expectation_tasking` lists.
+  With `TaskTarget::OtherComputer` the same checks run, then the project
+  must be one that T3 Code on the other computer lists, by its id
+  (`AppSide::t3_remote_projects`, read with `t3_project_list` each time
+  the form opens and again before the start; nothing of it is cached), the
+  brief names that computer and says the base is the project's default
+  branch (T3 Code there picks it), and the start goes through
+  `AppSide::t3_remote_start`. The note keeps the computer's label
+  (`TaskedExpectation::environment`).
   `questions.rs` is the two things the runner does for questions.
   Preparing one as a decision (`RunnerSide::prepare_question`, when the
   person asks): core's own checks of the question, the T3 project of the
@@ -1855,7 +1889,7 @@ Rules that must not be broken:
 - A decision an agent moved from its decider's computer (`Decision.movedByAgent`, a `MovedByAgent`, absent otherwise) says so on its page only, as the fact "Moved here" (`movedByAgentText` and `movedByAgentSource` in `lib/text.ts`, held to core's `MovedByAgent::label` by its test): it is still open, and a tag on every row after a clean-up would say little. The app sends no `moved`, so what a person moves carries no mark. The mock's D-23 was moved by an agent.
 - Expectations: `types.ts` mirrors core's `expectation/` and `api/expectations.rs` name for name (`Expectation.setByAgent`, a `SetByAgent`, is absent on one a person set). One an agent set shows "Set by an agent" (`SetByAgentTag` in `Marks.tsx`, on `ExpectationRow` and in the head of `ExpectationPage`, whose facts add "Set by" with the device and the thread); the words are `setByAgentText`, `setByAgentTitle` and `setByAgentSource` in `lib/expectationText.ts`, held to core's `SetByAgent::label` by its test. The exchange and trace name the agent with `Step.setByAgent` and `Explanation.setByAgent`. `stepAgent` uses the record's mark for an older first step. `stepAgentTitle` gives the device and thread next to the visible attribution. The app sends no `thread`. The mock's E-4 was set by an agent (`fromFilingByAgent`) and E-5 has an agent's counter (`applyMoveByAgent`). The mock's rules are `mock/expectationEngine.ts`, a port of core's filing, `moves.rs`, `trace.rs` and `ExpectationView::of`; its test replays core's fixture move by move, so change it together with core. `mock/expectations.ts` holds the made-up data (built through those rules) and the calls; `mockApi.ts` loads it on first use, which keeps it out of the main chunk. The screens show the backend's `ExpectationView` as it is sent: `standing`, `waitsOn`, `criticalForMe`, `moves` and the trace are never worked out in the UI.
 - Expectation screens: `components/Expectations.tsx` (the list; its sections and the ↳ nesting are `lib/expectationList.ts`), `ExpectationRow.tsx`, `ExpectationPage.tsx`, `ExpectationMoves.tsx` ("Your move" and the form of each move that carries text or a date), `NewExpectationDialog.tsx`, "Expectations that need you" at the top of `NeedsMe.tsx`, and Teams in `SettingsDialog.tsx`. Their words are `lib/expectationText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `expectationList`, `needsMeExpectations`, `expectations`, `subExpectations`, `traces`; an `expectation` change event reads them again. When the team's service does not answer, the screens show the one line `EXPECTATIONS_NEED_SERVICE`, never a dialog.
-- "Task an agent" is the section "Agent" on an expectation's page (`components/TaskAgent.tsx`), below "Your move" and never one of its buttons: the moves are core's. It is shown only where `features.taskExpectation` is true, in the app and not on a phone, for an open expectation that is expected of the viewer, and only once `expectationTasking` listed at least one T3 Code project. It lists the threads this computer started for it, and its form takes the T3 Code project (started on `suggestedProject`: the clone of the expectation's repository, else of one it is about, else the only one) and a note. The start button is not usable while the runner's switch is off (`TASK_NEEDS_RUNNER`). The list and the form's state are the component's own, not the store's.
+- "Task an agent" is the section "Agent" on an expectation's page (`components/TaskAgent.tsx`), below "Your move" and never one of its buttons: the moves are core's. It is shown only where `features.taskExpectation` is true, in the app and not on a phone, for an open expectation that is expected of the viewer, and only once `expectationTasking` listed at least one T3 Code project, on this computer or on the other one (`projectOptions`; the list is grouped by computer only when both have projects, and a request names which with `on`). It lists the threads this computer started for it, and its form takes the T3 Code project (started on `suggestedProject`: the clone of the expectation's repository, else of one it is about, else the only one) and a note. The start button is not usable while the runner's switch is off (`TASK_NEEDS_RUNNER`). The list and the form's state are the component's own, not the store's.
 - Questions: `types.ts` mirrors core's `question/` and `api/questions.rs`, with `Question` in front of the names an expectation also has (`QuestionState`, `QuestionStep`, `QuestionMove`) and `QuestionAnswer` for core's `question::Answer`. The mock's rules are `mock/questionEngine.ts`, a port of core's asking, `moves.rs`, `notice.rs` and `QuestionView::of`; its test replays core's fixture move by move, so change it together with core. `mock/questions.ts` holds the made-up data and the calls, and `mockApi.ts` loads it on first use. The screens show the backend's `QuestionView` as it is sent: `waitsOn`, `needsMe` and `moves` are never worked out in the UI.
 - Question screens: `components/AskedQuestions.tsx` (the list; its sections are `lib/questionList.ts`), `QuestionRow.tsx`, `QuestionPage.tsx`, `QuestionMoves.tsx` ("Your move": one button per choice, and the forms), `AskQuestionDialog.tsx`, and "Questions for you" on `NeedsMe.tsx`, below the expectations and above the decisions. Their words are `lib/questionText.ts`; a test reads core's `label` functions and fails when they differ. In the store: `questionList`, `needsMeQuestions`, `questions`; a `question` change event reads them again. Without the team's service the screens show the one line `QUESTIONS_NEED_SERVICE`. These are not "Ask the grader" (`components/Questions.tsx`, below), which is a question put to a grading thread: do not merge or rename the two.
 - "Have an agent prepare it as a decision" is a switch in `AskQuestionDialog.tsx`, offered only where `features.prepareQuestion` is true and the layout is not a phone, and usable only while the runner's switch is on (else disabled, with `PREPARE_NEEDS_RUNNER`). With it on the form calls `prepareQuestion` and files no question. The threads to tell are offered in the desktop app only, too.

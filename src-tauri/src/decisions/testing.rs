@@ -31,6 +31,9 @@ use crate::model::{
     T3ThreadState, Viewer,
 };
 use crate::secrets::{FakeKeychain, SecretStore};
+use crate::t3::actions::ActFailure;
+use crate::t3::cli::ActPermit;
+use crate::t3::remote::act::{RemoteProjects, RemoteStart};
 
 /// The viewer of every test.
 pub const VIEWER: &str = "sam";
@@ -84,6 +87,13 @@ pub struct FakeApp {
     /// Every comment posted: (repository, number, body).
     pub comments: Mutex<Vec<(String, u64, String)>>,
     pub comment_fails: Mutex<Option<CommentFails>>,
+    /// The T3 Code on another computer, as far as starting a thread there
+    /// goes. `None`: none is set up, or its sign-in only reads.
+    pub remote: Mutex<Option<RemoteProjects>>,
+    /// Every thread started on the other computer.
+    pub remote_starts: Mutex<Vec<RemoteStart>>,
+    /// What the next start there fails with.
+    pub remote_start_fails: Mutex<Option<ActFailure>>,
 }
 
 impl FakeApp {
@@ -237,6 +247,23 @@ impl AppSide for FakeApp {
         Ok(Some(format!(
             "https://github.com/{repo}/issues/{number}#issuecomment-1"
         )))
+    }
+
+    async fn t3_remote_projects(&self) -> Option<RemoteProjects> {
+        self.remote.lock().unwrap().clone()
+    }
+
+    async fn t3_remote_start(
+        &self,
+        _permit: &ActPermit,
+        start: RemoteStart,
+    ) -> Result<String, ActFailure> {
+        if let Some(failure) = self.remote_start_fails.lock().unwrap().clone() {
+            return Err(failure);
+        }
+        let mut starts = self.remote_starts.lock().unwrap();
+        starts.push(start);
+        Ok(format!("thr_remote_{}", starts.len()))
     }
 }
 

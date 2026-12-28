@@ -428,7 +428,8 @@ export interface T3Thread {
 
 /**
  * The T3 Code on another computer that PR Status reads threads from, signed in
- * as a read-only client of that T3 Code's server.
+ * as a client of that T3 Code's server: read-only, or with the access to start
+ * threads there as well.
  */
 export interface T3Remote {
   /** The address as the user entered it, normalised (no trailing slash). */
@@ -443,6 +444,12 @@ export interface T3Remote {
   state: "connected" | "signInNeeded" | "unreachable" | "failed";
   /** When the sign-in ends and the user has to approve PR Status again. */
   expiresAt: string | null;
+  /**
+   * True when the sign-in also lets PR Status start a thread there (the user
+   * approved Supervised, Auto-accept edits or Auto, not Read-only) and the last
+   * read worked. Absent from an older backend, which only reads.
+   */
+  canStart?: boolean;
   /** For every state but `connected`: one plain sentence saying what is wrong and what to do. */
   message: string | null;
 }

@@ -1,0 +1,65 @@
+{
+  "projects": [
+    {
+      "id": "7c1d2e3f-0000-4000-8000-000000000001",
+      "title": "platform",
+      "workspaceRoot": "/Users/sam/src/platform",
+      "repositoryIdentity": {
+        "canonicalKey": "github.com/dashpay/platform",
+        "locator": { "source": "git-remote", "remoteName": "origin", "remoteUrl": "git@github.com:dashpay/platform.git" },
+        "rootPath": "/Users/sam/src/platform",
+        "displayName": "dashpay/platform",
+        "provider": "github",
+        "owner": "dashpay",
+        "name": "platform"
+      },
+      "faviconPath": null,
+      "projectIcon": null,
+      "defaultModelSelection": null,
+      "defaultThreadEnvMode": null,
+      "autoPull": false,
+      "scripts": [],
+      "trackedFolders": [],
+      "pinnedAt": "2026-11-21T17:36:31.346Z",
+      "archivedAt": null,
+      "createdAt": "2026-11-21T16:38:51.948Z",
+      "updatedAt": "2026-11-21T17:36:31.346Z",
+      "deletedAt": null
+    },
+    {
+      "id": "7c1d2e3f-0000-4000-8000-000000000002",
+      "title": "Scratch notes",
+      "workspaceRoot": "/Users/sam/scratch",
+      "repositoryIdentity": null,
+      "archivedAt": null,
+      "deletedAt": null
+    },
+    {
+      "id": "7c1d2e3f-0000-4000-8000-000000000003",
+      "title": "mirror",
+      "workspaceRoot": "/Users/sam/src/mirror",
+      "repositoryIdentity": { "provider": "gitlab", "owner": "acme", "name": "mirror" },
+      "archivedAt": null,
+      "deletedAt": null
+    },
+    {
+      "id": "7c1d2e3f-0000-4000-8000-000000000004",
+      "title": "old",
+      "workspaceRoot": "/Users/sam/src/old",
+      "repositoryIdentity": { "provider": "github", "owner": "dashpay", "name": "old" },
+      "archivedAt": "2026-12-01T00:00:00.000Z",
+      "deletedAt": null
+    },
+    {
+      "id": "7c1d2e3f-0000-4000-8000-000000000005",
+      "title": "gone",
+      "workspaceRoot": "/Users/sam/src/gone",
+      "repositoryIdentity": null,
+      "archivedAt": null,
+      "deletedAt": "2026-12-02T00:00:00.000Z"
+    },
+    { "id": "", "title": "no id", "workspaceRoot": "/Users/sam/src/x" },
+    { "id": "7c1d2e3f-0000-4000-8000-000000000007", "title": "no folder" }
+  ],
+  "nextCursor": null
+}

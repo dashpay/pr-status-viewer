@@ -43,5 +43,18 @@ export function signedInUntil(expiresAt: string | null, locale?: string): string
   return `Signed in until ${date}`;
 }
 
+/** What to choose on T3 Code's approval page, said while the browser approval is pending. On a phone only Read-only is kept. */
+export const APPROVE_HINT =
+  "Approve PR Status in your browser. Choose Read-only to only read its threads, or Supervised, Auto-accept edits or Auto to also let PR Status start a thread there when you task an agent. The level you choose is the most such a thread may do. A Full access sign-in is not kept.";
+export const APPROVE_HINT_PHONE = "Approve PR Status in your browser, and choose Read-only.";
+
+/** What the sign-in lets PR Status do there, in words. */
+export function remoteAccessText(remote: Pick<T3Remote, "canStart">): string {
+  return remote.canStart ? "It can read threads and start one when you task an agent." : "It only reads threads.";
+}
+
+/** How to get a sign-in that can start threads, said beside a read-only one on a desktop. */
+export const START_ACCESS_HINT = "To let PR Status start threads there, sign in again and choose Supervised, Auto-accept edits or Auto.";
+
 /** Where to revoke PR Status by hand, said after connecting and on disconnect. */
 export const REVOKE_HINT = "You can also remove PR Status in that T3 Code's Settings → Sharing & access.";

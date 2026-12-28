@@ -22,11 +22,28 @@ use super::address::RemoteUrl;
 /// What PR Status calls itself on T3 Code's approval page and in its list
 /// of signed-in clients.
 pub const CLIENT_NAME: &str = "PR Status";
-/// The only scope PR Status keeps a sign-in for: reading threads.
+/// The scope every sign-in PR Status keeps has: reading threads.
 pub const READ_ONLY_SCOPE: &str = "orchestration:read";
-/// Said when the user approved more than read-only access.
+/// The scope that lets a client start threads. T3 Code grants it, with
+/// [`READ_ONLY_SCOPE`], for the levels Supervised, Auto-accept edits and
+/// Auto; the level is the most a thread the client starts may do.
+pub const OPERATE_SCOPE: &str = "orchestration:operate";
+/// Said when the user approved a level PR Status does not keep: Full
+/// access, which adds scopes it never needs.
+pub const MSG_ACCESS_NOT_KEPT: &str = "PR Status does not keep a Full access sign-in. Connect again and choose Read-only, or Supervised, Auto-accept edits or Auto to let it start threads there.";
+/// Said on a phone when the user approved more than read-only access: a
+/// phone never starts a thread, so it keeps nothing that could.
 pub const MSG_READ_ONLY_NEEDED: &str =
-    "PR Status needs read-only access. Connect again and choose Read-only.";
+    "PR Status on a phone needs read-only access. Connect again and choose Read-only.";
+
+/// What a sign-in PR Status keeps lets it do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Read threads, and nothing else.
+    ReadOnly,
+    /// Read threads, and start one when the person asks for it.
+    StartThreads,
+}
 const MSG_NOT_T3: &str = "That address does not look like T3 Code. Check the address.";
 const MSG_ELSEWHERE: &str =
     "That address sends the sign-in to another computer, so PR Status stopped. Check the address.";
@@ -245,12 +262,34 @@ pub fn token_error(body: &str) -> String {
         .unwrap_or_else(|| "no reason given".to_owned())
 }
 
-/// True only when the grant is exactly read-only: `orchestration:read` and
-/// nothing else.
-pub fn is_read_only(scope: &str) -> bool {
+/// What a grant of `scope` lets PR Status do, when it is one PR Status
+/// keeps: exactly `orchestration:read`, or exactly that with
+/// `orchestration:operate`. `None` for anything else: a grant without the
+/// read scope, and one with any scope beyond those two (Full access adds
+/// `settings:write` and `source-control:write`).
+pub fn access_of(scope: &str) -> Option<Access> {
     let mut scopes: Vec<&str> = scope.split_whitespace().collect();
+    scopes.sort_unstable();
     scopes.dedup();
-    scopes == [READ_ONLY_SCOPE]
+    if scopes == [READ_ONLY_SCOPE] {
+        Some(Access::ReadOnly)
+    } else if scopes == [OPERATE_SCOPE, READ_ONLY_SCOPE] {
+        Some(Access::StartThreads)
+    } else {
+        None
+    }
+}
+
+/// Why a grant of `scope` is not kept by this build, when it is not. A
+/// desktop keeps read-only and the levels that can start threads; a phone,
+/// which never starts one, keeps read-only alone.
+pub fn refusal_of(scope: &str) -> Option<&'static str> {
+    match access_of(scope) {
+        Some(Access::ReadOnly) => None,
+        Some(Access::StartThreads) if cfg!(mobile) => Some(MSG_READ_ONLY_NEEDED),
+        Some(Access::StartThreads) => None,
+        None => Some(MSG_ACCESS_NOT_KEPT),
+    }
 }
 
 fn not_t3() -> AppError {
@@ -449,14 +488,33 @@ mod tests {
     }
 
     #[test]
-    fn only_exactly_read_only_is_kept() {
-        assert!(is_read_only("orchestration:read"));
-        assert!(is_read_only("  orchestration:read "));
-        assert!(!is_read_only("orchestration:read orchestration:operate"));
-        assert!(!is_read_only(
-            "orchestration:read orchestration:operate settings:write source-control:write"
-        ));
-        assert!(!is_read_only(""));
-        assert!(!is_read_only("orchestration:operate"));
+    fn only_read_only_and_the_levels_that_start_threads_are_kept() {
+        assert_eq!(access_of("orchestration:read"), Some(Access::ReadOnly));
+        assert_eq!(access_of("  orchestration:read "), Some(Access::ReadOnly));
+        assert_eq!(
+            access_of("orchestration:read orchestration:read"),
+            Some(Access::ReadOnly)
+        );
+        // Supervised, Auto-accept edits and Auto: both scopes, in any order.
+        for scope in [
+            "orchestration:read orchestration:operate",
+            "orchestration:operate   orchestration:read",
+        ] {
+            assert_eq!(access_of(scope), Some(Access::StartThreads), "{scope}");
+            assert_eq!(refusal_of(scope), None);
+        }
+        assert_eq!(refusal_of("orchestration:read"), None);
+        // Full access, a grant without the read scope, and any scope PR
+        // Status does not know.
+        for scope in [
+            "orchestration:read orchestration:operate settings:write source-control:write",
+            "orchestration:read settings:write",
+            "orchestration:read orchestration:operate terminal:operate",
+            "orchestration:operate",
+            "",
+        ] {
+            assert_eq!(access_of(scope), None, "{scope}");
+            assert_eq!(refusal_of(scope), Some(MSG_ACCESS_NOT_KEPT));
+        }
     }
 }

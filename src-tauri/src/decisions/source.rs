@@ -29,6 +29,9 @@ use crate::sync::Engine;
 use crate::sync::source::{
     ConfigBackend, EventSink, FeedSource, GitHubConnector, T3RemoteSource, T3Source,
 };
+use crate::t3::actions::ActFailure;
+use crate::t3::cli::ActPermit;
+use crate::t3::remote::act::{RemoteProjects, RemoteStart};
 
 /// What the Decisions area needs of the rest of the app: the latest
 /// snapshot (who the viewer is, the pull requests, the T3 threads tied to
@@ -73,6 +76,17 @@ pub trait AppSide: Send + Sync + 'static {
         number: u64,
         body: &str,
     ) -> impl Future<Output = AppResult<Option<String>>> + Send;
+    /// The projects of the T3 Code on another computer that a thread can
+    /// be started in. `None` when no other computer is set up, or its
+    /// sign-in only reads. Read-only.
+    fn t3_remote_projects(&self) -> impl Future<Output = Option<RemoteProjects>> + Send;
+    /// Starts one thread in the T3 Code on another computer and answers
+    /// with its id. Only the runner calls it, with its permit.
+    fn t3_remote_start(
+        &self,
+        permit: &ActPermit,
+        start: RemoteStart,
+    ) -> impl Future<Output = Result<String, ActFailure>> + Send;
 }
 
 impl<G, F, E, S, T, R> AppSide for Engine<G, F, E, S, T, R>
@@ -117,6 +131,18 @@ where
 
     async fn comment(&self, repo: &str, number: u64, body: &str) -> AppResult<Option<String>> {
         self.comment_as_user(repo, number, body).await
+    }
+
+    async fn t3_remote_projects(&self) -> Option<RemoteProjects> {
+        Engine::t3_remote_projects(self).await
+    }
+
+    async fn t3_remote_start(
+        &self,
+        permit: &ActPermit,
+        start: RemoteStart,
+    ) -> Result<String, ActFailure> {
+        Engine::t3_remote_start(self, permit, start).await
     }
 }
 

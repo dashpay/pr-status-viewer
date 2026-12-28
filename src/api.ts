@@ -111,12 +111,14 @@ export interface Api {
   // T3 Code on another computer.
 
   /**
-   * Signs in to T3 Code at `url` on another computer as a read-only client:
-   * opens its approval page in the user's browser and waits (up to 10
-   * minutes) for them to approve PR Status and choose Read-only. Resolves to
-   * the config with `t3RemoteUrl` set; the snapshot follows. Rejects with a
-   * readable message for a bad address, a refusal, a level wider than
-   * read-only (nothing is kept then), or `t3RemoteCancel`.
+   * Signs in to T3 Code at `url` on another computer: opens its approval
+   * page in the user's browser and waits (up to 10 minutes) for them to
+   * approve PR Status and choose the access level. Read-only is kept
+   * everywhere; on a desktop so are Supervised, Auto-accept edits and Auto,
+   * which let PR Status start a thread there (`T3Remote.canStart`). Resolves
+   * to the config with `t3RemoteUrl` set; the snapshot follows. Rejects with
+   * a readable message for a bad address, a refusal, Full access (nothing is
+   * kept then), or `t3RemoteCancel`.
    */
   t3RemoteConnect(url: string): Promise<Config>;
   /** Stops a sign-in that waits for the user's approval. */

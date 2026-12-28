@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { makeApi, renderShell } from "../shell/testUtils";
 import { T3_SIGN_IN_CANCELLED } from "../../mock/mockApi";
 import { MOCK_T3_REMOTE_URL, mockT3Remote } from "../../mock/snapshot";
-import { remotePaletteLabel, remoteSidebarText, signedInUntil } from "../../lib/t3Remote";
+import { APPROVE_HINT, APPROVE_HINT_PHONE, START_ACCESS_HINT, remoteAccessText, remotePaletteLabel, remoteSidebarText, signedInUntil } from "../../lib/t3Remote";
 import type { T3Remote } from "../../types";
 import { CommandPalette } from "../palette/CommandPalette";
 
@@ -79,7 +79,10 @@ describe("T3 Code on another computer dialog", () => {
     expect(within(d).getByText("The address you use to reach it: T3 Connect, Tailscale or your local network")).toBeInTheDocument();
     await user.type(within(d).getByLabelText("Address"), "https://Studio.example.ts.net/mcp");
     await user.click(within(d).getByRole("button", { name: "Connect" }));
-    expect(await within(d).findByText("Approve PR Status in your browser, and choose Read-only.")).toBeInTheDocument();
+    // On a desktop the approval can also be for starting threads, and the dialog says which levels are kept.
+    expect(await within(d).findByText(APPROVE_HINT)).toBeInTheDocument();
+    expect(APPROVE_HINT).toContain("Choose Read-only to only read its threads, or Supervised, Auto-accept edits or Auto to also let PR Status start a thread there");
+    expect(APPROVE_HINT).toContain("A Full access sign-in is not kept.");
     expect(within(d).getByText("Waiting for approval")).toBeInTheDocument();
     expect(within(d).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
 
@@ -109,7 +112,7 @@ describe("T3 Code on another computer dialog", () => {
 
   it("shows why a sign-in was refused", async () => {
     const user = userEvent.setup();
-    const refusal = "PR Status needs read-only access. Connect again and choose Read-only.";
+    const refusal = "PR Status does not keep a Full access sign-in. Connect again and choose Read-only, or Supervised, Auto-accept edits or Auto to let it start threads there.";
     const { store } = await renderShell(makeApi({ t3Remote: null, t3SignInMs: 0, t3SignInError: refusal }));
     act(() => store.getState().setT3RemoteOpen(true));
     const d = dialog();
@@ -142,6 +145,41 @@ describe("T3 Code on another computer dialog", () => {
     expect(within(d).getByLabelText("Address")).toBeInTheDocument();
     expect(store.getState().config?.t3RemoteUrl).toBeNull();
     expect(screen.queryByRole("button", { name: /^T3 Code: / })).toBeNull();
+  });
+
+  it("says that a read-only sign-in only reads, and how to get one that can start threads", async () => {
+    const user = userEvent.setup();
+    const { store } = await renderShell(makeApi({ t3Remote: remote({ canStart: false }), t3SignInMs: 0, t3SignInCanStart: true }));
+    const d = await openFromSidebar(user);
+    expect(within(d).getByText("It only reads threads.")).toBeInTheDocument();
+    expect(within(d).getByText(START_ACCESS_HINT)).toBeInTheDocument();
+    expect(START_ACCESS_HINT).toBe("To let PR Status start threads there, sign in again and choose Supervised, Auto-accept edits or Auto.");
+    // A new approval is how the level is changed.
+    await user.click(within(d).getByRole("button", { name: "Sign in again" }));
+    await waitFor(() => expect(within(d).getByText("It can read threads and start one when you task an agent.")).toBeInTheDocument());
+    expect(store.getState().snapshot?.t3Remote?.canStart).toBe(true);
+    expect(within(d).queryByText(START_ACCESS_HINT)).toBeNull();
+    expect(remoteAccessText({ canStart: true })).toBe("It can read threads and start one when you task an agent.");
+    // A snapshot from an older backend says nothing: it only reads.
+    expect(remoteAccessText({})).toBe("It only reads threads.");
+  });
+
+  it("keeps to read-only on a phone", async () => {
+    const user = userEvent.setup();
+    const { store } = await renderShell(makeApi({ t3Remote: null, t3SignInMs: 30, appInfo: { platform: "phone", canRun: false, githubSignIn: false } }));
+    await waitFor(() => expect(store.getState().appInfo.platform).toBe("phone"));
+    act(() => store.getState().setT3RemoteOpen(true));
+    const d = dialog();
+    expect(d).toHaveAccessibleDescription("PR Status reads which threads work on your pull requests there. It signs in with read-only access.");
+    await user.type(within(d).getByLabelText("Address"), "https://studio.example.ts.net");
+    await user.click(within(d).getByRole("button", { name: "Connect" }));
+    expect(await within(d).findByText(APPROVE_HINT_PHONE)).toBeInTheDocument();
+    expect(APPROVE_HINT_PHONE).toBe("Approve PR Status in your browser, and choose Read-only.");
+    await waitFor(() => expect(within(d).getByText("Connected")).toBeInTheDocument());
+    expect(within(d).getByText("It only reads threads.")).toBeInTheDocument();
+    // Nothing on a phone starts a thread, so nothing offers the wider level.
+    expect(within(d).queryByText(START_ACCESS_HINT)).toBeNull();
+    expect(within(d).queryByRole("button", { name: "Sign in again" })).toBeNull();
   });
 
   it("offers to sign in again when the sign-in has ended", async () => {

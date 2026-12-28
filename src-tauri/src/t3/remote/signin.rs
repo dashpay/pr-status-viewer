@@ -1,6 +1,8 @@
 //! Signing in to T3 Code on another computer: the user approves PR Status
-//! in their browser, and PR Status keeps the sign-in only when it is
-//! read-only.
+//! in their browser and picks the access level there. PR Status keeps the
+//! sign-in only when it is read-only or one of the levels that can start
+//! threads (`oauth::access_of`), never Full access; a phone keeps
+//! read-only alone.
 //!
 //! 1. Read the address's OAuth metadata (`/.well-known/...`); every endpoint
 //!    must be on the host the user entered.
@@ -11,8 +13,9 @@
 //! 3. Open the authorize link (PKCE S256, a random `state`) in the browser
 //!    and wait, at most [`SIGN_IN_LIMIT`], for the answer with that state.
 //! 4. Exchange the code (with `resource`). Keep the token only when the
-//!    granted scope is exactly `orchestration:read`; otherwise drop it and
-//!    say so. Save it in the keychain.
+//!    granted scope is exactly `orchestration:read`, or exactly that with
+//!    `orchestration:operate`; otherwise drop it and say so. Save it in
+//!    the keychain.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,8 +30,7 @@ use super::callback::Callback;
 use super::http::{HttpError, HttpRequest, HttpResponse, RemoteHttp};
 use super::keychain::{self, SecretStore, StoredSignIn};
 use super::oauth::{
-    self, AuthorizeRequest, MSG_READ_ONLY_NEEDED, SignInEndpoints, challenge_of, is_read_only,
-    random_secret,
+    self, AuthorizeRequest, SignInEndpoints, challenge_of, random_secret, refusal_of,
 };
 use super::{OpenBrowser, RemoteClient, SignedIn};
 
@@ -122,10 +124,10 @@ impl<H: RemoteHttp, K: SecretStore> RemoteClient<H, K> {
             )));
         }
         let grant = oauth::parse_token(&answer.body, Utc::now())?;
-        if !is_read_only(&grant.scope) {
+        if let Some(why) = refusal_of(&grant.scope) {
             // Dropped here, never stored.
-            log::info!("t3 remote: a sign-in wider than read-only was refused");
-            return Err(AppError::InvalidInput(MSG_READ_ONLY_NEEDED.into()));
+            log::info!("t3 remote: a sign-in wider than PR Status keeps was refused");
+            return Err(AppError::InvalidInput(why.into()));
         }
         let stored = StoredSignIn {
             client_id,
@@ -149,6 +151,7 @@ impl<H: RemoteHttp, K: SecretStore> RemoteClient<H, K> {
         Ok(SignedIn {
             expires_at: grant.expires_at,
             label,
+            can_start: oauth::access_of(&stored.scope) == Some(oauth::Access::StartThreads),
         })
     }
 
@@ -345,10 +348,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_wider_approval_is_dropped_and_nothing_is_stored() {
+    async fn full_access_is_dropped_and_nothing_is_stored() {
         for scope in [
-            "orchestration:read orchestration:operate",
             "orchestration:read orchestration:operate settings:write source-control:write",
+            "orchestration:operate",
         ] {
             let (http, _) = t3_server(scope);
             let store = Arc::new(FakeKeychain::default());
@@ -359,9 +362,28 @@ mod tests {
                 .sign_in(&url, approving_browser(Arc::new(Mutex::new(None))), cancel)
                 .await
                 .unwrap_err();
-            assert_eq!(err.to_string(), MSG_READ_ONLY_NEEDED);
+            assert_eq!(err.to_string(), oauth::MSG_ACCESS_NOT_KEPT);
             assert!(store.items.lock().unwrap().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn a_level_that_can_start_threads_is_kept_with_its_scope() {
+        let (http, _) = t3_server("orchestration:read orchestration:operate");
+        let store = Arc::new(FakeKeychain::default());
+        let client = RemoteClient::new(http, Arc::clone(&store));
+        let url = RemoteUrl::parse(ADDRESS).unwrap();
+        let (_keep, cancel) = oneshot::channel();
+        client
+            .sign_in(&url, approving_browser(Arc::new(Mutex::new(None))), cancel)
+            .await
+            .unwrap();
+        let kept = keychain::load(&*store, &url).unwrap().unwrap();
+        assert_eq!(kept.scope, "orchestration:read orchestration:operate");
+        assert_eq!(
+            oauth::access_of(&kept.scope),
+            Some(oauth::Access::StartThreads)
+        );
     }
 
     #[tokio::test]

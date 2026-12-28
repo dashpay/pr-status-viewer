@@ -69,6 +69,8 @@ export interface MockApiOptions {
   t3SignInMs?: number;
   /** When set, `t3RemoteConnect` rejects with this sentence after the approval. Or `?t3SignInFail=` in a browser. */
   t3SignInError?: string;
+  /** The level "approved" in `t3RemoteConnect` also lets PR Status start threads there. Default: read-only. Or `?t3SignInCanStart=1` in a browser. */
+  t3SignInCanStart?: boolean;
   /**
    * Start signed out: the snapshot says `signInRequired`, with no viewer and
    * no `githubAuth`. Or `?signedOut=1` in a browser.
@@ -568,6 +570,7 @@ export function createMockApi(options: MockApiOptions = {}): Api {
             label: MOCK_T3_REMOTE_LABEL,
             state: "connected",
             expiresAt: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
+            canStart: options.t3SignInCanStart ?? urlParam("t3SignInCanStart") === "1",
             message: null,
           },
         };

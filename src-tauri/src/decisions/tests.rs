@@ -35,7 +35,7 @@ use super::types::{
     BringInMeetingRequest, EVENT_DECISIONS_CHANGED, EventsQuery, ExpectationTaskingResponse,
     FollowUpRequest, GoogleMeetState, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue,
     MeetingQueueEntry, MeetingQueueState, PrepareQuestionRequest, RunnerSettingsInput,
-    T3ProjectChoice, TaskExpectationRequest, TaskedThread,
+    T3ProjectChoice, TaskExpectationRequest, TaskTarget, TaskedThread,
 };
 use crate::github::decisions::GhPrLife;
 
@@ -1970,6 +1970,7 @@ async fn should_hand_an_expectation_to_task_to_the_runner_on_a_desktop_only() {
     let id = || ExpectationId::parse("E-2").unwrap();
     let request = || TaskExpectationRequest {
         id: id(),
+        on: TaskTarget::OtherComputer,
         project: "/src/platform".into(),
         note: "Check the fingerprint first.".into(),
     };
@@ -2021,9 +2022,11 @@ async fn should_hand_an_expectation_to_task_to_the_runner_on_a_desktop_only() {
         serde_json::to_value(world.area.expectation_tasking(id()).await.unwrap()).unwrap(),
         json!({
             "projects": [{"root": "/src/platform", "repo": "dashpay/platform"}],
+            "other": null,
             "started": [{
                 "thread": "thr_tasked",
                 "project": "/src/platform",
+                "environment": null,
                 "startedAt": "2026-12-28T09:00:00Z"
             }]
         })
@@ -2106,6 +2109,7 @@ impl RunnerSide for RunnerStandIn {
             .map(|request| TaskedThread {
                 thread: Some(ThreadId::parse("thr_tasked").unwrap()),
                 project: request.project.clone(),
+                environment: None,
                 started_at: "2026-12-28T09:00:00Z".parse().unwrap(),
             })
             .collect();
@@ -2115,6 +2119,7 @@ impl RunnerSide for RunnerStandIn {
                     root: "/src/platform".to_owned(),
                     repo: Some("dashpay/platform".to_owned()),
                 }]),
+                other: None,
                 started,
             }
         })
