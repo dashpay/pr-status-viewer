@@ -240,6 +240,8 @@ pub fn run() {
             decisions::commands::decisions_file_question,
             decisions::commands::decisions_move_question,
             decisions::commands::decisions_prepare_question,
+            decisions::commands::decisions_expectation_tasking,
+            decisions::commands::decisions_task_expectation,
             decisions::commands::decisions_group_roadmap_now,
             decisions::commands::decisions_ask_roadmap_run,
             decisions::commands::decisions_roadmap_runs,

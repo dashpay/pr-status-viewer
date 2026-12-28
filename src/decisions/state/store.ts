@@ -92,6 +92,9 @@ import type {
   PlanResponse,
   PrepareQuestionRequest,
   PrepareQuestionResponse,
+  ExpectationTasking,
+  TaskExpectationRequest,
+  TaskExpectationResponse,
   PutCategoryRequest,
   PutNudgeSettingsRequest,
   PutTeamRequest,
@@ -491,6 +494,10 @@ export interface DecisionsState {
   fileQuestion(key: IdempotencyKey, question: NewQuestion): Promise<QuestionView>;
   /** Starts one thread that prepares the question as a decision for whoever is asked. No question is asked. */
   prepareQuestion(request: PrepareQuestionRequest): Promise<PrepareQuestionResponse>;
+  /** What "Task an agent" has to offer for one expectation on this computer. Desktop app only. */
+  expectationTasking(id: ExpectationId): Promise<ExpectationTasking>;
+  /** Starts one thread that works on an expectation of the viewer's. The thread may make the viewer's moves on it. */
+  taskExpectation(request: TaskExpectationRequest): Promise<TaskExpectationResponse>;
   /** Makes an epic by hand; the viewer is who made it. */
   createEpic(key: IdempotencyKey, epic: NewEpic): Promise<EpicView>;
   /** Sets fields at the version the person was looking at. On a version conflict it reads the epic again. */
@@ -549,6 +556,7 @@ const NO_FEATURES: DecisionsFeatures = {
   expectations: false,
   questions: false,
   prepareQuestion: false,
+  taskExpectation: false,
   roadmap: false,
   groupRoadmap: false,
   meetings: false,
@@ -1589,6 +1597,8 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       },
 
       prepareQuestion: (request) => api.prepareQuestion(request),
+      expectationTasking: (id) => api.expectationTasking(id),
+      taskExpectation: (request) => api.taskExpectation(request),
 
       async createEpic(key, epic) {
         const result = await api.createEpic({ key, epic });

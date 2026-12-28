@@ -517,6 +517,7 @@ With it on, PR Status looks for work every 20 seconds and:
 - **Sends your questions to the grader.** Under "Ask the grader" on a decision's page you can ask the thread that graded it anything you want to know before you decide. The question is sent to that thread and shown on the page; the grader's reply appears under it when it arrives, usually within a few minutes. The grader is told to help you work the answer out, not to repeat its pick, and it can only reply: the decision stays yours. Questions and replies are kept in the decision's history, so teammates see them too.
 - **Attaches the pull request** of a thread it started to the decision.
 - **Tells threads the answer to your questions**, and **starts a thread that prepares a question as a decision** when you ask for that in the ask form (see Questions below).
+- **Starts a thread that works on an expectation of yours** when you press "Task an agent" on its page (see Expectations below).
 - **Groups the roadmap**, only when "Group the roadmap on this computer" is on as well (see Roadmap below). It starts one thread, at most once every 20 hours for the whole team, and hands in what the thread returns.
 - **Drafts from meetings**, only when "Draft from meetings on this computer" is on as well (see Meetings below). It starts one thread for each meeting you bring in, one meeting at a time, and hands in the drafts for you to confirm.
 - **Answers "What's left?"**, only when "Answer “What's left?” on this computer" is on as well (see Roadmap below). For each run you asked for, from this computer, your phone or the web page, it starts one thread, one run at a time, and hands in the answer.
@@ -527,7 +528,7 @@ What it does not do: it never answers a decision, never runs what an answer star
 Two limits hold back the threads an answer starts. The decision's page says which one a waiting start is held by.
 
 - **Five open pull requests.** A start waits while you have five or more open pull requests (drafts count) in that repository, among the pull requests PR Status lists.
-- **A daily cap.** At most "threads a day" new threads (5 unless you change it, 1 to 50) are started for answers on one day. A thread that prepares a question as a decision counts too, and so does a thread that groups the roadmap, drafts from a meeting or answers "What's left?", and so does a QA run: when the cap is reached, no grouping run starts, and meetings, "What's left?" and QA runs wait for the next day. Grading threads are not counted.
+- **A daily cap.** At most "threads a day" new threads (5 unless you change it, 1 to 50) are started for answers on one day. A thread that prepares a question as a decision counts too, and so does a thread you tasked with an expectation, and one that groups the roadmap, drafts from a meeting or answers "What's left?", and so does a QA run: when the cap is reached, no grouping run starts, and meetings, "What's left?" and QA runs wait for the next day. Grading threads are not counted.
 
 If something fails, the decision's page shows the reason. A failed action is tried three times in all, a few minutes apart, then left until you press Retry. When T3 Code or GitHub gave no clear answer, so that the action may have happened anyway, it is not tried again by itself: look first, then press Retry. A failed grading is tried three times too; after that, ask for the decision to be graded again.
 
@@ -636,6 +637,22 @@ after Needs me. On the service's web page it is in the bar, at
   right now. Below it are the exchange, oldest first, the sub-expectations,
   and, when it is at risk, late, met late or not met, why: the trace down to
   where it slipped first.
+- **Task an agent.** In the desktop app, the page of an open expectation
+  that is expected of you has an "Agent" section below "Your move", when T3
+  Code on this computer has a project. "Task an agent" asks which T3 Code
+  project to start in (it suggests the clone of the expectation's
+  repository) and takes a note for the agent. PR Status then starts one T3
+  Code thread there, in a new worktree from the project's default branch.
+  The thread does the part an agent can do and prepares the rest for you.
+  It may make your moves on that one expectation: report it as done once
+  all of it is done and checked, offer another date, agree, ask a
+  follow-up, or say why it is late. Each such move is marked as made by an
+  agent. It never declines for you, makes no move on any other
+  expectation, and gives your word nowhere else. The section
+  lists the threads started for it on this computer. Starting one needs
+  "This computer carries out decisions", and it counts against the daily
+  cap of started threads. T3 Code on another computer is only read, so no
+  thread is started there.
 - **Needs me** lists the expectations that need you above every decision.
 - **Teams** are in the Decisions settings. Everyone sees them; an admin
   adds, edits and removes them.

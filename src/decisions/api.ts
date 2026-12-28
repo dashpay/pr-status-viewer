@@ -119,6 +119,9 @@ import type {
   PlanResponse,
   PrepareQuestionRequest,
   PrepareQuestionResponse,
+  ExpectationTasking,
+  TaskExpectationRequest,
+  TaskExpectationResponse,
   PreviewPlanRequest,
   Problem,
   PutTeamRequest,
@@ -222,6 +225,8 @@ export interface TauriContract {
   decisions_file_question: { args: { request: FileQuestionRequest }; result: FileQuestionResponse };
   decisions_move_question: { args: { id: QuestionId; request: MoveQuestionRequest }; result: QuestionResponse };
   decisions_prepare_question: { args: { request: PrepareQuestionRequest }; result: PrepareQuestionResponse };
+  decisions_expectation_tasking: { args: { id: ExpectationId }; result: ExpectationTasking };
+  decisions_task_expectation: { args: { request: TaskExpectationRequest }; result: TaskExpectationResponse };
   decisions_roadmap: { args: { query: ReadRoadmapQuery }; result: RoadmapView };
   decisions_epic: { args: { id: EpicId }; result: EpicResponse };
   decisions_create_epic: { args: { request: CreateEpicRequest }; result: CreateEpicResponse };
@@ -539,6 +544,18 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
     errors: ["not_allowed", "invalid_input", "rate_limited", "unavailable"],
     definedBy: "ui",
   },
+  decisions_expectation_tasking: {
+    method: "expectationTasking",
+    when: "Desktop only. Opening an open expectation that is expected of the viewer, and again after a thread was started for it. Reads only, so it answers with the runner's switch off too: T3 Code's projects on this computer (null when T3 Code is not installed here or its projects could not be read), and the threads this computer started for the expectation, newest first. `not_allowed` on a phone.",
+    errors: ["not_allowed"],
+    definedBy: "ui",
+  },
+  decisions_task_expectation: {
+    method: "taskExpectation",
+    when: "Desktop only. \"Start thread\" in \"Task an agent\" on an expectation's page. The runner reads the expectation from the team's service, and starts ONE T3 Code thread in the T3 project the person chose (`t3 thread start`), from the default branch of its clone, only while \"This computer carries out decisions\" is on, counted against the daily cap of started threads. The thread works on the expectation and may make the viewer's moves on that one expectation with `decide` (never decline), marked as an agent's. Answers with the thread's id. `not_allowed` on a phone, with the switch off, or for an expectation that is not expected of the viewer; `invalid_transition` for one that is closed; `invalid_input` with `problems` for a folder that is not one of T3 Code's projects or a note that is too long; `rate_limited` when today's cap is reached.",
+    errors: [...TEAM_READ, "not_allowed", "invalid_transition", "invalid_input", "rate_limited"],
+    definedBy: "ui",
+  },
   decisions_roadmap: {
     method: "roadmap",
     when: "The Roadmap screen (open or closed epics, every area or one) and the Goals screen (every epic, with `releases`: the same epics laid out by version, only those of `category` when it names one), and again after a `roadmap` change event, or a decision, question or expectation change while it shows. Core's `readRoadmap`: every category in title order with its epics and its `rollup`, then the epics in none with `uncategorizedRollup`, each epic as an `EpicView` with its areas and progress. With `area`, only the epics in that area, set or guessed, and only the categories that have one; the rollups count every epic of a part in that area, whatever `show` lists.",
@@ -774,6 +791,8 @@ export interface DecisionsFeatures {
   questions: boolean;
   /** "Have an agent prepare it as a decision": a T3 Code thread started on this computer. */
   prepareQuestion: boolean;
+  /** "Task an agent" on an expectation of the viewer's: a T3 Code thread started on this computer. */
+  taskExpectation: boolean;
   /** The roadmap: epics and their categories, which live in the team's service only. */
   roadmap: boolean;
   /** "Group now": a grouping run of the roadmap started from this computer. */
@@ -853,6 +872,10 @@ export interface DecisionsApi {
   moveQuestion(id: QuestionId, request: MoveQuestionRequest): Promise<QuestionView>;
   /** Starts one thread that prepares the question as a decision for whoever is asked. No question is asked. */
   prepareQuestion(request: PrepareQuestionRequest): Promise<PrepareQuestionResponse>;
+  /** What "Task an agent" has to offer for one expectation on this computer: T3 Code's projects, and the threads already started for it. */
+  expectationTasking(id: ExpectationId): Promise<ExpectationTasking>;
+  /** Starts one thread that works on an expectation of the viewer's, in the T3 Code project they chose. The thread may make the viewer's moves on it. */
+  taskExpectation(request: TaskExpectationRequest): Promise<TaskExpectationResponse>;
   /** Every category with its epics, then the epics in none; open epics unless `show` says otherwise. */
   roadmap(query: ReadRoadmapQuery): Promise<RoadmapView>;
   epic(id: EpicId): Promise<EpicView>;
@@ -994,6 +1017,7 @@ const ALL_FEATURES: DecisionsFeatures = {
   expectations: true,
   questions: true,
   prepareQuestion: true,
+  taskExpectation: true,
   roadmap: true,
   groupRoadmap: true,
   meetings: true,
@@ -1075,6 +1099,8 @@ export function createTauriDecisionsApi(): DecisionsApi {
     fileQuestion: (request) => call("decisions_file_question", { request }),
     moveQuestion: async (id, request) => (await call("decisions_move_question", { id, request })).question,
     prepareQuestion: (request) => call("decisions_prepare_question", { request }),
+    expectationTasking: (id) => call("decisions_expectation_tasking", { id }),
+    taskExpectation: (request) => call("decisions_task_expectation", { request }),
     roadmap: (query) => call("decisions_roadmap", { query }),
     epic: async (id) => (await call("decisions_epic", { id })).epic,
     createEpic: (request) => call("decisions_create_epic", { request }),
@@ -1290,6 +1316,7 @@ const WEB_FEATURES: DecisionsFeatures = {
   expectations: true,
   questions: true,
   prepareQuestion: false,
+  taskExpectation: false,
   roadmap: true,
   groupRoadmap: false,
   meetings: true,
@@ -1425,6 +1452,8 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
     fileQuestion: (body) => post(ROUTES.QUESTIONS, body),
     moveQuestion: async (id, body) => (await post<QuestionResponse>(fillRoute(ROUTES.QUESTION_MOVES, id), body)).question,
     prepareQuestion: () => notOnTheWeb("Having an agent prepare a question as a decision"),
+    expectationTasking: () => notOnTheWeb("Tasking an agent with an expectation"),
+    taskExpectation: () => notOnTheWeb("Tasking an agent with an expectation"),
     roadmap: (query) => get(ROUTES.ROADMAP, query),
     epic: async (id) => (await get<EpicResponse>(fillRoute(ROUTES.EPIC, id))).epic,
     createEpic: (body) => post(ROUTES.EPICS, body),

@@ -1,0 +1,7 @@
+/* "Agent" on an expectation's page, and the form of "Task an agent": the
+   frame of a move's form (ActionDialogs.css), with its own few parts. */
+.ex-agent-form { gap: 10px; }
+.ex-agent__what { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.ex-agent__started { margin: 0; font-weight: 600; }
+
+:root[data-layout="phone"] .ex-agent-form { gap: 14px; }

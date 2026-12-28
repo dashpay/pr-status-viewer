@@ -7,6 +7,7 @@
 //! All of them are registered on a desktop and on a phone. The ones the
 //! contract calls desktop only (
 //! `decisions_ask_follow_up`, `decisions_prepare_question`,
+//! `decisions_expectation_tasking`, `decisions_task_expectation`,
 //! `decisions_group_roadmap_now`, `decisions_runner_settings`,
 //! `decisions_set_runner_settings`, `decisions_bring_in_meeting`,
 //! `decisions_meeting_queue`, `decisions_forget_meeting`,
@@ -58,8 +59,9 @@ use super::source::OpenUrl;
 use super::source::RealHubs;
 use super::types::{
     BringInMeetingRequest, DecisionActionsResponse, DecisionsConnection, EventsQuery,
-    FollowUpRequest, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry,
-    PrepareQuestionRequest, PrepareQuestionResponse, RunnerSettings, RunnerSettingsInput,
+    ExpectationTaskingResponse, FollowUpRequest, GoogleMeetStatus, GoogleReadingSettings,
+    MeetingQueue, MeetingQueueEntry, PrepareQuestionRequest, PrepareQuestionResponse,
+    RunnerSettings, RunnerSettingsInput, TaskExpectationRequest, TaskExpectationResponse,
 };
 use crate::commands::AppEngine;
 use crate::error::AppError;
@@ -122,6 +124,8 @@ pub const COMMANDS: &[&str] = &[
     "decisions_file_question",
     "decisions_move_question",
     "decisions_prepare_question",
+    "decisions_expectation_tasking",
+    "decisions_task_expectation",
     "decisions_roadmap",
     "decisions_epic",
     "decisions_create_epic",
@@ -552,6 +556,22 @@ pub async fn decisions_prepare_question(
     request: PrepareQuestionRequest,
 ) -> Result<PrepareQuestionResponse, ApiError> {
     area.prepare_question(request).await
+}
+
+#[tauri::command]
+pub async fn decisions_expectation_tasking(
+    area: Area<'_>,
+    id: ExpectationId,
+) -> Result<ExpectationTaskingResponse, ApiError> {
+    area.expectation_tasking(id).await
+}
+
+#[tauri::command]
+pub async fn decisions_task_expectation(
+    area: Area<'_>,
+    request: TaskExpectationRequest,
+) -> Result<TaskExpectationResponse, ApiError> {
+    area.task_expectation(request).await
 }
 
 #[tauri::command]

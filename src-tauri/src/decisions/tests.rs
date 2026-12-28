@@ -18,7 +18,7 @@ use decisions_core::api::{
 use decisions_core::decision::Visibility;
 use decisions_core::expectation::{Move, MoveKind, NewExpectation, NewParty, Standing};
 use decisions_core::filing::NewDecision;
-use decisions_core::ids::{ActionId, DecisionId, Repo, TeamName, ThreadId};
+use decisions_core::ids::{ActionId, DecisionId, ExpectationId, Repo, TeamName, ThreadId};
 use decisions_core::link::{LinkTarget, NewLink};
 use decisions_core::outcome::Answer;
 use pretty_assertions::assert_eq;
@@ -32,9 +32,10 @@ use super::service::MSG_NO_LOGIN;
 use super::source::{Boxed, RunnerSide};
 use super::testing::{ADDRESS, Start, VIEWER, World, pr, settle, snapshot};
 use super::types::{
-    BringInMeetingRequest, EVENT_DECISIONS_CHANGED, EventsQuery, FollowUpRequest, GoogleMeetState,
-    GoogleMeetStatus, GoogleReadingSettings, MeetingQueue, MeetingQueueEntry, MeetingQueueState,
-    PrepareQuestionRequest, RunnerSettingsInput,
+    BringInMeetingRequest, EVENT_DECISIONS_CHANGED, EventsQuery, ExpectationTaskingResponse,
+    FollowUpRequest, GoogleMeetState, GoogleMeetStatus, GoogleReadingSettings, MeetingQueue,
+    MeetingQueueEntry, MeetingQueueState, PrepareQuestionRequest, RunnerSettingsInput,
+    T3ProjectChoice, TaskExpectationRequest, TaskedThread,
 };
 use crate::github::decisions::GhPrLife;
 
@@ -1964,6 +1965,71 @@ async fn should_hand_a_question_to_prepare_to_the_runner_on_a_desktop_only() {
     assert_eq!(*runner.prepared.lock().unwrap(), vec![request()]);
 }
 
+#[tokio::test]
+async fn should_hand_an_expectation_to_task_to_the_runner_on_a_desktop_only() {
+    let id = || ExpectationId::parse("E-2").unwrap();
+    let request = || TaskExpectationRequest {
+        id: id(),
+        project: "/src/platform".into(),
+        note: "Check the fingerprint first.".into(),
+    };
+    // A phone has no runner, and never acts in T3 Code.
+    let phone = World::start(Start {
+        desktop: false,
+        ..Start::default()
+    });
+    let refused = phone.area.task_expectation(request()).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::NotAllowed);
+    assert_eq!(
+        refused.message,
+        "Tasking an agent with an expectation is only in PR Status on a desktop computer."
+    );
+    assert_eq!(
+        code(phone.area.expectation_tasking(id()).await),
+        ErrorCode::NotAllowed
+    );
+    // Even with a runner handed to it, a phone build refuses.
+    let runner = Arc::new(RunnerStandIn::default());
+    phone.area.set_runner(runner.clone());
+    assert_eq!(
+        code(phone.area.task_expectation(request()).await),
+        ErrorCode::NotAllowed
+    );
+    assert_eq!(
+        code(phone.area.expectation_tasking(id()).await),
+        ErrorCode::NotAllowed
+    );
+    assert!(runner.tasked.lock().unwrap().is_empty());
+
+    // A desktop without its runner refuses too; with it, the runner gets
+    // the request as it was sent and the thread comes back.
+    let world = World::signed_in();
+    assert_eq!(
+        code(world.area.task_expectation(request()).await),
+        ErrorCode::NotAllowed
+    );
+    let runner = Arc::new(RunnerStandIn::default());
+    world.area.set_runner(runner.clone());
+    let started = world.area.task_expectation(request()).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&started).unwrap(),
+        json!({"thread": "thr_tasked"})
+    );
+    assert_eq!(*runner.tasked.lock().unwrap(), vec![request()]);
+    // What the page reads, as the UI reads it.
+    assert_eq!(
+        serde_json::to_value(world.area.expectation_tasking(id()).await.unwrap()).unwrap(),
+        json!({
+            "projects": [{"root": "/src/platform", "repo": "dashpay/platform"}],
+            "started": [{
+                "thread": "thr_tasked",
+                "project": "/src/platform",
+                "startedAt": "2026-12-28T09:00:00Z"
+            }]
+        })
+    );
+}
+
 // ----------------------------------------------------------------------
 // Actions, and what the commands ask of the runner.
 
@@ -1973,6 +2039,7 @@ struct RunnerStandIn {
     retried: Mutex<Vec<String>>,
     asked: Mutex<Vec<(String, String)>>,
     prepared: Mutex<Vec<PrepareQuestionRequest>>,
+    tasked: Mutex<Vec<TaskExpectationRequest>>,
     /// How many times it was asked to group the roadmap now.
     grouped: std::sync::atomic::AtomicUsize,
     /// What it answers when asked to group the roadmap now.
@@ -2024,6 +2091,42 @@ impl RunnerSide for RunnerStandIn {
     ) -> Boxed<'a, Result<ThreadId, ApiError>> {
         self.prepared.lock().unwrap().push(request.clone());
         Box::pin(async { Ok(ThreadId::parse("thr_prepared").unwrap()) })
+    }
+
+    fn expectation_tasking<'a>(
+        &'a self,
+        id: &'a ExpectationId,
+    ) -> Boxed<'a, ExpectationTaskingResponse> {
+        let started = self
+            .tasked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| &request.id == id)
+            .map(|request| TaskedThread {
+                thread: Some(ThreadId::parse("thr_tasked").unwrap()),
+                project: request.project.clone(),
+                started_at: "2026-12-28T09:00:00Z".parse().unwrap(),
+            })
+            .collect();
+        Box::pin(async move {
+            ExpectationTaskingResponse {
+                projects: Some(vec![T3ProjectChoice {
+                    root: "/src/platform".to_owned(),
+                    repo: Some("dashpay/platform".to_owned()),
+                }]),
+                started,
+            }
+        })
+    }
+
+    fn task_expectation<'a>(
+        &'a self,
+        _hub: &'a Hub,
+        request: &'a TaskExpectationRequest,
+    ) -> Boxed<'a, Result<ThreadId, ApiError>> {
+        self.tasked.lock().unwrap().push(request.clone());
+        Box::pin(async { Ok(ThreadId::parse("thr_tasked").unwrap()) })
     }
 
     fn group_roadmap_now<'a>(&'a self, _hub: &'a Hub) -> Boxed<'a, Result<(), ApiError>> {
