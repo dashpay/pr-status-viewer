@@ -6,6 +6,7 @@ mod common;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode, header};
+use chrono::{TimeZone, Utc};
 use common::*;
 use decisions_core::action::ActionResult;
 use decisions_core::api::{
@@ -112,6 +113,19 @@ async fn should_say_it_is_up_to_anyone_and_nothing_more() {
         reply.text().matches(':').count(),
         3,
         "three fields and no more"
+    );
+
+    // Once there is a backup, when it was made, so that anyone can see
+    // that backups are made.
+    let made = Utc.with_ymd_and_hms(2026, 12, 28, 12, 0, 0).unwrap();
+    service.state.set_last_backup(Some(made));
+    let reply = get("/api/v1/health").send(&service.app).await;
+    let health: HealthResponse = reply.json();
+    assert_eq!(health.last_backup_at, Some(made));
+    assert!(
+        reply
+            .text()
+            .contains(r#""lastBackupAt":"2026-12-28T12:00:00Z""#)
     );
 }
 

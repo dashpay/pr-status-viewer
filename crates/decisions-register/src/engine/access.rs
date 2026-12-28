@@ -198,6 +198,8 @@ impl Register {
             ok,
             version: version.to_owned(),
             schema_version: decisions_core::SCHEMA_VERSION,
+            // The service makes the backups, and fills this in.
+            last_backup_at: None,
         }
     }
 

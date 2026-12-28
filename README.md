@@ -1380,6 +1380,7 @@ Each is an environment variable, or the flag of the same name
 | `DECISIONS_BIND` | `127.0.0.1:8787` | The address the service listens on |
 | `DECISIONS_DB` | See below | The database file |
 | `DECISIONS_SITE_DIR` | Not set | A folder of the web page's files, served at `/` |
+| `DECISIONS_BACKUP_DIR` | `backups` beside the database | The folder for the service's own backups: one every 6 hours, kept for 7 days |
 | `DECISIONS_BODY_LIMIT` | `2097152` | The largest request body accepted, in bytes |
 | `DECISIONS_TRUSTED_PROXY` | Not set | Set to `true` when a web server of yours sits in front and sets `X-Forwarded-For`. Only then is that header believed, for rate limits |
 | `DECISIONS_PUBLIC_ORIGIN` | Not set | The address people open the page at, such as `https://decisions.example.org` |
@@ -1510,6 +1511,21 @@ they belong to it.
 
 ### Back it up
 
+While it runs, the service backs itself up: once when it starts if the last
+backup is 6 hours old or older, and every 6 hours after that. The copies go
+to `backups` beside the database, or to the folder `DECISIONS_BACKUP_DIR`
+names, as `decisions-<date>T<time>Z.sqlite3` in UTC. Each is checked before
+it counts. One older than 7 days is deleted, but only right after a new one
+was made: if backups stop working, the ones there are stay. The log says
+when one is made or fails, and `/api/v1/health` gives the time of the last
+one as `lastBackupAt`.
+
+These copies undo a mistake. They are on the same disk as the database
+unless you name a folder on another, so on their own they do not survive
+the loss of that disk.
+
+To make a copy yourself:
+
 ```sh
 target/release/decisions-service backup /somewhere/safe/decisions-2026-12-16.sqlite3
 ```
@@ -1517,8 +1533,12 @@ target/release/decisions-service backup /somewhere/safe/decisions-2026-12-16.sql
 This writes a consistent copy while the service keeps running. It refuses
 to write over a file that is already there. Do not copy the database file
 by hand while the service runs: without its `-wal` file the copy can be
-incomplete. To restore, stop the service and put the copy in the database
-file's place.
+incomplete.
+
+To restore either kind, stop the service, move the database file and its
+`-wal` and `-shm` files aside, put the copy in the database file's place,
+and start the service again. Everything written after the copy was made is
+lost, so keep the files you moved until you are sure.
 
 The copy holds everything the database holds, so keep it as carefully.
 Tokens are not in it, only their SHA-256, but the decisions are.

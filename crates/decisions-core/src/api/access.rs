@@ -250,6 +250,11 @@ pub struct HealthResponse {
     pub version: String,
     /// The version of this contract it speaks ([`crate::SCHEMA_VERSION`]).
     pub schema_version: u32,
+    /// When the service last backed up its database, so that anyone can
+    /// see that backups are made. Left out before the first one, and by a
+    /// service older than 0.6.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_backup_at: Option<DateTime<Utc>>,
 }
 
 /// Everything in the register, as one document. Tokens and sign-in
@@ -446,6 +451,7 @@ mod tests {
             ok: true,
             version: "0.1.0".to_owned(),
             schema_version: crate::SCHEMA_VERSION,
+            last_backup_at: None,
         };
         assert_eq!(
             serde_json::to_string(&health).unwrap(),

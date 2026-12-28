@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use decisions_core::StoreKind;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 /// How long a statement waits for another connection's write to finish.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -376,6 +376,14 @@ pub enum StoreError {
         /// The journal mode SQLite answered with.
         mode: String,
     },
+    /// A copy of the database did not pass SQLite's own check.
+    #[error("the copy {path} is damaged: {found}")]
+    BadCopy {
+        /// The copy.
+        path: String,
+        /// What the check found first.
+        found: String,
+    },
     /// The file was written by a newer version of this crate.
     #[error(
         "the database is at schema version {found}, and this build knows only up to {known}; use a newer build"
@@ -472,6 +480,18 @@ impl SqliteStore {
             path: shown,
             source: Box::new(source),
         })?;
+        Ok(())
+    }
+
+    /// Checks that the file at `path`, a copy made with
+    /// [`backup_to`](Self::backup_to), is a sound database. It is only read.
+    pub fn check_copy(path: &Path) -> Result<(), StoreError> {
+        let shown = path.display().to_string();
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let found: String = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+        if found != "ok" {
+            return Err(StoreError::BadCopy { path: shown, found });
+        }
         Ok(())
     }
 
@@ -853,6 +873,10 @@ mod tests {
         store.backup_to(&copy).unwrap();
         let error = store.backup_to(&copy).unwrap_err();
         assert!(matches!(error, StoreError::BackupExists { .. }), "{error}");
+        SqliteStore::check_copy(&copy).unwrap();
+        let not_one = folder.path().join("not-a-copy.sqlite3");
+        std::fs::write(&not_one, "not a database, whatever its name says").unwrap();
+        assert!(SqliteStore::check_copy(&not_one).is_err());
         // The copy opens as a store of its own, at the same version.
         let reopened = SqliteStore::open(&copy).unwrap();
         assert_eq!(reopened.schema_version().unwrap(), MIGRATIONS.len() as i64);
