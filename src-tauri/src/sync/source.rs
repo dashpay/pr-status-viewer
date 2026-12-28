@@ -20,6 +20,9 @@ use crate::github_auth::AppToken;
 use crate::model::{Config, GithubAuth, PrSummary, Snapshot, SyncState, Viewer};
 use crate::platform::IS_PHONE;
 use crate::secrets::{SecretStore, SystemKeychain};
+use crate::t3::actions::ActFailure;
+use crate::t3::cli::ActPermit;
+use crate::t3::remote::act::{MSG_NO_ADDRESS, RemoteProjects, RemoteStart};
 use crate::t3::remote::{OpenBrowser, RemoteClient, RemoteHttp, RemoteRead, RemoteUrl, SignedIn};
 use crate::t3::{T3Cli, T3Link};
 
@@ -151,15 +154,17 @@ pub trait T3Source: Send + Sync + 'static {
     -> impl Future<Output = AppResult<Option<Vec<T3Link>>>> + Send;
 }
 
-/// T3 Code on another computer, signed in to as a read-only client.
+/// T3 Code on another computer, signed in to as a client that reads, and
+/// that can start a thread there when the user approved that.
 pub trait T3RemoteSource: Send + Sync + 'static {
     /// Reads the threads of T3 Code at `url` (normalised). Never fails:
     /// every problem is a state in the answer. The engine runs it in its own
     /// task and never waits on it.
     fn read(&self, url: &str) -> impl Future<Output = RemoteRead> + Send;
     /// Has the user approve PR Status there, in their browser (`open`),
-    /// and keeps the sign-in only when it is read-only. Stops when `cancel`
-    /// fires or its sender is dropped.
+    /// and keeps the sign-in only when it is read-only or a level that can
+    /// start threads, never Full access. Stops when `cancel` fires or its
+    /// sender is dropped.
     fn sign_in(
         &self,
         url: &RemoteUrl,
@@ -168,6 +173,22 @@ pub trait T3RemoteSource: Send + Sync + 'static {
     ) -> impl Future<Output = AppResult<SignedIn>> + Send;
     /// Deletes the sign-in kept for `url`.
     fn sign_out(&self, url: &RemoteUrl) -> impl Future<Output = AppResult<()>> + Send;
+    /// The projects of T3 Code at `url` that a thread can be started in.
+    /// `None` when there is nothing to offer: no sign-in, or one that only
+    /// reads. Read-only.
+    fn projects(&self, _url: &str) -> impl Future<Output = Option<RemoteProjects>> + Send {
+        async { None }
+    }
+    /// Starts one thread in T3 Code at `url` and answers with its id. It
+    /// costs money: only the decisions runner calls it, with its permit.
+    fn start_thread(
+        &self,
+        _permit: &ActPermit,
+        _url: &str,
+        _start: RemoteStart,
+    ) -> impl Future<Output = Result<String, ActFailure>> + Send {
+        async { Err(ActFailure::not_done(MSG_NO_ADDRESS)) }
+    }
 }
 
 /// Where the engine sends what the UI should see.
@@ -308,6 +329,19 @@ impl<H: RemoteHttp, K: SecretStore> T3RemoteSource for RemoteClient<H, K> {
     async fn sign_out(&self, url: &RemoteUrl) -> AppResult<()> {
         RemoteClient::sign_out(self, url).await
     }
+
+    async fn projects(&self, url: &str) -> Option<RemoteProjects> {
+        RemoteClient::projects(self, url).await
+    }
+
+    async fn start_thread(
+        &self,
+        permit: &ActPermit,
+        url: &str,
+        start: RemoteStart,
+    ) -> Result<String, ActFailure> {
+        RemoteClient::start_thread(self, permit, url, start).await
+    }
 }
 
 /// No T3 Code on another computer: for tools (the examples) that never set
@@ -323,6 +357,7 @@ impl T3RemoteSource for NoT3Remote {
                 label: None,
                 state: crate::model::T3RemoteState::Failed,
                 expires_at: None,
+                can_start: false,
                 message: Some("Not available here.".to_owned()),
             },
             links: None,

@@ -30,6 +30,9 @@ use crate::model::{
     T3RemoteState, T3ThreadState, Viewer, pr_id,
 };
 use crate::t3::T3Link;
+use crate::t3::actions::ActFailure;
+use crate::t3::cli::ActPermit;
+use crate::t3::remote::act::{MSG_NO_ADDRESS, RemoteProjects, RemoteStart};
 use crate::t3::remote::{OpenBrowser, RemoteRead, RemoteUrl, SignedIn};
 use tokio::sync::oneshot;
 
@@ -618,6 +621,10 @@ struct RemoteWorld {
     sign_in: Mutex<Option<Result<SignedIn, String>>>,
     signed_in: Mutex<Vec<String>>,
     signed_out: Mutex<Vec<String>>,
+    /// The addresses asked for their projects, in order.
+    project_asks: Mutex<Vec<String>>,
+    /// Every thread started: the address, and what it was started with.
+    starts: Mutex<Vec<(String, RemoteStart)>>,
     /// The next reads fall over.
     panic: std::sync::atomic::AtomicBool,
 }
@@ -675,6 +682,25 @@ impl T3RemoteSource for FakeRemote {
             .push(url.as_str().to_owned());
         Ok(())
     }
+
+    async fn projects(&self, url: &str) -> Option<RemoteProjects> {
+        self.0.project_asks.lock().unwrap().push(url.to_owned());
+        Some(RemoteProjects {
+            label: "Studio".into(),
+            projects: Vec::new(),
+            message: None,
+        })
+    }
+
+    async fn start_thread(
+        &self,
+        _permit: &ActPermit,
+        url: &str,
+        start: RemoteStart,
+    ) -> Result<String, ActFailure> {
+        self.0.starts.lock().unwrap().push((url.to_owned(), start));
+        Ok("thr_studio".into())
+    }
 }
 
 fn remote_read(state: T3RemoteState, links: Option<Vec<T3Link>>) -> RemoteRead {
@@ -684,6 +710,7 @@ fn remote_read(state: T3RemoteState, links: Option<Vec<T3Link>>) -> RemoteRead {
             label: Some("Studio".into()),
             state,
             expires_at: None,
+            can_start: false,
             message: (state != T3RemoteState::Connected).then(|| "Something.".to_owned()),
         },
         links,
@@ -2251,6 +2278,7 @@ async fn connecting_saves_the_address_shows_it_signed_in_and_syncs() {
     *h.remote.sign_in.lock().unwrap() = Some(Ok(SignedIn {
         expires_at: expires,
         label: Some("Studio".into()),
+        can_start: false,
     }));
     *h.remote.read_delay.lock().unwrap() = Duration::from_secs(5);
     *h.remote.read.lock().unwrap() = Some(remote_read(T3RemoteState::Connected, Some(vec![])));
@@ -2286,13 +2314,61 @@ async fn connecting_saves_the_address_shows_it_signed_in_and_syncs() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_thread_is_started_only_on_the_computer_the_config_names() {
+    let h = Harness::new(&["acme/app"], &[]);
+    let _run = h.start();
+    wait(1).await;
+    let permit = ActPermit::for_tests();
+    let start = || RemoteStart {
+        project_id: "p-1".into(),
+        title: "E-2: Enroll the key.".into(),
+        message: "You are doing work for sam.".into(),
+        request_id: "pr-status-task-E-2-1".into(),
+    };
+    // No other computer is set up: nothing is asked of anyone.
+    assert_eq!(h.engine.t3_remote_projects().await, None);
+    assert_eq!(
+        h.engine.t3_remote_start(&permit, start()).await,
+        Err(ActFailure::not_done(MSG_NO_ADDRESS))
+    );
+    assert!(h.remote.project_asks.lock().unwrap().is_empty());
+    assert!(h.remote.starts.lock().unwrap().is_empty());
+
+    // Connected with a sign-in that can start threads: the snapshot says
+    // so, and both go to that address and nowhere else.
+    *h.remote.sign_in.lock().unwrap() = Some(Ok(SignedIn {
+        expires_at: Utc.with_ymd_and_hms(2027, 1, 27, 0, 0, 0).unwrap(),
+        label: Some("Studio".into()),
+        can_start: true,
+    }));
+    let (_keep, cancel) = oneshot::channel();
+    h.engine
+        .t3_remote_connect(STUDIO, Box::new(|_| Ok(())), cancel)
+        .await
+        .unwrap();
+    assert!(h.engine.snapshot().unwrap().t3_remote.unwrap().can_start);
+    assert_eq!(
+        h.engine.t3_remote_projects().await.map(|found| found.label),
+        Some("Studio".to_owned())
+    );
+    assert_eq!(
+        h.engine.t3_remote_start(&permit, start()).await,
+        Ok("thr_studio".to_owned())
+    );
+    assert_eq!(*h.remote.project_asks.lock().unwrap(), vec![STUDIO]);
+    assert_eq!(
+        *h.remote.starts.lock().unwrap(),
+        vec![(STUDIO.to_owned(), start())]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_refused_sign_in_saves_nothing() {
     let h = Harness::new(&["acme/app"], &[]);
     let _run = h.start();
     wait(1).await;
-    *h.remote.sign_in.lock().unwrap() = Some(Err(
-        crate::t3::remote::oauth::MSG_READ_ONLY_NEEDED.to_owned()
-    ));
+    *h.remote.sign_in.lock().unwrap() =
+        Some(Err(crate::t3::remote::oauth::MSG_ACCESS_NOT_KEPT.to_owned()));
     let saves = h.disk.saves.load(Ordering::SeqCst);
     let (_keep, cancel) = oneshot::channel();
     let err = h
@@ -2302,7 +2378,7 @@ async fn a_refused_sign_in_saves_nothing() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        crate::t3::remote::oauth::MSG_READ_ONLY_NEEDED
+        crate::t3::remote::oauth::MSG_ACCESS_NOT_KEPT
     );
     assert_eq!(h.disk.saves.load(Ordering::SeqCst), saves);
     assert_eq!(h.engine.config().t3_remote_url, None);
@@ -2340,6 +2416,7 @@ async fn connecting_elsewhere_replaces_the_old_address_and_its_sign_in() {
     *h.remote.sign_in.lock().unwrap() = Some(Ok(SignedIn {
         expires_at: Utc.with_ymd_and_hms(2027, 1, 6, 0, 0, 0).unwrap(),
         label: None,
+        can_start: false,
     }));
     let (_keep, cancel) = oneshot::channel();
     let config = h
@@ -2403,6 +2480,7 @@ async fn a_read_that_started_before_a_new_sign_in_is_dropped_and_read_again() {
     *h.remote.sign_in.lock().unwrap() = Some(Ok(SignedIn {
         expires_at: Utc.with_ymd_and_hms(2027, 1, 6, 0, 0, 0).unwrap(),
         label: Some("Studio".into()),
+        can_start: false,
     }));
     let (_keep, cancel) = oneshot::channel();
     h.engine

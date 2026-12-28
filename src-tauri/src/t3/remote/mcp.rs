@@ -1,4 +1,5 @@
-//! A minimal, read-only MCP client for T3 Code's `/mcp` endpoint.
+//! A minimal MCP client for T3 Code's `/mcp` endpoint. It reads, and it can
+//! send the one message that starts a thread, behind the runner's permit.
 //!
 //! T3 Code serves MCP over Streamable HTTP with sessions (protocol
 //! `2025-06-18`): `initialize` answers with an `Mcp-Session-Id` header,
@@ -9,30 +10,48 @@
 //! `text/event-stream`; an answer comes as plain JSON or as server-sent
 //! events, so both are read.
 //!
-//! [`ALLOWED_CALLS`] is everything this client may ever send. The one
-//! function that writes a JSON-RPC message refuses anything else, so a
-//! change elsewhere cannot make PR Status act in the user's T3 Code.
+//! [`ALLOWED_CALLS`] is everything this client may send by itself: all of
+//! it reads. [`ACTING_CALLS`] is the one message that acts, starting a
+//! thread, and it can be written only by [`acting_message`], which takes
+//! the runner's [`ActPermit`]: the proof that "This computer carries out
+//! decisions" is on. The two functions that write a JSON-RPC message
+//! refuse anything not on their list, so a change elsewhere cannot make PR
+//! Status act in the user's T3 Code, and nothing acts without the permit.
+//! On a phone the permit has no value, so no acting message can be written
+//! there at all.
 
 use serde_json::{Map, Value, json};
 
 use super::http::{HttpError, HttpRequest, HttpResponse, Method, RemoteHttp};
+use crate::t3::cli::ActPermit;
 
 /// The protocol version asked for. T3 Code 0.1.12 accepts it, with sessions.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
-/// Every JSON-RPC message PR Status may send to T3 Code: the method, and for
-/// `tools/call` the tool. Both tools are read-only in T3 Code.
+/// Every JSON-RPC message PR Status may send to T3 Code without a permit:
+/// the method, and for `tools/call` the tool. All three tools are read-only
+/// in T3 Code.
 pub const ALLOWED_CALLS: &[(&str, Option<&str>)] = &[
     ("initialize", None),
     ("notifications/initialized", None),
     ("tools/call", Some("t3_thread_list")),
     ("tools/call", Some("t3_environment_read")),
+    ("tools/call", Some("t3_project_list")),
 ];
+
+/// The tools that act in T3 Code. A call of one is written only by
+/// [`acting_message`], with the runner's permit. A new one is a change to
+/// the list in the project's notes of what PR Status may do in T3 Code.
+pub const ACTING_CALLS: &[&str] = &["t3_thread_launch"];
 
 /// Lists threads.
 pub const TOOL_THREAD_LIST: &str = "t3_thread_list";
 /// Reads the server's identity, including its label.
 pub const TOOL_ENVIRONMENT_READ: &str = "t3_environment_read";
+/// Lists projects.
+pub const TOOL_PROJECT_LIST: &str = "t3_project_list";
+/// Starts a thread. Acting: see [`ACTING_CALLS`].
+pub const TOOL_THREAD_LAUNCH: &str = "t3_thread_launch";
 
 /// Why an MCP exchange failed, by what the user should be told.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,14 +85,40 @@ pub fn is_allowed(method: &str, params: &Value) -> bool {
     })
 }
 
-/// One JSON-RPC message: a request when `id` is set, else a notification.
-/// The only place messages are written; anything not allowed is refused.
+/// Whether `params` is a call of a tool on [`ACTING_CALLS`].
+pub fn is_acting(params: &Value) -> bool {
+    params
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|tool| ACTING_CALLS.contains(&tool))
+}
+
+/// One JSON-RPC message that reads: a request when `id` is set, else a
+/// notification. Anything not on [`ALLOWED_CALLS`] is refused, an acting
+/// tool included.
 pub fn message(id: Option<u64>, method: &str, params: Value) -> Result<String, McpError> {
     if !is_allowed(method, &params) {
         return Err(McpError::Failed(format!(
             "refused to send {method}: not on the allowed list"
         )));
     }
+    Ok(write(id, method, params))
+}
+
+/// The one JSON-RPC request that acts: a `tools/call` of a tool on
+/// [`ACTING_CALLS`]. It takes the runner's permit, so it can be written
+/// only while "This computer carries out decisions" is on, and never on a
+/// phone. Anything else is refused.
+pub fn acting_message(_permit: &ActPermit, id: u64, params: Value) -> Result<String, McpError> {
+    if !is_acting(&params) {
+        return Err(McpError::Failed(
+            "refused to send tools/call: not on the list of acting calls".into(),
+        ));
+    }
+    Ok(write(Some(id), "tools/call", params))
+}
+
+fn write(id: Option<u64>, method: &str, params: Value) -> String {
     let mut msg = Map::new();
     msg.insert("jsonrpc".into(), json!("2.0"));
     if let Some(id) = id {
@@ -83,7 +128,7 @@ pub fn message(id: Option<u64>, method: &str, params: Value) -> Result<String, M
     if !params.is_null() {
         msg.insert("params".into(), params);
     }
-    Ok(Value::Object(msg).to_string())
+    Value::Object(msg).to_string()
 }
 
 /// The JSON-RPC messages in an answer: one JSON value (or a batch) for
@@ -241,6 +286,25 @@ impl<'a, H: RemoteHttp> McpSession<'a, H> {
         tool_payload(&result)
     }
 
+    /// Calls acting tool `name` (which must be on [`ACTING_CALLS`]) and
+    /// returns its payload. The message is written only with `permit`.
+    pub async fn call_acting_tool(
+        &mut self,
+        permit: &ActPermit,
+        name: &str,
+        arguments: Value,
+    ) -> Result<Value, McpError> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let body = acting_message(permit, id, json!({"name": name, "arguments": arguments}))?;
+        let response = self.http.send(self.post(body)).await?;
+        if !response.is_success() {
+            return Err(status_error(&response));
+        }
+        let result = result_of(response.header("content-type"), &response.body, id)?;
+        tool_payload(&result)
+    }
+
     /// Ends the session on the server. Best effort: a failure changes
     /// nothing for the read.
     pub async fn close(self) {
@@ -319,10 +383,23 @@ mod tests {
             )
             .is_ok()
         );
+        assert!(
+            message(
+                Some(2),
+                "tools/call",
+                json!({"name": "t3_project_list", "arguments": {}})
+            )
+            .is_ok()
+        );
         for (method, params) in [
             (
                 "tools/call",
                 json!({"name": "t3_thread_send", "arguments": {}}),
+            ),
+            // Starting a thread is never written without the permit.
+            (
+                "tools/call",
+                json!({"name": "t3_thread_launch", "arguments": {}}),
             ),
             (
                 "tools/call",
@@ -341,6 +418,44 @@ mod tests {
                 ),
                 "{method} {params}"
             );
+        }
+    }
+
+    #[test]
+    fn only_the_acting_calls_can_be_written_with_the_permit() {
+        let permit = ActPermit::for_tests();
+        let launch = json!({"name": "t3_thread_launch", "arguments": {"title": "x"}});
+        assert!(is_acting(&launch));
+        let written: Value =
+            serde_json::from_str(&acting_message(&permit, 4, launch.clone()).unwrap()).unwrap();
+        assert_eq!(
+            written,
+            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": launch})
+        );
+        // Starting a thread is all that acts: no message to a thread, no
+        // change to a project, and nothing that only reads goes this way.
+        assert_eq!(ACTING_CALLS, ["t3_thread_launch"]);
+        for tool in [
+            "t3_thread_send",
+            "t3_thread_interrupt",
+            "t3_project_delete",
+            "t3_project_update",
+            "t3_thread_list",
+        ] {
+            let params = json!({"name": tool, "arguments": {}});
+            assert!(!is_acting(&params), "{tool}");
+            assert!(
+                matches!(acting_message(&permit, 5, params), Err(McpError::Failed(_))),
+                "{tool}"
+            );
+        }
+        assert!(matches!(
+            acting_message(&permit, 6, json!({"arguments": {}})),
+            Err(McpError::Failed(_))
+        ));
+        // No acting tool is on the list of what is sent without a permit.
+        for tool in ACTING_CALLS {
+            assert!(!ALLOWED_CALLS.iter().any(|(_, t)| *t == Some(*tool)));
         }
     }
 

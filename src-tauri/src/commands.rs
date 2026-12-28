@@ -253,7 +253,8 @@ impl T3SignIns {
 
 /// Signs in to T3 Code at `url` on another computer: opens its approval
 /// page in the browser and waits (up to 10 minutes) for the user. Saves the
-/// address only when the sign-in is read-only.
+/// address only when the sign-in is one PR Status keeps: read-only, or (on
+/// a desktop) a level that can start threads, never Full access.
 #[tauri::command]
 pub async fn t3_remote_connect(
     app: tauri::AppHandle,

@@ -2260,11 +2260,16 @@ export interface PrepareQuestionResponse {
 export interface TaskExpectationRequest {
   /** The expectation. It must be open, and expected of the viewer. */
   id: ExpectationId;
-  /** The folder of the T3 Code project the thread is started in, as `decisions_expectation_tasking` listed it. */
+  /** Which T3 Code starts the thread: this computer's, or the one on another computer PR Status is connected to. */
+  on: TaskTarget;
+  /** The T3 Code project the thread is started in, as `decisions_expectation_tasking` listed it: its folder on this computer, or T3 Code's id of it on the other one. */
   project: string;
   /** What the person adds for the thread. May be empty. */
   note: string;
 }
+
+/** Defined by the UI. Which T3 Code a tasked thread is started in. */
+export type TaskTarget = "thisComputer" | "otherComputer";
 
 /** Defined by the UI. Answer of `decisions_task_expectation`. */
 export interface TaskExpectationResponse {
@@ -2280,12 +2285,36 @@ export interface T3ProjectChoice {
   repo: string | null;
 }
 
+/** Defined by the UI. One of the projects of the T3 Code on another computer, to start a thread in. */
+export interface OtherProjectChoice {
+  /** T3 Code's id of the project there: what a request names. */
+  id: string;
+  /** What T3 Code calls it. */
+  title: string;
+  /** Its folder on that computer. */
+  root: string;
+  /** The GitHub repository it is a clone of, when T3 Code says so. */
+  repo: string | null;
+}
+
+/** Defined by the UI. The T3 Code on another computer, as far as starting a thread there goes. */
+export interface OtherComputerChoice {
+  /** What that T3 Code calls itself, else its host name. */
+  label: string;
+  /** Its projects, in T3 Code's order. Empty with `message` set. */
+  projects: OtherProjectChoice[];
+  /** Why its projects could not be read, in one plain sentence, when they could not. */
+  message: string | null;
+}
+
 /** Defined by the UI. A thread this computer started for an expectation. */
 export interface TaskedThread {
   /** The thread. null when T3 Code gave no clear answer to the start: a thread may run all the same. */
   thread: ThreadId | null;
   /** The folder of the T3 Code project it was started in. */
   project: string;
+  /** The other computer it was started on, as that T3 Code calls itself. null for a thread on this computer. */
+  environment: string | null;
   startedAt: string;
 }
 
@@ -2293,7 +2322,9 @@ export interface TaskedThread {
 export interface ExpectationTasking {
   /** T3 Code's projects on this computer, in its order. null when T3 Code is not installed here, or its projects could not be read. */
   projects: T3ProjectChoice[] | null;
-  /** The threads this computer started for the expectation, newest first. */
+  /** The T3 Code on another computer, when one is connected with a sign-in that can start threads. null otherwise. */
+  other: OtherComputerChoice | null;
+  /** The threads this computer started for the expectation, here or on the other computer, newest first. */
   started: TaskedThread[];
 }
 

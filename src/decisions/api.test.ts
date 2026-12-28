@@ -87,7 +87,7 @@ const QUESTION: NewQuestion = {
   blocks: [],
   threads: ["thr_wallet"],
 };
-const TO_TASK: TaskExpectationRequest = { id: "E-7", project: "/Users/sam/src/platform", note: "Rebase it first." };
+const TO_TASK: TaskExpectationRequest = { id: "E-7", on: "thisComputer", project: "/Users/sam/src/platform", note: "Rebase it first." };
 const TO_PREPARE: PrepareQuestionRequest = {
   question: "Are we using ML-DSA-44 for voting keys?",
   context: "",
@@ -315,7 +315,7 @@ describe("the Tauri implementation", () => {
 
   it("should send an expectation to task whole, and read what there is to choose from by its id", async () => {
     const api = createTauriDecisionsApi();
-    const tasking = { projects: [{ root: "/Users/sam/src/platform", repo: "dashpay/platform" }], started: [] };
+    const tasking = { projects: [{ root: "/Users/sam/src/platform", repo: "dashpay/platform" }], other: null, started: [] };
     invoke.mockResolvedValue(tasking);
     expect(await api.expectationTasking("E-7")).toEqual(tasking);
     expect(invoke).toHaveBeenLastCalledWith("decisions_expectation_tasking", { id: "E-7" });

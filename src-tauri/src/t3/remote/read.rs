@@ -14,7 +14,7 @@ use super::address::RemoteUrl;
 use super::http::{HttpRequest, RemoteHttp};
 use super::keychain::{self, SecretStore, StoredSignIn};
 use super::mcp::{McpError, McpSession, TOOL_ENVIRONMENT_READ, TOOL_THREAD_LIST};
-use super::oauth::is_read_only;
+use super::oauth::{Access, access_of, refusal_of};
 use super::{RemoteClient, RemoteRead, clean_label};
 
 /// The whole read, label included, ends within this.
@@ -26,8 +26,7 @@ pub const MAX_PAGES: usize = 20;
 
 pub const MSG_NOT_SIGNED_IN: &str = "PR Status is not signed in to it. Sign in again.";
 pub const MSG_SIGN_IN_ENDED: &str = "The sign-in has ended. Sign in again.";
-pub const MSG_NOT_READ_ONLY: &str =
-    "The sign-in is not read-only. Sign in again and choose Read-only.";
+pub const MSG_NOT_READ_ONLY: &str = "The sign-in gives more access than PR Status keeps. Sign in again and choose Read-only, or Supervised, Auto-accept edits or Auto.";
 pub const MSG_UNREACHABLE: &str =
     "It did not answer. Check that the computer is awake and T3 Code is running.";
 pub const MSG_TIMEOUT: &str = "It did not answer in time.";
@@ -60,7 +59,7 @@ impl<H: RemoteHttp, K: SecretStore> RemoteClient<H, K> {
             return self.status(&url, None, T3RemoteState::SignInNeeded, MSG_NOT_SIGNED_IN);
         };
         let expires_at = Some(stored.expires_at);
-        if !is_read_only(&stored.scope) {
+        if refusal_of(&stored.scope).is_some() {
             return self.status(
                 &url,
                 expires_at,
@@ -68,6 +67,7 @@ impl<H: RemoteHttp, K: SecretStore> RemoteClient<H, K> {
                 MSG_NOT_READ_ONLY,
             );
         }
+        let can_start = access_of(&stored.scope) == Some(Access::StartThreads);
         if stored.expires_at <= now {
             return self.status(
                 &url,
@@ -96,6 +96,7 @@ impl<H: RemoteHttp, K: SecretStore> RemoteClient<H, K> {
                         label,
                         state: T3RemoteState::Connected,
                         expires_at,
+                        can_start,
                         message: None,
                     },
                     links: Some(links),
@@ -124,7 +125,7 @@ impl<H: RemoteHttp, K: SecretStore> RemoteClient<H, K> {
     /// The sign-in for `url`: the copy in memory, else the keychain's (then
     /// kept in memory). A missing item is not remembered, so a sign-in made
     /// elsewhere in the run is still found.
-    async fn stored(&self, url: &RemoteUrl) -> Result<Option<StoredSignIn>, String> {
+    pub(super) async fn stored(&self, url: &RemoteUrl) -> Result<Option<StoredSignIn>, String> {
         if let Some(stored) = self.cached_sign_in(url) {
             return Ok(Some(stored));
         }
@@ -255,6 +256,8 @@ fn outcome(
             label,
             state,
             expires_at,
+            // Only a connection that was read is offered for starting.
+            can_start: false,
             message: Some(message.to_owned()),
         },
         links: None,
@@ -327,6 +330,47 @@ mod tests {
                 json!({"environmentId": "e", "label": label}),
             ))
         });
+    }
+
+    #[tokio::test]
+    async fn says_whether_the_sign_in_can_start_threads_once_it_was_read() {
+        for (scope, can_start) in [
+            ("orchestration:read", false),
+            ("orchestration:read orchestration:operate", true),
+        ] {
+            let http = FakeHttp::new();
+            environment(&http, "Studio");
+            http.mcp_server(|_, _| {
+                tool_ok(json!({"projectId": null, "threads": [], "nextCursor": null, "total": 0}))
+            });
+            let client = reader(http, signed_in(scope, "2027-01-01T00:00:00Z"));
+            let read = client.read_at(ADDRESS, now()).await;
+            assert_eq!(read.remote.state, T3RemoteState::Connected, "{scope}");
+            assert_eq!(read.remote.can_start, can_start, "{scope}");
+            // Reading sends the same three kinds of message either way.
+            assert!(
+                client
+                    .http
+                    .rpc_sent()
+                    .iter()
+                    .all(|sent| !sent.contains("t3_thread_launch"))
+            );
+        }
+        // A sign-in that could start, on a computer that does not answer.
+        let http = FakeHttp::new();
+        http.on(Method::Post, "/mcp", |_| {
+            Err(HttpError::Unreachable("connection refused".into()))
+        });
+        let client = reader(
+            http,
+            signed_in(
+                "orchestration:read orchestration:operate",
+                "2027-01-01T00:00:00Z",
+            ),
+        );
+        let read = client.read_at(ADDRESS, now()).await;
+        assert_eq!(read.remote.state, T3RemoteState::Unreachable);
+        assert!(!read.remote.can_start);
     }
 
     #[tokio::test]
@@ -541,7 +585,7 @@ mod tests {
             ),
             (
                 signed_in(
-                    "orchestration:read orchestration:operate",
+                    "orchestration:read orchestration:operate settings:write source-control:write",
                     "2027-01-01T00:00:00Z",
                 ),
                 MSG_NOT_READ_ONLY,

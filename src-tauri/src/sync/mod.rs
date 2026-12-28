@@ -41,6 +41,9 @@ use crate::model::{
     SelfReviewCheck, SelfReviewState, Snapshot, SourceHealth, SyncState, T3Remote, T3RemoteState,
     Viewer, pr_id,
 };
+use crate::t3::actions::ActFailure;
+use crate::t3::cli::ActPermit;
+use crate::t3::remote::act::{MSG_NO_ADDRESS, RemoteProjects, RemoteStart};
 use crate::t3::remote::read::{MSG_FAILED, MSG_NOT_READ_YET};
 use crate::t3::remote::{OpenBrowser, RemoteRead, RemoteUrl};
 use crate::t3::{T3Link, combine_links};
@@ -454,6 +457,7 @@ where
                         label: None,
                         state: T3RemoteState::Failed,
                         expires_at: None,
+                        can_start: false,
                         message: Some(MSG_FAILED.to_owned()),
                     },
                     links: None,
@@ -1047,7 +1051,8 @@ where
 
     /// Signs in to T3 Code at `input` (an address the user typed), then
     /// saves the address and reads it with a sync asked for at once. Nothing
-    /// is saved unless the sign-in worked and is read-only. A different
+    /// is saved unless the sign-in worked and is one PR Status keeps
+    /// (read-only, or a level that can start threads; never Full access). A different
     /// address set before is replaced, and its sign-in deleted.
     pub async fn t3_remote_connect(
         &self,
@@ -1093,6 +1098,7 @@ where
                     label: signed.label,
                     state: T3RemoteState::Connected,
                     expires_at: Some(signed.expires_at),
+                    can_start: signed.can_start,
                     message: None,
                 },
                 links: None,
@@ -1165,6 +1171,28 @@ where
     }
 
     // ---- For the Decisions area ----
+
+    /// The projects of the T3 Code on another computer that a thread can
+    /// be started in. `None` when no other computer is set up, or its
+    /// sign-in only reads. Read-only, and asked only when the person opens
+    /// "Task an agent".
+    pub async fn t3_remote_projects(&self) -> Option<RemoteProjects> {
+        let url = self.lock().config.t3_remote_url.clone()?;
+        self.t3_remote.projects(&url).await
+    }
+
+    /// Starts one thread in the T3 Code on another computer. Only the
+    /// decisions runner calls it, with its permit.
+    pub async fn t3_remote_start(
+        &self,
+        permit: &ActPermit,
+        start: RemoteStart,
+    ) -> Result<String, ActFailure> {
+        let Some(url) = self.lock().config.t3_remote_url.clone() else {
+            return Err(ActFailure::not_done(MSG_NO_ADDRESS));
+        };
+        self.t3_remote.start_thread(permit, &url, start).await
+    }
 
     /// What the Decisions area keeps in the config.
     pub fn decisions_settings(&self) -> DecisionsSettings {
@@ -1492,6 +1520,7 @@ fn remote_status<C>(st: &State<C>) -> Option<T3Remote> {
             label: None,
             state: T3RemoteState::Unreachable,
             expires_at: None,
+            can_start: false,
             message: Some(MSG_NOT_READ_YET.to_owned()),
         }),
     }

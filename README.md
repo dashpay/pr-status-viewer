@@ -329,9 +329,18 @@ T3 Code on a desktop Mac), connect PR Status to it:
    computer…", enter the address and press Connect.
 3. Your browser opens that T3 Code's approval page. Approve PR Status there
    (in one click if you are signed in to that T3 Code, or with a pairing
-   code made on that computer) and **choose Read-only**. A sign-in with
-   more than read access is thrown away, and PR Status asks you to connect
-   again.
+   code made on that computer) and choose the access level:
+   - **Read-only** if PR Status should only read its threads.
+   - **Supervised**, **Auto-accept edits** or **Auto** if it should also be
+     able to start a thread there when you task an agent with an
+     expectation (see Expectations below). The level you choose is the most
+     such a thread may do: at Supervised it asks on that computer before
+     each command.
+   - Never **Full access**: that sign-in is thrown away, and PR Status asks
+     you to connect again. On a phone only Read-only is kept.
+
+   To change the level later, open the same dialog and press "Sign in
+   again".
 
 PR Status then reads that T3 Code's open threads with each sync, along with
 this computer's own, and the detail says "on <computer>" for its threads.
@@ -343,9 +352,13 @@ system keychain (Keychain on macOS, the Secret Service on Linux) under
 address. Disconnect in the same dialog; you can also remove PR Status in
 that T3 Code's Settings → Sharing & access.
 
-PR Status signs in as an MCP client of that T3 Code's server, with
-read-only access, and the only calls it can send are listing threads and
-reading the computer's name.
+PR Status signs in as an MCP client of that T3 Code's server. By itself it
+only reads: the calls it can send are listing threads, listing projects and
+reading the computer's name. The one call that acts starts a thread, and it
+is sent only when you press "Start thread" in "Task an agent" for a project
+on that computer, only with a sign-in at a level that can start threads,
+and only while "This computer carries out decisions" is on. It never sends
+a message to a thread there and never changes a project or a setting.
 
 ## Running the example apps
 
@@ -638,21 +651,26 @@ after Needs me. On the service's web page it is in the bar, at
   and, when it is at risk, late, met late or not met, why: the trace down to
   where it slipped first.
 - **Task an agent.** In the desktop app, the page of an open expectation
-  that is expected of you has an "Agent" section below "Your move", when T3
-  Code on this computer has a project. "Task an agent" asks which T3 Code
-  project to start in (it suggests the clone of the expectation's
-  repository) and takes a note for the agent. PR Status then starts one T3
-  Code thread there, in a new worktree from the project's default branch.
+  that is expected of you has an "Agent" section below "Your move", when
+  there is a T3 Code project to start a thread in: on this computer, or on
+  the T3 Code on another computer when PR Status is connected to it with a
+  sign-in that can start threads (see "T3 Code on another computer"
+  above). "Task an agent" asks which T3 Code project to start in, grouped
+  by computer (it suggests the clone of the expectation's repository), and
+  takes a note for the agent. PR Status then starts one T3 Code thread
+  there, in a new worktree from the project's default branch.
   The thread does the part an agent can do and prepares the rest for you.
   It may make your moves on that one expectation: report it as done once
   all of it is done and checked, offer another date, agree, ask a
   follow-up, or say why it is late. Each such move is marked as made by an
   agent. It never declines for you, makes no move on any other
   expectation, and gives your word nowhere else. The section
-  lists the threads started for it on this computer. Starting one needs
-  "This computer carries out decisions", and it counts against the daily
-  cap of started threads. T3 Code on another computer is only read, so no
-  thread is started there.
+  lists the threads started for it from this computer, and says which
+  computer each runs on. Starting one needs "This computer carries out
+  decisions", and it counts against the daily cap of started threads. A
+  thread on the other computer uses that project's own model there, is
+  held to the level you approved PR Status at, and needs `decide` set up
+  on that computer to read the expectation and make its moves.
 - **Needs me** lists the expectations that need you above every decision.
 - **Teams** are in the Decisions settings. Everyone sees them; an admin
   adds, edits and removes them.

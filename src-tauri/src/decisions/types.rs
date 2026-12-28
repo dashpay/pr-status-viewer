@@ -171,12 +171,29 @@ pub struct PrepareQuestionResponse {
 pub struct TaskExpectationRequest {
     /// The expectation. It must be open, and expected of the viewer.
     pub id: ExpectationId,
-    /// The folder of the T3 Code project the thread is started in, as
-    /// `decisions_expectation_tasking` listed it.
+    /// Which T3 Code starts the thread. This computer's unless it says
+    /// otherwise.
+    #[serde(default)]
+    pub on: TaskTarget,
+    /// The T3 Code project the thread is started in, as
+    /// `decisions_expectation_tasking` listed it: its folder on this
+    /// computer, or T3 Code's id of it on the other one.
     pub project: String,
     /// What the person adds for the thread. May be empty.
     #[serde(default)]
     pub note: String,
+}
+
+/// Which T3 Code a tasked thread is started in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskTarget {
+    /// T3 Code on this computer, through its own command.
+    #[default]
+    ThisComputer,
+    /// The T3 Code on another computer that PR Status is connected to,
+    /// when its sign-in can start threads.
+    OtherComputer,
 }
 
 /// The answer of `decisions_task_expectation`.
@@ -197,6 +214,35 @@ pub struct T3ProjectChoice {
     pub repo: Option<String>,
 }
 
+/// One of the projects of the T3 Code on another computer, to start a
+/// thread in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherProjectChoice {
+    /// T3 Code's id of the project there: what a request names.
+    pub id: String,
+    /// What T3 Code calls it.
+    pub title: String,
+    /// Its folder on that computer.
+    pub root: String,
+    /// The GitHub repository it is a clone of, when T3 Code says so.
+    pub repo: Option<String>,
+}
+
+/// The T3 Code on another computer, as far as starting a thread there
+/// goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherComputerChoice {
+    /// What that T3 Code calls itself, else its host name.
+    pub label: String,
+    /// Its projects, in T3 Code's order. Empty with `message` set.
+    pub projects: Vec<OtherProjectChoice>,
+    /// Why its projects could not be read, in one plain sentence, when
+    /// they could not.
+    pub message: Option<String>,
+}
+
 /// A thread this computer started for an expectation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -206,6 +252,9 @@ pub struct TaskedThread {
     pub thread: Option<ThreadId>,
     /// The folder of the T3 Code project it was started in.
     pub project: String,
+    /// The other computer it was started on, as that T3 Code calls itself.
+    /// Absent for a thread on this computer.
+    pub environment: Option<String>,
     pub started_at: DateTime<Utc>,
 }
 
@@ -217,8 +266,11 @@ pub struct ExpectationTaskingResponse {
     /// T3 Code's projects on this computer, in its order. Absent when T3
     /// Code is not installed here, or its projects could not be read.
     pub projects: Option<Vec<T3ProjectChoice>>,
-    /// The threads this computer started for the expectation, newest
-    /// first.
+    /// The T3 Code on another computer, when one is connected with a
+    /// sign-in that can start threads. Absent otherwise.
+    pub other: Option<OtherComputerChoice>,
+    /// The threads this computer started for the expectation, here or on
+    /// the other computer, newest first.
     pub started: Vec<TaskedThread>,
 }
 

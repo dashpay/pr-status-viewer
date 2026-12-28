@@ -132,6 +132,7 @@ export function mockT3Remote(nowMs: number = Date.now()): T3Remote {
     label: MOCK_T3_REMOTE_LABEL,
     state: "connected",
     expiresAt: at(nowMs, 26 * 86400),
+    canStart: false,
     message: null,
   };
 }

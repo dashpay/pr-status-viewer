@@ -1,10 +1,23 @@
 // T3 Code on another computer: connect to it, see how reading it goes, sign
-// in again, or disconnect. PR Status signs in as a read-only client; the
-// approval happens in the user's browser, on that T3 Code's own page.
+// in again, or disconnect. The approval happens in the user's browser, on
+// that T3 Code's own page, where they pick the access level: Read-only, or a
+// level that also lets PR Status start a thread there when they task an agent
+// (desktop only; a phone keeps Read-only alone). The dialog says which the
+// sign-in is, and offers to sign in again to change it.
 import { useId, useRef, useState, type FormEvent } from "react";
 import { errorMessage, useApp } from "../../state/store";
 import type { T3Remote } from "../../types";
-import { REVOKE_HINT, remoteName, remoteStateLabel, signedInUntil } from "../../lib/t3Remote";
+import {
+  APPROVE_HINT,
+  APPROVE_HINT_PHONE,
+  REVOKE_HINT,
+  START_ACCESS_HINT,
+  remoteAccessText,
+  remoteName,
+  remoteStateLabel,
+  signedInUntil,
+} from "../../lib/t3Remote";
+import { useIsPhone } from "../../lib/layout";
 import { Dialog } from "../ui/Dialog";
 import "./T3RemoteDialog.css";
 
@@ -14,6 +27,7 @@ export function T3RemoteDialog({ onClose }: { onClose(): void }) {
   const connect = useApp((s) => s.t3RemoteConnect);
   const cancel = useApp((s) => s.t3RemoteCancel);
   const disconnect = useApp((s) => s.t3RemoteDisconnect);
+  const isPhone = useIsPhone();
 
   const [address, setAddress] = useState("");
   /** The address being signed in to, while the browser approval is pending. */
@@ -96,7 +110,7 @@ export function T3RemoteDialog({ onClose }: { onClose(): void }) {
         <p className="t3r-status">
           <span className="t3r-state waiting">Waiting for approval</span>
         </p>
-        <p>Approve PR Status in your browser, and choose Read-only.</p>
+        <p>{isPhone ? APPROVE_HINT_PHONE : APPROVE_HINT}</p>
         <p className="dim t3r-address mono">{waitingFor}</p>
       </div>
     );
@@ -144,6 +158,8 @@ export function T3RemoteDialog({ onClose }: { onClose(): void }) {
         </p>
         <p className="dim t3r-address mono">{shown.url}</p>
         {shown.state === "connected" && until && <p>{until}</p>}
+        {shown.state === "connected" && <p>{remoteAccessText(shown)}</p>}
+        {shown.state === "connected" && !shown.canStart && !isPhone && <p className="dim t3r-hint">{START_ACCESS_HINT}</p>}
         {shown.state !== "connected" && shown.message && <p>{shown.message}</p>}
         {(shown.state === "unreachable" || shown.state === "failed") && (
           <p className="dim">The next sync tries again.</p>
@@ -183,9 +199,17 @@ export function T3RemoteDialog({ onClose }: { onClose(): void }) {
             Sign in again
           </button>
         ) : (
-          <button type="button" className="btn primary" onClick={close}>
-            Done
-          </button>
+          <>
+            {/* A new approval is how the access level is changed. */}
+            {shown.state === "connected" && !isPhone && (
+              <button type="button" className="btn" onClick={() => void signIn(shown.url)} disabled={busy}>
+                Sign in again
+              </button>
+            )}
+            <button type="button" className="btn primary" onClick={close}>
+              Done
+            </button>
+          </>
         )}
       </>
     );
@@ -194,7 +218,11 @@ export function T3RemoteDialog({ onClose }: { onClose(): void }) {
   return (
     <Dialog
       title="T3 Code on another computer"
-      description="PR Status reads which threads work on your pull requests there. It signs in with read-only access."
+      description={
+        isPhone
+          ? "PR Status reads which threads work on your pull requests there. It signs in with read-only access."
+          : "PR Status reads which threads work on your pull requests there. With a sign-in you approve for it, it can also start a thread there when you task an agent."
+      }
       onClose={close}
       initialFocus={shown || waitingFor ? undefined : input}
     >

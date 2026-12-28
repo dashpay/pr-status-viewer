@@ -1,5 +1,6 @@
 //! Reads threads from T3 Code on another computer, signed in to its server
-//! as a read-only MCP client.
+//! as an MCP client, and starts a thread there when the person tasks an
+//! agent and approved PR Status for that.
 //!
 //! - Address: [`address`] checks and normalises it; it is kept in the config
 //!   (`Config::t3_remote_url`).
@@ -7,18 +8,28 @@
 //!   client registers itself (`client_name` "PR Status", a loopback
 //!   redirect), the user approves in their browser and picks the access
 //!   level there, and PR Status keeps the token only when the level is
-//!   read-only (scope exactly `orchestration:read`). The token lasts 30 days
-//!   and cannot be refreshed; it is kept in the system keychain
-//!   ([`keychain`]), never in the config.
+//!   read-only (scope exactly `orchestration:read`) or one that can start
+//!   threads (exactly that with `orchestration:operate`), never Full
+//!   access; a phone keeps read-only alone ([`oauth::access_of`],
+//!   [`oauth::refusal_of`]). The token lasts 30 days and cannot be
+//!   refreshed; it is kept in the system keychain ([`keychain`]), never in
+//!   the config.
 //! - Reading ([`read`]), every sync: one MCP session ([`mcp`]) that lists
 //!   every unsettled thread in every project with `t3_thread_list`, paged,
 //!   subagent and delegated threads included (a delegated child often holds
 //!   the pull request link). Bounded in time; never blocks a GitHub pass.
 //!
-//! Only `initialize`, `notifications/initialized` and the read-only tools
-//! `t3_thread_list` and `t3_environment_read` can ever be sent
-//! ([`mcp::ALLOWED_CALLS`]).
+//! - Starting a thread ([`act`]), only for the decisions runner: the
+//!   projects there (`t3_project_list`, read), and the one acting call,
+//!   `t3_thread_launch`, in a session of its own.
+//!
+//! Without a permit only `initialize`, `notifications/initialized` and the
+//! read-only tools `t3_thread_list`, `t3_environment_read` and
+//! `t3_project_list` can be sent ([`mcp::ALLOWED_CALLS`]). The one message
+//! that acts ([`mcp::ACTING_CALLS`]) is written only with the runner's
+//! permit ([`mcp::acting_message`]).
 
+pub mod act;
 pub mod address;
 pub mod callback;
 pub mod http;
@@ -61,6 +72,8 @@ pub struct SignedIn {
     pub expires_at: DateTime<Utc>,
     /// What that T3 Code calls itself, when it said.
     pub label: Option<String>,
+    /// True when the level approved lets PR Status start threads there.
+    pub can_start: bool,
 }
 
 /// Signs in to, and reads from, T3 Code on another computer.
