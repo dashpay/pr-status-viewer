@@ -228,7 +228,11 @@ async fn health(State(state): State<Arc<AppState>>) -> Response {
         .run(|register| register.health(env!("CARGO_PKG_VERSION")))
         .await;
     match answer {
-        Ok(health) => Json(health).into_response(),
+        Ok(health) => Json(HealthResponse {
+            last_backup_at: state.last_backup(),
+            ..health
+        })
+        .into_response(),
         Err(error) => refuse(error),
     }
 }

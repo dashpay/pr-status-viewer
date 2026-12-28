@@ -21,6 +21,7 @@
 
 pub mod app;
 pub mod auth;
+pub mod backup;
 pub mod config;
 pub mod feed;
 pub mod github;

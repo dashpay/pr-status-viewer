@@ -1161,6 +1161,11 @@ transport around the engine and holds no rule about decisions.
   static page, `operator.rs` the `person`, `device`, `nudge`, `export` and
   `backup` commands, `config.rs` the `DECISIONS_*` settings. `device create
   --agent` makes the token the `decide` tool holds.
+- `backup.rs` is the service's own backups, always on: a copy every 6 hours
+  in `DECISIONS_BACKUP_DIR` (`backups` beside the database when not set),
+  written under another name, checked, then renamed. Copies older than 7
+  days are deleted only after a new one is in place, and only files with
+  exactly its own kind of name. `/api/v1/health` gives `lastBackupAt`.
 - `nudge.rs` is the sender of Slack nudges: once a minute it asks the
   register which nudges are due (`claim_nudges`), sends each through
   `slack::SlackApi`, and reports how each try ended (`finish_nudge`).

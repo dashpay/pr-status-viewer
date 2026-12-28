@@ -16,7 +16,7 @@ use decisions_service::operator::{
     self, CommandError, DeviceCommand, NudgeCommand, Operator, PersonCommand,
 };
 use decisions_service::slack::SlackClient;
-use decisions_service::{open_register, site};
+use decisions_service::{backup, open_register, site};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
@@ -152,6 +152,9 @@ async fn serve(config: ServeConfig, db: std::path::PathBuf) -> Result<(), Comman
         );
     }
     tokio::spawn(keep_time(state.clone()));
+    let backups = config.backup.folder(&db);
+    tracing::info!(folder = %backups.display(), "backups every 6 hours, kept for 7 days");
+    tokio::spawn(backup::run(state.clone(), backups));
     // Each person's own app asks for the team's Google client; nothing of
     // it is logged but whether there is one.
     match google {
@@ -279,6 +282,12 @@ mod tests {
         assert!(!config.trusted_proxy);
         assert!(config.site_dir.is_none());
         assert!(config.signin.resolve().unwrap().is_none());
+        assert_eq!(
+            config
+                .backup
+                .folder(std::path::Path::new("/data/decisions.sqlite3")),
+            PathBuf::from("/data/backups")
+        );
 
         let cli = parse(&[
             "serve",
@@ -289,6 +298,8 @@ mod tests {
             "--trusted-proxy",
             "--body-limit",
             "1000",
+            "--backup-dir",
+            "/safe",
         ])
         .unwrap();
         assert_eq!(cli.db.db, Some(PathBuf::from("/data/decisions.sqlite3")));
@@ -298,6 +309,12 @@ mod tests {
         assert_eq!(config.bind.to_string(), "0.0.0.0:8080");
         assert!(config.trusted_proxy);
         assert_eq!(config.body_limit, 1000);
+        assert_eq!(
+            config
+                .backup
+                .folder(std::path::Path::new("/data/decisions.sqlite3")),
+            PathBuf::from("/safe")
+        );
     }
 
     #[test]

@@ -102,6 +102,32 @@ pub struct ServeConfig {
 
     #[command(flatten)]
     pub google: GoogleArgs,
+
+    #[command(flatten)]
+    pub backup: BackupArgs,
+}
+
+/// The folder beside the database that backups go to when nobody says.
+pub const BACKUP_FOLDER: &str = "backups";
+
+/// The service's own backups. They are always on.
+#[derive(Debug, Clone, Default, Args)]
+pub struct BackupArgs {
+    /// The folder for the copy of the database made every six hours and
+    /// kept for a week. When not set, it is `backups` beside the database.
+    /// Name a folder on another disk to survive the loss of the first.
+    #[arg(long, env = "DECISIONS_BACKUP_DIR")]
+    pub backup_dir: Option<PathBuf>,
+}
+
+impl BackupArgs {
+    /// The folder to use for the database file at `db`.
+    pub fn folder(&self, db: &Path) -> PathBuf {
+        match &self.backup_dir {
+            Some(folder) => folder.clone(),
+            None => db.with_file_name(BACKUP_FOLDER),
+        }
+    }
 }
 
 /// A credential: never printed, whether by `Debug` or in a log line.

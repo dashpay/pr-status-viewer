@@ -6,7 +6,7 @@
 //! and an unknown caller gets the same 401 whatever it asked for.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
@@ -71,6 +71,8 @@ pub struct AppState {
     changes: broadcast::Sender<Change>,
     /// Set to true when the service is shutting down.
     stopping: watch::Sender<bool>,
+    /// When the newest backup was made, once the service has looked.
+    last_backup: Mutex<Option<DateTime<Utc>>>,
 }
 
 impl AppState {
@@ -102,7 +104,24 @@ impl AppState {
             options,
             changes,
             stopping: watch::Sender::new(false),
+            last_backup: Mutex::new(None),
         }
+    }
+
+    /// When the newest backup was made. `None` until the first one.
+    pub fn last_backup(&self) -> Option<DateTime<Utc>> {
+        *self
+            .last_backup
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes when the newest backup was made.
+    pub fn set_last_backup(&self, time: Option<DateTime<Utc>>) {
+        *self
+            .last_backup
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = time;
     }
 
     /// Ends every open change stream. Called when the service shuts down:
