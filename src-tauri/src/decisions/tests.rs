@@ -98,6 +98,8 @@ async fn answer(world: &World, view: &DecisionView, choice: &str) -> Vec<Action>
                 expected_version: view.decision.version,
                 answer: option(choice),
                 note: None,
+                person_said: None,
+                thread: None,
             },
         )
         .await
@@ -462,6 +464,8 @@ async fn should_pass_a_registers_refusal_on_as_it_was_said() {
                 expected_version: theirs.decision.version,
                 answer: option("A"),
                 note: None,
+                person_said: None,
+                thread: None,
             },
         )
         .await
@@ -477,6 +481,8 @@ async fn should_pass_a_registers_refusal_on_as_it_was_said() {
                 expected_version: mine.decision.version + 7,
                 answer: option("A"),
                 note: None,
+                person_said: None,
+                thread: None,
             },
         )
         .await
@@ -2654,6 +2660,8 @@ async fn should_refuse_a_retry_by_someone_who_is_not_the_decider() {
                 expected_version: decision.decision.version,
                 answer: option("A"),
                 note: None,
+                person_said: None,
+                thread: None,
             },
         )
         .await

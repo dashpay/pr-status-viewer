@@ -215,6 +215,8 @@ fn should_carry_a_decision_from_filing_to_done() {
         expected_version: graded.decision.version,
         answer: Answer::option(option_id("B")),
         note: Some("Go ahead.".to_owned()),
+        person_said: None,
+        thread: None,
     };
     refused(
         register.record_outcome(&ana, &id, answer.clone(), at(12)),

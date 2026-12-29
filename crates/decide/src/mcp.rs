@@ -428,7 +428,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "decisions_withdraw",
-            description: "Take back a decision that no longer matters, in the name of the person you work for. Only when they asked for it, for this one or for a clean-up they told you to do: never on your own judgment, never to answer one, and never to get around waiting for an answer. If they told you their answer, do not close it: they record it in PR Status. It must be theirs to decide and still open. It cannot be opened again, whoever waits on it is told nothing, and it is marked as closed by an agent, with your thread. Read it first with decisions_read and give the version you read. On version_conflict read it again before you decide. Then put the returned `link` line in your last message.",
+            description: "Take back a decision that no longer matters, in the name of the person you work for. Only when they asked for it, for this one or for a clean-up they told you to do: never on your own judgment, never to answer one, and never to get around waiting for an answer. If they told you their answer, do not close it: record it with `decide answer` when it is kept on this computer only, and otherwise they record it in PR Status. It must be theirs to decide and still open. It cannot be opened again, whoever waits on it is told nothing, and it is marked as closed by an agent, with your thread. Read it first with decisions_read and give the version you read. On version_conflict read it again before you decide. Then put the returned `link` line in your last message.",
             input_schema: closing_arguments(None),
         },
         Tool {

@@ -1722,6 +1722,7 @@ mod tests {
                 note: None,
                 decided_by: login("sam"),
                 decided_at: at(minutes),
+                recorded_by_agent: None,
             });
             other
         };
@@ -1796,6 +1797,7 @@ mod tests {
             note: Some("SECRET-NOTE".to_owned()),
             decided_by: login("sam"),
             decided_at: at(3),
+            recorded_by_agent: None,
         });
         other.status = crate::status::Status::Decided;
         let all = [record.clone(), other];

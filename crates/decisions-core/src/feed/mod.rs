@@ -938,6 +938,7 @@ pub(crate) mod testing {
             note: Some("Kept out of the feed.".to_owned()),
             decided_by: login("sam"),
             decided_at: noon(2026, 12, 18),
+            recorded_by_agent: None,
         });
         made
     }

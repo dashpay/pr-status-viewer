@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import coreDecision from "../../../crates/decisions-core/src/decision.rs?raw";
+import coreOutcome from "../../../crates/decisions-core/src/outcome.rs?raw";
 import coreGrading from "../../../crates/decisions-core/src/grading.rs?raw";
 import { mockViews } from "../mock/mockApi";
 import type { ActionView, DecisionView, EventKind, LogEntry } from "../types";
-import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isLocal, isRestricted, movedByAgentSource, movedByAgentText, SCORE_NAMES, SCORE_WEIGHT, scoreGroups, staleText, statusText, WAITING_FOR_SLOT } from "./text";
+import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, recordedByAgentSource, recordedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isLocal, isRestricted, movedByAgentSource, movedByAgentText, SCORE_NAMES, SCORE_WEIGHT, scoreGroups, staleText, statusText, WAITING_FOR_SLOT } from "./text";
 
 const byId = (id: string): DecisionView => mockViews().find((v) => v.decision.id === id)!;
 
@@ -63,6 +64,27 @@ describe("a decision an agent closed", () => {
     expect(closedByAgentSource(agent)).toBe(" on decide on Sam's Mac, in thread thr_1");
     expect(closedByAgentSource({ ...agent, thread: null })).toBe(" on decide on Sam's Mac");
     expect(closedByAgentSource({ ...agent, computer: null, thread: null })).toBe("");
+  });
+});
+
+describe("an answer an agent recorded for its decider", () => {
+  const agent = { computer: "decide on Sam's Mac", thread: "thr_1", personSaid: "L-3 B" };
+  const outcome = { answer: { kind: "option" as const, option: "B" }, note: null, decidedBy: "sam", decidedAt: "2026-12-28T10:00:00Z" };
+
+  it("should be marked as RecordedByAgent::label does, and one the decider recorded not at all", () => {
+    // Core's own words.
+    expect(coreOutcome).toContain('format!("Recorded by an agent for {decider}")');
+    expect(coreOutcome).toContain('format!(" on {computer}")');
+    const recorded = { decider: "sam", outcome: { ...outcome, recordedByAgent: agent } };
+    expect(recordedByAgentText(recorded)).toBe("Recorded by an agent for sam");
+    expect(recordedByAgentText(recorded, "SAM")).toBe("Recorded by an agent for you");
+    expect(recordedByAgentText({ decider: "sam", outcome })).toBeNull();
+    expect(recordedByAgentText({ decider: "sam", outcome: null })).toBeNull();
+  });
+
+  it("should say where it was recorded from, when that is known", () => {
+    expect(recordedByAgentSource(agent)).toBe(" on decide on Sam's Mac, in thread thr_1");
+    expect(recordedByAgentSource({ ...agent, computer: null, thread: null })).toBe("");
   });
 });
 

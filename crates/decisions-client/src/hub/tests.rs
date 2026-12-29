@@ -1496,6 +1496,8 @@ async fn should_answer_and_run_work_in_the_store_each_thing_belongs_to() {
                     expected_version: held.version,
                     answer: Answer::option(option_id("A")),
                     note: Some("Go ahead.".to_owned()),
+                    person_said: None,
+                    thread: None,
                 },
             )
             .await
@@ -1562,7 +1564,7 @@ async fn should_answer_and_run_work_in_the_store_each_thing_belongs_to() {
 }
 
 #[tokio::test]
-async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
+async fn should_let_a_tool_for_agents_file_and_answer_nothing_without_its_persons_words() {
     let service = TestService::new(&["sam"]);
     let hub = hub_of(&service, "sam", DeviceKind::Agent);
     for (name, filing) in [
@@ -1578,12 +1580,30 @@ async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
                     expected_version: graded.decision.version,
                     answer: Answer::option(option_id("A")),
                     note: None,
+                    person_said: None,
+                    thread: None,
                 },
             )
             .await
             .unwrap_err());
-        assert_eq!(error.code, ErrorCode::NotAllowed, "{id}");
-        assert!(error.message.starts_with("An agent's token cannot"), "{id}");
+        match id.store() {
+            // A decision other people read is never an agent's to answer.
+            StoreKind::Service => {
+                assert_eq!(error.code, ErrorCode::NotAllowed, "{id}");
+                assert!(
+                    error
+                        .message
+                        .starts_with("An agent can record an answer only on a local decision"),
+                    "{}",
+                    error.message
+                );
+            }
+            // One only its person reads takes the person's own words.
+            StoreKind::Local => {
+                assert_eq!(error.code, ErrorCode::InvalidInput, "{id}");
+                assert_eq!(error.problems[0].field, "personSaid", "{id}");
+            }
+        }
         // Closing one takes a reason.
         let error = api(hub
             .withdraw(
@@ -1636,6 +1656,61 @@ async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
         hub.read(&local.id).await.unwrap().decision.decision.status,
         Status::NeedsYou
     );
+}
+
+#[tokio::test]
+async fn should_let_a_tool_for_agents_record_its_persons_answer_on_a_local_decision_only() {
+    let service = TestService::new(&["sam"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    let said = |version: u64| RecordOutcomeRequest {
+        expected_version: version,
+        answer: Answer::option(option_id("B")),
+        note: None,
+        person_said: Some("L-1 B".to_owned()),
+        thread: Some("thr_1".parse().unwrap()),
+    };
+    // With the person's words too, a team decision stays the person's.
+    let team = waiting(&service, &hub, "team", filing_for("sam")).await;
+    let error = api(hub
+        .record_outcome(&team.decision.id, said(team.decision.version))
+        .await
+        .unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotAllowed);
+    assert_eq!(
+        hub.read(&team.decision.id)
+            .await
+            .unwrap()
+            .decision
+            .decision
+            .outcome,
+        None
+    );
+    // A local one is answered, and says who recorded it and on what words.
+    let local = waiting(&service, &hub, "local", kept_local(filing_for("sam"))).await;
+    let recorded = hub
+        .record_outcome(&local.decision.id, said(local.decision.version))
+        .await
+        .unwrap();
+    let held = recorded.decision.decision;
+    assert_eq!(held.status, Status::Decided);
+    let outcome = held.outcome.unwrap();
+    assert_eq!(outcome.answer, Answer::option(option_id("B")));
+    assert_eq!(outcome.decided_by.as_str(), "sam");
+    let mark = outcome.recorded_by_agent.unwrap();
+    assert_eq!(mark.person_said, "L-1 B");
+    assert_eq!(mark.thread, Some("thr_1".parse().unwrap()));
+    // What it plans is not the agent's to let run.
+    let error = api(hub
+        .confirm_plan(
+            &held.id,
+            decisions_core::api::ConfirmPlanRequest {
+                expected_version: held.version,
+            },
+        )
+        .await
+        .unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotAllowed);
+    assert!(error.message.starts_with("An agent's token cannot"));
 }
 
 #[tokio::test]
@@ -2375,6 +2450,8 @@ async fn should_refuse_an_agent_a_move_before_a_word_of_it_is_sent() {
                 expected_version: answered.decision.version,
                 answer: Answer::option(option_id("A")),
                 note: None,
+                person_said: None,
+                thread: None,
             },
             Utc::now(),
         )

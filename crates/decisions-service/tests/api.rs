@@ -291,23 +291,32 @@ async fn should_let_an_agents_token_file_and_never_answer_over_http() {
     let version = graded.decision.decision.version;
 
     // It can never answer it or hand it on, and closes it only with a
-    // reason.
+    // reason. The service keeps only decisions other people read, so no
+    // answer of an agent's is ever recorded here, with the person's words
+    // or without.
     let outcome = RecordOutcomeRequest {
         expected_version: version,
         answer: Answer::option(OptionId::parse("A").unwrap()),
         note: None,
+        person_said: None,
+        thread: None,
     };
-    let refused = post("/api/v1/decisions/D-1/outcome")
-        .bearer(&agent)
-        .json(&outcome)
-        .send(app)
-        .await;
-    assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    assert_eq!(refused.error().code, ErrorCode::NotAllowed);
-    assert_eq!(
-        refused.error().message,
-        "An agent's token cannot do this (recordOutcome). Only a person can, signed in on a device of their own."
-    );
+    for said in [None, Some("Go with A.".to_owned())] {
+        let refused = post("/api/v1/decisions/D-1/outcome")
+            .bearer(&agent)
+            .json(&RecordOutcomeRequest {
+                person_said: said,
+                ..outcome.clone()
+            })
+            .send(app)
+            .await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN);
+        assert_eq!(refused.error().code, ErrorCode::NotAllowed);
+        assert_eq!(
+            refused.error().message,
+            "An agent can record an answer only on a local decision (L), which only its decider reads. D-1 is a team decision: only sam can answer it, in PR Status."
+        );
+    }
     let handed = call(Method::PATCH, "/api/v1/decisions/D-1")
         .bearer(&agent)
         .json(&UpdateDecisionRequest {
@@ -677,6 +686,8 @@ async fn should_carry_a_decision_through_its_life_over_http() {
         expected_version: graded.decision.decision.version,
         answer: Answer::option(OptionId::parse("B").unwrap()),
         note: Some("Go ahead.".to_owned()),
+        person_said: None,
+        thread: None,
     };
     let not_hers = post("/api/v1/decisions/D-1/outcome")
         .bearer(&ana)

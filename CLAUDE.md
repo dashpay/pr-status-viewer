@@ -838,9 +838,11 @@ owns:
   a token of an agent's device may do with each call: file and describe,
   take work, set an expectation (`Limited`) and move one (`Allowed`), and
   close a decision (`withdraw`, `replace`, `markNotADecision`, `Limited`).
-  `updateDecision` is the only other `Limited` call. Agents cannot answer
-  a decision, put one aside or bring it back, settle drafts, manage people
-  or devices, or export. A step that is made of open calls and is still a
+  `updateDecision` and `recordOutcome` (see "Answering by an agent" below)
+  are the other `Limited` calls. Agents cannot answer a decision that
+  anyone but its decider reads, confirm what an answer runs, put a decision
+  aside or bring it back, settle drafts, manage people or devices, or
+  export. A step that is made of open calls and is still a
   person's asks `check_person` (`Hub::move_to_team` does; an agent moves
   one through a way of its own, see "Moving by an agent" below).
   A call that is added must get a row. Tests in core
@@ -883,8 +885,27 @@ owns:
   the mark. There is no daily limit: a clean-up a person asks for can be
   dozens. Closing plans no action, so nothing is messaged, commented or
   started, and there is no nudge about a decision. Closed is final: do not
-  add a way back, and do not let an agent answer, defer or resume, without
-  a decision of its own.
+  add a way back, and do not let an agent defer or resume, without a
+  decision of its own.
+- **Answering by an agent** (`Decision::record_outcome_by_agent` in
+  `edit.rs`): the one way an agent answers a decision, and the whole limit
+  on `recordOutcome`. It records an answer the decider gave somewhere
+  else, such as in a chat with the agent. Only on a decision that only its
+  decider reads (`Visibility::is_the_deciders_alone`: a local one today;
+  the person's rule of 2026-12-28 is "only P and L decisions", so a
+  personal type joins there when it exists, and a team or a restricted one
+  never does), only one its own person decides, only while it waits for
+  the answer, and only with the person's own words (`personSaid`, at most
+  `MAX_PERSON_SAID_CHARS`). The version is checked first. It keeps
+  `Outcome::recorded_by_agent` (a `RecordedByAgent`: the device, the
+  thread, the words), absent on an answer a person recorded and left out
+  of the JSON then, and `Event::decided` says "recorded by an agent" with
+  the words in `detail.recordedByAgent`. The register cannot tell whether
+  the words are the person's: that is why it is held to decisions nobody
+  else reads, and why `confirmPlan` stays `Denied`, so what the answer
+  plans runs only after the person confirmed it themselves. Do not widen
+  it to a team or a restricted decision, and do not open `confirmPlan`,
+  without a decision of its own.
 - **Moving by an agent** (`moving.rs`): a local decision (`L-`) goes
   to the team's register (`D-`) as a copy (`team_filing`), and the one on
   the computer is closed as replaced by it. To the service that is a filing
@@ -1398,9 +1419,20 @@ front on `decisions_client::Hub` and holds no rule about decisions.
 Rules that must not be broken:
 
 - **The tool cannot decide.** There is no command, no MCP tool and no
-  code path for recording an outcome, confirming a plan, deferring,
-  resuming, or settling an inbox draft, and none may be added. An answer a
-  person gives in chat is recorded by them, in PR Status. The tool opens
+  code path for confirming a plan, deferring, resuming, or settling an
+  inbox draft, and none may be added. The one answer it records is the one
+  its person gave it: `decide answer` (`App::answer`, no MCP tool), for a
+  decision kept on this computer only, at the version that was read, with
+  `--option` or `--other` and the person's words in `--person-said`. An id
+  of the team's register (`D-`, `S-`) is refused before anything is sent,
+  so `recordOutcome` never reaches the service from the tool; core holds
+  the same limit ("Answering by an agent"). Report the mark from what came
+  back (`answer_receipt`). The guide, the skill and the rule in
+  `agent/rules/` say: only the person's own answer, in their words, never
+  the agent's pick or a guess; a team or restricted decision is recorded
+  by the person in PR Status. Keep all of them saying it.
+  `reach::RECORDS_AN_ANSWER` is the one name `reach::ANSWERING_WORDS`
+  lets through. `src/tests/answering.rs` holds its tests. The tool opens
   the hub as an agent's device
   (`DeviceKind::Agent`), and `decide setup` refuses to store a token of a
   person's device. `reach::REACHES` lists every call it makes; a test runs

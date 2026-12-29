@@ -14,6 +14,7 @@ use decisions_core::expectation::{
 use decisions_core::ids::{Login, ThreadId};
 use decisions_core::job::{GradingJob, JobState};
 use decisions_core::link::{Direction, Effect, Link};
+use decisions_core::outcome::RecordedByAgent;
 use decisions_core::question::{Step as QuestionStep, StepKind as QuestionStepKind};
 use decisions_core::roadmap::runs::{
     AnswerLine, AnswerRef, LeftLine, QaAnswer, QaCheck, QaCoverage, RunAnswer, RunScope, RunState,
@@ -52,6 +53,40 @@ pub fn closed_link(view: &DecisionView) -> String {
         "Decision {}, {status}: {}{why}",
         decision.id,
         decision.question.trim()
+    )
+}
+
+/// The line an agent puts in its last message after recording its person's
+/// answer: `Decision L-3, answered for sam: option B, "Title" (they wrote:
+/// <words>)`.
+pub fn answered_link(view: &DecisionView) -> String {
+    let decision = &view.decision;
+    let (answer, said) = match &decision.outcome {
+        Some(outcome) => (
+            outcome.answer.describe(decision),
+            outcome
+                .recorded_by_agent
+                .as_ref()
+                .map_or_else(String::new, |agent| {
+                    format!(" (they wrote: {})", flat(&agent.person_said))
+                }),
+        ),
+        None => ("no answer was kept".to_owned(), String::new()),
+    };
+    format!(
+        "Decision {}, answered for {}: {answer}{said}",
+        decision.id, decision.decider
+    )
+}
+
+/// Who recorded the answer, when an agent did: whose name it was in, where,
+/// and on which words of theirs.
+fn recorded_by_line(decider: &Login, agent: &RecordedByAgent) -> String {
+    format!(
+        "{}{}. They wrote: {}",
+        RecordedByAgent::label(decider),
+        source(agent.computer.as_deref(), agent.thread.as_ref()),
+        flat(&agent.person_said)
     )
 }
 
@@ -269,6 +304,9 @@ pub fn decision(view: &DecisionView) -> String {
         ));
         if let Some(note) = &outcome.note {
             lines.push(format!("Their note: {}", note.trim()));
+        }
+        if let Some(agent) = &outcome.recorded_by_agent {
+            lines.push(recorded_by_line(&decision.decider, agent));
         }
     }
     lines.join("\n")

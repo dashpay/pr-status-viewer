@@ -1,11 +1,14 @@
 //! `decide`: the command line tool agents use to put a decision in the
 //! register instead of leaving it as prose.
 //!
-//! It files decisions and describes them. It can never answer one: there
-//! is no command, no MCP tool and no code path here for recording an
-//! outcome, confirming what an answer runs, putting a decision aside or
-//! settling an inbox draft. On top of that it runs as an agent's device,
-//! which both registers refuse for each of those. It can close a decision
+//! It files decisions and describes them. It never answers one of its own
+//! accord: there is no command, no MCP tool and no code path here for
+//! confirming what an answer runs, putting a decision aside or settling an
+//! inbox draft, and it runs as an agent's device, which both registers
+//! refuse for each of those. The one answer it records is the one its
+//! person gave it, with their own words, on a decision kept on this
+//! computer only (`decide answer`, within core's limits: never a team or a
+//! restricted decision). It can close a decision
 //! for a person who asked for it: withdraw it, mark it "not a decision" or
 //! say which one replaced it, within core's limits. It can move one from
 //! this computer to the team's register for a person who asked for that one

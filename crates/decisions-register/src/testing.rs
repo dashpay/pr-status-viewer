@@ -288,6 +288,8 @@ pub(crate) fn decide(
                 expected_version: decision.decision.version,
                 answer: Answer::option(option_id(option)),
                 note: Some("Go ahead.".to_owned()),
+                person_said: None,
+                thread: None,
             },
             at(minute),
         )

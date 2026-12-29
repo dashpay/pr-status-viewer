@@ -242,6 +242,18 @@ export interface Outcome {
   note: string | null;
   decidedBy: Login;
   decidedAt: string;
+  /** The agent that recorded this answer for the decider. Absent on one the decider recorded themselves. */
+  recordedByAgent?: RecordedByAgent | null;
+}
+
+/** The agent that recorded a decider's answer for them, after the decider gave it somewhere else. Only on a decision that only its decider reads. */
+export interface RecordedByAgent {
+  /** The name of the device whose token made the call, such as "decide on Sam's Mac". */
+  computer: string | null;
+  /** The T3 Code thread the agent ran in, when it said. */
+  thread: ThreadId | null;
+  /** What the decider wrote that gave the answer, as the agent copied it. */
+  personSaid: string;
 }
 
 export type Answer = { kind: "option"; option: OptionId } | { kind: "other"; text: string };

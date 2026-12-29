@@ -204,6 +204,8 @@ fn attempt(
                     expected_version: version,
                     answer: Answer::option(option_id("A")),
                     note: None,
+                    person_said: None,
+                    thread: None,
                 },
                 now,
             )
@@ -840,50 +842,75 @@ fn should_refuse_a_feed_token_every_call_but_the_feed() {
 }
 
 #[test]
-fn should_never_let_an_agents_token_answer_even_for_its_own_decider() {
+fn should_never_let_an_agents_token_answer_a_decision_other_people_read() {
     let register = team();
-    let waiting = filed_and_graded(&register, "host", filing());
-    let id = waiting.decision.id.clone();
-    let outcome = || RecordOutcomeRequest {
-        expected_version: waiting.decision.version,
-        answer: Answer::option(option_id("A")),
-        note: Some("Go ahead.".to_owned()),
-    };
-    // sam is the decider, and this is sam's token: still refused.
-    let error = refused(
-        register.record_outcome(&tool("sam"), &id, outcome(), at(20)),
-        ErrorCode::NotAllowed,
-    );
-    assert_eq!(
-        error.message,
-        "An agent's token cannot do this (recordOutcome). Only a person can, signed in on a device of their own."
-    );
-    let held = register
-        .read_decision(&tool("sam"), &id, at(20))
-        .unwrap()
-        .decision
-        .decision;
-    assert_eq!(held.status, Status::NeedsYou);
-    assert_eq!(held.outcome, None);
-    assert_eq!(held.version, waiting.decision.version);
+    // A team decision and a restricted one: sam decides both, and this is
+    // sam's token, with sam's words. Still refused.
+    let mut secret = filing();
+    secret.visibility = Visibility::Restricted;
+    for (name, filing, kind) in [
+        ("host", filing(), "a team decision"),
+        ("secret", secret, "a restricted decision"),
+    ] {
+        let waiting = filed_and_graded(&register, name, filing);
+        let id = waiting.decision.id.clone();
+        let outcome = |said: Option<&str>| RecordOutcomeRequest {
+            expected_version: waiting.decision.version,
+            answer: Answer::option(option_id("A")),
+            note: Some("Go ahead.".to_owned()),
+            person_said: said.map(str::to_owned),
+            thread: Some(thread("t-agent")),
+        };
+        for said in [None, Some("Go with A.")] {
+            let error = refused(
+                register.record_outcome(&tool("sam"), &id, outcome(said), at(20)),
+                ErrorCode::NotAllowed,
+            );
+            assert_eq!(
+                error.message,
+                format!(
+                    "An agent can record an answer only on a local decision (L), which only its decider reads. {id} is {kind}: only sam can answer it, in PR Status."
+                )
+            );
+        }
+        let held = register
+            .read_decision(&mac("sam"), &id, at(20))
+            .unwrap()
+            .decision
+            .decision;
+        assert_eq!(held.status, Status::NeedsYou);
+        assert_eq!(held.outcome, None);
+        assert_eq!(held.version, waiting.decision.version);
 
-    // The same answer from sam's own computer is recorded.
-    let recorded = register
-        .record_outcome(&mac("sam"), &id, outcome(), at(21))
-        .unwrap();
-    assert_eq!(recorded.decision.decision.status, Status::Decided);
-    // And confirming what it runs is a person's too.
-    refused(
-        register.confirm_plan(
-            &tool("sam"),
-            &id,
-            ConfirmPlanRequest {
-                expected_version: recorded.decision.decision.version,
-            },
-            at(22),
-        ),
-        ErrorCode::NotAllowed,
-    );
+        // The same answer from sam's own computer is recorded, and carries
+        // no mark whatever the request named.
+        let recorded = register
+            .record_outcome(&mac("sam"), &id, outcome(Some("Go with A.")), at(21))
+            .unwrap();
+        assert_eq!(recorded.decision.decision.status, Status::Decided);
+        assert_eq!(
+            recorded
+                .decision
+                .decision
+                .outcome
+                .unwrap()
+                .recorded_by_agent,
+            None
+        );
+        // And confirming what it runs is a person's too.
+        let error = refused(
+            register.confirm_plan(
+                &tool("sam"),
+                &id,
+                ConfirmPlanRequest {
+                    expected_version: recorded.decision.decision.version,
+                },
+                at(22),
+            ),
+            ErrorCode::NotAllowed,
+        );
+        assert!(refused_as_an_agent(&error));
+    }
 }
 
 #[test]
@@ -1129,7 +1156,7 @@ fn should_know_an_agents_device_by_its_token_and_show_its_kind() {
 }
 
 #[test]
-fn should_refuse_an_agent_on_a_local_register_too() {
+fn should_let_an_agent_record_its_persons_answer_on_a_local_decision_with_their_words() {
     // The tool calls the engine directly for local decisions, as an
     // agent's device: the same table holds there.
     let register = local();
@@ -1147,23 +1174,30 @@ fn should_refuse_an_agent_on_a_local_register_too() {
         )
         .unwrap()
         .decision;
-    assert_eq!(filed.decision.id, did("L-1"));
-    let graded = grade(&register, &agent, &filed.decision.id, 5);
+    let id = filed.decision.id.clone();
+    assert_eq!(id, did("L-1"));
+    let graded = grade(&register, &agent, &id, 5);
     assert_eq!(graded.decision.status, Status::NeedsYou);
-    let outcome = RecordOutcomeRequest {
+    let outcome = |said: Option<&str>| RecordOutcomeRequest {
         expected_version: graded.decision.version,
         answer: Answer::option(option_id("A")),
         note: None,
+        person_said: said.map(str::to_owned),
+        thread: Some(thread("t-agent")),
     };
+    // Without the person's words, or with none in them, nothing is kept.
+    for said in [None, Some("   ")] {
+        let error = refused(
+            register.record_outcome(&agent, &id, outcome(said), at(6)),
+            ErrorCode::InvalidInput,
+        );
+        assert_eq!(error.problems[0].field, "personSaid");
+    }
+    // Putting it aside stays the person's.
     let error = refused(
-        register.record_outcome(&agent, &filed.decision.id, outcome.clone(), at(6)),
-        ErrorCode::NotAllowed,
-    );
-    assert!(refused_as_an_agent(&error));
-    refused(
         register.defer(
             &agent,
-            &filed.decision.id,
+            &id,
             DeferRequest {
                 expected_version: graded.decision.version,
                 until: DeferUntil::Event {
@@ -1174,9 +1208,78 @@ fn should_refuse_an_agent_on_a_local_register_too() {
         ),
         ErrorCode::NotAllowed,
     );
-    // The person, in the app on the same computer, answers it.
-    let decided = register
-        .record_outcome(&mac("sam"), &filed.decision.id, outcome, at(7))
+    assert!(refused_as_an_agent(&error));
+    // Another person's agent is not the decider's.
+    refused(
+        register.record_outcome(&tool("ana"), &id, outcome(Some("A")), at(6)),
+        ErrorCode::NotTheDecider,
+    );
+    // An old version is a conflict, as for every edit.
+    let stale = RecordOutcomeRequest {
+        expected_version: graded.decision.version - 1,
+        ..outcome(Some("A"))
+    };
+    refused(
+        register.record_outcome(&agent, &id, stale, at(6)),
+        ErrorCode::VersionConflict,
+    );
+
+    let recorded = register
+        .record_outcome(&agent, &id, outcome(Some("  L-1 A, go ahead. ")), at(7))
         .unwrap();
-    assert_eq!(decided.decision.decision.status, Status::Decided);
+    let held = recorded.decision.decision;
+    assert_eq!(held.status, Status::Decided);
+    assert_eq!(held.version, graded.decision.version + 1);
+    let kept = held.outcome.clone().unwrap();
+    assert_eq!(kept.answer, Answer::option(option_id("A")));
+    assert_eq!(kept.decided_by, login("sam"));
+    let mark = kept.recorded_by_agent.unwrap();
+    assert_eq!(mark.person_said, "L-1 A, go ahead.");
+    assert_eq!(mark.thread, Some(thread("t-agent")));
+    assert_eq!(mark.computer.as_deref(), Some("sam's tool-sam"));
+    // The history says an agent recorded it, and keeps the words.
+    let events = register
+        .list_events(
+            &agent,
+            ListEventsQuery {
+                decision: Some(id.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .items;
+    let answered = events
+        .iter()
+        .find(|entry| entry.event.summary.starts_with("Answered"))
+        .unwrap();
+    assert_eq!(
+        answered.event.summary,
+        "Answered: option A, \"Option A\", recorded by an agent on sam's tool-sam."
+    );
+    assert_eq!(
+        answered.event.detail.as_ref().unwrap()["recordedByAgent"]["personSaid"],
+        "L-1 A, go ahead."
+    );
+    // It is answered once: a second record is refused.
+    let again = RecordOutcomeRequest {
+        expected_version: held.version,
+        ..outcome(Some("B then."))
+    };
+    refused(
+        register.record_outcome(&agent, &id, again, at(8)),
+        ErrorCode::InvalidTransition,
+    );
+    // What the answer planned is not the agent's to let run; the person,
+    // in the app on the same computer, confirms it.
+    let confirm = ConfirmPlanRequest {
+        expected_version: held.version,
+    };
+    let error = refused(
+        register.confirm_plan(&agent, &id, confirm, at(9)),
+        ErrorCode::NotAllowed,
+    );
+    assert!(refused_as_an_agent(&error));
+    register
+        .confirm_plan(&mac("sam"), &id, confirm, at(10))
+        .unwrap();
 }

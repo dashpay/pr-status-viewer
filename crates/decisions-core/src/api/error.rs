@@ -321,10 +321,13 @@ impl From<RuleError> for ApiError {
             RuleError::Transition(transition) => transition.into(),
             RuleError::Invalid(problems) => Self::invalid(problems),
             RuleError::NotTheDecider { .. } => Self::new(ErrorCode::NotTheDecider, message),
-            RuleError::NotTheAgentsPersons { .. } => Self::new(ErrorCode::NotTheDecider, message),
-            RuleError::NotAnOwner { .. } | RuleError::AnsweredAlready { .. } => {
-                Self::new(ErrorCode::NotAllowed, message)
+            RuleError::NotTheAgentsPersons { .. }
+            | RuleError::NotTheAgentsPersonsToAnswer { .. } => {
+                Self::new(ErrorCode::NotTheDecider, message)
             }
+            RuleError::NotAnOwner { .. }
+            | RuleError::AnsweredAlready { .. }
+            | RuleError::NotAnAgentsToAnswer { .. } => Self::new(ErrorCode::NotAllowed, message),
             RuleError::Closed { .. } => Self::new(ErrorCode::InvalidTransition, message),
             RuleError::NoSuchOption(_) | RuleError::NoSuchLink(_) => {
                 Self::new(ErrorCode::NotFound, message)

@@ -80,14 +80,27 @@ After filing
 - Put the line the tool prints (\"Decision D-12: ...\") in your last message.
 - End your turn. Do not wait in a loop for the answer: the answer starts or
   messages the work that waits on it.
-- You cannot answer a decision with this tool, and you must not act as if one
-  was answered. Only its decider answers it.
+- You never answer a decision yourself, and you must not act as if one was
+  answered. Only its decider answers it.
+
+Recording an answer your person gave you
+- For a decision kept on this computer only (L-3), record what they told
+  you, at the version you read:
+  decide answer L-3 --version 2 --option B --person-said \"<their words>\"
+  (--other \"<text>\" when it is none of the options; --note for theirs.)
+- --person-said is what they wrote, copied: never your summary. It is kept
+  on the answer, marked as recorded by an agent. If it does not say which
+  option, ask. Never record your own pick, a grader's, or a guess.
+- A team or a restricted decision (D-12, S-12) is refused: your person
+  records that one in PR Status. What an answer starts still waits for
+  your person to confirm there. Put the line it prints in your last message.
 
 Closing a decision
 - Close one only when your person asked for it, for that one or for a
   clean-up they told you to do. Never on your own judgment, never to answer
   one, and never to get around waiting. If they told you their answer in
-  chat, do not close it: ask them to record it in PR Status.
+  chat, do not close it: record it (a local one, see above) or ask them to
+  record it in PR Status.
 - It must be theirs to decide and still open. Read it first, and use the
   version you read. It cannot be opened again, and nobody who waits on it is
   told:
@@ -316,13 +329,24 @@ mod tests {
         // End the turn and link it; never wait, never answer.
         assert!(GUIDE.contains("End your turn."));
         assert!(GUIDE.contains("Do not wait in a loop"));
-        assert!(GUIDE.contains("You cannot answer a decision with this tool"));
+        assert!(GUIDE.contains("You never answer a decision yourself"));
+        // Recording a person's answer: local only, with their words.
+        for phrase in [
+            "kept on this computer only (L-3)",
+            "decide answer L-3 --version 2 --option B --person-said",
+            "never your summary",
+            "Never record your own pick",
+            "A team or a restricted decision (D-12, S-12) is refused",
+            "still waits for\n  your person to confirm",
+        ] {
+            assert!(GUIDE.contains(phrase), "{phrase}");
+        }
         // Closing one is for a person who asked, and never an answer.
         for phrase in [
             "Close one only when your person asked for it",
             "Never on your own judgment, never to answer",
             "never to get around waiting",
-            "ask them to record it in PR Status",
+            "ask them to\n  record it in PR Status",
             "theirs to decide and still open",
             "cannot be opened again",
             "decide withdraw D-12 --version 3 --reason",
@@ -371,9 +395,10 @@ mod tests {
     #[test]
     fn should_keep_the_guide_short_and_plain() {
         // Allow room for when closing, moving to the team or an expectation's
-        // move is authorised, and how to handle a lost answer.
+        // move is authorised, how to handle a lost answer, and recording an
+        // answer the person gave.
         let lines = GUIDE.lines().count();
-        assert!((35..=150).contains(&lines), "{lines} lines");
+        assert!((35..=160).contains(&lines), "{lines} lines");
         assert!(GUIDE.lines().all(|line| line.chars().count() <= 80));
         assert!(!GUIDE.contains('\u{2014}'));
         assert!(GUIDE.is_ascii());
