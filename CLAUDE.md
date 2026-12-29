@@ -949,6 +949,34 @@ dependencies to the short list in its manifest. Its JSON is pinned by
 `crates/decisions-core/tests/fixtures/`: change those files only together
 with the types, and on purpose.
 
+## `decisions-seal`
+
+`crates/decisions-seal` seals a text so that only the keys it is sealed to
+can open it: the encryption for personal decisions, whose text the team's
+service is to keep without being able to read it. Bytes in, bytes out: no
+I/O, no network, no clock, and it neither keeps nor finds a key. Nothing
+uses it yet.
+
+- It is standard parts only: a random key encrypts the padded text with
+  XChaCha20-Poly1305, and that key goes into one X25519 sealed box
+  (libsodium's `crypto_box_seal`) per reader. Do not add a construction of
+  our own, and keep the dependencies to the list in its manifest.
+- `Context` (the owner, the item, which part) and the readers are
+  authenticated with the text, never stored by the crate: a text moved to
+  another item, or with a reader taken away, does not open.
+- What it does not promise is in the crate's own documentation (`lib.rs`):
+  it does not say who sealed a text or whether it is the latest, and it
+  shows the number of readers, the ids of their keys and the length in
+  whole blocks. Code that uses it must not claim more.
+- The format is held to `tests/fixtures/libsodium.json`, which libsodium
+  made by a script that shares no code with the crate. Never make that file
+  again to get a test to pass: a change to the format is a new `v`, and the
+  old one must still open.
+- A secret key is written `dsk1_...` and a public one `dpk1_...`, so neither
+  is ever read as the other. A secret key has no `Clone` and no `Serialize`,
+  and is in no error and no `Debug` text. The keys in the fixture are for
+  that test only.
+
 ## `decisions-register`
 
 `crates/decisions-register` is the engine of the decisions register: every
