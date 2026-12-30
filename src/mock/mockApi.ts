@@ -1,7 +1,7 @@
 // In-memory stand-in for the backend. Used in a plain browser and in tests.
 
 import type { Api, Unsubscribe } from "../api";
-import type { AppInfo, Config, GithubAuth, GithubSignIn, PullRequest, RunPlatform, Snapshot, SyncState, T3Remote } from "../types";
+import type { AppInfo, Config, GithubAuth, GithubSignIn, PullRequest, RunPlatform, Runners, Snapshot, SyncState, T3Remote } from "../types";
 import {
   MOCK_PEOPLE,
   MOCK_T3_REMOTE_LABEL,
@@ -12,6 +12,7 @@ import {
   mockSnapshot,
 } from "./snapshot";
 import { PICKED_FOLDER, createRunSim } from "./run";
+import { mockRunners, runnersVariant } from "./runners";
 
 export interface MockApiOptions {
   snapshot?: Snapshot | null;
@@ -94,6 +95,13 @@ export interface MockApiOptions {
    * `GITHUB_CODE_EXPIRED`.
    */
   githubCodeSecs?: number;
+  /**
+   * The snapshot's `runners`: null for none read yet. Default: made-up jobs
+   * and machines, or `?runners=` (mock/runners.ts) in a browser.
+   */
+  runners?: Runners | null;
+  /** When set, `refreshRunners` rejects with this sentence. */
+  refreshRunnersError?: string;
 }
 
 /** The made-up code the simulated "Sign in with GitHub" shows. */
@@ -144,7 +152,10 @@ export function createMockApi(options: MockApiOptions = {}): Api {
       : authParam === "app" || authParam === "cli" || authParam === "environment"
         ? authParam
         : null;
-  if (snapshot) snapshot = { ...snapshot, githubAuth: signedInAuth };
+  if (snapshot) {
+    const runners = options.runners !== undefined ? options.runners : mockRunners(runnersVariant(urlParam("runners")));
+    snapshot = { ...snapshot, githubAuth: signedInAuth, runners };
+  }
   const signedOutSnapshot = (snap: Snapshot): Snapshot => ({
     ...snap,
     generatedAt: new Date().toISOString(),
@@ -153,6 +164,7 @@ export function createMockApi(options: MockApiOptions = {}): Api {
     githubAuth: null,
     // Nothing can be read from GitHub while signed out.
     projects: snap.projects.map((p) => ({ ...p, openCount: 0, prs: [] })),
+    runners: null,
     github: { ...snap.github, ok: false, error: MOCK_SIGNED_OUT_ERROR },
   });
   // What a sync shows once signed in again.
@@ -283,6 +295,13 @@ export function createMockApi(options: MockApiOptions = {}): Api {
       if (snapshot) snapshot = { ...snapshot, generatedAt: new Date().toISOString() };
       publish();
       for (const cb of syncListeners) cb({ syncing: false });
+    },
+    async refreshRunners() {
+      await wait();
+      if (options.refreshRunnersError) throw new Error(options.refreshRunnersError);
+      if (!snapshot?.runners) return;
+      snapshot = { ...snapshot, runners: { ...snapshot.runners, readAt: new Date().toISOString() } };
+      publish();
     },
     async addProject(input) {
       await wait();

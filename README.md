@@ -213,7 +213,8 @@ track:
 
 - A fine-grained personal access token: give it access to those repositories
   with read-only permission for Contents, Pull requests, Checks and Commit
-  statuses (Metadata is included automatically).
+  statuses (Metadata is included automatically), and Actions for the
+  [runners](#self-hosted-runners).
 - A classic personal access token: the `repo` scope if any of the
   repositories are private. For public repositories only, a token with no
   scopes is enough.
@@ -468,6 +469,39 @@ while the person's view is showing.
   your GitHub API allowance. With the busiest contributor in dashpay/platform
   tracked, a sync of that project used about twice the points; still a small
   part of the hourly limit.
+
+## Self-hosted runners
+
+**Runners** in the sidebar (in the drawer on a phone) shows the self-hosted
+GitHub Actions runners your projects use. It is there once PR Status has seen
+one; beside it is how many jobs wait for a runner, or else how many run.
+
+![The Runners view, with made-up runners](docs/screenshots/runners.png)
+
+- **Queues by label:** for each set of labels jobs ask for, how many jobs
+  wait and since when, how many run, and how long the jobs that started in
+  the last hour had waited. A wait over 10 minutes is marked.
+- **Waiting for a runner** and **Running:** the jobs themselves. Choose one to
+  open it on GitHub.
+- **Runners seen in jobs:** the machines your projects' jobs ran on in the
+  last 24 hours, counted from when PR Status started. Runners that take one
+  job and go, such as `host-light-1a2b3c`, count as one machine,
+  `host-light`. Jobs cannot show more than that: a machine without a job now
+  is unknown, not offline, and one that had no job is not listed.
+- **Registered runners:** every runner of the organization, busy, idle or
+  offline, in place of the machines above. GitHub gives this list only to an
+  organization admin whose token has the `admin:org` scope. PR Status never
+  asks for that scope and works without it; it shows the list when the token
+  it found already has it. "Sign in with GitHub" does not ask for it, so a
+  phone shows what jobs show.
+
+The runners are read every 5 minutes, and when you open the view or choose
+**Refresh runners**. PR Status only reads: it never changes a runner and never
+starts, stops or re-runs a job. One read makes at most 40 requests, so at most
+480 of the 5,000 an hour GitHub allows when you ask for no more; answers that
+did not change are free. With five
+projects one read reaches about 30 active workflow runs; the view says how many
+it has not read yet, and they come first in the next read. Reading stops while less than a fifth of the hour's requests is left.
 
 ## Projects and followed pull requests
 
@@ -1900,6 +1934,15 @@ fail with that message.
 open that part straight away, `?safeArea=portrait|landscape` fakes an
 iPhone's screen insets, and `?mockState=noProjects|githubError|loading|loadError`
 shows that state.
+
+`?view=runners` opens the Runners view, and
+`?runners=unavailable|listed|failed|error|empty|none` shows it in that state
+(`unavailable`, the default, is without the organization's runner list). To see
+what a real read finds and costs:
+
+```sh
+cargo run -p pr-status-viewer --example runners_dump -- owner/name > /dev/null
+```
 
 Decisions with the mock backend: `?view=decisions` opens Needs me, `?decision=D-12` opens a decision, `?epic=R-1` opens an epic of the roadmap, `?decisionsList=roadmap|goals|log|inbox` opens that list, `?decisionsDialog=new|newEpic|category|settings` opens that dialog, and `?decisionsState=signedOut|unreachable|empty|loading` starts the register in that state.
 

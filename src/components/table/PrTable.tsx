@@ -370,6 +370,8 @@ function emptyGuidance(view: View): string {
       return `Your open pull requests in ${view.repo}, and the ones you follow there, show up here.`;
     case "contributor":
       return `${view.login} has no open pull requests in the projects you track.`;
+    case "runners":
+      return "";
   }
 }
 

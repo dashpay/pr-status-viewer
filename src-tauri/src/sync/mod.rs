@@ -12,8 +12,10 @@
 //! this computer's T3 Code and, when one is set up, T3 Code on another
 //! computer, each with at most one read in flight. A request only sets a
 //! flag that the next cycle clears as it starts, so any number of requests
-//! made while a cycle runs collapse into exactly one follow-up cycle.
+//! made while a cycle runs collapse into exactly one follow-up cycle. The
+//! self-hosted runners are read in a loop of their own ([`runners`]).
 
+pub mod runners;
 pub mod source;
 
 #[cfg(test)]
@@ -34,6 +36,7 @@ use crate::error::{AppError, AppResult};
 use crate::feed::FeedSnapshot;
 use crate::github::decisions::{GhPrObserved, GhRef};
 use crate::github::roadmap::{GhCandidates, GhEpicIssues, GhItemState};
+use crate::github::runners::RunnerBook;
 use crate::github::types::{GhAccountKind, GhPrAuthor, GhProject};
 use crate::merge::{self, MergeInput, PostedSelfReview, ProjectInput};
 use crate::model::{
@@ -143,6 +146,10 @@ struct State<C> {
     /// soon as its PR no longer shows it as posted (a new head, or the gate
     /// moved past the step).
     self_reviews: Vec<PostedSelfReview>,
+    /// What was read of the self-hosted runners with the current client.
+    runners: RunnerBook,
+    /// No reads of the runners before this (GitHub's rate limit).
+    runners_paused_until: Option<Instant>,
 }
 
 pub struct Engine<G: GitHubConnector, F, E, S, T, R> {
@@ -162,6 +169,9 @@ pub struct Engine<G: GitHubConnector, F, E, S, T, R> {
     /// A full cycle was asked for and has not started yet.
     pending: AtomicBool,
     wake: Notify,
+    /// A read of the runners was asked for and has not started yet.
+    runners_pending: AtomicBool,
+    runners_wake: Notify,
 }
 
 impl<G, F, E, S, T, R> Engine<G, F, E, S, T, R>
@@ -220,9 +230,13 @@ where
                 sign_in_required: false,
                 config_error,
                 self_reviews: Vec::new(),
+                runners: RunnerBook::default(),
+                runners_paused_until: None,
             }),
             pending: AtomicBool::new(false),
             wake: Notify::new(),
+            runners_pending: AtomicBool::new(false),
+            runners_wake: Notify::new(),
         }
     }
 
@@ -237,6 +251,8 @@ where
 
     /// Runs forever. Spawn it once on the async runtime.
     pub async fn run(self: Arc<Self>) {
+        // Ends with this loop.
+        let _runners = runners::AbortOnDrop(tokio::spawn(Arc::clone(&self).runners_loop()));
         let mut next_github = Instant::now();
         let mut next_feed = Instant::now();
         loop {
@@ -502,11 +518,17 @@ where
                 return Err(e);
             }
         };
-        let mut st = self.lock();
-        st.client = Some(Arc::clone(&client));
-        st.auth = Some(auth);
-        st.viewer = Some(viewer);
-        st.sign_in_required = false;
+        {
+            let mut st = self.lock();
+            st.client = Some(Arc::clone(&client));
+            st.auth = Some(auth);
+            st.viewer = Some(viewer);
+            st.sign_in_required = false;
+            // Another token can see other runners.
+            st.runners = RunnerBook::default();
+            st.runners_paused_until = None;
+        }
+        self.request_runners();
         Ok(client)
     }
 
@@ -659,6 +681,7 @@ where
         snapshot.sign_in_required = st.sign_in_required;
         snapshot.github_auth = if st.sign_in_required { None } else { st.auth };
         snapshot.t3_remote = remote_status(st);
+        snapshot.runners = st.runners.view(&st.config.projects);
         snapshot
     }
 
@@ -715,6 +738,7 @@ where
         // Show the new project at once; its PRs follow with the sync.
         self.rebuild_and_emit();
         self.request_sync();
+        self.request_runners();
         Ok(config)
     }
 
@@ -1161,6 +1185,7 @@ where
                 st.viewer = None;
                 st.projects.clear();
                 st.self_reviews.clear();
+                st.runners = RunnerBook::default();
             }
             used
         };
@@ -1469,6 +1494,7 @@ fn note_source_error<C>(st: &mut State<C>, e: &AppError) -> Option<GithubAuth> {
             st.client = None;
             st.auth = None;
             st.viewer = None;
+            st.runners = RunnerBook::default();
             st.sign_in_required = true;
         }
         AppError::RateLimited { reset_at } => {

@@ -127,6 +127,8 @@ pub fn build_snapshot(input: MergeInput<'_>) -> Snapshot {
         // The sync engine knows about T3 Code on another computer; it sets
         // this afterwards.
         t3_remote: None,
+        // Read on their own schedule; the sync engine sets them afterwards.
+        runners: None,
         projects,
         github,
         feed: feed_health(now, feed, feed_status),
@@ -1328,6 +1330,7 @@ pub(crate) mod tests {
             "t3Available": true,
             "t3Remote": null,
             "githubAuth": null,
+            "runners": null,
             "viewer": {"login": "Me", "avatarUrl": null},
             "projects": [{
                 "repo": "o/r",

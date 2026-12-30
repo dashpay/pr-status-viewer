@@ -73,6 +73,14 @@ pub fn refresh(engine: EngineState<'_>) {
     engine.request_sync();
 }
 
+/// Reads the self-hosted runners again as soon as allowed (at most once per
+/// 15 s; asks in between are merged). The snapshot follows.
+#[tauri::command]
+pub async fn runners_refresh(engine: EngineState<'_>) -> Result<(), AppError> {
+    engine.user_asked_for_runners().await;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn add_project(engine: EngineState<'_>, input: String) -> Result<Config, AppError> {
     engine.add_project(&input).await

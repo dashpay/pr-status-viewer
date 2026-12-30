@@ -11,6 +11,7 @@ mod findings_query;
 mod parse;
 pub mod roadmap;
 mod rounds;
+pub mod runners;
 mod search;
 mod token;
 mod traits;
@@ -103,6 +104,8 @@ pub struct GitHubClient {
     /// The last-round findings of each PR. Shared by clones.
     findings: Arc<Mutex<FindingCache>>,
     usage: Arc<UsageCounters>,
+    /// The runner reads over REST, with the same token. Shared by clones.
+    runners: Arc<runners::RunnerReader<runners::rest::RestClient>>,
 }
 
 /// What this client's queries have cost so far, for diagnostics.
@@ -151,13 +154,27 @@ impl GitHubClient {
             .default_headers(headers)
             .build()
             .map_err(|e| AppError::Other(format!("could not set up the HTTP client: {e}")))?;
+        let rest = runners::rest::RestClient::new(Token(token.clone()), runners::REST_URL)?;
         Ok(Self {
             http,
             endpoint: endpoint.to_owned(),
             token: Token(token),
             findings: Arc::default(),
             usage: Arc::default(),
+            runners: Arc::new(runners::RunnerReader::new(rest)),
         })
+    }
+
+    /// Whether `other` signs in with the same token.
+    pub fn same_token(&self, other: &Self) -> bool {
+        self.token.0 == other.token.0
+    }
+
+    /// One read of the self-hosted runners the `projects` (`owner/name`)
+    /// use, over REST, GET only. Never fails: every problem is in the
+    /// answer.
+    pub async fn read_runners(&self, projects: &[String]) -> runners::RunnersRead {
+        self.runners.read(projects, chrono::Utc::now()).await
     }
 
     /// What this client's queries have cost so far.

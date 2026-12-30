@@ -4,6 +4,7 @@
 import { useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useApp } from "../../state/store";
 import { sameView, viewCounts, type View } from "../../lib/select";
+import { hasRunners, runnersCount } from "../../lib/runners";
 import { NO_AREA, NO_AREA_LABEL, areaCounts, areaVisible } from "../../lib/areas";
 import type { FeedHealth, ProjectSnapshot } from "../../types";
 import { Menu, MenuItem } from "../ui/Menu";
@@ -94,6 +95,7 @@ export function Sidebar({ onAddProject, onBrowse, onRemove, onClone, people, onD
               </li>
             );
           })}
+          <RunnersRow />
         </ul>
       </nav>
 
@@ -129,6 +131,28 @@ export function Sidebar({ onAddProject, onBrowse, onRemove, onClone, people, onD
       {snapshot && <FeedStatus feed={snapshot.feed} />}
       <T3RemoteLine />
     </aside>
+  );
+}
+
+/** "Runners", with "3 waiting" or "6 running". Only when the tracked projects use any, or while the view is open. */
+function RunnersRow() {
+  const runners = useApp((s) => s.snapshot?.runners);
+  const open = useApp((s) => s.view.kind === "runners");
+  const on = useApp((s) => s.view.kind === "runners" && s.decisionScreen == null);
+  const setView = useApp((s) => s.setView);
+  if (!hasRunners(runners) && !open) return null;
+  return (
+    <li className="nav-row">
+      <button
+        type="button"
+        className={`nav${on ? " on" : ""}`}
+        aria-current={on ? "page" : undefined}
+        onClick={() => setView({ kind: "runners" })}
+      >
+        <span className="nav-label">Runners</span>
+        <span className="n">{runnersCount(runners)}</span>
+      </button>
+    </li>
   );
 }
 

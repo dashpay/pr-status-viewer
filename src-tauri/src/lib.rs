@@ -171,6 +171,7 @@ pub fn run() {
             commands::get_snapshot,
             commands::get_config,
             commands::refresh,
+            commands::runners_refresh,
             commands::add_project,
             commands::remove_project,
             commands::follow_pr,

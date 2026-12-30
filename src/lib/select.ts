@@ -10,7 +10,9 @@ export type View =
   | { kind: "needsMe" }
   | { kind: "project"; repo: string }
   /** The open PRs of one tracked contributor, by GitHub login. */
-  | { kind: "contributor"; login: string };
+  | { kind: "contributor"; login: string }
+  /** The self-hosted runners the tracked projects use; not a list of PRs. */
+  | { kind: "runners" };
 
 /** GitHub logins are case-insensitive. */
 export function sameLogin(a: string, b: string): boolean {
@@ -46,6 +48,8 @@ export function matchesView(pr: PullRequest, view: View): boolean {
       return pr.repo === view.repo && isListed(pr);
     case "contributor":
       return sameLogin(pr.author, view.login);
+    case "runners":
+      return false;
   }
 }
 

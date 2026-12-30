@@ -1,0 +1,44 @@
+{
+  "total_count": 3,
+  "runners": [
+    {
+      "id": 11,
+      "name": "hostalpha-small-a1b2c3",
+      "os": "Linux",
+      "status": "online",
+      "busy": true,
+      "ephemeral": true,
+      "runner_group_id": 3,
+      "labels": [
+        { "id": 1, "name": "self-hosted", "type": "read-only" },
+        { "id": 2, "name": "Linux", "type": "read-only" },
+        { "id": 3, "name": "X64", "type": "read-only" },
+        { "id": 4, "name": "rocket-x64-small", "type": "custom" }
+      ]
+    },
+    {
+      "id": 12,
+      "name": "hostbeta-small-d4e5f6",
+      "os": "Linux",
+      "status": "online",
+      "busy": false,
+      "labels": [
+        { "id": 1, "name": "self-hosted", "type": "read-only" },
+        { "id": 2, "name": "Linux", "type": "read-only" },
+        { "id": 3, "name": "X64", "type": "read-only" },
+        { "id": 4, "name": "rocket-x64-small", "type": "custom" }
+      ]
+    },
+    {
+      "id": 13,
+      "name": "hostgamma-big-778899",
+      "os": "Linux",
+      "status": "offline",
+      "busy": false,
+      "labels": [
+        { "id": 1, "name": "self-hosted", "type": "read-only" },
+        { "id": 5, "name": "rocket-x64-big", "type": "custom" }
+      ]
+    }
+  ]
+}
