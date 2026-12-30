@@ -144,8 +144,35 @@ xcrun simctl launch booted org.dash.prstatus
 
 `npx tauri ios dev` runs it with live reload instead. On a phone the app has
 no "Run this PR" and does not read a local T3 Code, and you sign in with
-"Sign in with GitHub" (below). A build for a real iPhone also needs an Apple
-developer team set in Xcode.
+"Sign in with GitHub" (below), so build it with a client ID
+(`PR_STATUS_GITHUB_CLIENT_ID`). T3 Code on another computer works from the
+phone too ("Connect to T3 Code on another computer" at the end of the
+drawer): its approval page opens in a sign-in sheet inside the app, because
+iOS pauses an app while Safari is in front.
+
+The iPhone app has the app's own version. `tauri ios build` writes it into
+the project's `Info.plist`, and a test fails when the committed one, or
+`project.yml`, says another.
+
+For a real iPhone the build is signed. Your Apple ID must be added in Xcode
+(Settings, Accounts) and be in an Apple developer team, whose ID you pass
+when building; it is not in the repository. With the phone connected,
+unlocked and in Developer Mode:
+
+```sh
+APPLE_DEVELOPMENT_TEAM=<team id> PR_STATUS_GITHUB_CLIENT_ID=<client id> \
+  npx tauri ios build --target aarch64 --export-method debugging
+xcrun devicectl list devices                     # the phone's identifier
+xcrun devicectl device install app --device <identifier> \
+  "src-tauri/gen/apple/build/arm64/PR Status.ipa"
+git checkout src-tauri/gen/apple                 # the build writes the team into the project
+```
+
+Installing over the app keeps its sign-ins and settings; deleting it first
+loses them.
+
+After changing `src-tauri/gen/apple/project.yml`, run `xcodegen generate` in
+that folder and commit what it writes.
 
 ## Signing in to GitHub
 
@@ -174,7 +201,9 @@ offered on a desktop, on the signed-out screen and in the command palette.
    pull requests.
 
 The sign-in asks for the `repo` scope, because the app merges and comments as
-you. It is kept in the system keychain (service `org.dash.prstatus`, account
+you. It does not ask for `read:org`, without which GitHub does not name the
+teams asked to review a pull request: such a team shows as "a team". A
+GitHub CLI token has that scope, so there teams have their names. It is kept in the system keychain (service `org.dash.prstatus`, account
 `github`), never in the config file. **Sign out of GitHub** in the command
 palette deletes it; on a desktop the app then goes back to the GitHub CLI's
 sign-in if there is one.
@@ -456,6 +485,11 @@ their open pull requests across your projects, with the same columns, filters
 and detail as your own. Switch between "Mine" and the people you track from
 the same menu, or from the command palette; "Stop tracking" is in that menu
 while the person's view is showing.
+
+"All" in the same menu puts everyone together in one list: your own pull
+requests, the ones you follow, and those of everyone you track. Pull requests
+by people you do not track are not in it. On a phone it is at the top of
+"People" in the drawer.
 
 - Your own lists do not change: Mine, Following, the project lists and the
   sidebar counts stay yours. A tracked person's pull request appears in Needs
@@ -1979,7 +2013,8 @@ for 14 days.
 To make a release, set the same `version` in `src-tauri/tauri.conf.json`
 and in `crates/decisions-service/Cargo.toml` (the service is released with
 the app; run `cargo check -p decisions-service` so `Cargo.lock` follows),
-merge it, then push a matching tag:
+and in the iPhone project (`Info.plist` and `project.yml` in
+`src-tauri/gen/apple/`, held to it by a test), merge it, then push a matching tag:
 
 ```sh
 git tag v0.2.0

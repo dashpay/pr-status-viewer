@@ -231,6 +231,7 @@ describe("CommandPalette", () => {
       await togglePalette(user);
       for (const name of [
         "Show mine",
+        "Show all pull requests",
         "Show OrbitWren's pull requests",
         "Show tidepools' pull requests",
         "Track contributor…",
@@ -247,6 +248,10 @@ describe("CommandPalette", () => {
       await togglePalette(user);
       await user.keyboard("show mine{Enter}");
       expect(store.getState().view).toEqual({ kind: "mine" });
+
+      await togglePalette(user);
+      await user.keyboard("show all pull{Enter}");
+      expect(store.getState().view).toEqual({ kind: "all" });
     });
 
     it("opens the Track contributor dialog", async () => {

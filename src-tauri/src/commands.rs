@@ -260,7 +260,8 @@ impl T3SignIns {
 }
 
 /// Signs in to T3 Code at `url` on another computer: opens its approval
-/// page in the browser and waits (up to 10 minutes) for the user. Saves the
+/// page in the browser (on an iPhone, in a sign-in sheet inside the app:
+/// `sign_in_sheet`) and waits (up to 10 minutes) for the user. Saves the
 /// address only when the sign-in is one PR Status keeps: read-only, or (on
 /// a desktop) a level that can start threads, never Full access.
 #[tauri::command]
@@ -270,16 +271,35 @@ pub async fn t3_remote_connect(
     sign_ins: State<'_, T3SignIns>,
     url: String,
 ) -> Result<Config, AppError> {
-    use tauri_plugin_opener::OpenerExt;
     let (id, stopped) = sign_ins.start();
-    let open: OpenBrowser = Box::new(move |link: &str| {
+    let result = engine
+        .t3_remote_connect(&url, approval_page_opener(app), stopped)
+        .await;
+    #[cfg(target_os = "ios")]
+    crate::sign_in_sheet::close();
+    sign_ins.finish(id);
+    result
+}
+
+/// Opens the approval page in the user's browser.
+#[cfg(not(target_os = "ios"))]
+fn approval_page_opener(app: tauri::AppHandle) -> OpenBrowser {
+    use tauri_plugin_opener::OpenerExt;
+    Box::new(move |link: &str| {
         app.opener()
             .open_url(link, None::<&str>)
             .map_err(|e| AppError::Other(format!("Could not open your browser: {e}")))
-    });
-    let result = engine.t3_remote_connect(&url, open, stopped).await;
-    sign_ins.finish(id);
-    result
+    })
+}
+
+/// Opens the approval page in the sign-in sheet; closing the sheet stops
+/// the sign-in.
+#[cfg(target_os = "ios")]
+fn approval_page_opener(app: tauri::AppHandle) -> OpenBrowser {
+    use tauri::Manager;
+    Box::new(move |link: &str| {
+        crate::sign_in_sheet::open(link, Box::new(move || app.state::<T3SignIns>().cancel()))
+    })
 }
 
 /// Stops a sign-in that waits for the user's approval.

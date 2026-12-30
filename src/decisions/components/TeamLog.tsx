@@ -1,12 +1,14 @@
 // The team log: every decision anyone took, newest first: the question, the
 // answer, the reason, who and when. Filters by person, project, area, date
-// range and text; "Show more" pages back. A local decision appears only
+// range and text (on a phone all but the text are behind "More filters", so
+// that they do not fill the screen); "Show more" pages back. A local decision appears only
 // for its own decider, with its tag.
 
 import { useEffect, useId, useRef, useState } from "react";
 import { NO_LOG_FILTERS, useDecisions, type LogFilters } from "../state/store";
 import type { LogEntry } from "../types";
 import { exactLocal, relativeAgo } from "../../lib/format";
+import { useIsPhone } from "../../lib/layout";
 import { useNow } from "../../lib/useNow";
 import { useOpenDecision } from "../useNav";
 import { isLocal, isRestricted } from "../lib/text";
@@ -36,6 +38,10 @@ export function TeamLog() {
   const now = useNow();
   const [filters, setFilters] = useState<LogFilters>(log.filters);
   const first = useRef(true);
+  const isPhone = useIsPhone();
+  // Filters already in use are never hidden.
+  const [showAll, setShowAll] = useState(() => Object.entries(log.filters).some(([key, v]) => key !== "text" && v.trim() !== ""));
+  const allFilters = !isPhone || showAll;
 
   // The first visit reads the log; later edits of the filters wait for typing to pause.
   useEffect(() => {
@@ -56,11 +62,20 @@ export function TeamLog() {
     <section className="dl-screen" aria-label="Team log" onKeyDown={onRowKeys}>
       <form className="dl-filters" role="search" aria-label="Filter the team log" onSubmit={(e) => e.preventDefault()}>
         <FilterField label="Search" value={filters.text} onChange={set("text")} placeholder="Words in the question or answer" wide />
-        <FilterField label="Person" value={filters.person} onChange={set("person")} placeholder="GitHub login" />
-        <FilterField label="Project" value={filters.project} onChange={set("project")} placeholder="owner/name" />
-        <FilterField label="Area" value={filters.area} onChange={set("area")} placeholder="sdk" />
-        <FilterField label="From" value={filters.from} onChange={set("from")} type="date" />
-        <FilterField label="To" value={filters.to} onChange={set("to")} type="date" />
+        {isPhone && (
+          <button type="button" className="btn dl-filters__more" aria-expanded={showAll} onClick={() => setShowAll((on) => !on)}>
+            {showAll ? "Fewer filters" : "More filters"}
+          </button>
+        )}
+        {allFilters && (
+          <>
+            <FilterField label="Person" value={filters.person} onChange={set("person")} placeholder="GitHub login" />
+            <FilterField label="Project" value={filters.project} onChange={set("project")} placeholder="owner/name" />
+            <FilterField label="Area" value={filters.area} onChange={set("area")} placeholder="sdk" />
+            <FilterField label="From" value={filters.from} onChange={set("from")} type="date" />
+            <FilterField label="To" value={filters.to} onChange={set("to")} type="date" />
+          </>
+        )}
         {filtered && (
           <button type="button" className="btn ghost dl-filters__clear" onClick={() => setFilters(NO_LOG_FILTERS)}>
             Clear filters

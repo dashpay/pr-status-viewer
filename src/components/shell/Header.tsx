@@ -16,6 +16,8 @@ export function viewTitle(view: View): string {
   switch (view.kind) {
     case "mine":
       return "Mine";
+    case "all":
+      return "All";
     case "following":
       return "Following";
     case "needsMe":
@@ -39,9 +41,11 @@ export function Header({ runStatusRef }: { runStatusRef?: Ref<HTMLButtonElement>
       : undefined,
   );
 
-  const contributorOpen = useApp((s) =>
-    s.view.kind === "contributor" && !s.decisionScreen ? contributorCount(viewCounts(s.snapshot), s.view.login) : null,
-  );
+  const peopleOpen = useApp((s) => {
+    if (s.decisionScreen) return null;
+    if (s.view.kind === "all") return s.snapshot && viewCounts(s.snapshot).all;
+    return s.view.kind === "contributor" ? contributorCount(viewCounts(s.snapshot), s.view.login) : null;
+  });
   const title = decisionScreen ? screenTitle(decisionScreen) : viewTitle(view);
 
   return (
@@ -50,7 +54,7 @@ export function Header({ runStatusRef }: { runStatusRef?: Ref<HTMLButtonElement>
         {title}
       </h1>
       {project && <span className="header-sub dim">{project.openCount} open</span>}
-      {contributorOpen != null && <span className="header-sub dim">{contributorOpen} open</span>}
+      {peopleOpen != null && <span className="header-sub dim">{peopleOpen} open</span>}
       <span className="header-sp" />
       <PeopleSwitcher />
       {canRun && <RunStatus ref={runStatusRef} />}

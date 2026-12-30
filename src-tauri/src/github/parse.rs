@@ -73,6 +73,9 @@ impl QueryCost for serde_json::Map<String, Value> {
 #[derive(Debug)]
 pub(crate) enum Failure {
     TooCostly(String),
+    /// The token has no scope that a field of the query needs. The caller
+    /// can ask again without that field.
+    MissingScope(String),
     App(AppError),
 }
 
@@ -89,6 +92,7 @@ impl From<Failure> for AppError {
             Failure::TooCostly(msg) => {
                 AppError::Other(format!("GitHub could not answer the query: {msg}"))
             }
+            Failure::MissingScope(msg) => AppError::Other(msg),
         }
     }
 }
@@ -213,10 +217,20 @@ fn classify_errors(errors: &[GqlError]) -> Failure {
     {
         return AppError::NotFound(e.message.clone()).into();
     }
+    if let Some(e) = missing_scope(errors) {
+        return Failure::MissingScope(e.message.clone());
+    }
     if errors.iter().any(is_cost_error) {
         return Failure::TooCostly(first.message.clone());
     }
     AppError::Other(first.message.clone()).into()
+}
+
+/// The error that says the token has no scope a field needs, if there is one.
+pub(crate) fn missing_scope(errors: &[GqlError]) -> Option<&GqlError> {
+    errors
+        .iter()
+        .find(|e| e.kind.as_deref() == Some("INSUFFICIENT_SCOPES"))
 }
 
 fn is_cost_error(e: &GqlError) -> bool {
@@ -563,15 +577,21 @@ pub(crate) struct ReviewRequestNode {
     requested_reviewer: Option<RequestedReviewer>,
 }
 
+/// A team asked to review whose name the token may not read.
+const UNNAMED_TEAM: &str = "a team";
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "__typename")]
 pub(crate) enum RequestedReviewer {
     User(Actor),
     Bot(Actor),
     Mannequin(Actor),
+    /// Without its name when the token cannot read teams (`read:org`).
     Team {
-        slug: String,
-        organization: Org,
+        #[serde(default)]
+        slug: Option<String>,
+        #[serde(default)]
+        organization: Option<Org>,
     },
     #[serde(other)]
     Unknown,
@@ -919,7 +939,7 @@ pub(crate) fn interpret_squash_merge(
         Err(Failure::App(AppError::Network(m))) => Err(AppError::Network(format!(
             "{m}. The merge may have gone through; check the pull request on GitHub before trying again."
         ))),
-        Err(Failure::App(AppError::Other(m))) => Err(merge_refused(&m)),
+        Err(Failure::App(AppError::Other(m)) | Failure::MissingScope(m)) => Err(merge_refused(&m)),
         Err(Failure::App(e)) => Err(e),
     }
 }
@@ -1027,9 +1047,9 @@ pub(crate) fn interpret_posted_comment(
         Err(Failure::App(AppError::Network(m))) => Err(AppError::Network(format!(
             "{m}. The comment may have been posted; check the pull request on GitHub before trying again."
         ))),
-        Err(Failure::App(AppError::Other(m))) => Err(AppError::Other(format!(
-            "GitHub did not post the comment: {m}"
-        ))),
+        Err(Failure::App(AppError::Other(m)) | Failure::MissingScope(m)) => Err(AppError::Other(
+            format!("GitHub did not post the comment: {m}"),
+        )),
         Err(Failure::App(e)) => Err(e),
     }
 }
@@ -1299,7 +1319,10 @@ pub(crate) fn pr_from_node(node: PrNode, repo: &str) -> (GhPullRequest, PrThread
                 is_bot: true,
             }),
             RequestedReviewer::Team { slug, organization } => Some(GhReviewer {
-                login: format!("{}/{slug}", organization.login),
+                login: match (organization, slug) {
+                    (Some(org), Some(slug)) => format!("{}/{slug}", org.login),
+                    _ => UNNAMED_TEAM.to_owned(),
+                },
                 avatar_url: None,
                 is_bot: false,
             }),
@@ -1503,6 +1526,7 @@ mod tests {
             Ok(g) => g,
             Err(Failure::App(e)) => panic!("{name}: {e}"),
             Err(Failure::TooCostly(m)) => panic!("{name}: too costly: {m}"),
+            Err(Failure::MissingScope(m)) => panic!("{name}: missing scope: {m}"),
         }
     }
 
@@ -2051,6 +2075,35 @@ mod tests {
         assert!(
             matches!(e, AppError::RateLimited { ref reset_at } if reset_at == "2026-11-22T12:01:00Z")
         );
+    }
+
+    #[test]
+    fn a_missing_scope_is_told_apart_from_other_errors() {
+        let body = r#"{"data":null,"errors":[{"type":"INSUFFICIENT_SCOPES","message":"Your token has not been granted the required scopes to execute this query. The 'slug' field requires one of the following scopes: ['read:org', 'read:discussion'], but your token has only been granted the: ['repo'] scopes."}]}"#;
+        let failure = interpret::<ViewerData>(200, RateHeaders::default(), body.as_bytes(), now())
+            .unwrap_err();
+        assert!(matches!(failure, Failure::MissingScope(ref m) if m.contains("read:org")));
+    }
+
+    #[test]
+    fn a_team_the_token_cannot_name_is_still_a_reviewer() {
+        let mut body: Value = serde_json::from_slice(&fixture("mine.json")).unwrap();
+        let team = body
+            .pointer_mut("/data/search/nodes/3/reviewRequests/nodes/0/requestedReviewer")
+            .unwrap();
+        *team = serde_json::json!({ "__typename": "Team" });
+        let resp: Gql<MineData> = interpret(
+            200,
+            RateHeaders::default(),
+            body.to_string().as_bytes(),
+            now(),
+        )
+        .unwrap();
+        let page = parse_mine_page(resp, "dashpay/platform").unwrap();
+        let pr = page.prs.iter().find(|pr| pr.number == 6002).unwrap();
+        let asked = &pr.review_requests[0];
+        assert_eq!(asked.login, "a team");
+        assert!(!asked.is_bot);
     }
 
     #[test]

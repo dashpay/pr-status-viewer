@@ -1,10 +1,10 @@
-// The header's person switcher: whose pull requests are in view ("Mine", or
-// a tracked contributor), with a menu to switch, track someone new, or stop
-// tracking the contributor whose view is showing.
+// The header's person switcher: whose pull requests are in view ("Mine",
+// "All", or a tracked contributor), with a menu to switch, track someone new,
+// or stop tracking the contributor whose view is showing.
 import { useRef, useState } from "react";
 import { errorMessage, useApp } from "../../state/store";
 import { contributorCount, sameLogin, viewCounts } from "../../lib/select";
-import { openPullRequests } from "../../lib/people";
+import { openPullRequests, possessive } from "../../lib/people";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { TrackContributorDialog } from "./TrackContributorDialog";
 import "./People.css";
@@ -24,7 +24,9 @@ export function PeopleSwitcher() {
 
   // Following, Needs me and the projects are the user's own lists: still "Mine".
   const current = view.kind === "contributor" ? view.login : null;
-  const label = current ?? "Mine";
+  const all = view.kind === "all";
+  const label = current ?? (all ? "All" : "Mine");
+  const showing = current ? `${possessive(current)} pull requests` : all ? "everyone's pull requests" : "your pull requests";
   const counts = viewCounts(snapshot);
 
   const choose = (action: () => void) => {
@@ -48,11 +50,11 @@ export function PeopleSwitcher() {
       <button
         ref={button}
         type="button"
-        className={`people-switch${current ? " other" : ""}`}
+        className={`people-switch${current || all ? " other" : ""}`}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         aria-label={`Whose pull requests: ${label}`}
-        title={current ? `Showing ${label}'s pull requests` : "Showing your pull requests"}
+        title={`Showing ${showing}`}
         onClick={() => {
           setError(null);
           setMenuOpen((o) => !o);
@@ -85,8 +87,15 @@ export function PeopleSwitcher() {
             if (refocus) button.current?.focus();
           }}
         >
-          <MenuItem checked={current === null} onSelect={() => choose(() => setView({ kind: "mine" }))}>
+          <MenuItem checked={current === null && !all} onSelect={() => choose(() => setView({ kind: "mine" }))}>
             <PersonRow name="Mine" count={counts.mine} />
+          </MenuItem>
+          <MenuItem
+            checked={all}
+            title="Yours, the ones you follow and those of everyone you track"
+            onSelect={() => choose(() => setView({ kind: "all" }))}
+          >
+            <PersonRow name="All" count={counts.all} />
           </MenuItem>
           {contributors.map((login) => (
             <MenuItem

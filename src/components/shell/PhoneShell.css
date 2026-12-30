@@ -150,7 +150,7 @@
   width: calc(var(--phone-drawer-width) + var(--safe-left));
   display: flex;
   flex-direction: column;
-  padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
+  padding: 0 0 var(--safe-bottom) var(--safe-left);
   background: var(--card);
   box-shadow: 8px 0 32px color-mix(in srgb, #000 18%, transparent);
   transform: translateX(-100%);
@@ -160,13 +160,18 @@
   -webkit-overflow-scrolling: touch;
 }
 .phone-drawer-layer.open .phone-drawer { transform: none; }
+/* Stays while the views scroll under it, so nothing runs into the status bar and Close is always there. */
 .phone-drawer__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: var(--phone-bar);
-  padding: 0 4px 0 var(--phone-gutter);
+  min-height: calc(var(--phone-bar) + var(--safe-top));
+  padding: var(--safe-top) 4px 0 var(--phone-gutter);
+  background: var(--card);
 }
 .phone-drawer__app { font-size: 16px; font-weight: 650; }
 

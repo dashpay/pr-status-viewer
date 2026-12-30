@@ -288,6 +288,8 @@ pub fn refusal_of(scope: &str) -> Option<&'static str> {
         Some(Access::ReadOnly) => None,
         Some(Access::StartThreads) if cfg!(mobile) => Some(MSG_READ_ONLY_NEEDED),
         Some(Access::StartThreads) => None,
+        // A phone offers no other level, so it names none.
+        None if cfg!(mobile) => Some(MSG_READ_ONLY_NEEDED),
         None => Some(MSG_ACCESS_NOT_KEPT),
     }
 }
