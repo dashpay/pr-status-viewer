@@ -17,6 +17,7 @@ use crate::error::{AppError, AppResult};
 use crate::feed::FeedSnapshot;
 use crate::github::decisions::{GhPrLife, GhPrObserved, GhRef};
 use crate::github::roadmap::{GhCandidate, GhCandidates, GhEpicIssue, GhEpicIssues, GhItemState};
+use crate::github::runners::{FoundJobs, ProjectJobs, RunnersRead};
 use crate::github::types::{
     GhAccount, GhAccountKind, GhComment, GhHygiene, GhMergeCheck, GhMergeFacts, GhMergeable,
     GhPrAuthor, GhProject, GhPullRequest, GhSelfReviewCheck,
@@ -132,6 +133,16 @@ struct GitHubWorld {
     /// GitHub refuses the app's sign-in (revoked): project fetches by a
     /// client built from it fail with 401.
     refuse_app: std::sync::atomic::AtomicBool,
+    /// What a runner read answers with; unset: every project read, no jobs.
+    runner_read: Mutex<Option<RunnersRead>>,
+    /// The projects each runner read was asked for.
+    runner_reads: Mutex<Vec<Vec<String>>>,
+    /// Each runner read takes this long.
+    runner_delay: Mutex<Duration>,
+    /// The next runner reads fall over.
+    runner_panic: std::sync::atomic::AtomicBool,
+    /// The next client `connect` builds has another token than the last.
+    token_changed: std::sync::atomic::AtomicBool,
 }
 
 impl GitHubWorld {
@@ -214,6 +225,14 @@ impl GitHubWorld {
 
     fn account_calls(&self) -> usize {
         self.account_calls.load(Ordering::SeqCst)
+    }
+
+    fn runner_reads(&self) -> usize {
+        self.runner_reads.lock().unwrap().len()
+    }
+
+    fn set_runner_read(&self, read: RunnersRead) {
+        *self.runner_read.lock().unwrap() = Some(read);
     }
 }
 
@@ -543,6 +562,26 @@ impl GitHubApi for FakeClient {
                 "https://github.com/x/y/issues/1#c-{subject_id}"
             ))),
         }
+    }
+
+    fn same_token(&self, _other: &Self) -> bool {
+        !self.0.token_changed.swap(false, Ordering::SeqCst)
+    }
+
+    async fn read_runners(&self, projects: &[String]) -> RunnersRead {
+        // Not counted in `calls`: those are the PR sync's.
+        self.0.runner_reads.lock().unwrap().push(projects.to_vec());
+        let delay = *self.0.runner_delay.lock().unwrap();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        if self.0.runner_panic.load(Ordering::SeqCst) {
+            panic!("the runner reader fell over");
+        }
+        let read = self.0.runner_read.lock().unwrap().clone();
+        read.unwrap_or_else(|| {
+            runners_read(projects.iter().map(|p| (p.as_str(), jobs(&[]))).collect())
+        })
     }
 }
 
@@ -925,6 +964,7 @@ fn fake_merge(input: MergeInput<'_>) -> Snapshot {
         github_auth: None,
         t3_available: input.t3.is_some(),
         t3_remote: None,
+        runners: None,
         viewer: input.viewer.clone(),
         projects: input
             .projects
@@ -3236,4 +3276,249 @@ async fn a_comment_goes_on_the_node_github_names_and_nowhere_when_there_is_none(
     assert_eq!(h.gh.posted.lock().unwrap().len(), 1);
     // The self-review's own record of comments is not touched.
     assert!(h.gh.comments().is_empty());
+}
+
+// ---- Self-hosted runners ----
+
+/// A project's queued self-hosted jobs, by id.
+fn jobs(found: &[(&str, u64)]) -> ProjectJobs {
+    ProjectJobs::Read(FoundJobs {
+        jobs: found
+            .iter()
+            .map(|(repo, id)| crate::model::RunnerJob {
+                repo: (*repo).into(),
+                job_id: *id,
+                name: "Build".into(),
+                workflow: "Tests".into(),
+                state: crate::model::RunnerJobState::Queued,
+                labels: vec!["self-hosted".into()],
+                runner_name: None,
+                queued_at: None,
+                started_at: None,
+                url: String::new(),
+                head_branch: None,
+                pr_number: None,
+            })
+            .collect(),
+        ..FoundJobs::default()
+    })
+}
+
+fn runners_read(projects: Vec<(&str, ProjectJobs)>) -> RunnersRead {
+    RunnersRead {
+        projects: projects
+            .into_iter()
+            .map(|(repo, outcome)| (repo.to_owned(), outcome))
+            .collect(),
+        orgs: vec![],
+        rate_limited_until: None,
+        unreachable: false,
+        calls: 3,
+        not_modified: 0,
+    }
+}
+
+fn job_ids(snapshot: &Snapshot) -> Vec<u64> {
+    let runners = snapshot.runners.as_ref();
+    runners.map_or_else(Vec::new, |r| r.jobs.iter().map(|j| j.job_id).collect())
+}
+
+/// An engine that tracks acme/app, whose runner read finds job 7.
+fn runner_harness() -> Harness {
+    let h = Harness::new(&["acme/app"], &[]);
+    h.gh.set_runner_read(runners_read(vec![("acme/app", jobs(&[("acme/app", 7)]))]));
+    h
+}
+
+#[tokio::test(start_paused = true)]
+async fn runners_are_read_after_connecting_and_every_five_minutes() {
+    let h = runner_harness();
+    let _run = h.start();
+    wait(1).await;
+    assert_eq!(*h.gh.runner_reads.lock().unwrap(), vec![vec!["acme/app"]]);
+    assert_eq!(job_ids(&h.snapshot()), vec![7]);
+    wait(290).await;
+    assert_eq!(h.gh.runner_reads(), 1);
+    wait(20).await;
+    assert_eq!(h.gh.runner_reads(), 2);
+    wait(300).await;
+    assert_eq!(h.gh.runner_reads(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn asks_to_read_the_runners_are_spaced_and_merged() {
+    let h = runner_harness();
+    let _run = h.start();
+    wait(1).await;
+    for _ in 0..5 {
+        h.engine.request_runners();
+    }
+    wait(5).await;
+    assert_eq!(h.gh.runner_reads(), 1, "not within 15 s of the last read");
+    h.engine.request_runners();
+    wait(10).await;
+    assert_eq!(h.gh.runner_reads(), 2, "all the asks make one read");
+    wait(30).await;
+    assert_eq!(h.gh.runner_reads(), 2);
+    // Well after the last read: at once.
+    h.engine.request_runners();
+    wait(1).await;
+    assert_eq!(h.gh.runner_reads(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_pr_sync_never_waits_on_the_runners() {
+    let h = runner_harness();
+    h.gh.set_prs("acme/app", &[(1, "alice")]);
+    *h.gh.runner_delay.lock().unwrap() = Duration::from_secs(600);
+    let _run = h.start();
+    wait(1).await;
+    assert_eq!(h.events.syncing(), vec![true, false]);
+    assert_eq!(h.pr_numbers("acme/app"), vec![1]);
+    assert_eq!(h.snapshot().runners, None, "not read yet");
+    wait(90).await;
+    assert_eq!(h.gh.fetches(), 2, "the next sync ran on time");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_runner_read_leaves_github_alone() {
+    let h = runner_harness();
+    let _run = h.start();
+    wait(1).await;
+    let failed = ProjectJobs::Failed("GitHub could not be reached.".into());
+    h.gh.set_runner_read(runners_read(vec![("acme/app", failed)]));
+    h.engine.request_runners();
+    wait(20).await;
+    let snap = h.snapshot();
+    assert_eq!(job_ids(&snap), vec![7], "the last good jobs");
+    assert!(snap.runners.unwrap().error.is_some());
+    assert!(snap.github.ok);
+    assert!(!snap.sign_in_required);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rate_limited_runner_read_pauses_only_the_runners() {
+    let h = runner_harness();
+    let mut read = runners_read(vec![("acme/app", jobs(&[]))]);
+    read.rate_limited_until = Some(Utc::now() + chrono::Duration::minutes(12));
+    h.gh.set_runner_read(read);
+    let _run = h.start();
+    wait(1).await;
+    h.gh.set_runner_read(runners_read(vec![("acme/app", jobs(&[]))]));
+    h.engine.request_runners();
+    wait(620).await;
+    assert_eq!(h.gh.runner_reads(), 1, "paused until the reset");
+    assert_eq!(h.gh.fetches(), 7, "the PR sync goes on");
+    assert!(h.snapshot().github.ok);
+    wait(400).await;
+    assert_eq!(h.gh.runner_reads(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_runner_reads_while_signed_out() {
+    let h = runner_harness();
+    *h.gh.connect_fail.lock().unwrap() = Some(Fail::NotSignedIn);
+    let _run = h.start();
+    wait(1).await;
+    h.engine.request_runners();
+    wait(700).await;
+    assert_eq!(h.gh.runner_reads(), 0);
+
+    // Signed in: read at once with the new client.
+    *h.gh.connect_fail.lock().unwrap() = None;
+    h.engine.request_sync();
+    wait(1).await;
+    assert_eq!(job_ids(&h.snapshot()), vec![7]);
+
+    // The token is refused: what it showed goes with it.
+    h.gh.set_repo_fail("acme/app", Some(Fail::Unauthorized));
+    *h.gh.connect_fail.lock().unwrap() = Some(Fail::Unauthorized);
+    h.engine.request_sync();
+    wait(1).await;
+    assert!(h.snapshot().sign_in_required);
+    assert_eq!(h.snapshot().runners, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_runner_read_that_lands_after_the_sign_in_changed_is_dropped() {
+    let h = runner_harness();
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::App);
+    *h.gh.runner_delay.lock().unwrap() = Duration::from_secs(30);
+    let _run = h.start();
+    wait(1).await;
+    assert_eq!(h.gh.runner_reads(), 1);
+    h.gh.set_runner_read(runners_read(vec![("acme/app", jobs(&[("acme/app", 8)]))]));
+    h.engine.github_signed_in();
+    wait(31).await;
+    assert_eq!(h.snapshot().runners, None, "job 7 came with the old token");
+    wait(31).await;
+    assert_eq!(job_ids(&h.snapshot()), vec![8]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panicking_runner_read_harms_nothing() {
+    let h = runner_harness();
+    h.gh.runner_panic.store(true, Ordering::SeqCst);
+    let _run = h.start();
+    wait(1).await;
+    assert!(h.snapshot().github.ok);
+    h.gh.runner_panic.store(false, Ordering::SeqCst);
+    h.engine.request_runners();
+    wait(20).await;
+    assert_eq!(job_ids(&h.snapshot()), vec![7]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_gh_token_is_picked_up_when_the_runners_are_not_listed() {
+    let h = runner_harness();
+    *h.gh.auth.lock().unwrap() = Some(GithubAuth::Cli);
+    let mut read = runners_read(vec![("acme/app", jobs(&[("acme/app", 7)]))]);
+    let org = |list| crate::model::RunnerOrg {
+        login: "acme".into(),
+        list,
+        message: None,
+        runners: vec![],
+    };
+    let unavailable = org(crate::model::RunnerList::Unavailable);
+    read.orgs = vec![("acme".into(), Some(unavailable))];
+    h.gh.set_runner_read(read.clone());
+    let _run = h.start();
+    wait(20).await;
+    let fetches = h.gh.fetches();
+
+    // The same token: only the runners are read again.
+    h.engine.user_asked_for_runners().await;
+    wait(1).await;
+    assert_eq!(h.gh.runner_reads(), 2);
+    assert_eq!(h.gh.fetches(), fetches, "the client was kept");
+
+    // `gh` has another token: signed in with it, and read with it.
+    h.gh.token_changed.store(true, Ordering::SeqCst);
+    let listed = org(crate::model::RunnerList::Listed);
+    read.orgs = vec![("acme".into(), Some(listed.clone()))];
+    h.gh.set_runner_read(read);
+    h.engine.user_asked_for_runners().await;
+    wait(20).await;
+    assert_eq!(h.gh.fetches(), fetches + 1);
+    assert_eq!(h.snapshot().runners.unwrap().orgs, vec![listed]);
+
+    // Listed: `gh` is not asked again.
+    let connects = h.gh.connects.load(Ordering::SeqCst);
+    h.engine.user_asked_for_runners().await;
+    wait(20).await;
+    assert_eq!(h.gh.connects.load(Ordering::SeqCst), connects);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_runners_follow_the_tracked_projects() {
+    let h = Harness::new(&["acme/app", "acme/lib"], &[]);
+    h.gh.set_runner_read(runners_read(vec![
+        ("acme/app", jobs(&[("acme/app", 7)])),
+        ("acme/lib", jobs(&[("acme/lib", 8)])),
+    ]));
+    let _run = h.start();
+    wait(1).await;
+    assert_eq!(job_ids(&h.snapshot()), vec![7, 8]);
+    h.engine.remove_project("acme/lib").unwrap();
+    assert_eq!(job_ids(&h.snapshot()), vec![7]);
 }

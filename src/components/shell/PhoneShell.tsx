@@ -69,7 +69,7 @@ export function PhoneShell({ banner, children, onAddProject, onBrowse, onRemove,
   return (
     <div className="phone-shell">
       <TopBar drawerOpen={drawerOpen} drawerButton={drawerButton} onOpenDrawer={() => setDrawerOpen(true)} />
-      <main className="phone-main" aria-label={decisionScreen ? "Decisions" : "Pull requests"}>
+      <main className="phone-main" aria-label={decisionScreen ? "Decisions" : view.kind === "runners" ? "Runners" : "Pull requests"}>
         {banner}
         <div className="phone-scroll">{children}</div>
       </main>

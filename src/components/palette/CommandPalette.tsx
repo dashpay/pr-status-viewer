@@ -15,6 +15,7 @@ import { createdRecently } from "../../lib/filters";
 import { hasMod } from "../../lib/keys";
 import { useCanRun, useIsPhone } from "../../lib/layout";
 import { PLATFORM_LABEL, platformsFor } from "../../lib/run";
+import { hasRunners } from "../../lib/runners";
 import { selfReviewPaletteLabel } from "../../lib/selfReview";
 import { RunDialog } from "../run/RunDialog";
 import { CommandText, SelfReviewDialog } from "../table/SelfReviewDialog";
@@ -189,6 +190,18 @@ function Palette({ onRun, onSelfReview, onTrack, onSignOut }: PaletteProps) {
     { kind: "command", key: "go:mine", label: "Go to Mine", hint: "View", run: () => goTo({ kind: "mine" }) },
     { kind: "command", key: "go:following", label: "Go to Following", hint: "View", run: () => goTo({ kind: "following" }) },
     { kind: "command", key: "go:needsMe", label: "Go to Needs me", hint: "View", run: () => goTo({ kind: "needsMe" }) },
+    // Offered where the sidebar has it.
+    ...(hasRunners(snapshot?.runners)
+      ? [
+          {
+            kind: "command",
+            key: "go:runners",
+            label: "Go to Runners",
+            hint: "View",
+            run: () => goTo({ kind: "runners" }),
+          } satisfies Item,
+        ]
+      : []),
     ...decisionCommands.map<Item>((c) => ({
       kind: "command",
       key: c.key,

@@ -122,6 +122,32 @@ marker count, and a viewer link is kept only when it is on
 `dashpay.github.io` under that trait's viewer path, because the app opens it.
 Comments are read in the same cached follow-up as findings.
 
+Self-hosted runners (`github/runners/`, `sync/runners.rs`,
+`Snapshot::runners`): read over GitHub's REST API, GET only by
+construction (`rest.rs`: one `RestGet::get`, addresses only from `RestPath`:
+a project's runs, a run's jobs, `/users/{login}`,
+`/orgs/{org}/actions/runners`). Never call another Actions endpoint. Everyone
+gets what the jobs of the tracked projects' queued and in-progress runs show.
+An organization's own runner list needs `admin:org`: the app never asks for
+that scope and no text in the app says to get it. It asks for the list only
+when the token's `X-OAuth-Scopes` has the scope, or when the token does not say
+its scopes; a refusal is `RunnerList::Unavailable`, a normal state, asked again
+after an hour. Runner groups, labels and hosts change: never write one into the
+code. Whether a job is for a self-hosted runner is `is_self_hosted`: the group
+of the runner that took it (GitHub's own is "GitHub Actions"), and for a job
+that waits, what jobs with the same labels ran on, because GitHub's own runners
+can have any label. A read makes at most `MAX_CALLS` (40) requests, one after
+the other, with `If-None-Match` (a 304 is free), the runs never read or read
+longest ago first; it stops when less than a fifth of the hour's requests is
+left. `RunnerBook` (`book.rs`, pure) adds reads up: the last good jobs of a
+project that failed, the queues, the typical wait and the machines (24 hours,
+in memory). A machine without a job is unknown, never idle or offline. The
+engine reads in a loop of its own, every five minutes and when asked (at most
+every 15 s), and it never holds up the PR sync or touches its health. When the
+person asks and `gh`'s list was unavailable, `gh` is asked for its token again,
+and the client is replaced only when the token is another one. The UI shows
+queues, machines and their order as sent. Cost: `examples/runners_dump.rs`.
+
 Tracked contributors (`Config::contributors`): the snapshot also carries
 their open PRs in the tracked projects. They ride on the viewer's own search
 (`github/search.rs` builds it: repeated `author:` qualifiers are ORed, split
@@ -1982,6 +2008,7 @@ cargo clippy -p pr-status-viewer --target aarch64-apple-ios-sim -- -D warnings  
 npx tauri ios build --debug --target aarch64-sim   # the iPhone app, for the simulator
 cargo run -p pr-status-viewer --example snapshot_dump -- owner/name   # one real sync, printed as JSON
 cargo run -p pr-status-viewer --example run_smoke -- 'owner/name#N' --list   # what could be run for a PR (read-only)
+cargo run -p pr-status-viewer --example runners_dump -- owner/name   # two real runner reads (GET only); their cost on stderr
 cargo run -p decisions-core --example write_schemas     # regenerate schemas/*.schema.json
 cargo test -p decisions-register -p decisions-service   # the register's engine and its web service
 cargo run -p decisions-service -- serve                 # the decisions service on 127.0.0.1:8787 (see the README)

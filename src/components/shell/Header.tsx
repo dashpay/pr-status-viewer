@@ -24,6 +24,8 @@ export function viewTitle(view: View): string {
       return view.repo;
     case "contributor":
       return contributorTitle(view.login);
+    case "runners":
+      return "Runners";
   }
 }
 

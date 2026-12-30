@@ -132,10 +132,15 @@ export interface AppState {
    * waits on their decision needs them. Empty without decisions.
    */
   prDecisions: PrDecisions;
+  /** Why the last ask to read the self-hosted runners was refused; null when it was not. */
+  runnersError: string | null;
 
   /** Loads the first snapshot and config, then follows backend events. */
   init(): Promise<Unsubscribe>;
+  /** Starts a sync now. While the Runners view shows, reads the runners again too. */
   refresh(): Promise<void>;
+  /** Asks for a read of the self-hosted runners; the snapshot follows. Never rejects. */
+  refreshRunners(): Promise<void>;
   setView(view: View): void;
   setGroupBy(groupBy: GroupBy): void;
   setSortBy(sortBy: SortBy): void;
@@ -343,6 +348,7 @@ export function createAppStore(api: Api): AppStore {
       runPrefs: cleanRunPrefs(prefs.runPrefs),
       decisionScreen: null,
       prDecisions: NO_PR_DECISIONS,
+      runnersError: null,
 
       async init() {
         const unsubs = await Promise.all([
@@ -393,10 +399,20 @@ export function createAppStore(api: Api): AppStore {
       },
 
       async refresh() {
+        if (get().view.kind === "runners" && !get().decisionScreen) void get().refreshRunners();
         try {
           await api.refresh();
         } catch (e) {
           set({ loadError: errorMessage(e) });
+        }
+      },
+
+      async refreshRunners() {
+        try {
+          await api.refreshRunners();
+          set({ runnersError: null });
+        } catch (e) {
+          set({ runnersError: errorMessage(e) });
         }
       },
 
