@@ -145,7 +145,8 @@ xcrun simctl launch booted org.dash.prstatus
 `npx tauri ios dev` runs it with live reload instead. On a phone the app has
 no "Run this PR" and does not read a local T3 Code, and you sign in with
 "Sign in with GitHub" (below), so build it with a client ID
-(`PR_STATUS_GITHUB_CLIENT_ID`). T3 Code on another computer works from the
+(for an iPhone it goes after `--`, as below: Xcode drops the environment
+variable the desktop build reads). T3 Code on another computer works from the
 phone too ("Connect to T3 Code on another computer" at the end of the
 drawer): its approval page opens in a sign-in sheet inside the app, because
 iOS pauses an app while Safari is in front.
@@ -160,8 +161,9 @@ when building; it is not in the repository. With the phone connected,
 unlocked and in Developer Mode:
 
 ```sh
-APPLE_DEVELOPMENT_TEAM=<team id> PR_STATUS_GITHUB_CLIENT_ID=<client id> \
-  npx tauri ios build --target aarch64 --export-method debugging
+APPLE_DEVELOPMENT_TEAM=<team id> \
+  npx tauri ios build --target aarch64 --export-method debugging \
+  -- --config 'env.PR_STATUS_GITHUB_CLIENT_ID="<client id>"'
 xcrun devicectl list devices                     # the phone's identifier
 xcrun devicectl device install app --device <identifier> \
   "src-tauri/gen/apple/build/arm64/PR Status.ipa"
