@@ -191,7 +191,7 @@ export function applyStep(d: Decision, step: TogetherStep, who: Login, people: P
       const person = people.find((p) => same(p.login, step.login));
       if (has(parties(d), step.login)) throw new Refusal("invalid_input", `${step.login} is involved already.`, "login");
       if (!person) throw new Refusal("invalid_input", `${step.login} is not on the list of people who may sign in, so could not choose.`, "login");
-      const base = t ?? { colleagues: [], choices: [] };
+      const base = t ?? { colleagues: [], choices: [], textChangedAt: now };
       return { ...d, together: { ...base, colleagues: [...base.colleagues, { login: person.login, involvedAt: now }] } };
     }
     case "remove": {

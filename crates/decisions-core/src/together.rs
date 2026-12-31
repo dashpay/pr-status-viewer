@@ -59,8 +59,9 @@ pub struct Together {
     /// it final.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub override_asked: Option<OverrideAsked>,
-    /// When the question, why it matters or an option last changed. A grading
-    /// from before that did not read what the parties are choosing from.
+    /// When the question, why it matters or an option last changed, or when
+    /// the first colleague was involved if nothing did since. A grading from
+    /// before that may not have read what the parties are choosing from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_changed_at: Option<DateTime<Utc>>,
 }
@@ -718,7 +719,9 @@ impl Decision {
             colleagues: Vec::new(),
             choices: Vec::new(),
             override_asked: None,
-            text_changed_at: None,
+            // What changed before anybody was involved is not known, so a
+            // grading from before then supports no override.
+            text_changed_at: Some(now),
         });
         if together.colleagues.len() >= MAX_COLLEAGUES {
             return refused(format!(
@@ -1456,6 +1459,28 @@ mod tests {
             refused(step(&mut record, "ana", ask("B"), 11)),
             TogetherError::NoDeadlock
         );
+    }
+
+    #[test]
+    fn should_not_take_a_grading_from_before_anyone_was_involved() {
+        // The decider could have reworded an option after it.
+        let mut record = waiting();
+        let grading = grading_for(&record);
+        record.accept_grading(grading, at(10)).unwrap();
+        let mut reworded = option("A");
+        reworded.what_it_means = "Now with a pony.".to_owned();
+        record.edit_option(reworded, &login("sam"), at(11)).unwrap();
+        step(&mut record, "sam", involve("ana"), 12).unwrap();
+        step(&mut record, "sam", choose("A"), 13).unwrap();
+        step(&mut record, "ana", choose("B"), 13).unwrap();
+        assert_eq!(
+            refused(step(&mut record, "ana", ask("B"), 14)),
+            TogetherError::GradingIsStale
+        );
+        let mut again = grading_for(&record);
+        again.graded_at = at(15);
+        record.accept_grading(again, at(15)).unwrap();
+        step(&mut record, "ana", ask("B"), 16).unwrap();
     }
 
     #[test]

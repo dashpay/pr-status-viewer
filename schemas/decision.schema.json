@@ -1519,7 +1519,7 @@
           "description": "The override that was asked for, when one was and nothing it rests on has changed since. On an answered decision, the one that made it final."
         },
         "textChangedAt": {
-          "description": "When the question, why it matters or an option last changed. A grading from before that did not read what the parties are choosing from.",
+          "description": "When the question, why it matters or an option last changed, or when the first colleague was involved if nothing did since. A grading from before that may not have read what the parties are choosing from.",
           "format": "date-time",
           "type": [
             "string",

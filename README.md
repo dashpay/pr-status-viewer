@@ -593,7 +593,7 @@ Once a colleague is involved, nobody answers the decision alone, not even its de
 
 **An override** makes one of the chosen options final over the others. It needs:
 
-- a grading that is not out of date, whose pick is that option. A choice in somebody's own words has to be added as an option first, so that the grader weighs it.
+- a grading made since the first colleague was involved and not out of date, whose pick is that option. A choice in somebody's own words has to be added as an option first, so that the grader weighs it.
 - a party who asks for it, with a reason.
 - people of the override group who agree: one, or three when the CTO is one of those deciding and did not choose that option. Whoever asks does not count, and neither does anyone the override goes against.
 
