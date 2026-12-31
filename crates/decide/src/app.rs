@@ -21,9 +21,9 @@ use decisions_core::api::{
     ExpectationFilter, ExpectationView, FileDecisionRequest, FileDraftRequest,
     FileExpectationRequest, FindDecisionsQuery, ListDecisionsQuery, ListExpectationsQuery,
     ListOrder, ListQuestionsQuery, ListRoadmapRunsQuery, MoveExpectationRequest,
-    NotADecisionRequest, Page, QaCoverageQuery, QuestionFilter, ReadRoadmapQuery, RegradeRequest,
-    ReplaceRequest, RoadmapView, ScopeKind, StatusFilter, UpdateDecisionRequest, VersionQuery,
-    WithdrawRequest,
+    NotADecisionRequest, Page, QaCoverageQuery, QuestionFilter, ReadRoadmapQuery,
+    RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, ReplaceRequest, RoadmapView,
+    ScopeKind, StatusFilter, UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
 use decisions_core::decision::{DecisionOption, OptionSource, Visibility};
 use decisions_core::edit::FieldChange;
@@ -37,6 +37,7 @@ use decisions_core::ids::{
 use decisions_core::job::JobState;
 use decisions_core::limits::{DEFAULT_FIND_LIMIT, MAX_PAGE_SIZE};
 use decisions_core::link::{Direction, LinkTarget, NewLink, WorkBrief};
+use decisions_core::outcome::Answer;
 use decisions_core::port;
 use decisions_core::roadmap::runs::{QaCoverage, RunKind, RunScope};
 use decisions_core::roadmap::{Area, Epic, Item};
@@ -45,9 +46,9 @@ use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
 use crate::cli::{
-    CategoryCommand, Cli, Closing, Command, EpicCommand, ExampleKind, ExpectationCommand, Input,
-    Involving, LinkCommand, OptionCommand, OptionFields, QuestionCommand, RunCommand, SchemaKind,
-    Search, Show, TeamCommand, Where,
+    Answering, CategoryCommand, Cli, Closing, Command, EpicCommand, ExampleKind,
+    ExpectationCommand, Input, Involving, LinkCommand, OptionCommand, OptionFields,
+    QuestionCommand, RunCommand, SchemaKind, Search, Show, TeamCommand, Where,
 };
 use crate::guide::{GUIDE, example_filing};
 use crate::keys::{draft_key, expectation_key, filing_key};
@@ -272,6 +273,49 @@ pub(crate) fn close_receipt(view: &DecisionView) -> Output {
             "status": held.status.kind(),
             "version": held.version,
             "markedAsAgent": marked,
+            "link": link,
+            "decision": view,
+        }),
+    )
+}
+
+/// What recording a person's answer prints. As for closing, a missing mark
+/// is a warning after success.
+pub(crate) fn answer_receipt(recorded: &RecordOutcomeResponse) -> Output {
+    let view = &recorded.decision;
+    let held = &view.decision;
+    let (id, decider) = (&held.id, &held.decider);
+    let outcome = held.outcome.as_ref();
+    let marked = outcome.is_some_and(|outcome| outcome.recorded_by_agent.is_some());
+    let mark = if marked {
+        "It is marked as recorded by an agent, with what they wrote.".to_owned()
+    } else {
+        format!(
+            "Warning: the register did not mark it as recorded by an agent. Tell {decider} in your last message."
+        )
+    };
+    let waits = match recorded.actions.len() {
+        0 => "Nothing runs for this answer.".to_owned(),
+        1 => format!(
+            "1 action waits for {decider} to confirm in PR Status. Nothing runs until they do, so do not act as if the threads that wait were told."
+        ),
+        count => format!(
+            "{count} actions wait for {decider} to confirm in PR Status. Nothing runs until they do, so do not act as if the threads that wait were told."
+        ),
+    };
+    let link = render::answered_link(view);
+    Output::new(
+        format!(
+            "Recorded {decider}'s answer to {id}. Status: {}. {mark} {waits}\nPut this line in your last message, so {decider} knows what was recorded in their name:\n{link}",
+            render::status_words(&held.status)
+        ),
+        json!({
+            "recorded": true,
+            "id": id,
+            "status": held.status.kind(),
+            "version": held.version,
+            "markedAsAgent": marked,
+            "actionsWaiting": recorded.actions.len(),
             "link": link,
             "decision": view,
         }),
@@ -620,6 +664,7 @@ impl App {
                 };
                 self.comment(&id, &text, comment_kind(reply)).await
             }
+            Command::Answer { id, answer } => self.answer(&id, answer).await,
             Command::Withdraw { id, close } => self.close(&id, CloseAs::Withdrawn, close).await,
             Command::NotADecision { id, close } => {
                 self.close(&id, CloseAs::NotADecision, close).await
@@ -1572,6 +1617,47 @@ impl App {
             )));
         }
         Ok(())
+    }
+
+    /// `decide answer`: records the answer the person the tool works for
+    /// gave somewhere else, such as in a chat with the agent, on a decision
+    /// kept on this computer only, at the version that was read and with
+    /// the person's own words. A decision the team's service keeps (D- or
+    /// S-) is refused here, before anything is sent: other people read it
+    /// and wait on it, so only its decider answers it, in PR Status. The
+    /// register holds the same limit and marks the answer
+    /// (`Decision::record_outcome_by_agent`). What the answer plans waits
+    /// for the person's own confirmation.
+    pub async fn answer(&self, id: &DecisionId, answering: Answering) -> Outcome {
+        if id.store() != StoreKind::Local {
+            return Err(Failure::bad_input(format!(
+                "`decide answer` records an answer only on a decision kept on this computer only, such as L-3. {id} is kept in the team's register, where other people read it and wait on it: only its decider can answer it, in PR Status. Nothing was sent."
+            )));
+        }
+        let answer = match (answering.what.option, answering.what.other) {
+            (Some(option), None) => Answer::option(option),
+            (None, Some(text)) => Answer::Other { text },
+            _ => {
+                return Err(Failure::bad_input(
+                    "Give the answer as --option <ID> or as --other \"<their words>\", not both.",
+                ));
+            }
+        };
+        let hub = self.hub().await?;
+        let recorded = hub
+            .record_outcome(
+                id,
+                RecordOutcomeRequest {
+                    expected_version: answering.version.get(),
+                    answer,
+                    note: answering.note,
+                    person_said: Some(answering.person_said),
+                    thread: self.thread(),
+                    trusted_grading: false,
+                },
+            )
+            .await?;
+        Ok(answer_receipt(&recorded))
     }
 
     /// `decide withdraw`, `decide not-a-decision` and `decide replace`:

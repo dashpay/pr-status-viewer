@@ -18,7 +18,7 @@ use decisions_core::filing::NewDecision;
 use decisions_core::grading::GradingDepth;
 use decisions_core::ids::{DecisionId, DeviceId, StoreKind};
 use decisions_core::link::{LinkTarget, NewLink, PullRequestState};
-use decisions_core::moving::{StaysBehind, team_filing};
+use decisions_core::moving::{StaysBehind, service_filing, team_filing};
 use decisions_core::outcome::Answer;
 use decisions_core::port::Method;
 use decisions_core::status::{Status, StatusKind};
@@ -134,8 +134,8 @@ fn should_hand_out_futures_that_can_move_between_threads(hub: &Hub) {
     sendable(hub.read(&id));
     sendable(hub.file(file_request("x", filing_for("sam"))));
     sendable(hub.move_to_team(&id, 1, Visibility::Team));
-    sendable(hub.move_to_team_by_agent(&id, 1, AgentMove::default()));
-    sendable(hub.preview_move_to_team(&id));
+    sendable(hub.move_to_team_by_agent(&id, 1, as_agent()));
+    sendable(hub.preview_move(&id, Visibility::Team));
     sendable(hub.list_jobs(true));
     sendable(hub.list_actions(true));
     sendable(hub.flush());
@@ -1496,6 +1496,8 @@ async fn should_answer_and_run_work_in_the_store_each_thing_belongs_to() {
                     expected_version: held.version,
                     answer: Answer::option(option_id("A")),
                     note: Some("Go ahead.".to_owned()),
+                    person_said: None,
+                    thread: None,
                     trusted_grading: false,
                 },
             )
@@ -1563,7 +1565,7 @@ async fn should_answer_and_run_work_in_the_store_each_thing_belongs_to() {
 }
 
 #[tokio::test]
-async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
+async fn should_let_a_tool_for_agents_file_and_answer_nothing_without_its_persons_words() {
     let service = TestService::new(&["sam"]);
     let hub = hub_of(&service, "sam", DeviceKind::Agent);
     for (name, filing) in [
@@ -1579,13 +1581,31 @@ async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
                     expected_version: graded.decision.version,
                     answer: Answer::option(option_id("A")),
                     note: None,
+                    person_said: None,
+                    thread: None,
                     trusted_grading: false,
                 },
             )
             .await
             .unwrap_err());
-        assert_eq!(error.code, ErrorCode::NotAllowed, "{id}");
-        assert!(error.message.starts_with("An agent's token cannot"), "{id}");
+        match id.store() {
+            // A decision other people read is never an agent's to answer.
+            StoreKind::Service => {
+                assert_eq!(error.code, ErrorCode::NotAllowed, "{id}");
+                assert!(
+                    error
+                        .message
+                        .starts_with("An agent can record an answer only on a local decision"),
+                    "{}",
+                    error.message
+                );
+            }
+            // One only its person reads takes the person's own words.
+            StoreKind::Local => {
+                assert_eq!(error.code, ErrorCode::InvalidInput, "{id}");
+                assert_eq!(error.problems[0].field, "personSaid", "{id}");
+            }
+        }
         // Closing one takes a reason.
         let error = api(hub
             .withdraw(
@@ -1638,6 +1658,62 @@ async fn should_let_a_tool_for_agents_file_and_never_answer_through_the_hub() {
         hub.read(&local.id).await.unwrap().decision.decision.status,
         Status::NeedsYou
     );
+}
+
+#[tokio::test]
+async fn should_let_a_tool_for_agents_record_its_persons_answer_on_a_local_decision_only() {
+    let service = TestService::new(&["sam"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    let said = |version: u64| RecordOutcomeRequest {
+        expected_version: version,
+        answer: Answer::option(option_id("B")),
+        note: None,
+        person_said: Some("L-1 B".to_owned()),
+        thread: Some("thr_1".parse().unwrap()),
+        trusted_grading: false,
+    };
+    // With the person's words too, a team decision stays the person's.
+    let team = waiting(&service, &hub, "team", filing_for("sam")).await;
+    let error = api(hub
+        .record_outcome(&team.decision.id, said(team.decision.version))
+        .await
+        .unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotAllowed);
+    assert_eq!(
+        hub.read(&team.decision.id)
+            .await
+            .unwrap()
+            .decision
+            .decision
+            .outcome,
+        None
+    );
+    // A local one is answered, and says who recorded it and on what words.
+    let local = waiting(&service, &hub, "local", kept_local(filing_for("sam"))).await;
+    let recorded = hub
+        .record_outcome(&local.decision.id, said(local.decision.version))
+        .await
+        .unwrap();
+    let held = recorded.decision.decision;
+    assert_eq!(held.status, Status::Decided);
+    let outcome = held.outcome.unwrap();
+    assert_eq!(outcome.answer, Answer::option(option_id("B")));
+    assert_eq!(outcome.decided_by.as_str(), "sam");
+    let mark = outcome.recorded_by_agent.unwrap();
+    assert_eq!(mark.person_said, "L-1 B");
+    assert_eq!(mark.thread, Some("thr_1".parse().unwrap()));
+    // What it plans is not the agent's to let run.
+    let error = api(hub
+        .confirm_plan(
+            &held.id,
+            decisions_core::api::ConfirmPlanRequest {
+                expected_version: held.version,
+            },
+        )
+        .await
+        .unwrap_err());
+    assert_eq!(error.code, ErrorCode::NotAllowed);
+    assert!(error.message.starts_with("An agent's token cannot"));
 }
 
 #[tokio::test]
@@ -2195,6 +2271,7 @@ async fn should_change_nothing_when_a_move_cannot_go_through() {
 
 fn as_agent() -> AgentMove {
     AgentMove {
+        to: Visibility::Team,
         thread: Some(thread("thr_mover")),
         person_said: None,
     }
@@ -2377,6 +2454,8 @@ async fn should_refuse_an_agent_a_move_before_a_word_of_it_is_sent() {
                 expected_version: answered.decision.version,
                 answer: Answer::option(option_id("A")),
                 note: None,
+                person_said: None,
+                thread: None,
                 trusted_grading: false,
             },
             Utc::now(),
@@ -2653,14 +2732,68 @@ fn kind_name(kind: DeviceKind) -> &'static str {
 }
 
 #[tokio::test]
+async fn should_move_one_to_its_readers_for_an_agent_without_the_whole_team_seeing_it() {
+    let service = TestService::new(&["sam", "ana"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    let mut filing = kept_local(filing_for("sam"));
+    filing.why_it_matters = "The vulnerability is not public.".to_owned();
+    let held = file(&hub, "finding", filing).await.decision;
+    // For the whole team it needs the person's words. Nothing was sent.
+    service.forget_seen();
+    let stopped = hub
+        .move_to_team_by_agent(&held.id, held.version, as_agent())
+        .await
+        .unwrap_err();
+    assert_eq!(api(stopped.error).code, ErrorCode::InvalidInput);
+    assert!(service.seen().is_empty());
+
+    let restricted = AgentMove {
+        to: Visibility::Restricted,
+        ..as_agent()
+    };
+    let moved = hub
+        .move_to_team_by_agent(&held.id, held.version, restricted)
+        .await
+        .unwrap();
+    assert!(moved.id.says_restricted());
+    let there = moved.decision.unwrap().decision;
+    assert_eq!(there.visibility, Visibility::Restricted);
+    assert!(there.moved_by_agent.is_some());
+    assert!(!is_open_here(&hub, &held.id).await);
+    // Ana is no DCG team member, so to her there is none.
+    let anas = hub_of(&service, "ana", DeviceKind::Person);
+    assert_eq!(
+        api(anas.read(&moved.id).await.unwrap_err()).code,
+        ErrorCode::NotFound
+    );
+}
+
+#[tokio::test]
 async fn should_preview_a_move_without_asking_the_service_anything() {
     let service = TestService::new(&["sam"]);
     let hub = hub_of(&service, "sam", DeviceKind::Agent);
     let local = local_with_everything(&service, &hub).await;
     service.forget_seen();
-    let (held, preview) = hub.preview_move_to_team(&local.decision.id).await.unwrap();
+    let (held, preview) = hub
+        .preview_move(&local.decision.id, Visibility::Team)
+        .await
+        .unwrap();
     assert_eq!(held, local.decision);
     assert_eq!(preview.filing, team_filing(&held));
+    assert!(service.seen().is_empty());
+    // For either kind of readers, and never for this computer.
+    for to in [Visibility::Team, Visibility::Restricted] {
+        let (_, preview) = hub.preview_move(&held.id, to).await.unwrap();
+        assert_eq!(preview.filing, service_filing(&held, to));
+    }
+    assert_eq!(
+        api(hub
+            .preview_move(&held.id, Visibility::Local)
+            .await
+            .unwrap_err())
+        .code,
+        ErrorCode::InvalidTransition
+    );
     assert!(service.seen().is_empty());
     // It is what is filed, word for word.
     let moved = hub
@@ -2674,7 +2807,7 @@ async fn should_preview_a_move_without_asking_the_service_anything() {
     filed.visibility = preview.filing.visibility;
     assert_eq!(filed, preview.filing);
     let error = api(hub
-        .preview_move_to_team(&DecisionId::service(1))
+        .preview_move(&DecisionId::service(1), Visibility::Team)
         .await
         .unwrap_err());
     assert_eq!(error.code, ErrorCode::InvalidTransition);

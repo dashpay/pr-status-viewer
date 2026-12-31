@@ -147,6 +147,7 @@ function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknow
     requestRegrade: () => api.requestRegrade("D-12", { reason: null }),
     cancelGrading: () => api.cancelGrading("D-12", { reason: null }),
     changeType: () => api.changeType("D-12", { expectedVersion: 4, visibility: "restricted" }),
+    previewMove: () => api.previewMove("L-3", "restricted"),
     askFollowUp: () => api.askFollowUp("D-12", { text: "Why?" }),
     comment: () => api.comment("D-12", { text: "Looks right." }),
     events: () => api.events({ kind: "decided", person: "sam" }),
@@ -657,6 +658,8 @@ describe("the HTTP implementation", () => {
       api.prepareQuestion(TO_PREPARE),
       api.expectationTasking("E-7"),
       api.taskExpectation(TO_TASK),
+      // The page keeps no decisions of its own.
+      api.previewMove("L-3", "team"),
       api.groupRoadmapNow(),
       // A meeting's text is only ever on its owner's own computer.
       api.bringInMeeting(BRING_IN),

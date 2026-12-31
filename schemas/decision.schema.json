@@ -946,6 +946,17 @@
             "null"
           ]
         },
+        "recordedByAgent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordedByAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent that recorded this answer for the decider, when one did ([`Decision::record_outcome_by_agent`]). Absent on an answer the decider recorded themselves, and on every answer kept before agents could record one. The register fills it in from the call: nothing a caller sends can leave it out."
+        },
         "trustedGrading": {
           "description": "True when the decider was not sure and went with the grading: they checked a little, and the answer is the option the grader picked. Left out when false, as in every answer recorded before this.",
           "type": "boolean"
@@ -1226,6 +1237,37 @@
           "type": "object"
         }
       ]
+    },
+    "RecordedByAgent": {
+      "description": "The agent that recorded a decider's answer for them, after the decider gave it somewhere else, such as in a chat with the agent ([`Decision::record_outcome_by_agent`]).",
+      "properties": {
+        "computer": {
+          "description": "The name of the device whose token made the call, for people to read, such as \"decide on Sam's Mac\". `None` when the call came without one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "personSaid": {
+          "description": "What the decider wrote that gave the answer, as the agent copied it. Never empty. The register takes the agent's word for it, and the decider reads it beside the answer.",
+          "type": "string"
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The T3 Code thread the agent ran in, when it said. The register takes the agent's word for it."
+        }
+      },
+      "required": [
+        "personSaid"
+      ],
+      "type": "object"
     },
     "Repo": {
       "description": "A GitHub repository as `owner/name`, such as `dashpay/platform`. Equal without regard to letter case, as on GitHub.",

@@ -98,6 +98,8 @@ async fn answer(world: &World, view: &DecisionView, choice: &str) -> Vec<Action>
                 expected_version: view.decision.version,
                 answer: option(choice),
                 note: None,
+                person_said: None,
+                thread: None,
                 trusted_grading: false,
             },
         )
@@ -463,6 +465,8 @@ async fn should_pass_a_registers_refusal_on_as_it_was_said() {
                 expected_version: theirs.decision.version,
                 answer: option("A"),
                 note: None,
+                person_said: None,
+                thread: None,
                 trusted_grading: false,
             },
         )
@@ -479,6 +483,8 @@ async fn should_pass_a_registers_refusal_on_as_it_was_said() {
                 expected_version: mine.decision.version + 7,
                 answer: option("A"),
                 note: None,
+                person_said: None,
+                thread: None,
                 trusted_grading: false,
             },
         )
@@ -2657,6 +2663,8 @@ async fn should_refuse_a_retry_by_someone_who_is_not_the_decider() {
                 expected_version: decision.decision.version,
                 answer: option("A"),
                 note: None,
+                person_said: None,
+                thread: None,
                 trusted_grading: false,
             },
         )
@@ -2731,6 +2739,15 @@ async fn should_refuse_on_a_phone_what_is_desktop_only_and_keep_no_register_ther
         code(
             phone
                 .area
+                .preview_move(DecisionId::local(1), Visibility::Team)
+                .await
+        ),
+        ErrorCode::NotAllowed
+    );
+    assert_eq!(
+        code(
+            phone
+                .area
                 .ask_follow_up(
                     DecisionId::service(1),
                     FollowUpRequest {
@@ -2769,7 +2786,24 @@ async fn should_refuse_on_a_phone_what_is_desktop_only_and_keep_no_register_ther
 #[tokio::test]
 async fn should_move_a_local_decision_to_the_team_on_the_desktop() {
     let world = World::signed_in();
-    let local = world.waiting("local", kept_local(World::filing())).await;
+    let mut filing = kept_local(World::filing());
+    filing.why_it_matters = "An audit named it, and L-9 waits on it.".to_owned();
+    let local = world.waiting("local", filing).await;
+    let warnings = world
+        .area
+        .preview_move(local.decision.id.clone(), Visibility::Restricted)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&warnings).unwrap(),
+        json!({
+            "id": "L-1",
+            "version": local.decision.version,
+            "staysBehind": [],
+            "mentions": [{"place": "why it matters", "decision": "L-9"}],
+            "securitySigns": [{"place": "why it matters", "words": "audit"}],
+        })
+    );
     let moved = world
         .area
         .change_type(

@@ -199,8 +199,7 @@ describe("the decision page", () => {
     const { app, api } = await open("L-3");
     expect(screen.getAllByText("Only on this Mac").length).toBeGreaterThan(0);
     expect(screen.getByText(/never sent to the team's service/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "More…" }));
-    await user.click(screen.getByRole("menuitem", { name: "Change who can read it…" }));
+    await user.click(screen.getByRole("button", { name: "Change who can read it…" }));
     const dialog = screen.getByRole("dialog", { name: "Who can read L-3?" });
     const send = within(dialog).getByRole("button", { name: "Change who can read it" });
     expect(within(dialog).getByRole("radio", { name: "Only on this Mac (now)" })).toBeChecked();
@@ -214,6 +213,10 @@ describe("the decision page", () => {
     // The one it was says where it went.
     const { id } = app.getState().decisionScreen as { id: string };
     expect((await api.read("L-3")).decision.status).toEqual({ state: "replaced", by: id });
+    // Opened by its old number, it leads on to the new one.
+    act(() => app.getState().setDecisionScreen({ kind: "decision", id: "L-3", back: { kind: "needsMe" } }));
+    await user.click(await screen.findByRole("button", { name: `Open ${id}` }));
+    expect(app.getState().decisionScreen).toMatchObject({ kind: "decision", id });
   });
 
   it("should take a team decision off the server on a desktop, and say what stays there", async () => {
@@ -296,6 +299,7 @@ describe("the decision page", () => {
     await user.click(screen.getByRole("button", { name: "More…" }));
     const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
     expect(items).not.toContain("Change who can read it…");
+    expect(screen.queryByRole("button", { name: "Change who can read it…" })).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Your question for the grader" })).toBeNull();
   });
 

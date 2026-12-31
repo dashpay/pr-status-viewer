@@ -16,6 +16,7 @@ use decisions_core::edit::RuleError;
 use decisions_core::event::{Event, EventKind};
 use decisions_core::ids::{ActionId, DecisionId};
 use decisions_core::limits::DEFAULT_ACTION_LEASE_SECONDS;
+use decisions_core::outcome::RecordedByAgent;
 use decisions_core::port::{self, Endpoint};
 use decisions_core::status::Status;
 use decisions_core::together::TogetherStep;
@@ -57,6 +58,13 @@ impl Register {
     /// Records the decider's answer. Core checks that the caller is the
     /// decider and plans what the answer runs; those actions are stored
     /// awaiting confirmation, and nothing runs until the decider confirms.
+    ///
+    /// Whether an agent records it is read from the caller's device alone,
+    /// whatever the request names: core then holds it to an agent's limits
+    /// ([`Decision::record_outcome_by_agent`]: only a decision that its own
+    /// person decides and nobody else reads, with the person's own words)
+    /// and marks the answer. What it plans waits for the person all the
+    /// same: `confirmPlan` is closed to an agent's device.
     pub fn record_outcome(
         &self,
         caller: &Caller,
@@ -69,9 +77,18 @@ impl Register {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(request.expected_version)?;
             let note = request.note.as_deref();
-            if request.trusted_grading {
+            if caller.is_agent() {
+                let agent = RecordedByAgent {
+                    computer: caller.computer.clone(),
+                    thread: request.thread,
+                    person_said: request.person_said.unwrap_or_default(),
+                };
+                changed.record_outcome_by_agent(request.answer, note, &caller.login, agent, now)?;
+            } else if request.trusted_grading {
+                // A person's own answer carries no agent mark, whatever was sent.
                 changed.record_trusted_outcome(request.answer, note, &caller.login, now)?;
             } else {
+                // A person's own answer carries no agent mark, whatever was sent.
                 changed.record_outcome(request.answer, note, &caller.login, now)?;
             }
             let (actions, summary) = ctx.keep_answer(changed)?;

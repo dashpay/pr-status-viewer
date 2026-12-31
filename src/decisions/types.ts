@@ -300,8 +300,20 @@ export interface Outcome {
   note: string | null;
   decidedBy: Login;
   decidedAt: string;
+  /** The agent that recorded this answer for the decider. Absent on one the decider recorded themselves. */
+  recordedByAgent?: RecordedByAgent | null;
   /** True when the decider was not sure and went with the grading; left out otherwise. */
   trustedGrading?: boolean;
+}
+
+/** The agent that recorded a decider's answer for them, after the decider gave it somewhere else. Only on a decision that only its decider reads. */
+export interface RecordedByAgent {
+  /** The name of the device whose token made the call, such as "decide on Sam's Mac". */
+  computer: string | null;
+  /** The T3 Code thread the agent ran in, when it said. */
+  thread: ThreadId | null;
+  /** What the decider wrote that gave the answer, as the agent copied it. */
+  personSaid: string;
 }
 
 export type Answer = { kind: "option"; option: OptionId } | { kind: "other"; text: string };
@@ -2324,6 +2336,22 @@ export interface DecisionActionsResponse {
   actions: ActionView[];
 }
 
+
+/**
+ * Defined by the UI. Answer of `decisions_preview_move`: what to look at before a local decision is moved to the
+ * team's register. Core's `MovePreview`, without the text itself.
+ */
+export interface MoveWarnings {
+  id: DecisionId;
+  /** The version it was worked out from. */
+  version: number;
+  /** What stays on this computer besides its grading, history and comments, which always do. One sentence or two each. */
+  staysBehind: string[];
+  /** Decisions its text names that not all of its new readers can open. */
+  mentions: { place: string; decision: DecisionId }[];
+  /** Wording that suggests it holds something that is not public. It finds words only, so none is no promise. */
+  securitySigns: { place: string; words: string }[];
+}
 
 /** Defined by the UI. Body of `decisions_ask_follow_up`. */
 export interface FollowUpRequest {

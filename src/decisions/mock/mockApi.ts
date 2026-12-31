@@ -43,6 +43,7 @@ import type {
 } from "../types";
 import { MOCK_ADDRESS, MOCK_COMPUTER, MOCK_STANDARD_MODEL, MOCK_TOP_MODEL, MOCK_VIEWER, mockData, type MockData } from "./data";
 import { isGradingCancelled } from "../lib/text";
+import { moveWarnings } from "./moving";
 import { answersFor, isOpenExpectation, partyText } from "../lib/expectationText";
 import { actionsFrom, compareViews, freesMost, isOpenStatus, neededGrading, planFor, planSummary, viewOf, describe } from "./engine";
 import { answeredBy, applyStep, finalOf, names, parties, Refusal, settle, waitsOn } from "./togetherEngine";
@@ -993,6 +994,14 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       record(newId, "updated", request.visibility === "team" ? "Shown to the whole team. Before, it was restricted." : "Made restricted. Only DCG team members, its decider, whoever filed it and any colleague involved can read it now.");
       changed(next, "edited");
       return view(next);
+    },
+    async previewMove(id, to) {
+      await wait();
+      if (mode !== "app") throw fail("not_allowed", "Moving a decision off a computer is only in the PR Status app.");
+      const d = find(id);
+      if (!d.id.startsWith("L-")) throw fail("invalid_transition", `${d.id} is already in the team register.`);
+      if (to === "local") throw fail("invalid_transition", `${d.id} is on this computer already.`);
+      return moveWarnings(d, to);
     },
 
     async cancelGrading(id, request) {

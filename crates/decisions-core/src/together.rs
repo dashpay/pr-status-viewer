@@ -961,6 +961,7 @@ impl Decision {
             note: kept_note(note.as_deref()),
             decided_by,
             decided_at: now,
+            recorded_by_agent: None,
             trusted_grading: false,
         });
         changed.status = Status::Decided;

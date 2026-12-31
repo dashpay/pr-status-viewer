@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::decision::Decision;
-use crate::ids::{Login, OptionId};
+use crate::ids::{Login, OptionId, ThreadId};
 
 /// The answer the decider gave, or that everyone who decides together
 /// ([`crate::together`]) came to. What was started because of it is kept as
@@ -22,6 +22,13 @@ pub struct Outcome {
     pub decided_by: Login,
     /// When.
     pub decided_at: DateTime<Utc>,
+    /// The agent that recorded this answer for the decider, when one did
+    /// ([`Decision::record_outcome_by_agent`]). Absent on an answer the
+    /// decider recorded themselves, and on every answer kept before agents
+    /// could record one. The register fills it in from the call: nothing a
+    /// caller sends can leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_by_agent: Option<RecordedByAgent>,
     /// True when the decider was not sure and went with the grading: they
     /// checked a little, and the answer is the option the grader picked.
     /// Left out when false, as in every answer recorded before this.
@@ -47,6 +54,41 @@ impl Outcome {
             format!("{answer} ({TRUSTED_GRADING_WORDS})")
         } else {
             answer
+        }
+    }
+}
+
+/// The agent that recorded a decider's answer for them, after the decider
+/// gave it somewhere else, such as in a chat with the agent
+/// ([`Decision::record_outcome_by_agent`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordedByAgent {
+    /// The name of the device whose token made the call, for people to
+    /// read, such as "decide on Sam's Mac". `None` when the call came
+    /// without one.
+    pub computer: Option<String>,
+    /// The T3 Code thread the agent ran in, when it said. The register
+    /// takes the agent's word for it.
+    pub thread: Option<ThreadId>,
+    /// What the decider wrote that gave the answer, as the agent copied
+    /// it. Never empty. The register takes the agent's word for it, and
+    /// the decider reads it beside the answer.
+    pub person_said: String,
+}
+
+impl RecordedByAgent {
+    /// The mark in words: "Recorded by an agent for sam".
+    pub fn label(decider: &Login) -> String {
+        format!("Recorded by an agent for {decider}")
+    }
+
+    /// Where it came from, after the mark: " on decide on Sam's Mac", or
+    /// nothing without a computer.
+    pub fn suffix(&self) -> String {
+        match &self.computer {
+            Some(computer) => format!(" on {computer}"),
+            None => String::new(),
         }
     }
 }
@@ -153,6 +195,7 @@ mod tests {
             note: None,
             decided_by: "sam".parse().unwrap(),
             decided_at: chrono::DateTime::UNIX_EPOCH,
+            recorded_by_agent: None,
             trusted_grading: false,
         };
         let written = serde_json::to_value(&outcome).unwrap();
@@ -177,6 +220,7 @@ mod tests {
             note: None,
             decided_by: "sam".parse().unwrap(),
             decided_at: chrono::DateTime::UNIX_EPOCH,
+            recorded_by_agent: None,
             trusted_grading: false,
         };
         assert_eq!(outcome.describe(&record), "option B, \"Option B\"");

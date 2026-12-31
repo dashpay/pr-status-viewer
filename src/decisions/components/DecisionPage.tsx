@@ -22,6 +22,8 @@ import {
   canAskForGrading,
   closedByAgentSource,
   closedByAgentText,
+  recordedByAgentSource,
+  recordedByAgentText,
   dueText,
   gradingAskedBy,
   isOpen,
@@ -123,6 +125,18 @@ export function DecisionPage({ id, backLabel, onBack, onOpenDecision }: Decision
   );
 }
 
+/** Where a replaced or moved decision went. An old number in a pull request or a note leads on from here. */
+function ReplacedBy({ id, onOpen }: { id: string; onOpen(id: string): void }) {
+  return (
+    <div className="dl-notice">
+      <span>{id} took its place.</span>
+      <button type="button" className="btn" onClick={() => onOpen(id)}>
+        Open {id}
+      </button>
+    </div>
+  );
+}
+
 function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; onOpenDecision(id: string): void; isPhone: boolean }) {
   const d = view.decision;
   const me = useDecisions((s) => s.me?.login ?? null);
@@ -190,7 +204,9 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   // read. To or from this computer it is moved, which needs a computer that keeps decisions, and an open decision.
   const canMove = features.local && !isPhone && open && !d.together;
   const types: Visibility[] = local ? (canMove ? ["team", "restricted", "local"] : []) : canMove ? ["team", "restricted", "local"] : ["team", "restricted"];
-  if (isDecider && types.length > 0) more.push({ key: "changeType", label: "Change who can read it…", run: () => setDialog("changeType") });
+  // On a local one it is a button of its own: how a decision leaves this Mac should not have to be looked for.
+  const offerMove = isDecider && local && types.length > 0;
+  if (isDecider && types.length > 0 && !offerMove) more.push({ key: "changeType", label: "Change who can read it…", run: () => setDialog("changeType") });
   if (isOwner && next.includes("withdrawn")) more.push({ key: "withdraw", label: "Withdraw…", run: () => setDialog("withdraw"), danger: true });
 
   const firstPick = grading?.report.pick.option ?? d.authorPick?.option ?? d.options[0]?.id;
@@ -226,6 +242,11 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
       {isParty && d.status.state === "deferred" && (
         <button type="button" className="btn" disabled={busy} onClick={() => void act(() => resume(d.id, d.version))}>
           Bring it back
+        </button>
+      )}
+      {offerMove && (
+        <button type="button" className="btn" onClick={() => setDialog("changeType")}>
+          Change who can read it…
         </button>
       )}
       {more.length > 0 && (
@@ -348,6 +369,8 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
 
       {showBar && !isPhone && bar}
 
+      {d.status.state === "replaced" && <ReplacedBy id={d.status.by} onOpen={onOpenDecision} />}
+
       {notice && (
         <div className="dl-notice" role="status">
           <span>{notice}</span>
@@ -434,6 +457,13 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
             <span title={exactLocal(d.outcome.decidedAt) ?? undefined}>{relativeAgo(d.outcome.decidedAt, now)}</span>
           </p>
           {d.outcome.note && <p className="dl-outcome__note selectable">{d.outcome.note}</p>}
+          {d.outcome.recordedByAgent && (
+            <p className="dl-outcome__by dim">
+              {recordedByAgentText(d, me)}
+              {recordedByAgentSource(d.outcome.recordedByAgent)}, from what {isDecider ? "you" : d.decider} wrote:{" "}
+              <span className="selectable">"{d.outcome.recordedByAgent.personSaid}"</span>
+            </p>
+          )}
         </section>
       )}
 

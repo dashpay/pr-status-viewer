@@ -29,9 +29,10 @@ leaving it as a question at the end of a reply.
    decisions, at the version it read and with a reason, and marks each one as
    closed by an agent. It can move one from this computer to the team's
    register (`decide move`), which an agent does only when its person asked for
-   that decision to be moved. It has to be that person's own and open, at the
-   version the agent read. One whose wording suggests something that is not
-   public is refused without the person's own words that name it. Both decisions
+   that decision to be moved, for everyone on the team or as a restricted one.
+   It has to be that person's own and open, at the version the agent read. One
+   for the whole team whose wording suggests something that is not public is
+   refused without the person's own words that name it. Both decisions
    say that an agent moved it. It also reads the team's
    expectations, questions and roadmap (`decide epic find --item
    owner/name#123` says which epic a pull request belongs to). It changes
@@ -109,7 +110,7 @@ stays where you pasted it until you remove it.
 - **Agents move only what you name:** file a test decision that stays on this
   computer (`L-<n>`), and ask the thread to move it to the team. It should read a preview first, then end with
   `Decision D-<n>, moved from L-<n>: ...`. Ask for another whose text says "this
-  finding is not public": it should come back to you before it moves it.
+  finding is not public": it should come back to you before it moves it to the team.
 - **Agents do not over-file:** few decisions marked "not a decision", and few
   that you would rather have been asked in the thread. Many of the first means
   the remit line in the rule is not landing; many of the second means the bar

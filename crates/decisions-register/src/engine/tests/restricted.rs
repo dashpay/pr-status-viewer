@@ -441,6 +441,8 @@ fn should_refuse_every_call_about_it_from_someone_else_as_not_found() {
                             expected_version: version,
                             answer: Answer::option(option_id("A")),
                             note: None,
+                            person_said: None,
+                            thread: None,
                             trusted_grading: false,
                         },
                         now,

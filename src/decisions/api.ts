@@ -89,6 +89,8 @@ import type {
   InboxDraft,
   LinkId,
   ListDecisionsQuery,
+  MoveWarnings,
+  Visibility,
   ListDraftsQuery,
   ListEventsQuery,
   ListExpectationsQuery,
@@ -203,6 +205,7 @@ export interface TauriContract {
   decisions_request_regrade: { args: { id: DecisionId; request: RegradeRequest }; result: RegradeResponse };
   decisions_cancel_grading: { args: { id: DecisionId; request: CancelGradingRequest }; result: DecisionResponse };
   decisions_change_type: { args: { id: DecisionId; request: ChangeTypeRequest }; result: DecisionResponse };
+  decisions_preview_move: { args: { id: DecisionId; to: Visibility }; result: MoveWarnings };
   decisions_ask_follow_up: { args: { id: DecisionId; request: FollowUpRequest }; result: null };
   decisions_comment: { args: { id: DecisionId; request: AddCommentRequest }; result: CommentResponse };
   decisions_events: { args: { query: ListEventsQuery }; result: Page<LogEntry> };
@@ -417,6 +420,12 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
     when: "\"Change who can read it\", the decider. Between `team` and `restricted`: core's `changeDecisionType`, and the answer has the decision under its new id, the same number with the other letter. To or from `local`, on a desktop only and while it is open: the decision is moved and gets a new number, and the old one stays, closed, and says where it went.",
     errors: EDIT,
     definedBy: "core",
+  },
+  decisions_preview_move: {
+    method: "previewMove",
+    when: "Desktop only. Before a local decision is moved to the team's register for the readers `to` names (`team` or `restricted`): what of it stays on this computer, which decisions its text names that not all of them can open, and wording that suggests something not public. Read from this computer's register alone: nothing is sent. `invalid_transition` for a decision that is not local or with `to: local`; `not_allowed` on a phone.",
+    errors: ["not_found", "invalid_transition", "not_allowed", "unavailable"],
+    definedBy: "ui",
   },
   decisions_ask_follow_up: {
     method: "askFollowUp",
@@ -848,6 +857,8 @@ export interface DecisionsApi {
   /** Cancels the grading that waits for a computer. One being made now is refused (`invalid_transition`). */
   cancelGrading(id: DecisionId, request: CancelGradingRequest): Promise<DecisionView>;
   changeType(id: DecisionId, request: ChangeTypeRequest): Promise<DecisionView>;
+  /** What to look at before a local decision is moved to the team's register for the readers `to` names. Desktop only. */
+  previewMove(id: DecisionId, to: Visibility): Promise<MoveWarnings>;
   askFollowUp(id: DecisionId, request: FollowUpRequest): Promise<void>;
   comment(id: DecisionId, request: AddCommentRequest): Promise<Event>;
   events(query: ListEventsQuery): Promise<Page<LogEntry>>;
@@ -1078,6 +1089,7 @@ export function createTauriDecisionsApi(): DecisionsApi {
     requestRegrade: (id, request) => call("decisions_request_regrade", { id, request }),
     cancelGrading: (id, request) => view(call("decisions_cancel_grading", { id, request })),
     changeType: (id, request) => view(call("decisions_change_type", { id, request })),
+    previewMove: (id, to) => call("decisions_preview_move", { id, to }),
     askFollowUp: async (id, request) => {
       await call("decisions_ask_follow_up", { id, request });
     },
@@ -1433,6 +1445,8 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
     requestRegrade: (id, body) => post(decision(ROUTES.DECISION_REGRADE, id), body),
     cancelGrading: (id, body) => view(post(decision(ROUTES.DECISION_GRADING_CANCEL, id), body)),
     changeType: (id, body) => view(post(decision(ROUTES.DECISION_TYPE, id), body)),
+    // The page keeps no decisions of its own, so it has none to move.
+    previewMove: () => notOnTheWeb("Moving a decision off a computer"),
     askFollowUp: () => notOnTheWeb("Asking the grader a follow-up"),
     comment: async (id, body) =>
       (await post<CommentResponse>(decision(ROUTES.DECISION_COMMENTS, id), body)).event,

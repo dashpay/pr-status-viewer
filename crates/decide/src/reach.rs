@@ -1,8 +1,9 @@
 //! What the tool can reach in a register, written down so that it can be
 //! checked: every call of the contract the tool ever makes. None of them
-//! answers a decision or changes a question or the roadmap. The tool
-//! can close a decision and set and move expectations in its person's
-//! name.
+//! changes a question or the roadmap, and none lets what an answer planned
+//! run. The tool can close a decision, record the answer its person gave
+//! on a decision that only they read, and set and move expectations in its
+//! person's name.
 
 use decisions_core::port::{self, Endpoint};
 
@@ -32,6 +33,10 @@ pub const REACHES: &[&str] = &[
     port::Withdraw::NAME,
     port::Replace::NAME,
     port::MarkNotADecision::NAME,
+    // Recording the answer a person gave, on a decision kept on this
+    // computer only, within core's limits
+    // (`Decision::record_outcome_by_agent`). Never sent to the service.
+    port::RecordOutcome::NAME,
     port::FileExpectation::NAME,
     port::MoveExpectation::NAME,
     // Otherwise expectations, questions and the roadmap: reading only.
@@ -51,9 +56,14 @@ pub const REACHES: &[&str] = &[
     port::ReadQaCoverage::NAME,
 ];
 
+/// The one command whose name is among [`ANSWERING_WORDS`]: it records the
+/// answer a person gave, with their words, on a decision only they read.
+pub const RECORDS_AN_ANSWER: &str = "answer";
+
 /// Words no command and no MCP tool may have in its name: each names
 /// something only a person does to a decision. Closing one has three names
-/// and no general one, so `close` is among them.
+/// and no general one, so `close` is among them. [`RECORDS_AN_ANSWER`] is
+/// the one exception, and no MCP tool is.
 pub const ANSWERING_WORDS: &[&str] = &[
     "outcome", "answer", "choose", "confirm", "defer", "resume", "dismiss", "close", "decided",
 ];
@@ -86,9 +96,8 @@ mod tests {
     }
 
     #[test]
-    fn should_reach_nothing_that_answers_a_decision_or_puts_it_aside() {
+    fn should_reach_nothing_that_confirms_an_answer_or_puts_a_decision_aside() {
         for denied in [
-            port::RecordOutcome::NAME,
             port::DecideTogether::NAME,
             port::ConfirmPlan::NAME,
             port::Defer::NAME,

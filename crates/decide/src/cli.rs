@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use chrono::NaiveDate;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use decisions_core::api::StatusFilter;
-use decisions_core::decision::OptionEffort;
+use decisions_core::decision::{OptionEffort, Visibility};
 use decisions_core::expectation::{Cause, Move};
 use decisions_core::ids::{
     CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, LinkId, Login, OptionId,
@@ -33,7 +33,9 @@ Exit codes:
   4  The tool is not set up, or not signed in. Run `decide setup`.
 
 Start with `decide guide`. This tool files decisions and describes them. It
-cannot answer one: only the decider can, in PR Status or on the web page.
+never answers one itself: only the decider does, in PR Status or on the web
+page. When your person told you their answer to a decision kept on this
+computer only, it records that answer with their words (`decide answer`).
 It can close one your person decides, only when they asked for it (`decide
 withdraw`, `decide not-a-decision`, `decide replace`), and move one from this
 computer to the team's register, only when they asked for that one to be
@@ -194,6 +196,17 @@ pub enum Command {
         #[arg(required = true, value_name = "TEXT")]
         text: Vec<String>,
     },
+    /// Record the answer your person gave you, on a decision kept on this
+    /// computer only (L-3), with their own words. Only when they told you
+    /// their answer: never an answer of your own, and never a team or a
+    /// restricted decision
+    Answer {
+        /// The decision's id, such as L-3. Only a local decision
+        id: DecisionId,
+        /// How it is answered.
+        #[command(flatten)]
+        answer: Answering,
+    },
     /// Take back a decision that no longer matters, in your person's name
     /// and only when they asked for it. It cannot be opened again
     Withdraw {
@@ -226,22 +239,24 @@ pub enum Command {
     },
     /// Move decisions from this computer to the team's register, in your
     /// person's name and only when they asked for those to be moved.
-    /// Everyone on the team can read them then, and it cannot be taken back.
-    /// Look first with --preview
+    /// Everyone on the team can read them then, or only a restricted
+    /// decision's readers, as --to says. It cannot be taken back. Look first
+    /// with --preview
     Move {
         /// The decisions to move, each with the version you read, as L-3@2.
         /// With --preview the version can be left out
         #[arg(required = true, value_name = "L-N@VERSION", value_parser = parse_moving)]
         decisions: Vec<Moving>,
-        /// Where they go
+        /// Who can read them there
         #[arg(long, value_enum)]
         to: Destination,
-        /// Send nothing: show the exact text the team would read, and what
+        /// Send nothing: show the exact text they would read, and what
         /// would stay behind or make no sense there
         #[arg(long)]
         preview: bool,
         /// Your person's own words that confirm one decision by name, for
-        /// one that may hold something not public: L-3="<what they wrote>".
+        /// one that may hold something not public and goes to the whole
+        /// team: L-3="<what they wrote>".
         /// Repeat it for each
         #[arg(long, value_name = "L-N=WORDS", value_parser = parse_said)]
         person_said: Vec<(DecisionId, String)>,
@@ -339,14 +354,34 @@ pub enum Command {
     Mcp,
 }
 
-/// Where a decision can be moved to. The team's register is the only place
-/// today; it is named all the same, so that a second one changes nothing
-/// about a command written now.
+/// Where a decision can be moved to: the team's register, for the readers
+/// named. There is no default, because it cannot be taken back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Destination {
     /// The team's register, where everyone on the team can read it.
     Team,
+    /// The team's register, as a restricted decision: only DCG team members,
+    /// its decider and whoever filed it can read it.
+    Restricted,
+}
+
+impl Destination {
+    /// Who can read a decision that was moved there.
+    pub fn readers(self) -> Visibility {
+        match self {
+            Destination::Team => Visibility::Team,
+            Destination::Restricted => Visibility::Restricted,
+        }
+    }
+
+    /// As it is written after `--to`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Destination::Team => "team",
+            Destination::Restricted => "restricted",
+        }
+    }
 }
 
 /// One decision to move.
@@ -387,6 +422,37 @@ fn parse_said(text: &str) -> Result<(DecisionId, String), String> {
         .ok_or("Write it as L-3=\"<what they wrote>\".")?;
     let id = DecisionId::parse(id.trim()).map_err(|error| format!("{error}."))?;
     Ok((id, words.to_owned()))
+}
+
+/// What recording a person's answer takes.
+#[derive(Debug, Clone, Args)]
+pub struct Answering {
+    /// The version you read before recording it, as `decide read` shows it
+    #[arg(long, value_name = "N")]
+    pub version: NonZeroU64,
+    /// Which of the two the answer is.
+    #[command(flatten)]
+    pub what: Answered,
+    /// What your person wrote that gave this answer, copied as they wrote
+    /// it. Never write it yourself. It is kept on the answer, where they
+    /// read it
+    #[arg(long, value_name = "WORDS")]
+    pub person_said: String,
+    /// A note your person added to their answer, in their words
+    #[arg(long, value_name = "TEXT")]
+    pub note: Option<String>,
+}
+
+/// The answer: one of the decision's options, or something else.
+#[derive(Debug, Clone, Args)]
+#[group(required = true, multiple = false)]
+pub struct Answered {
+    /// The option your person chose, such as B
+    #[arg(long, value_name = "ID")]
+    pub option: Option<OptionId>,
+    /// Their answer when it is none of the options, in their words
+    #[arg(long, value_name = "TEXT")]
+    pub other: Option<String>,
 }
 
 /// What closing a decision takes, whichever way it is closed.
@@ -1360,7 +1426,44 @@ mod tests {
     }
 
     #[test]
-    fn should_have_no_command_that_answers_a_decision() {
+    fn should_take_an_answer_only_with_the_persons_words_and_one_answer() {
+        let base = ["answer", "L-3", "--version", "2"];
+        let with = |more: &[&'static str]| parse(&[&base[..], more].concat());
+        let read = with(&["--option", "B", "--person-said", "L-3 B"]).unwrap();
+        let Command::Answer { id, answer } = read.command else {
+            panic!("not an answer");
+        };
+        assert_eq!(id.as_str(), "L-3");
+        assert_eq!(answer.version.get(), 2);
+        assert_eq!(answer.what.option.unwrap().as_str(), "B");
+        assert_eq!(answer.what.other, None);
+        assert_eq!(answer.person_said, "L-3 B");
+        assert_eq!(answer.note, None);
+        let other = with(&[
+            "--other",
+            "Neither.",
+            "--note",
+            "For now.",
+            "--person-said",
+            "neither for now",
+        ])
+        .unwrap();
+        assert!(matches!(
+            other.command,
+            Command::Answer { answer, .. }
+                if answer.what.other.as_deref() == Some("Neither.")
+                    && answer.note.as_deref() == Some("For now.")
+        ));
+        // Not without the words, not without an answer, not with two, and
+        // not without the version that was read.
+        assert!(with(&["--option", "B"]).is_err());
+        assert!(with(&["--person-said", "L-3 B"]).is_err());
+        assert!(with(&["--option", "B", "--other", "Neither.", "--person-said", "x"]).is_err());
+        assert!(parse(&["answer", "L-3", "--option", "B", "--person-said", "x"]).is_err());
+    }
+
+    #[test]
+    fn should_have_one_command_that_records_an_answer_and_none_that_sounds_like_another() {
         let names = command_names();
         assert_eq!(
             names,
@@ -1378,6 +1481,7 @@ mod tests {
                 "link add",
                 "link remove",
                 "comment",
+                "answer",
                 "withdraw",
                 "not-a-decision",
                 "replace",
@@ -1411,8 +1515,13 @@ mod tests {
                 "mcp",
             ]
         );
-        // Nothing that sounds like an answer, however it is spelled.
+        // One command records the answer a person gave (`decide answer`,
+        // held to core's limits). Nothing else sounds like an answer,
+        // however it is spelled.
         for name in &names {
+            if name == crate::reach::RECORDS_AN_ANSWER {
+                continue;
+            }
             for word in crate::reach::ANSWERING_WORDS {
                 assert!(!name.contains(word), "`decide {name}` sounds like {word}");
             }

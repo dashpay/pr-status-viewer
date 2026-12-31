@@ -211,6 +211,8 @@ fn should_refuse_what_an_older_app_sends_for_an_answer() {
                 expected_version: read(&register, "sam", &id).decision.version,
                 answer: Answer::option(option_id("A")),
                 note: None,
+                person_said: None,
+                thread: None,
                 trusted_grading: false,
             },
             at(4),

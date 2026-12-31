@@ -142,8 +142,8 @@ async fn should_call_the_real_service_and_follow_its_stream() {
         "{change:?}"
     );
 
-    // The service's own refusal comes back as it was given: an agent's
-    // token cannot answer.
+    // The service's own refusal comes back as it was given: an agent
+    // answers no decision that other people read.
     let refused = client
         .call::<port::RecordOutcome>(
             &filed.decision.decision.id,
@@ -151,6 +151,8 @@ async fn should_call_the_real_service_and_follow_its_stream() {
                 expected_version: filed.decision.decision.version,
                 answer: Answer::option("A".parse().unwrap()),
                 note: None,
+                person_said: None,
+                thread: None,
                 trusted_grading: false,
             },
         )
@@ -158,7 +160,7 @@ async fn should_call_the_real_service_and_follow_its_stream() {
         .unwrap_err();
     assert!(
         matches!(&refused, ClientError::Api(error)
-            if error.message.starts_with("An agent's token cannot")),
+            if error.message.starts_with("An agent can record an answer only on a local decision")),
         "{refused:?}"
     );
 

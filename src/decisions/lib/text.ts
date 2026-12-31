@@ -22,6 +22,7 @@ import type {
   LogEntry,
   Login,
   MovedByAgent,
+  RecordedByAgent,
   OptionEffort,
   Scores,
   StaleReason,
@@ -270,6 +271,17 @@ export function closedByAgentText(d: Pick<Decision, "decider" | "closedByAgent">
 
 /** Where it came from, as core's `ClosedByAgent::suffix` and the thread: " on decide on Sam's Mac, in thread thr_1". Empty when neither is known. */
 export function closedByAgentSource(agent: ClosedByAgent): string {
+  return `${agent.computer ? ` on ${agent.computer}` : ""}${agent.thread ? `, in thread ${agent.thread}` : ""}`;
+}
+
+/** Core's `RecordedByAgent::label`, with "you" for the viewer: "Recorded by an agent for sam", "Recorded by an agent for you". Null when the decider recorded the answer themselves, or there is none. */
+export function recordedByAgentText(d: Pick<Decision, "decider" | "outcome">, me: string | null = null): string | null {
+  if (!d.outcome?.recordedByAgent) return null;
+  return `Recorded by an agent for ${sameLogin(d.decider, me) ? "you" : d.decider}`;
+}
+
+/** Where it came from, as core's `RecordedByAgent::suffix` and the thread: " on decide on Sam's Mac, in thread thr_1". Empty when neither is known. */
+export function recordedByAgentSource(agent: RecordedByAgent): string {
   return `${agent.computer ? ` on ${agent.computer}` : ""}${agent.thread ? `, in thread ${agent.thread}` : ""}`;
 }
 

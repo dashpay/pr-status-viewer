@@ -499,6 +499,15 @@ pub struct RecordOutcomeRequest {
     pub answer: Answer,
     /// The decider's note.
     pub note: Option<String>,
+    /// What the decider wrote that gave this answer, when an agent records
+    /// it for them. An agent has to give it, and it is kept only for a call
+    /// from an agent's device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person_said: Option<String>,
+    /// The T3 Code thread that records it for the caller, when an agent
+    /// does. It is kept only for a call from an agent's device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
     /// True for "not sure, trusting AI grading": `answer` must then be
     /// the option the decision's grader picked, and the outcome keeps the
     /// mark. A program from before this does not send it.
@@ -707,6 +716,7 @@ mod tests {
             note: None,
             decided_by: login("sam"),
             decided_at: at(minute),
+            recorded_by_agent: None,
             trusted_grading: false,
         };
         other.outcome = Some(answered(5));

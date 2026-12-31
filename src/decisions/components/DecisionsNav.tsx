@@ -2,12 +2,15 @@
 // me with its count, Expectations with a count of the ones that need the
 // viewer, Questions with a count of the ones that wait on the viewer, Roadmap,
 // Meetings with a count of the drafts that wait for the viewer, Goals, Team
-// log, Inbox with a count of new drafts, then New decision and Settings.
+// log, Inbox with a count of new drafts, Only on this Mac while the viewer has
+// open decisions there (desktop only), then New decision and Settings.
 // Renders nothing where the area is not wired in.
 
 import { useDecisions } from "../state/store";
 import { useApp } from "../../state/store";
-import { EXPECTATIONS, listOf, MEETINGS, NEEDS_ME, QUESTIONS, ROADMAP, type DecisionListScreen } from "../nav";
+import { EXPECTATIONS, LIST_TITLE, listOf, LOCAL, MEETINGS, NEEDS_ME, QUESTIONS, ROADMAP, type DecisionListScreen } from "../nav";
+import { useIsPhone } from "../../lib/layout";
+import { movableLocal } from "../lib/localDecisions";
 import "./DecisionsNav.css";
 
 const ROWS: { screen: DecisionListScreen; label: string }[] = [
@@ -19,6 +22,7 @@ const ROWS: { screen: DecisionListScreen; label: string }[] = [
   { screen: { kind: "goals" }, label: "Goals" },
   { screen: { kind: "log" }, label: "Team log" },
   { screen: { kind: "inbox" }, label: "Inbox" },
+  { screen: LOCAL, label: LIST_TITLE.local },
 ];
 
 /**
@@ -32,6 +36,7 @@ const COUNTED: Partial<Record<DecisionListScreen["kind"], { unit: [string, strin
   questions: { unit: ["waits on you", "wait on you"], badge: true, atZero: false },
   meetings: { unit: ["draft waiting", "drafts waiting"], badge: true, atZero: false },
   inbox: { unit: ["draft", "drafts"], badge: true, atZero: true },
+  local: { unit: ["decision", "decisions"], badge: false, atZero: false },
 };
 
 export function DecisionsNav({ onAction }: { onAction?(): void }) {
@@ -46,12 +51,14 @@ export function DecisionsNav({ onAction }: { onAction?(): void }) {
   const roadmap = useDecisions((s) => s.features.roadmap);
   const meetings = useDecisions((s) => s.features.meetings);
   const meetingDrafts = useDecisions((s) => s.meetingDrafts);
+  const isPhone = useIsPhone();
+  const local = useDecisions((s) => (s.features.local && !isPhone ? movableLocal(s.open, s.me?.login ?? null).length : 0));
   const setDialog = useDecisions((s) => s.setDialog);
   const screen = useApp((s) => s.decisionScreen);
   const go = useApp((s) => s.setDecisionScreen);
   if (!enabled) return null;
   const current = screen ? listOf(screen).kind : null;
-  const counts: Partial<Record<DecisionListScreen["kind"], number>> = { needsMe, expectations: needYou, questions: forYou, meetings: meetingDrafts, inbox };
+  const counts: Partial<Record<DecisionListScreen["kind"], number>> = { needsMe, expectations: needYou, questions: forYou, meetings: meetingDrafts, inbox, local };
   const open = (dialog: Parameters<typeof setDialog>[0]) => {
     onAction?.();
     setDialog(dialog);
@@ -69,7 +76,8 @@ export function DecisionsNav({ onAction }: { onAction?(): void }) {
             (r.screen.kind !== "expectations" || expectations) &&
             (r.screen.kind !== "questions" || questions) &&
             (r.screen.kind !== "roadmap" || roadmap) &&
-            (r.screen.kind !== "meetings" || meetings),
+            (r.screen.kind !== "meetings" || meetings) &&
+            (r.screen.kind !== "local" || local > 0 || current === "local"),
         ).map(({ screen: s, label }) => {
           const on = current === s.kind;
           const counted = COUNTED[s.kind];

@@ -10,8 +10,9 @@ use decisions_client::ConnectionState;
 use decisions_core::Action;
 use decisions_core::api::{ChangeEvent, ListEventsQuery};
 use decisions_core::expectation::About;
-use decisions_core::ids::{ExpectationId, Login, Repo, ThreadId};
+use decisions_core::ids::{DecisionId, ExpectationId, Login, Repo, ThreadId};
 use decisions_core::meeting::MeetingSource;
+use decisions_core::moving::{Mention, MovePreview, SecuritySign, StaysBehind};
 use serde::{Deserialize, Serialize};
 
 /// The Tauri event the backend emits on every change, with a
@@ -126,6 +127,42 @@ pub struct ActionView {
 #[serde(rename_all = "camelCase")]
 pub struct DecisionActionsResponse {
     pub actions: Vec<ActionView>,
+}
+
+/// The answer of `decisions_preview_move`: what to look at before a local
+/// decision is moved to the team's register. Core's `MovePreview`, without
+/// the text itself, which the UI has.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveWarnings {
+    pub id: DecisionId,
+    /// The version it was worked out from.
+    pub version: u64,
+    /// What stays on this computer besides its grading, its history and its
+    /// comments, which the UI says of every one. One sentence or two each.
+    pub stays_behind: Vec<String>,
+    /// Decisions its text names that not all of its new readers can open.
+    pub mentions: Vec<Mention>,
+    /// Wording that suggests it holds something that is not public. It
+    /// finds words only, so none is no promise.
+    pub security_signs: Vec<SecuritySign>,
+}
+
+impl From<MovePreview> for MoveWarnings {
+    fn from(preview: MovePreview) -> Self {
+        Self {
+            id: preview.id,
+            version: preview.version,
+            stays_behind: preview
+                .stays_behind
+                .iter()
+                .filter(|one| !matches!(one, StaysBehind::Grading { .. } | StaysBehind::History))
+                .map(StaysBehind::describe)
+                .collect(),
+            mentions: preview.mentions,
+            security_signs: preview.security_signs,
+        }
+    }
 }
 
 /// The body of `decisions_ask_follow_up`.

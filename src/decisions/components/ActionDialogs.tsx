@@ -11,6 +11,7 @@ import type { DecisionView, Direction, Problem, Visibility } from "../types";
 import { LINK_KIND_HINT, LINK_KIND_LABEL, parseLinkInput, type LinkKind } from "../lib/linkInput";
 import { DIRECTION_LABEL, isLocal, isRestricted, READERS_TEXT } from "../lib/text";
 import { emptyOption, nextOptionId, OptionFields, optionFromDraft, type OptionDraft } from "./OptionFields";
+import { MoveWarnings } from "./MoveWarnings";
 import "./ActionDialogs.css";
 
 export type PageDialog =
@@ -371,6 +372,7 @@ export function ChangeTypeDialog({ view, types, onClose, onChanged }: DialogProp
           </label>
         ))}
       </fieldset>
+      {isLocal(d) && to !== "local" && <MoveWarnings decision={d} to={to} />}
     </Frame>
   );
 }

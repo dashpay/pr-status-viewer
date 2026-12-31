@@ -467,6 +467,29 @@ impl Visibility {
             Visibility::Local => StoreKind::Local,
         }
     }
+
+    /// True for a decision that only its decider ever reads. An agent may
+    /// record its decider's answer only on such a one
+    /// ([`Decision::record_outcome_by_agent`]): nobody else waits on the
+    /// answer or reads it, so a wrong record misleads nobody but the person
+    /// who can see and correct it. Today that is a local decision. A
+    /// personal one (P) belongs here on the day that type is added; a team
+    /// or a restricted decision never does.
+    pub fn is_the_deciders_alone(self) -> bool {
+        match self {
+            Visibility::Local => true,
+            Visibility::Team | Visibility::Restricted => false,
+        }
+    }
+
+    /// The type in words, as a sentence names it: "a team decision".
+    pub fn words(self) -> &'static str {
+        match self {
+            Visibility::Team => "a team decision",
+            Visibility::Restricted => "a restricted decision",
+            Visibility::Local => "a local decision",
+        }
+    }
 }
 
 #[cfg(test)]

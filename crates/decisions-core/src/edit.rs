@@ -17,9 +17,9 @@ use crate::decision::{
 };
 use crate::grading::{Grading, GradingDepth};
 use crate::ids::{DecisionId, LinkId, Login, OptionId, Repo, ThreadId};
-use crate::limits::{MAX_NAME_CHARS, MAX_SHORT_REASON_CHARS};
+use crate::limits::{MAX_NAME_CHARS, MAX_PERSON_SAID_CHARS, MAX_SHORT_REASON_CHARS};
 use crate::link::{LinkTarget, NewLink, PullRequestObserved};
-use crate::outcome::{Answer, Outcome};
+use crate::outcome::{Answer, Outcome, RecordedByAgent};
 use crate::status::{DeferUntil, Status, StatusKind, TransitionError};
 use crate::together::{TogetherError, names};
 use crate::validate::{
@@ -80,6 +80,27 @@ pub enum RuleError {
     /// The rules for deciding with colleagues refused it.
     #[error(transparent)]
     Together(#[from] TogetherError),
+    /// An agent records an answer only for the person it works for.
+    #[error(
+        "an agent can record an answer only on a decision that is its own person's to answer, and this one is {decider}'s"
+    )]
+    NotTheAgentsPersonsToAnswer {
+        /// The decision's decider.
+        decider: Login,
+    },
+    /// An agent records an answer only on a decision that its decider
+    /// alone reads.
+    #[error(
+        "an agent can record an answer only on a local decision (L), which only its decider reads. {id} is {kind}: only {decider} can answer it, in PR Status"
+    )]
+    NotAnAgentsToAnswer {
+        /// The decision.
+        id: DecisionId,
+        /// Its type in words, such as "a team decision".
+        kind: &'static str,
+        /// The decision's decider.
+        decider: Login,
+    },
     /// The decision has no such option.
     #[error("the decision has no option {0}")]
     NoSuchOption(OptionId),
@@ -533,10 +554,78 @@ impl Decision {
             // The decider's login as the decision spells it.
             decided_by: self.decider.clone(),
             decided_at: now,
+            recorded_by_agent: None,
             trusted_grading,
         });
         changed.status = Status::Decided;
         self.commit(changed, now)
+    }
+
+    /// Records an answer the decider gave somewhere else, such as in a chat
+    /// with an agent of theirs, through that agent. This is the only way an
+    /// agent answers a decision, and the limit on `recordOutcome` in
+    /// [`crate::agent::AGENT_ACCESS`].
+    ///
+    /// It is narrower than what `who` may do themselves
+    /// ([`Decision::record_outcome`]). The decision has to be one that only
+    /// its decider reads ([`Visibility::is_the_deciders_alone`]): never a
+    /// team or a restricted one, whose answer other people wait on and
+    /// read. `who` has to be the decider. And `agent` has to carry the
+    /// decider's own words, which are kept on the answer with the mark, so
+    /// the decider sees what the record rests on. Everything else is as for
+    /// the decider: the decision has to wait for them, and the answer has
+    /// to be a valid one. Answers with the mark as it was kept.
+    ///
+    /// The register cannot tell whether the words are the decider's. What
+    /// the answer plans still waits for the decider's own confirmation,
+    /// which no agent can give.
+    pub fn record_outcome_by_agent(
+        &mut self,
+        answer: Answer,
+        note: Option<&str>,
+        who: &Login,
+        mut agent: RecordedByAgent,
+        now: DateTime<Utc>,
+    ) -> Result<RecordedByAgent, RuleError> {
+        if !self.visibility.is_the_deciders_alone() || self.store() != self.visibility.store() {
+            return Err(RuleError::NotAnAgentsToAnswer {
+                id: self.id.clone(),
+                kind: self.visibility.words(),
+                decider: self.decider.clone(),
+            });
+        }
+        if !self.is_decider(who) {
+            return Err(RuleError::NotTheAgentsPersonsToAnswer {
+                decider: self.decider.clone(),
+            });
+        }
+        agent.person_said = agent.person_said.trim().to_owned();
+        let mut problems = Problems::default();
+        if agent.person_said.is_empty() {
+            problems.add(
+                "personSaid",
+                "An agent records an answer only with what its person wrote. Copy their words that give the answer; never write them yourself.",
+            );
+        }
+        problems.at_most(
+            "personSaid",
+            "What the person said",
+            &agent.person_said,
+            MAX_PERSON_SAID_CHARS,
+        );
+        let problems = problems.into_vec();
+        if !problems.is_empty() {
+            return Err(RuleError::Invalid(problems));
+        }
+        let mut changed = self.clone();
+        changed.record_outcome(answer, note, who, now)?;
+        match changed.outcome.as_mut() {
+            Some(outcome) => outcome.recorded_by_agent = Some(agent.clone()),
+            // `record_outcome` always keeps one.
+            None => return Err(TransitionError::OutcomeNeeded.into()),
+        }
+        *self = changed;
+        Ok(agent)
     }
 
     /// Moves the decision to another status, if `who` may
@@ -1162,6 +1251,138 @@ mod tests {
         assert_eq!(record.closed_by_agent, None);
     }
 
+    fn recorder(said: &str) -> RecordedByAgent {
+        RecordedByAgent {
+            computer: Some("decide on Sam's Mac".to_owned()),
+            thread: Some(thread("thr_1")),
+            person_said: said.to_owned(),
+        }
+    }
+
+    /// A local decision that waits for sam: the one kind an agent answers.
+    fn waiting_local() -> Decision {
+        let mut record = waiting();
+        record.id = DecisionId::local(1);
+        record.visibility = Visibility::Local;
+        record
+    }
+
+    #[test]
+    fn should_let_an_agent_record_its_persons_answer_on_a_local_decision_and_mark_it() {
+        let mut record = waiting_local();
+        let version = record.version;
+        let kept = record
+            .record_outcome_by_agent(
+                Answer::option(option_id("B")),
+                Some(" Start small. "),
+                &login("SAM"),
+                recorder("  L-1 B  "),
+                at(5),
+            )
+            .unwrap();
+        assert_eq!(kept, recorder("L-1 B"));
+        assert_eq!(record.status, Status::Decided);
+        assert_eq!(record.version, version + 1);
+        assert_eq!(record.updated_at, at(5));
+        let outcome = record.outcome.unwrap();
+        assert_eq!(outcome.answer, Answer::option(option_id("B")));
+        assert_eq!(outcome.note.as_deref(), Some("Start small."));
+        assert_eq!(outcome.decided_by, sam());
+        assert_eq!(outcome.recorded_by_agent, Some(recorder("L-1 B")));
+
+        // The person's own answer never carries the mark.
+        let mut own = waiting_local();
+        own.record_outcome(Answer::option(option_id("B")), None, &sam(), at(5))
+            .unwrap();
+        assert_eq!(own.outcome.unwrap().recorded_by_agent, None);
+    }
+
+    #[test]
+    fn should_refuse_an_agent_an_answer_on_a_decision_other_people_read() {
+        for (id, visibility, kind) in [
+            (DecisionId::service(1), Visibility::Team, "a team decision"),
+            (
+                DecisionId::restricted(1),
+                Visibility::Restricted,
+                "a restricted decision",
+            ),
+        ] {
+            let mut record = waiting();
+            record.id = id.clone();
+            record.visibility = visibility;
+            let before = record.clone();
+            assert_eq!(
+                record.record_outcome_by_agent(
+                    Answer::option(option_id("A")),
+                    None,
+                    &sam(),
+                    recorder("Go with A."),
+                    at(5)
+                ),
+                Err(RuleError::NotAnAgentsToAnswer {
+                    id,
+                    kind,
+                    decider: sam(),
+                })
+            );
+            assert_eq!(record, before);
+        }
+        // Only a decision that only its decider reads counts, and a local
+        // one is the only such type.
+        assert!(Visibility::Local.is_the_deciders_alone());
+        assert!(!Visibility::Team.is_the_deciders_alone());
+        assert!(!Visibility::Restricted.is_the_deciders_alone());
+    }
+
+    #[test]
+    fn should_hold_an_agents_answer_to_the_decider_their_words_and_a_waiting_decision() {
+        let answer = || Answer::option(option_id("A"));
+        // Somebody else's decision.
+        let mut record = waiting_local();
+        assert_eq!(
+            record.record_outcome_by_agent(answer(), None, &ana(), recorder("A"), at(5)),
+            Err(RuleError::NotTheAgentsPersonsToAnswer { decider: sam() })
+        );
+        // No words, or more than fit.
+        for said in ["", "   ", &"x".repeat(MAX_PERSON_SAID_CHARS + 1)] {
+            let Err(RuleError::Invalid(problems)) =
+                record.record_outcome_by_agent(answer(), None, &sam(), recorder(said), at(5))
+            else {
+                panic!("{said:?} should have been refused");
+            };
+            assert_eq!(problems[0].field, "personSaid");
+        }
+        // An option the decision does not have.
+        assert!(matches!(
+            record.record_outcome_by_agent(
+                Answer::option(option_id("Z")),
+                None,
+                &sam(),
+                recorder("Z"),
+                at(5)
+            ),
+            Err(RuleError::Invalid(_))
+        ));
+        assert_eq!(record, waiting_local());
+        // One that does not wait for its answer: put aside, answered, closed.
+        for status in [
+            Status::Deferred {
+                until: DeferUntil::Date { at: at(900) },
+                return_to: ResumeStatus::NeedsYou,
+            },
+            Status::Decided,
+            Status::Withdrawn,
+        ] {
+            let mut record = waiting_local();
+            record.status = status;
+            assert!(matches!(
+                record.record_outcome_by_agent(answer(), None, &sam(), recorder("A"), at(5)),
+                Err(RuleError::Transition(_))
+            ));
+            assert_eq!(record.outcome, None);
+        }
+    }
+
     #[test]
     fn should_refuse_an_agent_a_decision_somebody_else_decides() {
         // Ana filed it and Sam decides it. Ana may withdraw it herself;
@@ -1400,6 +1621,7 @@ mod tests {
                 note: Some("Start small.".to_owned()),
                 decided_by: sam(),
                 decided_at: at(30),
+                recorded_by_agent: None,
                 trusted_grading: false,
             })
         );
@@ -1422,6 +1644,7 @@ mod tests {
                 note: None,
                 decided_by: sam(),
                 decided_at: at(30),
+                recorded_by_agent: None,
                 trusted_grading: true,
             })
         );

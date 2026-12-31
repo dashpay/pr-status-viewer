@@ -7,7 +7,7 @@ describe("the web page's hash", () => {
     expect(screenToHash({ kind: "log" })).toBe("#/log");
     expect(screenToHash({ kind: "inbox" })).toBe("#/inbox");
     expect(screenToHash({ kind: "decision", id: "D-12", back: NEEDS_ME })).toBe("#/d/D-12");
-    for (const hash of ["#/needs-me", "#/expectations", "#/questions", "#/roadmap", "#/meetings", "#/log", "#/inbox", "#/goals"]) expect(screenToHash(hashToScreen(hash))).toBe(hash);
+    for (const hash of ["#/needs-me", "#/expectations", "#/questions", "#/roadmap", "#/meetings", "#/log", "#/inbox", "#/goals", "#/local"]) expect(screenToHash(hashToScreen(hash))).toBe(hash);
   });
 
   it("should name the Meetings list and one meeting, and read them back", () => {
