@@ -48,7 +48,10 @@ requests and parses the answers (pure), `flow.rs` polls until the user
 approves at github.com, `store.rs` keeps the token in the system keychain
 (`secrets.rs`; service `org.dash.prstatus`, account `github`), read once
 per run, never in the config. A token is kept only when it carries the
-`repo` scope and GitHub accepts it. The client ID (`device::CLIENT_ID`, or
+`repo` scope and GitHub accepts it. That is the only scope the sign-in asks
+for. GitHub refuses a whole query that names teams (`Team.slug`) to a token
+without `read:org`, so `GitHubClient::query` then asks again without
+`TEAM_NAMES`, remembers it for that token, and such a reviewer is "a team". The client ID (`device::CLIENT_ID`, or
 `PR_STATUS_GITHUB_CLIENT_ID` at build time) is public; without one the
 sign-in is not offered (`AppInfo::github_sign_in`). `release.yml` builds
 the bundles with the repository's Actions variable of that name and warns
@@ -72,6 +75,17 @@ dialogs, menus and the palette as sheets. Phone styles live under
 `:root[data-layout="phone"]` beside each component; the desktop render path
 must not change. Running example apps is keyed on `appInfo.canRun`, not on
 the layout.
+
+The Xcode project is `src-tauri/gen/apple/`, made from its `project.yml` with
+`xcodegen generate`. Its `Info.plist` must declare a scene
+(`UIApplicationSceneManifest`): without it iOS reports the portrait safe areas
+in landscape. `tauri ios build` writes the app's version into the plist, so
+the committed plist and `project.yml` hold the same version as
+`tauri.conf.json` (a test in `platform.rs`). The Apple team is never
+committed: it is passed as `APPLE_DEVELOPMENT_TEAM`, and the build writes it
+into `project.pbxproj`, so check that file out again after a signed build.
+Swift the app needs is a package under `src-tauri/ios/`, built and linked by
+`build.rs`, so regenerating the Xcode project never drops it.
 
 Squash merge: `merge/readiness.rs` is the one place that decides whether a PR
 can be merged (every review thread resolved, and GitHub would allow it). It
@@ -153,7 +167,8 @@ their open PRs in the tracked projects. They ride on the viewer's own search
 (`github/search.rs` builds it: repeated `author:` qualifiers are ORed, split
 across searches when the string gets long), so tracking adds no query per
 person. Such a PR has `is_mine` and `is_followed` false; the UI shows it only
-in that person's view (`View` kind `contributor`, matched by author) and the
+in that person's view (`View` kind `contributor`, matched by author) and in
+"All" (kind `all`: every PR in the snapshot, so not untracked people's), and the
 project lists keep to `isListed` PRs (`lib/select.ts`). If the capped combined
 search is truncated, the viewer's PRs are fetched again on their own.
 
@@ -200,7 +215,9 @@ working (`t3/parse.rs`); unfinished commands and watches do not.
 T3 Code on another computer (`t3/remote/`, `Config::t3_remote_url`,
 `Snapshot::t3_remote`): PR Status signs in to that T3 Code's server as an
 MCP client (OAuth with PKCE, a one-shot `127.0.0.1` redirect listener, the
-user approves in their browser and picks the access level there) and keeps
+user approves in their browser and picks the access level there; on an iPhone
+in a sign-in sheet inside the app, `sign_in_sheet.rs` with its Swift in
+`ios/sign-in-sheet`, because iOS pauses the app while Safari is in front) and keeps
 the token only when its scope is exactly `orchestration:read` (Read-only),
 or exactly that with `orchestration:operate` (T3 Code's levels Supervised,
 Auto-accept edits and Auto: PR Status may then start a thread there, and

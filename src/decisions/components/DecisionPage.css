@@ -133,16 +133,17 @@
   position: sticky;
   bottom: 0;
   z-index: 1;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  /* As many to a line as their words allow, so five actions take two lines. */
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin: auto calc(-1 * var(--phone-gutter)) 0;
   padding: 10px var(--phone-gutter) calc(10px + var(--safe-bottom));
   border-top: 1px solid var(--border);
   background: var(--card);
 }
-:root[data-layout="phone"] .dl-bar .btn { min-height: var(--touch); padding: 6px 10px; font-size: 15px; white-space: nowrap; }
-:root[data-layout="phone"] .dl-bar__msg { grid-column: 1 / -1; font-size: 13px; text-align: center; }
+:root[data-layout="phone"] .dl-bar .btn { flex: 1 1 auto; min-height: var(--touch); padding: 6px 10px; font-size: 15px; white-space: nowrap; }
+:root[data-layout="phone"] .dl-bar__msg { flex: 1 0 100%; font-size: 13px; text-align: center; }
 @media (max-height: 500px) {
   :root[data-layout="phone"] .dl-bar { position: static; }
 }

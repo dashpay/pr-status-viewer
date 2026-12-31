@@ -43,10 +43,10 @@ export function signedInUntil(expiresAt: string | null, locale?: string): string
   return `Signed in until ${date}`;
 }
 
-/** What to choose on T3 Code's approval page, said while the browser approval is pending. On a phone only Read-only is kept. */
+/** What to choose on T3 Code's approval page, said while the approval is pending. On a phone only Read-only is kept, and the page opens in a sign-in sheet inside the app. */
 export const APPROVE_HINT =
   "Approve PR Status in your browser. Choose Read-only to only read its threads, or Supervised, Auto-accept edits or Auto to also let PR Status start a thread there when you task an agent. The level you choose is the most such a thread may do. A Full access sign-in is not kept.";
-export const APPROVE_HINT_PHONE = "Approve PR Status in your browser, and choose Read-only.";
+export const APPROVE_HINT_PHONE = "Approve PR Status in the sign-in sheet, and choose Read-only.";
 
 /** What the sign-in lets PR Status do there, in words. */
 export function remoteAccessText(remote: Pick<T3Remote, "canStart">): string {

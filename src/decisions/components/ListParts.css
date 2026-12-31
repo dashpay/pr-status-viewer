@@ -65,7 +65,12 @@
   min-height: var(--touch);
   padding: 8px calc(var(--phone-gutter) + var(--safe-right)) 8px calc(var(--phone-gutter) + var(--safe-left));
   font-size: 14px;
+  /* One small button fits beside the filters; more go on a line of their own. */
+  flex-wrap: wrap;
 }
+:root[data-layout="phone"] .dl-toolbar__main { flex: 1 1 180px; }
+:root[data-layout="phone"] .dl-toolbar__actions { flex: 0 1 auto; flex-wrap: wrap; max-width: 100%; }
+:root[data-layout="phone"] .dl-toolbar__actions .btn { padding: 8px 10px; }
 :root[data-layout="phone"] .dl-empty { padding: 48px var(--phone-gutter); font-size: 15px; }
 :root[data-layout="phone"] .dl-listhead {
   align-items: center;

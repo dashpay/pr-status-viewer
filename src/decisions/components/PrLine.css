@@ -30,6 +30,8 @@
 .dl-prrow { border-top: 1px solid var(--border); }
 .dl-prrow:first-child { border-top: 0; }
 
+:root[data-layout="phone"] .dl-link { position: relative; }
+:root[data-layout="phone"] .dl-link::after { content: ""; position: absolute; inset: -10px -6px; }
 :root[data-layout="phone"] .dl-prline {
   min-height: var(--touch);
   padding: 10px var(--phone-gutter);

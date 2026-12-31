@@ -19,7 +19,7 @@ pub mod types;
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -71,6 +71,10 @@ const PR_FIELDS: &str = concat!(
     "\n",
     include_str!("queries/merge_fields.graphql"),
 );
+/// The part of `PR_FIELDS` that names the teams asked to review a PR.
+/// GitHub answers it only for a token with `read:org`, which the app's own
+/// sign-in does not ask for, and otherwise refuses the whole query.
+const TEAM_NAMES: &str = "... on Team { slug organization { login } }";
 const MERGE_CHECK_QUERY: &str = concat!(
     include_str!("queries/merge_check.graphql"),
     "\n",
@@ -103,6 +107,9 @@ pub struct GitHubClient {
     token: Token,
     /// The last-round findings of each PR. Shared by clones.
     findings: Arc<Mutex<FindingCache>>,
+    /// GitHub said this token may not read team names, so they are left out
+    /// of the queries. Shared by clones; a new token starts afresh.
+    teams_unnamed: Arc<AtomicBool>,
     usage: Arc<UsageCounters>,
     /// The runner reads over REST, with the same token. Shared by clones.
     runners: Arc<runners::RunnerReader<runners::rest::RestClient>>,
@@ -160,6 +167,7 @@ impl GitHubClient {
             endpoint: endpoint.to_owned(),
             token: Token(token),
             findings: Arc::default(),
+            teams_unnamed: Arc::default(),
             usage: Arc::default(),
             runners: Arc::new(runners::RunnerReader::new(rest)),
         })
@@ -669,7 +677,34 @@ impl GitHubClient {
         Ok((out, threads))
     }
 
+    /// Sends a query. One that names teams is sent without their names when
+    /// the token may not read them, so such a token still sees everything
+    /// else; what GitHub said is remembered, so that is found out once.
     async fn query<T: DeserializeOwned + QueryCost>(
+        &self,
+        query: &str,
+        variables: Value,
+    ) -> Result<Gql<T>, Failure> {
+        let Some(unnamed) = without_team_names(query) else {
+            return self.send(query, variables).await;
+        };
+        if self.teams_unnamed.load(Ordering::Relaxed) {
+            return self.send(&unnamed, variables).await;
+        }
+        let refused = match self.send(query, variables.clone()).await {
+            Err(Failure::MissingScope(msg)) => msg,
+            Ok(resp) => match parse::missing_scope(&resp.errors) {
+                Some(e) => e.message.clone(),
+                None => return Ok(resp),
+            },
+            other => return other,
+        };
+        log::info!("the GitHub token cannot read team names, asking without them: {refused}");
+        self.teams_unnamed.store(true, Ordering::Relaxed);
+        self.send(&unnamed, variables).await
+    }
+
+    async fn send<T: DeserializeOwned + QueryCost>(
         &self,
         query: &str,
         variables: Value,
@@ -741,6 +776,13 @@ impl Found {
         self.prs = parse::merge_prs(std::mem::take(&mut self.prs), other.prs);
         self.threads.extend(other.threads);
     }
+}
+
+/// `query` without the names of teams, or `None` when it asks for none.
+fn without_team_names(query: &str) -> Option<String> {
+    query
+        .contains(TEAM_NAMES)
+        .then(|| query.replace(TEAM_NAMES, ""))
 }
 
 /// A GraphQL NOT_FOUND without data names the repo the user asked for.
@@ -834,5 +876,76 @@ mod tests {
         let shown = format!("{client:?}");
         assert!(!shown.contains("ghp_secret_value"));
         assert!(shown.contains("redacted"));
+    }
+
+    /// Answers each request on a loopback port with the next of `answers`,
+    /// and returns the bodies it was sent.
+    async fn serve(answers: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("http://{}/graphql", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            let mut asked = Vec::new();
+            for answer in answers {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut got = Vec::new();
+                let body = loop {
+                    let mut buf = [0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap();
+                    assert!(n > 0, "the request ended early");
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).into_owned();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let length: usize = head
+                        .lines()
+                        .filter_map(|l| l.split_once(':'))
+                        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                        .map(|(_, v)| v.trim().parse().unwrap())
+                        .unwrap();
+                    if body.len() >= length {
+                        break body.to_owned();
+                    }
+                };
+                asked.push(body);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n",
+                    answer.len()
+                );
+                stream.write_all(head.as_bytes()).await.unwrap();
+                stream.write_all(answer.as_bytes()).await.unwrap();
+                stream.shutdown().await.unwrap();
+            }
+            asked
+        });
+        (url, task)
+    }
+
+    #[test]
+    fn only_a_query_that_names_teams_has_a_form_without_them() {
+        let unnamed = without_team_names(PR_FIELDS).unwrap();
+        assert!(!unnamed.contains("Team"));
+        assert!(unnamed.contains("... on User { login avatarUrl }"));
+        assert_eq!(without_team_names(VIEWER_QUERY), None);
+    }
+
+    #[tokio::test]
+    async fn a_token_that_cannot_name_teams_still_reads_the_pull_requests() {
+        let refused = r#"{"errors":[{"type":"INSUFFICIENT_SCOPES","message":"The 'slug' field requires one of the following scopes: ['read:org', 'read:discussion']"}]}"#;
+        let viewer = r#"{"data":{"viewer":{"login":"someone","avatarUrl":null}}}"#;
+        let (url, server) = serve(vec![refused.into(), viewer.into(), viewer.into()]).await;
+        let client = GitHubClient::with_endpoint("t".into(), &url).unwrap();
+        for _ in 0..2 {
+            let resp = client.query::<ViewerData>(PR_FIELDS, json!({})).await;
+            assert!(resp.is_ok(), "{resp:?}");
+        }
+        let asked = server.await.unwrap();
+        let named: Vec<bool> = asked.iter().map(|b| b.contains("on Team")).collect();
+        // Asked with the names once, then never again.
+        assert_eq!(named, [true, false, false]);
     }
 }

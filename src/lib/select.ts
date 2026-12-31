@@ -6,6 +6,8 @@ import type { PullRequest, Snapshot } from "../types";
 /** Which list the main pane shows. */
 export type View =
   | { kind: "mine" }
+  /** Everyone's: the viewer's own, the followed and the tracked contributors' PRs together. */
+  | { kind: "all" }
   | { kind: "following" }
   | { kind: "needsMe" }
   | { kind: "project"; repo: string }
@@ -39,6 +41,8 @@ export function matchesView(pr: PullRequest, view: View): boolean {
   switch (view.kind) {
     case "mine":
       return pr.isMine;
+    case "all":
+      return true;
     case "following":
       return pr.isFollowed;
     case "needsMe":
@@ -59,6 +63,8 @@ export function prsForView(snapshot: Snapshot | null, view: View): PullRequest[]
 
 export interface ViewCounts {
   mine: number;
+  /** Every PR in the snapshot, each once. */
+  all: number;
   following: number;
   needsMe: number;
   /** Listed PRs per repo (the viewer's own plus followed). */
@@ -73,12 +79,13 @@ export function contributorCount(counts: ViewCounts, login: string): number {
 }
 
 export function viewCounts(snapshot: Snapshot | null): ViewCounts {
-  const counts: ViewCounts = { mine: 0, following: 0, needsMe: 0, byProject: {}, byAuthor: {} };
+  const counts: ViewCounts = { mine: 0, all: 0, following: 0, needsMe: 0, byProject: {}, byAuthor: {} };
   for (const project of snapshot?.projects ?? []) {
     counts.byProject[project.repo] = project.prs.filter(isListed).length;
     for (const pr of project.prs) {
       const author = pr.author.toLowerCase();
       counts.byAuthor[author] = (counts.byAuthor[author] ?? 0) + 1;
+      counts.all++;
       if (pr.isMine) counts.mine++;
       if (pr.isFollowed) counts.following++;
       if (pr.needsMe) counts.needsMe++;

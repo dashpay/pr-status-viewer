@@ -362,6 +362,8 @@ function emptyGuidance(view: View): string {
   switch (view.kind) {
     case "mine":
       return "Your open pull requests in the projects you track show up here.";
+    case "all":
+      return "Your open pull requests, the ones you follow and those of the people you track show up here.";
     case "following":
       return "To follow someone else's pull request, open a project in the sidebar and choose one to follow.";
     case "needsMe":
