@@ -2007,10 +2007,18 @@ target/              Cargo's build folder (not in git)
 ### Continuous integration and releases
 
 `.github/workflows/ci.yml` runs on every pull request and every push to
-`master`. It type-checks, tests and builds the UI; checks formatting, lints
-and tests every Rust crate in the workspace on macOS and Ubuntu; then builds
-the macOS and Linux bundles and keeps them as downloadable workflow artifacts
-for 14 days.
+`master`. It type-checks, tests and builds the UI, and checks formatting,
+lints and tests every Rust crate in the workspace on macOS and Ubuntu. On
+`master` it then builds the macOS and Linux bundles and keeps them as
+downloadable workflow artifacts for 14 days. A pull request builds no bundle;
+to get one for a branch, run the CI workflow on it by hand from the Actions
+tab.
+
+The macOS Rust job runs on dashpay's self-hosted Macs, so that a pull request
+does not wait for one of GitHub's macOS runners, of which the whole
+organization gets five at once. A pull request from a fork runs it on
+GitHub's runner instead. The UI job, the Linux Rust job and the bundles run
+on GitHub's runners.
 
 To make a release, set the same `version` in `src-tauri/tauri.conf.json`
 and in `crates/decisions-service/Cargo.toml` (the service is released with
