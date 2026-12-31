@@ -1,0 +1,33 @@
+{
+  "context": {
+    "owner": "sam",
+    "item": "item-1",
+    "part": "decision"
+  },
+  "text": "Which one? Sealed by libsodium ✓",
+  "readers": [
+    {
+      "public": "dpk1_IGKTR2WEUnKb2IJWlrcFFoYPxp1gcNUi_qsSy7OOZTE",
+      "secret": "dsk1_lBehHAg5npxm2geeh2zs9lnBptKwo30BGvTEsIc1PRQ"
+    },
+    {
+      "public": "dpk1_RvI7DM38MOFDULRRnvz9o0o7AEqO1oUgzxe7rc2ypSQ",
+      "secret": "dsk1_hUekp3SCyw1os14fnuL8UmSkGHjTGP9jbYISkP4RuUk"
+    }
+  ],
+  "sealed": {
+    "v": 1,
+    "keys": [
+      {
+        "key": "i6M66uM47PB3N3puG-3q7Q",
+        "sealed": "2BcVBSMrk6CoJwg1_DZ6vFlPpp0feyCZOzq4wPuoLn1zWr_v3Wh_zXqZHGZZdkC3oa0n1ljgrA4Rn3pZZbOa2YHqe6srSEVZy21ppCU7xOc"
+      },
+      {
+        "key": "wswkKQ6nz12eNsswS_d0uw",
+        "sealed": "MCSr_PQERFztva_WXPRp5l9cz5c5FNTbldq__vcFMwcoqMChwhRRDLXatEI5aKrpgI50jdRoxnBJYc7YAguw6oglsVpst9PSx7H1ppUCDbI"
+      }
+    ],
+    "nonce": "9-2K14Nxc6-m3H6K5WANPQyad8EnqTRk",
+    "text": "CwnvcGjumKl617CSqSYpYkO5pHDC7hh0dihyuSWDxL9VUKYPPq2RqOqrJZrulZOvAx8u0OXE7u7jv1iqj9QUBHGNReqXjV52f-B5YI-NpMqwF3vLc2DPxy7b6UGl2xakw3HgJ6kmbz-FkfPpYz8QW1G1HHQj8PIhdzQx_WIAdkawXq7mMbk2erhAdwQJqTCRoTZHRnYwyVnWCOruH3WSfW3DnyczQNEixl2M1qt6S7DI9OnJJbtmQIzJDmfIBSIUS78Czq09eCt1NtkkSBoVPlfV3oWB-9q_9Czkul_Xjvf6_FYE7tGi017cof0p_ZQn2xjP_GmHs8ZESsGFfX92fcr8yCH-hnNd5mVkPx5_vW7cP0_9R26FllySpK0MtHC5OyulfXZf3IsZ7LMvXgVMt-c1XVeMxxEE9z7e21b-SfN6ViEogDec5jcLOh7wycrMeW0W-E35cSwBmXNKmfd-FXgv3lZWOzl2MpIF-3OSYhOBVbo_71IwyrLVlawu4o2Kmf6xCyYu_8DqtdcvMZuGXuoyaDm7B0L1_E7bj5n8fQno-JTPnZk5Jp_yN__4rtQ3zba_rupiTuEolgKKgVb8WtYie3iLf7UaW5Kqco2wlLndE4k_BybksCacfIcKoDTFlx2eQeAhxSQ8GPDyM0z8Jk6ra3XwhaLQLmUo54ykKaVCM7DZvClr1ij0QzbfaSsoxOt0-66YR545SasH2EDZaoAJSJx8VacSAUuO_Nq3GjDjrsebmsbPlWbybzWjMubcY7WkPw1TUkewC5ZkyjPrLKlihGvT_sM9KraxuomBYXAzPGEGTgBPG6hmgJEkEIF4743b8q6N5ZHlGfpZN25UcPyOqELwPHHMEF0Dl91hCdgRTyIzNhwylDuVF4PXmDIxaEhPDZjOZLStBBg3RfX7OO3K2o7OCquefMJL50wnxrt-0oKkbZBOLrn98jtirEOrJ7MTGDzxLS0Zr0hOiXbkVhCmqOwqE56C6cf9k1PCwu15Mo5dZAV8geywJax0JVPxlpkQzlwxNBOqsx63IIb-B05xUzvz7HxiJUo90f-rFqf9IqrsAEtrMdY1eSn5DHH7E_r1hxsW2wvkZo3Gftbw10fblOUy3Ivqi2v7yPrx2VYXnvtBNb2PKdtPpseQb7cK6-bHcM9A0nhUdUYLIXhFkhqIWgbWRtnURpJKev3jcFWC74KFu2a-mWj6kCMnk8G7BJl8agUKGFDWEYEHdMa5YA09rvOBGkWC2OFIgQzVzZKkjlQD1QXUOfncYwgYZ5VrCqbmZ9mRe3DDEZ49jkApYsX2c9abXY4HX784dm_lG5E6WRB-rDYpn3_rgdcWRK5xDxGxL8H90R9dMyznwhrWUNq6YTi8-CQ9hjeb0w8-TPQ"
+  }
+}
