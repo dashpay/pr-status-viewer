@@ -83,6 +83,7 @@ const freshCheck = (patch: Partial<MergeCheck> = {}): MergeCheck => ({
   baseBranch: "main",
   commitTitle: "PR 1 (#1)",
   unresolvedThreads: 0,
+  warnings: [],
   merge: { ready: true, reason: null },
   ...patch,
 });
@@ -93,7 +94,7 @@ describe("Squash and merge button", () => {
     await setup(
       snapshotWith([
         { merge: { ready: true, reason: null } },
-        { unresolvedThreads: 3, merge: { ready: false, reason: "3 unresolved comments" } },
+        { unresolvedThreads: 3, merge: { ready: false, reason: "PastaClaw has 3 blockers open." } },
       ]),
     );
     let detail = await openDetail(user, 1);
@@ -106,8 +107,8 @@ describe("Squash and merge button", () => {
     expect(blocked).toHaveAttribute("aria-disabled", "true");
     // Still focusable, and the reason is visible text it points to.
     expect(blocked).not.toHaveAttribute("disabled");
-    expect(within(detail).getByText("3 unresolved comments")).toBeVisible();
-    expect(blocked).toHaveAccessibleDescription("3 unresolved comments");
+    expect(within(detail).getByText("PastaClaw has 3 blockers open.")).toBeVisible();
+    expect(blocked).toHaveAccessibleDescription("PastaClaw has 3 blockers open.");
     await user.click(blocked);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -139,7 +140,7 @@ describe("Comments fact", () => {
     await setup(
       snapshotWith([
         { unresolvedThreads: 0 },
-        { unresolvedThreads: 1, merge: { ready: false, reason: "1 unresolved comment" } },
+        { unresolvedThreads: 1 },
         { unresolvedThreads: 3, merge: { ready: false, reason: NO_PERMISSION_REASON } },
       ]),
     );
@@ -194,16 +195,32 @@ describe("Merge confirmation", () => {
     expect(await within(dialog).findByText("CI is still running.")).toBeInTheDocument();
   });
 
+  it("still offers the merge when a branch rule is not met, and says so", async () => {
+    const user = userEvent.setup();
+    const rules = "GitHub's branch rules are not met: a required check or review is missing.";
+    await setup(snapshotWith([{ ci: "failing", bot: { state: "approved", at: null } }]), {
+      mergeCheck: async () => freshCheck({ warnings: [rules] }),
+    });
+    await user.click(within(await openDetail(user, 1)).getByRole("button", { name: "Squash and merge" }));
+    const dialog = screen.getByRole("dialog");
+    const warnings = await within(dialog).findByRole("list", { name: "Warnings" });
+    expect(within(warnings).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "!CI is failing.",
+      `!${rules}`,
+    ]);
+    expect(within(dialog).getByRole("button", { name: "Squash and merge" })).toBeEnabled();
+  });
+
   it("shows the reason and only Close when the fresh check says not ready", async () => {
     const user = userEvent.setup();
     const mergeCheck = vi.fn(async () =>
-      freshCheck({ unresolvedThreads: 2, merge: { ready: false, reason: "2 unresolved comments" } }),
+      freshCheck({ unresolvedThreads: 2, merge: { ready: false, reason: "PastaClaw has 2 suggestions open." } }),
     );
     await setup(snapshotWith([{}]), { mergeCheck });
     await user.click(within(await openDetail(user, 1)).getByRole("button", { name: "Squash and merge" }));
     const dialog = screen.getByRole("dialog");
-    expect(await within(dialog).findByText("2 unresolved comments", { exact: false })).toHaveTextContent(
-      "Cannot merge yet: 2 unresolved comments",
+    expect(await within(dialog).findByText("PastaClaw has 2 suggestions open.", { exact: false })).toHaveTextContent(
+      "Cannot merge yet: PastaClaw has 2 suggestions open.",
     );
     expect(dialog).toHaveTextContent("Comments2 unresolved");
     expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close"]);

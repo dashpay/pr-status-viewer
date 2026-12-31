@@ -19,8 +19,9 @@ use crate::github::decisions::{GhPrLife, GhPrObserved, GhRef};
 use crate::github::roadmap::{GhCandidate, GhCandidates, GhEpicIssue, GhEpicIssues, GhItemState};
 use crate::github::runners::{FoundJobs, ProjectJobs, RunnersRead};
 use crate::github::types::{
-    GhAccount, GhAccountKind, GhComment, GhHygiene, GhMergeCheck, GhMergeFacts, GhMergeable,
-    GhPrAuthor, GhProject, GhPullRequest, GhSelfReviewCheck,
+    GhAccount, GhAccountKind, GhComment, GhFinding, GhFindingReviewer, GhFindingStatus, GhHygiene,
+    GhMergeCheck, GhMergeFacts, GhMergeable, GhPrAuthor, GhProject, GhPullRequest,
+    GhSelfReviewCheck, GhSeverity,
 };
 use crate::merge::{
     CLOSED_REASON, MergeInput, SELF_REVIEW_CLOSED, SELF_REVIEW_DRAFT, SELF_REVIEW_NOT_HOLDING,
@@ -1847,6 +1848,17 @@ fn ready_check(head: &str) -> GhMergeCheck {
             viewer_can_merge: true,
             merge_queue: false,
         },
+        findings: Vec::new(),
+    }
+}
+
+/// A blocker of the review bot that stands in an unresolved thread.
+fn open_blocker() -> GhFinding {
+    GhFinding {
+        reviewer: GhFindingReviewer::ReviewBot,
+        severity: GhSeverity::Blocking,
+        status: GhFindingStatus::Stands,
+        thread_resolved: false,
     }
 }
 
@@ -1879,6 +1891,7 @@ async fn merge_check_is_fresh_and_uses_the_tracked_name() {
     let h = Harness::new(&["Acme/App"], &[]);
     let mut check = ready_check("abc");
     check.facts.unresolved_threads = 2;
+    check.findings = vec![open_blocker()];
     h.gh.set_merge_check("acme/app", 1, check);
     let got = h.engine.merge_check("acme/app#1").await.unwrap();
     assert_eq!(got.id, "Acme/App#1");
@@ -1887,7 +1900,10 @@ async fn merge_check_is_fresh_and_uses_the_tracked_name() {
     assert_eq!(got.commit_title, "PR 1 (#1)");
     assert_eq!(got.unresolved_threads, 2);
     assert!(!got.merge.ready);
-    assert_eq!(got.merge.reason.as_deref(), Some("2 unresolved comments"));
+    assert_eq!(
+        got.merge.reason.as_deref(),
+        Some("PastaClaw has 1 blocker open.")
+    );
 
     h.gh.set_merge_check("acme/app", 1, ready_check("abc"));
     assert!(
@@ -1919,28 +1935,29 @@ async fn squash_merge_refuses_a_moved_head() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn squash_merge_refuses_unresolved_threads() {
+async fn squash_merge_refuses_an_open_finding_of_the_bot() {
     let h = Harness::new(&["acme/app"], &[]);
     let mut check = ready_check("abc");
     check.facts.unresolved_threads = 1;
+    check.findings = vec![open_blocker()];
     h.gh.set_merge_check("acme/app", 1, check);
     let m = invalid_input(h.engine.squash_merge("acme/app#1", "abc").await);
-    assert_eq!(m, "1 unresolved comment");
+    assert_eq!(m, "PastaClaw has 1 blocker open.");
     assert!(h.gh.merges().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
-async fn squash_merge_refuses_when_github_would_not_merge() {
+async fn squash_merge_goes_ahead_whatever_ci_the_rules_and_other_comments_say() {
     let h = Harness::new(&["acme/app"], &[]);
     let mut check = ready_check("abc");
     check.facts.merge_state = "BLOCKED".into();
+    check.facts.unresolved_threads = 2;
     h.gh.set_merge_check("acme/app", 1, check);
-    let m = invalid_input(h.engine.squash_merge("acme/app#1", "abc").await);
-    assert!(
-        m.starts_with("GitHub's branch rules block this merge"),
-        "{m}"
-    );
-    assert!(h.gh.merges().is_empty());
+    let got = h.engine.merge_check("acme/app#1").await.unwrap();
+    assert!(got.merge.ready);
+    assert_eq!(got.warnings.len(), 2, "{:?}", got.warnings);
+    h.engine.squash_merge("acme/app#1", "abc").await.unwrap();
+    assert_eq!(h.gh.merges().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

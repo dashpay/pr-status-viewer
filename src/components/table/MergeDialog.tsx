@@ -1,6 +1,7 @@
 // Confirms a squash merge. On open it asks GitHub, fresh, whether the PR can
-// be merged; only a ready answer offers the merge button. Merging cannot be
-// undone, so this dialog is the only way to it.
+// be merged; only a ready answer offers the merge button, with what speaks
+// against the merge (CI, a branch rule, open comments) listed as warnings.
+// Merging cannot be undone, so this dialog is the only way to it.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MergeCheck, PullRequest } from "../../types";
@@ -106,7 +107,7 @@ export function MergeDialog({ pr, onClose }: { pr: PullRequest; onClose(): void 
             {check.merge.reason ?? "GitHub would not allow this merge."}
           </p>
         )}
-        {check && ready && <Warnings pr={pr} />}
+        {check && ready && <Warnings warnings={[...mergeWarnings(pr), ...check.warnings]} />}
         {mergeError && (
           <p className="dialog-error" role="alert">
             The merge did not go through: {mergeError}
@@ -158,8 +159,7 @@ function CheckFacts({ check }: { check: MergeCheck }) {
   );
 }
 
-function Warnings({ pr }: { pr: PullRequest }) {
-  const warnings = mergeWarnings(pr);
+function Warnings({ warnings }: { warnings: string[] }) {
   if (warnings.length === 0) return null;
   return (
     <ul className="merge-dialog__warnings" aria-label="Warnings">
