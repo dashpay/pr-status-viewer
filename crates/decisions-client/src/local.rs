@@ -458,6 +458,7 @@ mod tests {
                         expected_version: filed.version,
                         answer: Answer::option("A".parse().unwrap()),
                         note: None,
+                        trusted_grading: false,
                     },
                     at(1),
                 )

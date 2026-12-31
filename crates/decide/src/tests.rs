@@ -1919,6 +1919,7 @@ async fn should_be_refused_by_the_register_if_it_ever_tried_to_answer() {
                     expected_version: held.version,
                     answer: decisions_core::outcome::Answer::option("A".parse().unwrap()),
                     note: None,
+                    trusted_grading: false,
                 },
             )
             .await

@@ -1,0 +1,33 @@
+[package]
+name = "decisions-seal"
+version = "0.6.1"
+description = "Seals the text of a personal decision so that only the keys it is sealed to can open it"
+authors = ["QuantumExplorer"]
+license = "MIT"
+edition = "2024"
+publish = false
+
+# No I/O, no network, no async, no clock and no key storage: bytes in, bytes
+# out. Keep the dependencies to this short list; every one of them is part of
+# what protects the text.
+[dependencies]
+# X25519 sealed boxes, byte for byte libsodium's `crypto_box_seal`. Cure53
+# audited the crate at 0.7.1; `seal` was added after that, in 0.8.2, so the
+# tests hold it to a box libsodium itself made.
+crypto_box = { version = "0.9.1", default-features = false, features = ["alloc", "rand_core", "salsa20", "seal"] }
+# XChaCha20-Poly1305 for the text. Audited by NCC Group.
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
+# Only to refuse a public key that makes no secret (`PublicKey::from_bytes`).
+# The version `crypto_box` uses.
+curve25519-dalek = { version = "4.1.3", default-features = false }
+# The system's random numbers.
+rand_core = { version = "0.6", features = ["getrandom"] }
+zeroize = { version = "1", features = ["alloc"] }
+sha2 = "0.10"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"
+pretty_assertions = "1"

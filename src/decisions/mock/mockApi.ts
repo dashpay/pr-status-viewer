@@ -317,7 +317,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
   /** Core's `check_close_reason`. */
   const requireReason = (d: Decision, reason: string | null | undefined) => {
     if (!d.together || reason?.trim()) return;
-    const message = `Say why: ${names(parties(d).slice(1))} decide this too, and will read it.`;
+    const message = `Say why: it is decided together with ${names(parties(d).slice(1))}, and they will read it.`;
     throw fail("invalid_input", message, { problems: [{ field: "reason", message }] });
   };
   /** One step of deciding with colleagues, by `who`: the viewer, or another made-up person through `decideTogetherAs`. */
@@ -818,7 +818,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       if (d.together) {
         throw fail(
           "invalid_transition",
-          `${names(parties(d).slice(1))} decide this one too, so one answer is not final. Record your choice and make the final decision together. An app that does not offer that is too old: update it.`,
+          `This is decided together with ${names(parties(d).slice(1))}, so one answer is not final. Record your choice and make the final decision together. An app that does not offer that is too old: update it.`,
         );
       }
       if (request.answer.kind === "option" && !d.options.some((o) => o.id === (request.answer as { option: string }).option)) {
@@ -827,16 +827,28 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       if (request.answer.kind === "other" && !request.answer.text.trim()) {
         throw fail("invalid_input", "The answer is empty.", { problems: [{ field: "answer.text", message: "The answer is empty." }] });
       }
+      const trusted = request.trustedGrading === true;
+      if (trusted) {
+        // Core's `trusted_grading_problems`.
+        const pick = d.grading?.report.pick.option;
+        const message = !pick
+          ? "The decision has no grading to go with. Ask for one, or give your own answer."
+          : request.answer.kind === "option" && same(request.answer.option, pick)
+            ? null
+            : `Going with the grading means answering with its pick, option ${pick}.`;
+        if (message) throw fail("invalid_input", message, { problems: [{ field: "trustedGrading", message }] });
+      }
       const note = request.note?.trim() || null;
       const planned = planFor(d, request.answer, note, decisions);
       const next = bump(d, {
         status: { state: "decided" },
-        outcome: { answer: request.answer, note, decidedBy: d.decider, decidedAt: iso() },
+        outcome: { answer: request.answer, note, decidedBy: d.decider, decidedAt: iso(), ...(trusted ? { trustedGrading: true } : {}) },
       });
       const created = actionsFrom(planned, id, () => `a_${++actionNo}`, iso());
       actions = [...actions, ...created];
       const chosen = request.answer.kind === "option" ? next.options.find((o) => o.id === (request.answer as { option: string }).option) : null;
-      record(id, "decided", `Answered: ${request.answer.kind === "option" ? `option ${request.answer.option}, "${chosen?.title ?? ""}"` : request.answer.text.trim()}.`, { note });
+      const answered = request.answer.kind === "option" ? `option ${request.answer.option}, "${chosen?.title ?? ""}"` : request.answer.text.trim();
+      record(id, "decided", `Answered: ${answered}${trusted ? " (not sure, trusting AI grading)" : ""}.`, trusted ? { note, trustedGrading: true } : { note });
       changed(next, "decided");
       return { decision: view(next), actions: created, summary: planSummary(planned, request.answer) };
     },

@@ -482,11 +482,13 @@ pub struct TraitLink {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeReadiness {
-    /// True only when every review thread is resolved AND GitHub itself
-    /// would allow a squash merge by the viewer.
+    /// True when the review bot holds no blocker or suggestion against the
+    /// PR and nothing makes a squash merge impossible (no write access, a
+    /// draft, conflicts, a merge queue). CI and GitHub's branch rules do not
+    /// count: GitHub itself may still refuse the merge.
     pub ready: bool,
     /// When not ready: the first thing in the way, as a short sentence the
-    /// button's tooltip can show, e.g. "3 unresolved comments".
+    /// button's tooltip can show, e.g. "PastaClaw has 1 blocker open.".
     pub reason: Option<String>,
 }
 
@@ -783,6 +785,9 @@ pub struct MergeCheck {
     /// The title GitHub will give the squash commit.
     pub commit_title: String,
     pub unresolved_threads: u32,
+    /// When ready: what GitHub may still object to, one sentence each, e.g. a
+    /// required check that is missing. They inform; they do not stop the merge.
+    pub warnings: Vec<String>,
     pub merge: MergeReadiness,
 }
 

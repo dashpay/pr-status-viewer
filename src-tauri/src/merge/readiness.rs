@@ -3,7 +3,10 @@
 //! One rule list serves both the snapshot (from the facts of the last sync)
 //! and the merge confirmation (from a fresh `merge_check`). First match wins.
 
-use crate::github::types::{GhMergeCheck, GhMergeFacts, GhMergeable};
+use crate::github::types::{
+    GhFinding, GhFindingReviewer, GhFindingStatus, GhMergeCheck, GhMergeFacts, GhMergeable,
+    GhSeverity,
+};
 use crate::model::{MergeCheck, MergeReadiness};
 
 /// Shown when a fresh check finds the PR merged or closed.
@@ -14,51 +17,114 @@ pub const CLOSED_REASON: &str = "This pull request is already merged or closed."
 /// 1. the viewer lacks write access;
 /// 2. the repo does not allow squash merges;
 /// 3. the PR is a draft;
-/// 4. review threads are unresolved;
+/// 4. the review bot still holds a blocker or a suggestion ([`holds`]);
 /// 5. merge conflicts;
 /// 6. the repo uses a merge queue (merging must go through it, on GitHub);
-/// 7. the branch is behind its base and the rules require it up to date;
-/// 8. branch protection blocks it (a required review or check is missing);
-/// 9. GitHub has not worked it out yet, or says something we do not know;
-/// 10. otherwise ready: CLEAN, HAS_HOOKS or UNSTABLE, and mergeable.
-///     UNSTABLE means only checks that are not required are failing, which
-///     GitHub allows, so the app does too.
-pub fn readiness(facts: &GhMergeFacts, is_draft: bool) -> MergeReadiness {
-    let state = facts.merge_state.as_str();
-    let base = if facts.base_branch.is_empty() {
-        "the base branch"
-    } else {
-        facts.base_branch.as_str()
-    };
+/// 7. otherwise ready.
+///
+/// CI, a missing review, other unresolved comments, a branch that is behind
+/// and a merge state GitHub has not worked out never stop the merge here:
+/// the confirmation names them ([`warnings`]) and GitHub has the last word.
+/// GitHub calls all of the first two BLOCKED without saying whether the
+/// viewer may go past the rule (`viewerCanMergeAsAdmin` is false for people
+/// a ruleset lets through), so the app offers the merge and shows GitHub's
+/// own refusal when there is one.
+pub fn readiness(facts: &GhMergeFacts, findings: &[GhFinding], is_draft: bool) -> MergeReadiness {
     let reason = if !facts.viewer_can_merge {
         "You do not have permission to merge in this repository.".to_owned()
     } else if !facts.squash_allowed {
         "This repository does not allow squash merges.".to_owned()
-    } else if is_draft || state == "DRAFT" {
+    } else if is_draft || facts.merge_state == "DRAFT" {
         "Draft pull requests cannot be merged.".to_owned()
-    } else if facts.unresolved_threads > 0 {
-        unresolved_comments(facts.unresolved_threads)
+    } else if let Some(held) = held_by_bot(findings) {
+        held
     } else if has_conflicts(facts) {
-        format!("Merge conflicts with {base}.")
+        format!("Merge conflicts with {}.", base(facts))
     } else if facts.merge_queue {
         "This repository uses a merge queue. Merge it on GitHub.".to_owned()
-    } else if state == "BEHIND" {
-        format!("The branch is behind {base}. Update it first.")
-    } else if state == "BLOCKED" {
-        "GitHub's branch rules block this merge: a required review or check is missing.".to_owned()
-    } else if facts.mergeable == GhMergeable::Mergeable
-        && matches!(state, "CLEAN" | "HAS_HOOKS" | "UNSTABLE")
-    {
+    } else {
         return MergeReadiness {
             ready: true,
             reason: None,
         };
-    } else {
-        "GitHub is still working out whether this can merge.".to_owned()
     };
     MergeReadiness {
         ready: false,
         reason: Some(reason),
+    }
+}
+
+/// What the confirmation says about a merge that is offered although GitHub
+/// may object to it. These inform; they do not stop the merge.
+fn warnings(facts: &GhMergeFacts) -> Vec<String> {
+    let mut out = Vec::new();
+    if facts.unresolved_threads > 0 {
+        out.push(format!(
+            "{} not resolved.",
+            counted(facts.unresolved_threads, "comment is", "comments are")
+        ));
+    }
+    match facts.merge_state.as_str() {
+        "BLOCKED" => out.push(
+            "GitHub's branch rules are not met: a required check or review is missing. \
+             Merging goes past them if your account may; otherwise GitHub refuses."
+                .to_owned(),
+        ),
+        "BEHIND" => out.push(format!(
+            "The branch is behind {}. Merging goes past that rule if your account may; otherwise GitHub refuses.",
+            base(facts)
+        )),
+        "CLEAN" | "HAS_HOOKS" | "UNSTABLE" if facts.mergeable == GhMergeable::Mergeable => {}
+        _ => out.push(
+            "GitHub is still working out whether this can merge. It refuses if there are conflicts."
+                .to_owned(),
+        ),
+    }
+    out
+}
+
+/// Whether the review bot still holds `f` against the merge: a blocker or a
+/// suggestion of its last round that it did not lift, or defer, in a thread
+/// nobody has resolved.
+fn holds(f: &GhFinding) -> bool {
+    f.reviewer == GhFindingReviewer::ReviewBot
+        && matches!(f.severity, GhSeverity::Blocking | GhSeverity::Suggestion)
+        && matches!(
+            f.status,
+            GhFindingStatus::Stands | GhFindingStatus::Disputed
+        )
+        && !f.thread_resolved
+}
+
+/// "PastaClaw has 1 blocker and 2 suggestions open.", or `None`.
+fn held_by_bot(findings: &[GhFinding]) -> Option<String> {
+    let count = |severity: GhSeverity| {
+        let n = findings
+            .iter()
+            .filter(|f| f.severity == severity && holds(f))
+            .count();
+        u32::try_from(n).unwrap_or(u32::MAX)
+    };
+    let parts: Vec<String> = [
+        (count(GhSeverity::Blocking), "blocker", "blockers"),
+        (count(GhSeverity::Suggestion), "suggestion", "suggestions"),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| counted(n, one, many))
+    .collect();
+    (!parts.is_empty()).then(|| format!("PastaClaw has {} open.", parts.join(" and ")))
+}
+
+fn counted(n: u32, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn base(facts: &GhMergeFacts) -> &str {
+    if facts.base_branch.is_empty() {
+        "the base branch"
+    } else {
+        &facts.base_branch
     }
 }
 
@@ -69,19 +135,11 @@ pub(crate) fn has_conflicts(facts: &GhMergeFacts) -> bool {
     facts.mergeable == GhMergeable::Conflicting || facts.merge_state == "DIRTY"
 }
 
-fn unresolved_comments(n: u32) -> String {
-    if n == 1 {
-        "1 unresolved comment".to_owned()
-    } else {
-        format!("{n} unresolved comments")
-    }
-}
-
 /// The answer to the merge confirmation's "can this merge now?". A PR that
 /// is no longer open is never ready.
 pub fn merge_check(id: String, check: &GhMergeCheck) -> MergeCheck {
     let merge = if check.is_open {
-        readiness(&check.facts, check.is_draft)
+        readiness(&check.facts, &check.findings, check.is_draft)
     } else {
         MergeReadiness {
             ready: false,
@@ -94,6 +152,11 @@ pub fn merge_check(id: String, check: &GhMergeCheck) -> MergeCheck {
         base_branch: check.facts.base_branch.clone(),
         commit_title: check.commit_title.clone(),
         unresolved_threads: check.facts.unresolved_threads,
+        warnings: if merge.ready {
+            warnings(&check.facts)
+        } else {
+            Vec::new()
+        },
         merge,
     }
 }
@@ -101,6 +164,9 @@ pub fn merge_check(id: String, check: &GhMergeCheck) -> MergeCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use GhFindingReviewer::*;
+    use GhFindingStatus::*;
+    use GhSeverity::*;
     use pretty_assertions::assert_eq;
 
     /// A PR GitHub would merge right now.
@@ -118,31 +184,100 @@ mod tests {
         }
     }
 
-    fn reason(facts: &GhMergeFacts, draft: bool) -> Option<String> {
-        let r = readiness(facts, draft);
-        assert_eq!(r.ready, r.reason.is_none(), "{facts:?}");
-        r.reason
-    }
-
     fn with(f: impl FnOnce(&mut GhMergeFacts)) -> GhMergeFacts {
         let mut facts = clean();
         f(&mut facts);
         facts
     }
 
-    #[test]
-    fn ready_states() {
-        for state in ["CLEAN", "HAS_HOOKS", "UNSTABLE"] {
-            let r = readiness(&with(|f| f.merge_state = state.into()), false);
-            assert_eq!(
-                r,
-                MergeReadiness {
-                    ready: true,
-                    reason: None
-                },
-                "{state}"
-            );
+    fn reason(facts: &GhMergeFacts, findings: &[GhFinding], draft: bool) -> Option<String> {
+        let r = readiness(facts, findings, draft);
+        assert_eq!(r.ready, r.reason.is_none(), "{facts:?}");
+        r.reason
+    }
+
+    /// A finding of the review bot that stands in an open thread.
+    fn open(severity: GhSeverity) -> GhFinding {
+        GhFinding {
+            reviewer: ReviewBot,
+            severity,
+            status: Stands,
+            thread_resolved: false,
         }
+    }
+
+    #[test]
+    fn ci_reviews_and_other_comments_never_stop_the_merge() {
+        for state in [
+            "CLEAN",
+            "HAS_HOOKS",
+            "UNSTABLE",
+            "BLOCKED",
+            "BEHIND",
+            "UNKNOWN",
+            "SOMETHING_NEW",
+            "",
+        ] {
+            for mergeable in [GhMergeable::Mergeable, GhMergeable::Unknown] {
+                let facts = with(|f| {
+                    f.merge_state = state.into();
+                    f.mergeable = mergeable;
+                    f.unresolved_threads = 3;
+                });
+                assert_eq!(reason(&facts, &[], false), None, "{facts:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_open_blocker_or_suggestion_of_the_bot_stops_it() {
+        let says = |findings: &[GhFinding]| reason(&clean(), findings, false);
+        let (b, s) = (open(Blocking), open(Suggestion));
+        assert_eq!(says(&[b]).unwrap(), "PastaClaw has 1 blocker open.");
+        assert_eq!(says(&[s, s]).unwrap(), "PastaClaw has 2 suggestions open.");
+        assert_eq!(
+            says(&[s, b, b]).unwrap(),
+            "PastaClaw has 2 blockers and 1 suggestion open."
+        );
+        // Whatever GitHub says about the branch rules.
+        let blocked = with(|f| f.merge_state = "BLOCKED".into());
+        assert!(reason(&blocked, &[s], false).is_some());
+    }
+
+    #[test]
+    fn what_the_bot_no_longer_holds_does_not() {
+        for severity in [Blocking, Suggestion] {
+            for (status, held) in [
+                (Stands, true),
+                (Disputed, true),
+                (Resolved, false),
+                (Withdrawn, false),
+                (NoLongerApplies, false),
+                (Deferred, false),
+            ] {
+                let f = GhFinding {
+                    status,
+                    ..open(severity)
+                };
+                assert_eq!(
+                    reason(&clean(), &[f], false).is_some(),
+                    held,
+                    "{severity:?} {status:?}"
+                );
+                // A resolved thread is settled, whatever the bot says.
+                let settled = GhFinding {
+                    thread_resolved: true,
+                    ..f
+                };
+                assert_eq!(reason(&clean(), &[settled], false), None, "{settled:?}");
+            }
+        }
+        // Nitpicks, and everything CodeRabbit says.
+        let coderabbit = GhFinding {
+            reviewer: CodeRabbit,
+            ..open(Blocking)
+        };
+        assert_eq!(reason(&clean(), &[open(Nitpick), coderabbit], false), None);
     }
 
     #[test]
@@ -162,96 +297,12 @@ mod tests {
         })));
         assert!(!has_conflicts(&with(|f| f.merge_state = "BEHIND".into())));
         // The merge reason names the first rule; the flag still says it.
-        let both = with(|f| {
-            f.unresolved_threads = 2;
-            f.mergeable = GhMergeable::Conflicting;
-        });
+        let both = with(|f| f.mergeable = GhMergeable::Conflicting);
         assert_eq!(
-            reason(&both, false).as_deref(),
-            Some("2 unresolved comments")
+            reason(&both, &[open(Blocking)], false).as_deref(),
+            Some("PastaClaw has 1 blocker open.")
         );
         assert!(has_conflicts(&both));
-    }
-
-    #[test]
-    fn each_rule_alone() {
-        let s = |x: &str| Some(x.to_owned());
-        let cases: Vec<(GhMergeFacts, bool, Option<String>)> = vec![
-            (
-                with(|f| f.viewer_can_merge = false),
-                false,
-                s("You do not have permission to merge in this repository."),
-            ),
-            (
-                with(|f| f.squash_allowed = false),
-                false,
-                s("This repository does not allow squash merges."),
-            ),
-            (clean(), true, s("Draft pull requests cannot be merged.")),
-            (
-                with(|f| f.merge_state = "DRAFT".into()),
-                false,
-                s("Draft pull requests cannot be merged."),
-            ),
-            (
-                with(|f| f.unresolved_threads = 1),
-                false,
-                s("1 unresolved comment"),
-            ),
-            (
-                with(|f| f.unresolved_threads = 17),
-                false,
-                s("17 unresolved comments"),
-            ),
-            (
-                with(|f| f.mergeable = GhMergeable::Conflicting),
-                false,
-                s("Merge conflicts with main."),
-            ),
-            (
-                with(|f| f.merge_state = "DIRTY".into()),
-                false,
-                s("Merge conflicts with main."),
-            ),
-            (
-                with(|f| f.merge_queue = true),
-                false,
-                s("This repository uses a merge queue. Merge it on GitHub."),
-            ),
-            (
-                with(|f| f.merge_state = "BEHIND".into()),
-                false,
-                s("The branch is behind main. Update it first."),
-            ),
-            (
-                with(|f| f.merge_state = "BLOCKED".into()),
-                false,
-                s("GitHub's branch rules block this merge: a required review or check is missing."),
-            ),
-            (
-                with(|f| f.mergeable = GhMergeable::Unknown),
-                false,
-                s("GitHub is still working out whether this can merge."),
-            ),
-            (
-                with(|f| f.merge_state = "UNKNOWN".into()),
-                false,
-                s("GitHub is still working out whether this can merge."),
-            ),
-            (
-                with(|f| f.merge_state = "SOMETHING_NEW".into()),
-                false,
-                s("GitHub is still working out whether this can merge."),
-            ),
-            (
-                with(|f| f.merge_state = String::new()),
-                false,
-                s("GitHub is still working out whether this can merge."),
-            ),
-        ];
-        for (facts, draft, want) in cases {
-            assert_eq!(reason(&facts, draft), want, "{facts:?} draft={draft}");
-        }
     }
 
     #[test]
@@ -259,33 +310,32 @@ mod tests {
         // Everything wrong at once: each fix reveals the next rule.
         let mut facts = GhMergeFacts {
             node_id: "PR_1".into(),
-            base_branch: "v5.2-dev".into(),
+            base_branch: String::new(),
             review_threads: 4,
             unresolved_threads: 2,
-            mergeable: GhMergeable::Conflicting,
-            merge_state: "BEHIND".into(),
+            mergeable: GhMergeable::Unknown,
+            merge_state: "DRAFT".into(),
             squash_allowed: false,
             viewer_can_merge: false,
             merge_queue: true,
         };
-        let mut seen = vec![reason(&facts, true)];
+        let held = [open(Suggestion)];
+        let mut seen = vec![reason(&facts, &held, true)];
         facts.viewer_can_merge = true;
-        seen.push(reason(&facts, true));
+        seen.push(reason(&facts, &held, true));
         facts.squash_allowed = true;
-        seen.push(reason(&facts, true));
-        seen.push(reason(&facts, false));
-        facts.unresolved_threads = 0;
-        seen.push(reason(&facts, false));
-        facts.mergeable = GhMergeable::Mergeable;
-        seen.push(reason(&facts, false));
-        facts.merge_queue = false;
-        seen.push(reason(&facts, false));
+        seen.push(reason(&facts, &held, true));
+        // GitHub's own word on a draft counts too.
+        seen.push(reason(&facts, &held, false));
+        facts.merge_state = "DIRTY".into();
+        seen.push(reason(&facts, &held, false));
+        seen.push(reason(&facts, &[], false));
+        facts.base_branch = "v5.2-dev".into();
+        seen.push(reason(&facts, &[], false));
         facts.merge_state = "BLOCKED".into();
-        seen.push(reason(&facts, false));
-        facts.merge_state = "UNKNOWN".into();
-        seen.push(reason(&facts, false));
-        facts.merge_state = "CLEAN".into();
-        seen.push(reason(&facts, false));
+        seen.push(reason(&facts, &[], false));
+        facts.merge_queue = false;
+        seen.push(reason(&facts, &[], false));
         let seen: Vec<String> = seen
             .into_iter()
             .map(|r| r.unwrap_or_else(|| "ready".into()))
@@ -296,55 +346,43 @@ mod tests {
                 "You do not have permission to merge in this repository.",
                 "This repository does not allow squash merges.",
                 "Draft pull requests cannot be merged.",
-                "2 unresolved comments",
+                "Draft pull requests cannot be merged.",
+                "PastaClaw has 1 suggestion open.",
+                "Merge conflicts with the base branch.",
                 "Merge conflicts with v5.2-dev.",
                 "This repository uses a merge queue. Merge it on GitHub.",
-                "The branch is behind v5.2-dev. Update it first.",
-                "GitHub's branch rules block this merge: a required review or check is missing.",
-                "GitHub is still working out whether this can merge.",
                 "ready",
             ]
         );
     }
 
     #[test]
-    fn unresolved_comments_beat_blocked_clean_and_unknown() {
-        for state in ["BLOCKED", "CLEAN", "UNSTABLE", "UNKNOWN", "BEHIND", "DIRTY"] {
-            let facts = with(|f| {
-                f.merge_state = state.into();
-                f.unresolved_threads = 3;
-            });
-            assert_eq!(
-                reason(&facts, false).as_deref(),
-                Some("3 unresolved comments"),
-                "{state}"
-            );
+    fn the_confirmation_warns_of_what_github_may_refuse() {
+        let first = |f: fn(&mut GhMergeFacts)| warnings(&with(f)).join(" | ");
+        for state in ["CLEAN", "HAS_HOOKS", "UNSTABLE"] {
+            let facts = with(|f| f.merge_state = state.into());
+            assert_eq!(warnings(&facts), Vec::<String>::new(), "{state}");
         }
-    }
-
-    #[test]
-    fn blocked_beats_unknown_mergeable() {
-        let facts = with(|f| {
-            f.merge_state = "BLOCKED".into();
-            f.mergeable = GhMergeable::Unknown;
-        });
         assert!(
-            reason(&facts, false)
-                .unwrap()
-                .starts_with("GitHub's branch rules")
+            first(|f| f.merge_state = "BLOCKED".into())
+                .starts_with("GitHub's branch rules are not met")
         );
-    }
-
-    #[test]
-    fn missing_base_branch_still_reads() {
-        let facts = with(|f| {
-            f.base_branch = String::new();
-            f.merge_state = "BEHIND".into();
-        });
+        assert!(
+            first(|f| f.merge_state = "BEHIND".into()).starts_with("The branch is behind main.")
+        );
+        let unknown = "GitHub is still working out whether this can merge.";
+        assert!(first(|f| f.merge_state = "UNKNOWN".into()).starts_with(unknown));
+        assert!(first(|f| f.mergeable = GhMergeable::Unknown).starts_with(unknown));
         assert_eq!(
-            reason(&facts, false).as_deref(),
-            Some("The branch is behind the base branch. Update it first.")
+            first(|f| f.unresolved_threads = 1),
+            "1 comment is not resolved."
         );
+        let both = warnings(&with(|f| {
+            f.unresolved_threads = 3;
+            f.merge_state = "BLOCKED".into();
+        }));
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0], "3 comments are not resolved.");
     }
 
     fn gh_check(is_open: bool) -> GhMergeCheck {
@@ -353,27 +391,37 @@ mod tests {
             is_draft: false,
             is_open,
             commit_title: "feat: thing (#7)".into(),
-            facts: with(|f| f.unresolved_threads = 0),
+            facts: with(|f| f.unresolved_threads = 1),
+            findings: Vec::new(),
         }
     }
 
     #[test]
     fn merge_check_carries_the_facts() {
-        let check = merge_check("o/r#7".into(), &gh_check(true));
+        let mut gh = gh_check(true);
         assert_eq!(
-            check,
+            merge_check("o/r#7".into(), &gh),
             MergeCheck {
                 id: "o/r#7".into(),
                 head_sha: "abc123".into(),
                 base_branch: "main".into(),
                 commit_title: "feat: thing (#7)".into(),
-                unresolved_threads: 0,
+                unresolved_threads: 1,
+                warnings: vec!["1 comment is not resolved.".into()],
                 merge: MergeReadiness {
                     ready: true,
                     reason: None
                 },
             }
         );
+        // One that is not ready has its reason, and no warnings beside it.
+        gh.findings = vec![open(Blocking)];
+        let held = merge_check("o/r#7".into(), &gh);
+        assert_eq!(
+            held.merge.reason.as_deref(),
+            Some("PastaClaw has 1 blocker open.")
+        );
+        assert!(held.warnings.is_empty());
     }
 
     #[test]

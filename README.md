@@ -270,22 +270,32 @@ as a guide.
 
 ## Squash and merge
 
-Each pull request's detail has a "Squash and merge" button. It is enabled only
-when every review comment thread on the pull request is resolved and GitHub
-itself would allow you to squash-merge it. Otherwise it is disabled and says
-why: unresolved comments, merge conflicts, a branch rule that is not met, a
-draft, and so on.
+Each pull request's detail has a "Squash and merge" button. It is available
+whenever PastaClaw has no open blocker or suggestion on the pull request. CI
+never holds it back, and neither does a missing review, a comment by anyone
+else or a branch that is behind.
+
+A finding is open while its thread is unresolved and PastaClaw has not marked
+it resolved, withdrawn, no longer applying or deferred. Nitpicks do not count.
+
+The button is disabled, and says why, only for an open finding or when a merge
+is not possible: a draft, merge conflicts, a repository that does not allow
+squash merges or that uses a merge queue. It is hidden when you have no write
+access.
 
 - Clicking it opens a confirmation that asks GitHub again and shows the
   branch it merges into and the squash commit title. Nothing merges until you
   confirm there.
-- When you confirm, the app checks once more and refuses if a thread has been
-  reopened or new commits have been pushed since the confirmation opened.
-- The app never bypasses branch protection, even if your account could.
+- The confirmation lists what speaks against merging: CI that fails or still
+  runs, PastaClaw not having approved, changes a person requested, comments
+  not resolved, and branch rules that are not met.
+- **Merging goes past branch rules your account may go past,** such as a
+  required check when you are an administrator. For anyone else GitHub refuses
+  the merge, and the confirmation shows GitHub's reason.
+- When you confirm, the app checks once more and refuses if PastaClaw has a new
+  open finding or new commits have been pushed since the confirmation opened.
 - "Comments" means review threads. Top-level comments on a pull request
   cannot be resolved on GitHub, so they are not counted.
-- A pull request with only optional checks failing can be merged, as on
-  GitHub; the confirmation warns you.
 - Merging cannot be undone from the app.
 
 ## Posting the self-review
@@ -564,7 +574,7 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 
 - **Needs me** (sidebar, ⌘4, or the Decisions tab on a phone): your decisions waiting for you, most important first. Each row shows the importance, "Cannot be undone" where it applies, what answering frees, its age, the author's pick, the grader's pick with its grade when it was graded, and whether they agree. Deferred decisions are folded below.
 - **A decision**: the question, the options side by side with their scores (seven, under "Counts most", "Counts a little less" and "Counts least": fit to the goal and long term value count most towards the letter, consensus and security and agreement with the rules a little less, and how easy an option is to undo, how little work it is and how fast it frees the blocked work count least, though all are shown), the grader's reasoning and the facts it checked, both picks ("They disagree" when they do), what it blocks (pull requests the app lists are drawn as rows), and its history with comments. **Grade** asks for a grading of a decision that has none, and **Grade again** for another; "Grading asked for" shows while one waits or runs. "May be out of date" appears when what was graded has moved: the old grading stays until someone asks for a new one.
-- **Deciding**: choose an option or give another answer. The sheet shows what the answer will run ("Choosing B messages 1 thread and starts 2 new threads.") before anything is recorded. **Record this answer**, then **Run these now** or **Not now**. A decision marked "cannot be undone" asks you to type the option's letter, or the word `decide`, first.
+- **Deciding**: choose an option, give another answer, or choose **Not sure, trusting AI grading** when you checked a little and go with the grader: that records the option the grader picked and says so on the decision, in its history and in the team log ("B, “Rename it now” (not sure, trusting AI grading)"). It is offered only when the decision has a grading whose pick is still one of its options; a grading that may be out of date says so beside it. The sheet shows what the answer will run ("Choosing B messages 1 thread and starts 2 new threads.") before anything is recorded. **Record this answer**, then **Run these now** or **Not now**. A decision marked "cannot be undone" asks you to type the option's letter, or the word `decide`, first.
 - **Involve colleague**: on a decision of yours in the team's register, **Involve colleague…** adds someone who decides it with you. Each of you then chooses, and can change it; a choice is not final and runs nothing. It is in the Needs me of whoever has to act. See "Deciding with colleagues" below.
 - **Goals** (the roadmap by version: each version's epics, how far each has got, and an epic's tasks on a press; see below), **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
@@ -2030,10 +2040,18 @@ target/              Cargo's build folder (not in git)
 ### Continuous integration and releases
 
 `.github/workflows/ci.yml` runs on every pull request and every push to
-`master`. It type-checks, tests and builds the UI; checks formatting, lints
-and tests every Rust crate in the workspace on macOS and Ubuntu; then builds
-the macOS and Linux bundles and keeps them as downloadable workflow artifacts
-for 14 days.
+`master`. It type-checks, tests and builds the UI, and checks formatting,
+lints and tests every Rust crate in the workspace on macOS and Ubuntu. On
+`master` it then builds the macOS and Linux bundles and keeps them as
+downloadable workflow artifacts for 14 days. A pull request builds no bundle;
+to get one for a branch, run the CI workflow on it by hand from the Actions
+tab.
+
+The macOS Rust job runs on dashpay's self-hosted Macs, so that a pull request
+does not wait for one of GitHub's macOS runners, of which the whole
+organization gets five at once. A pull request from a fork runs it on
+GitHub's runner instead. The UI job, the Linux Rust job and the bundles run
+on GitHub's runners.
 
 To make a release, set the same `version` in `src-tauri/tauri.conf.json`
 and in `crates/decisions-service/Cargo.toml` (the service is released with

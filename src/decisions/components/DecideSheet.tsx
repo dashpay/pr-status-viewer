@@ -7,19 +7,28 @@
 //
 // A decision marked "cannot be undone" asks for the option's id (or the word
 // "decide" for an answer in the decider's words) to be typed before it records.
+//
+// "Not sure, trusting AI grading" is a third kind of answer: the decider
+// checked a little and goes with the grader. It records the option the grader
+// picked, marked as such (`Outcome::trustedGrading`), and is offered only when
+// the decision has a grading whose pick is still one of its options.
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import type { Answer, DecisionView, PlanResponse, RecordOutcomeResponse } from "../types";
 import { Dialog } from "../../components/ui/Dialog";
 import { hasCode } from "../api";
 import { CHANGED_NOTICE, useDecisions } from "../state/store";
-import { actionText } from "../lib/text";
+import { CONFIDENCE_LABEL, TRUSTED_GRADING_LABEL, actionText, answerText, gradedPick, letterOf } from "../lib/text";
 import "./DecideSheet.css";
 
 export type DecideStart = { kind: "option"; option: string } | { kind: "other" };
 
 /** The word to type for an answer in the decider's own words, on a decision that cannot be undone. */
 export const CONFIRM_WORD = "decide";
+
+// The two choices that are not an option. An option's id has no space, so neither can be one.
+const OTHER = "another answer";
+const TRUST = "trusting grading";
 
 export function DecideSheet({ view, start, onClose }: { view: DecisionView; start: DecideStart; onClose(): void }) {
   const d = view.decision;
@@ -30,7 +39,7 @@ export function DecideSheet({ view, start, onClose }: { view: DecisionView; star
 
   // The version the decider is looking at; a newer one is a conflict to tell them about.
   const [version, setVersion] = useState(d.version);
-  const [choice, setChoice] = useState<string>(start.kind === "option" ? start.option : "other");
+  const [choice, setChoice] = useState<string>(start.kind === "option" ? start.option : OTHER);
   const [otherText, setOtherText] = useState("");
   const [note, setNote] = useState("");
   const [typed, setTyped] = useState("");
@@ -44,18 +53,24 @@ export function DecideSheet({ view, start, onClose }: { view: DecisionView; star
   const otherId = useId();
   const typedId = useId();
   const typedHint = useId();
+  const trustHint = useId();
 
-  const isOther = choice === "other";
+  // What trusting the grading would record. null when there is nothing to go with.
+  const graded = gradedPick(d);
+  const isOther = choice === OTHER;
+  // If the pick goes away while the sheet is open, the choice stays and cannot be recorded.
+  const isTrust = choice === TRUST;
+  const option = isTrust ? (graded?.id ?? null) : isOther ? null : choice;
   const hasText = otherText.trim() !== "";
-  const answer: Answer = isOther ? { kind: "other", text: otherText.trim() } : { kind: "option", option: choice };
-  const word = isOther ? CONFIRM_WORD : choice;
+  const answer: Answer | null = isOther ? { kind: "other", text: otherText.trim() } : option ? { kind: "option", option } : null;
+  const word = option ?? CONFIRM_WORD;
   const typedOk = !d.cannotBeUndone || typed.trim().toLowerCase() === word.toLowerCase();
-  const canRecord = !busy && typedOk && (!isOther || hasText);
+  const canRecord = !busy && typedOk && answer !== null && (!isOther || hasText);
 
   // The plan depends on which answer, not on its words: ask again when that changes.
   useEffect(() => {
     if (recorded) return;
-    if (isOther && !hasText) {
+    if (isOther ? !hasText : option === null) {
       setPreview(null);
       setPreviewError(null);
       return;
@@ -63,23 +78,24 @@ export function DecideSheet({ view, start, onClose }: { view: DecisionView; star
     let live = true;
     setPreview(null);
     setPreviewError(null);
-    previewPlan(d.id, isOther ? { kind: "other", text: otherText.trim() } : { kind: "option", option: choice }, null)
+    previewPlan(d.id, option === null ? { kind: "other", text: otherText.trim() } : { kind: "option", option }, null)
       .then((p) => live && setPreview(p))
       .catch((e: unknown) => live && setPreviewError(e instanceof Error ? e.message : String(e)));
     return () => {
       live = false;
     };
     // The words of an answer do not change what it runs, only whether there are any.
-  }, [d.id, choice, isOther, hasText, recorded, previewPlan]);
+    // Trusting the grading runs what its option runs.
+  }, [d.id, option, isOther, hasText, recorded, previewPlan]);
 
   const record = async (e: FormEvent) => {
     e.preventDefault();
-    if (!canRecord) return;
+    if (!canRecord || !answer) return;
     setBusy(true);
     setError(null);
     setChanged(false);
     try {
-      setRecorded(await recordOutcome(d.id, version, answer, note.trim() || null));
+      setRecorded(await recordOutcome(d.id, version, answer, note.trim() || null, isTrust));
     } catch (err) {
       if (hasCode(err, "version_conflict")) {
         setChanged(true);
@@ -112,9 +128,16 @@ export function DecideSheet({ view, start, onClose }: { view: DecisionView; star
 
   if (recorded) {
     const actions = recorded.actions;
+    // A register from before this choice records the answer and drops the mark.
+    const markLost = isTrust && recorded.decision.decision.outcome?.trustedGrading !== true;
     return (
       <Dialog title="Answer recorded" description={recorded.summary} onClose={onClose} size="lg">
         <div className="dialog-body dl-decide">
+          {markLost && (
+            <p className="dl-decide__changed" role="alert">
+              The answer was recorded, but not as “{TRUSTED_GRADING_LABEL}”: this register is from before that choice. Say so in a comment if it matters.
+            </p>
+          )}
           {actions.length === 0 ? (
             <p className="dl-decide__text">Nothing runs for this answer.</p>
           ) : (
@@ -177,7 +200,33 @@ export function DecideSheet({ view, start, onClose }: { view: DecisionView; star
               </label>
             ))}
             <label className="dl-decide__choice">
-              <input type="radio" name="dl-answer" value="other" checked={isOther} onChange={() => setChoice("other")} />
+              <input
+                type="radio"
+                name="dl-answer"
+                value="trust"
+                checked={isTrust}
+                disabled={!graded && !isTrust}
+                aria-describedby={trustHint}
+                onChange={() => setChoice(TRUST)}
+              />
+              <span>{TRUSTED_GRADING_LABEL}</span>
+            </label>
+            <p className="dl-decide__hint dim" id={trustHint}>
+              {graded && d.grading ? (
+                <>
+                  Records the grader's pick, {answerText({ kind: "option", option: graded.id }, d)}
+                  {letterOf(view, graded.id) ? ` (grade ${letterOf(view, graded.id)}, ${CONFIDENCE_LABEL[d.grading.report.confidence].toLowerCase()})` : ""}, and says
+                  that you went with the grading.
+                  {view.stale.length > 0 && <strong className="dl-decide__stale"> The grading may be out of date.</strong>}
+                </>
+              ) : d.grading ? (
+                `The grader picked option ${d.grading.report.pick.option}, which the decision no longer has. Ask for a new grading to use this.`
+              ) : (
+                "Nothing has graded this decision yet. Ask for a grading to use this."
+              )}
+            </p>
+            <label className="dl-decide__choice">
+              <input type="radio" name="dl-answer" value="other" checked={isOther} onChange={() => setChoice(OTHER)} />
               <span>Another answer</span>
             </label>
           </fieldset>

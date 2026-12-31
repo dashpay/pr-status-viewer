@@ -235,7 +235,7 @@ pub enum TogetherError {
     NobodyInvolved,
     /// One person's answer to a decision taken together.
     #[error(
-        "{colleagues} decide this one too, so one answer is not final. Record your choice and make the final decision together. An app that does not offer that is too old: update it"
+        "this is decided together with {colleagues}, so one answer is not final. Record your choice and make the final decision together. An app that does not offer that is too old: update it"
     )]
     NotAlone {
         /// The colleagues, in words.
@@ -254,7 +254,7 @@ pub enum TogetherError {
         who: Login,
     },
     /// Not every party has chosen.
-    #[error("{who} has not chosen yet")]
+    #[error("it still waits for the choice of {who}")]
     StillWaiting {
         /// Who has not, in words.
         who: String,
@@ -958,6 +958,7 @@ impl Decision {
             note: kept_note(note.as_deref()),
             decided_by,
             decided_at: now,
+            trusted_grading: false,
         });
         changed.status = Status::Decided;
         self.commit(changed, now)
@@ -1078,7 +1079,7 @@ impl Decision {
         Err(RuleError::Invalid(vec![Problem::new(
             "reason",
             format!(
-                "Say why: {} decide this too, and will read it.",
+                "Say why: it is decided together with {}, and they will read it.",
                 names(self.parties().into_iter().skip(1))
             ),
         )]))
@@ -1339,6 +1340,17 @@ mod tests {
         assert!(
             matches!(&error, RuleError::Together(TogetherError::NotAlone { colleagues }) if colleagues == "ana")
         );
+        // Going with the grader is one person's answer too.
+        let mut trusting = graded_deadlock("sam", &[("sam", "B"), ("ana", "B")]);
+        assert!(matches!(
+            refused(trusting.record_trusted_outcome(
+                Answer::option(option_id("B")),
+                None,
+                &login("sam"),
+                at(11)
+            )),
+            TogetherError::NotAlone { .. }
+        ));
         assert_eq!(record.outcome, None);
     }
 

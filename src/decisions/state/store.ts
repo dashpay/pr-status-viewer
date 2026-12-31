@@ -442,7 +442,8 @@ export interface DecisionsState {
 
   // These reject with a `DecisionsError`.
   previewPlan(id: DecisionId, answer: Answer, note: string | null): Promise<PlanResponse>;
-  recordOutcome(id: DecisionId, version: number, answer: Answer, note: string | null): Promise<RecordOutcomeResponse>;
+  /** `trustedGrading` records the answer as "Not sure, trusting AI grading"; it must then be the grader's pick. */
+  recordOutcome(id: DecisionId, version: number, answer: Answer, note: string | null, trustedGrading?: boolean): Promise<RecordOutcomeResponse>;
   /** One step of deciding with colleagues, at the version the person was looking at. */
   decideTogether(id: DecisionId, version: number, step: TogetherStep): Promise<DecideTogetherResponse>;
   confirmPlan(id: DecisionId, version: number): Promise<void>;
@@ -1396,8 +1397,10 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
 
       previewPlan: (id, answer, note) => api.previewPlan(id, { answer, note }),
 
-      async recordOutcome(id, version, answer, note) {
-        const result = await edit(id, () => api.recordOutcome(id, { expectedVersion: versionOf(id, version), answer, note }));
+      async recordOutcome(id, version, answer, note, trustedGrading = false) {
+        // Sent only when asked for, so every other answer is the request it always was.
+        const trust = trustedGrading ? { trustedGrading: true } : {};
+        const result = await edit(id, () => api.recordOutcome(id, { expectedVersion: versionOf(id, version), answer, note, ...trust }));
         accept(result.decision);
         set({ actions: { ...get().actions, [id]: result.actions.map((action) => ({ action, queuedReason: null })) } });
         void loadHistory(id);

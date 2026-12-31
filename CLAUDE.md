@@ -88,14 +88,20 @@ Swift the app needs is a package under `src-tauri/ios/`, built and linked by
 `build.rs`, so regenerating the Xcode project never drops it.
 
 Squash merge: `merge/readiness.rs` is the one place that decides whether a PR
-can be merged (every review thread resolved, and GitHub would allow it). It
-also owns `has_conflicts` (mergeable CONFLICTING or state DIRTY), which feeds
+can be merged: the review bot holds no blocker or suggestion of its last round
+(standing or disputed, in an unresolved thread), and nothing makes a merge
+impossible (no write access, a draft, conflicts, a merge queue). CI, branch
+rules (GitHub's BLOCKED and BEHIND), other people's threads and a merge state
+GitHub has not worked out never stop it: they are `MergeCheck::warnings` in the
+confirmation, and GitHub has the last word. Do not make CI a condition again.
+It also owns `has_conflicts` (mergeable CONFLICTING or state DIRTY), which feeds
 both its "Merge conflicts" rule and `PullRequest::has_conflicts`, the row's
 conflict icon; the flag is set whatever rule comes first. The
 `squash_merge` command never trusts the snapshot or the UI: it fetches a fresh
-check, refuses if the head moved or the PR is not ready, and only then calls
-the mutation. Never run that mutation against GitHub from tests, examples or
-scripts; it is exercised on fakes only.
+check (with the findings read afresh, not from the cache, when a thread is
+unresolved; a failed read refuses), refuses if the head moved or the PR is not
+ready, and only then calls the mutation. Never run that mutation against
+GitHub from tests, examples or scripts; it is exercised on fakes only.
 
 Self-review: the gate's controller (dashpay/stale_prs_are_bad) accepts a
 comment that is exactly `/self-reviewed <40-hex head sha>` from the PR's author
@@ -458,6 +464,18 @@ owns:
   `Decision::waits_on` is a list: whoever has to act. An agent's device can
   make no step of it (`decideTogether` is `Denied`). Never for a local
   decision.
+- **An answer that trusted the grading** (`Outcome::trusted_grading`, "Not
+  sure, trusting AI grading" in the deciding sheet): the decider checked a
+  little and goes with the grader. `RecordOutcomeRequest::trusted_grading`
+  asks for it, `Decision::record_trusted_outcome` records it, and
+  `validate::trusted_grading_problems` is the one rule: the decision has a
+  grading and the answer is the option its grader picked (an out-of-date
+  grading still counts; the sheet says so). The field is left out when
+  false, so older records and older programs read as before, and it is
+  never an answer of its own: what runs is what the option runs. The
+  history line and `decide read` say it (`Outcome::describe`,
+  `detail.trustedGrading`); the message to a waiting thread, the comment
+  on GitHub and the feed do not.
 - **Grading is asked for, never automatic.** A filing goes straight to its
   decider (`from_filing` makes it `needsYou`) with the filer's options,
   pros and cons and pick as they are; nothing needs a grading to reach the
@@ -1020,6 +1038,34 @@ for. Its errors are its own typed ones, not `AppResult`. Keep its
 dependencies to the short list in its manifest. Its JSON is pinned by
 `crates/decisions-core/tests/fixtures/`: change those files only together
 with the types, and on purpose.
+
+## `decisions-seal`
+
+`crates/decisions-seal` seals a text so that only the keys it is sealed to
+can open it: the encryption for personal decisions, whose text the team's
+service is to keep without being able to read it. Bytes in, bytes out: no
+I/O, no network, no clock, and it neither keeps nor finds a key. Nothing
+uses it yet.
+
+- It is standard parts only: a random key encrypts the padded text with
+  XChaCha20-Poly1305, and that key goes into one X25519 sealed box
+  (libsodium's `crypto_box_seal`) per reader. Do not add a construction of
+  our own, and keep the dependencies to the list in its manifest.
+- `Context` (the owner, the item, which part) and the readers are
+  authenticated with the text, never stored by the crate: a text moved to
+  another item, or with a reader taken away, does not open.
+- What it does not promise is in the crate's own documentation (`lib.rs`):
+  it does not say who sealed a text or whether it is the latest, and it
+  shows the number of readers, the ids of their keys and the length in
+  whole blocks. Code that uses it must not claim more.
+- The format is held to `tests/fixtures/libsodium.json`, which libsodium
+  made by a script that shares no code with the crate. Never make that file
+  again to get a test to pass: a change to the format is a new `v`, and the
+  old one must still open.
+- A secret key is written `dsk1_...` and a public one `dpk1_...`, so neither
+  is ever read as the other. A secret key has no `Clone` and no `Serialize`,
+  and is in no error and no `Debug` text. The keys in the fixture are for
+  that test only.
 
 ## `decisions-register`
 

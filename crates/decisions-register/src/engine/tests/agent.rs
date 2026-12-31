@@ -204,6 +204,7 @@ fn attempt(
                     expected_version: version,
                     answer: Answer::option(option_id("A")),
                     note: None,
+                    trusted_grading: false,
                 },
                 now,
             )
@@ -863,6 +864,7 @@ fn should_never_let_an_agents_token_answer_even_for_its_own_decider() {
         expected_version: waiting.decision.version,
         answer: Answer::option(option_id("A")),
         note: Some("Go ahead.".to_owned()),
+        trusted_grading: false,
     };
     // sam is the decider, and this is sam's token: still refused.
     let error = refused(
@@ -1169,6 +1171,7 @@ fn should_refuse_an_agent_on_a_local_register_too() {
         expected_version: graded.decision.version,
         answer: Answer::option(option_id("A")),
         note: None,
+        trusted_grading: false,
     };
     let error = refused(
         register.record_outcome(&agent, &filed.decision.id, outcome.clone(), at(6)),

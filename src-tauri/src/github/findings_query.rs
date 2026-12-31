@@ -103,6 +103,8 @@ pub(crate) struct FindingsJob {
     traits: Vec<PrTrait>,
     /// The bot's post count read last time, to count on from.
     posts_before: Option<PostCount>,
+    /// The bot's posts are not to be counted (`findings_only`).
+    posts_skipped: bool,
     /// The bot's post count, once known (or given with the reviews).
     posts: Option<PostCount>,
     /// Every review of the bot is being read to count its posts.
@@ -145,6 +147,7 @@ impl FindingsJob {
             trait_comments: Vec::new(),
             traits: Vec::new(),
             posts_before: None,
+            posts_skipped: false,
             posts: None,
             posts_pending: false,
             posts_after: None,
@@ -160,6 +163,15 @@ impl FindingsJob {
     #[must_use]
     pub fn with_posts_before(mut self, before: Option<PostCount>) -> Self {
         self.posts_before = before;
+        self
+    }
+
+    /// Reads the findings alone: no comments (so no traits) and no post
+    /// count. For a fresh look at one PR, never for the cache.
+    #[must_use]
+    pub fn findings_only(mut self) -> Self {
+        self.comments_pending = false;
+        self.posts_skipped = true;
         self
     }
 
@@ -598,6 +610,7 @@ pub(crate) fn apply_response(jobs: &mut [FindingsJob], slots: &[Slot], data: &Ma
             let counted =
                 total.and_then(|t| count_posts(&job.reviews.review_bot, t, job.posts_before));
             match counted {
+                _ if job.posts_skipped => {}
                 Some(count) => job.posts = Some(count),
                 None => {
                     job.posts_pending = true;
@@ -1006,6 +1019,23 @@ mod tests {
         assert_eq!(later.posts, reading.posts);
         assert_eq!(later.found.rounds, reading.found.rounds);
         assert_eq!(later.found.findings["A"], (ReviewBot, (Blocking, Resolved)));
+    }
+
+    #[test]
+    fn findings_only_asks_for_no_comments_and_counts_no_posts() {
+        let mut jobs = vec![job(1, 1).findings_only()];
+        let slots = plan_batch(&jobs, BUDGET, MAX_ALIASES);
+        let (query, _) = build_query(&jobs, &slots);
+        assert!(query.contains("bot: reviews"), "{query}");
+        assert!(query.contains("reviewThreads(first: 1"), "{query}");
+        assert!(!query.contains(" comments(first: 100"), "{query}");
+        // The window holds one of the bot's 40 reviews: done all the same.
+        let mut answer = page(1, &["a"], &[], None, true);
+        answer["bot"]["totalCount"] = json!(40);
+        apply_response(&mut jobs, &slots, &data(&[("p0", answer)]));
+        assert_eq!(jobs[0].state, JobState::Done);
+        let (_, reading) = jobs.remove(0).into_result();
+        assert_eq!(reading.unwrap().posts, None);
     }
 
     #[test]

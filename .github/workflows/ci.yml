@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [master]
+  # To build the bundles of a branch by hand.
+  workflow_dispatch:
 
 # A newer push to the same branch or pull request cancels the run in progress.
 concurrency:
@@ -16,6 +18,30 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   NODE_VERSION: "22"
+
+# Where the jobs run
+#
+# GitHub's runners are shared by every repository of the organization, and a
+# job can wait a long time for one, most of all on macOS, where the whole
+# organization gets five at once. So the macOS Rust job runs on dashpay's
+# self-hosted Macs. The Linux jobs stay on GitHub's runners:
+#
+# - The UI job was tried on the light pool on 2026-12-29. Its tests ran three
+#   times slower there than on GitHub's runner (about 205 s against 60 to
+#   90 s) and four to six of them passed the 5 s limit of a test.
+# - The self-hosted arm64 Linux image has no packages for building a Tauri
+#   app, so the Linux Rust job cannot run there.
+#
+# The self-hosted Macs are shared with other repositories and keep their
+# files between jobs. A pull request from a fork therefore never runs there:
+# it gets GitHub's runner (the test on `head.repo.full_name` in `runs-on`
+# below, the one dashpay/platform uses). That test is a second line of
+# defence. A pull request's run reads this file from the pull request itself,
+# so the real boundary is the repository's Actions setting that makes every
+# outside contributor's run wait for approval.
+#
+# The bundles are what people install. They are built on GitHub's clean
+# runners, on master and when asked for by hand, never on a pull request.
 
 jobs:
   ui:
@@ -38,31 +64,82 @@ jobs:
       - run: npm run build
 
   rust:
-    name: Rust (${{ matrix.os }})
+    name: Rust (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         # The two kinds of computer a release is made for, both arm64.
-        os: [macos-latest, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
+        include:
+          - name: macOS
+            hosted: macos-latest
+            self_hosted: true
+          - name: Linux arm64
+            hosted: ubuntu-24.04-arm
+            self_hosted: false
+    runs-on: >-
+      ${{ matrix.self_hosted
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && fromJSON('["self-hosted", "macOS", "ARM64"]') || matrix.hosted }}
     timeout-minutes: 30
+    defaults:
+      run:
+        # A self-hosted Mac can keep its work folder on a volume with a space
+        # in its name.
+        shell: bash --noprofile --norc -e -o pipefail "{0}"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A self-hosted Mac keeps `target/` from one job to the next, so
+          # the build is incremental. The next step cleans everything else.
+          clean: ${{ runner.environment != 'self-hosted' }}
+
+      - name: Clean the checkout but keep the build folder
+        if: runner.environment == 'self-hosted'
+        run: |
+          git clean -ffdx -e target/
+          # These checks build the dev profile only.
+          rm -rf target/release
+          # Start again once the build folder has grown past 12 GB: the Mac's
+          # disk is shared.
+          if [ -d target ] && [ "$(du -sk target | cut -f1)" -gt $((12 * 1024 * 1024)) ]; then
+            rm -rf target
+          fi
 
       - name: Install Linux system packages
         if: runner.os == 'Linux'
         run: scripts/install-linux-deps.sh
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-15
+        if: runner.environment != 'self-hosted'
         with:
           toolchain: stable
           components: rustfmt, clippy
 
+      # The same toolchain on a shared Mac, without making it that Mac's
+      # default toolchain, which the action above does.
+      - name: Set up Rust on a self-hosted Mac
+        if: runner.environment == 'self-hosted'
+        env:
+          RUSTUP_PERMIT_COPY_RENAME: "1"
+        run: |
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          export PATH="$CARGO_HOME/bin:$PATH"
+          rustup toolchain install stable --profile minimal --no-self-update \
+            --component rustfmt --component clippy
+          {
+            echo "CARGO_HOME=$CARGO_HOME"
+            echo "RUSTUP_TOOLCHAIN=stable"
+          } >> "$GITHUB_ENV"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+
       # The cache key includes a hash of Cargo.lock. The workspace's build
-      # folder is `target/` at the repository root.
+      # folder is `target/` at the repository root. Not on a self-hosted Mac:
+      # the action deletes files from the Cargo folders in the home folder
+      # when it saves, and other repositories' jobs share those.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment != 'self-hosted'
         with:
           workspaces: . -> target
 
@@ -78,6 +155,9 @@ jobs:
 
   build:
     name: Bundle (${{ matrix.os }})
+    # Not on a pull request: a bundle takes the longest, and nobody installs
+    # one from a pull request. Ask for one by hand when a branch needs it.
+    if: github.event_name != 'pull_request'
     needs: [ui, rust]
     strategy:
       fail-fast: false

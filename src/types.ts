@@ -399,9 +399,13 @@ export interface SeverityCount {
 
 /** Whether a PR can be squash-merged from the app right now. */
 export interface MergeReadiness {
-  /** True only when every review thread is resolved AND GitHub would allow a squash merge by the viewer. */
+  /**
+   * True when the review bot holds no blocker or suggestion against the PR and
+   * nothing makes a squash merge impossible. CI and GitHub's branch rules do
+   * not count: GitHub itself may still refuse the merge.
+   */
   ready: boolean;
-  /** When not ready: the first thing in the way, e.g. "3 unresolved comments". */
+  /** When not ready: the first thing in the way, e.g. "PastaClaw has 1 blocker open.". */
   reason: string | null;
 }
 
@@ -610,6 +614,8 @@ export interface MergeCheck {
   /** The title GitHub will give the squash commit. */
   commitTitle: string;
   unresolvedThreads: number;
+  /** When ready: what GitHub may still object to, one sentence each. They do not stop the merge. */
+  warnings: string[];
   merge: MergeReadiness;
 }
 

@@ -295,7 +295,7 @@ pub fn decision(view: &DecisionView) -> String {
             "Answered by {} on {}: {}",
             decision.answered_by(),
             outcome.decided_at.format("%Y-%m-%d"),
-            outcome.answer.describe(decision)
+            outcome.describe(decision)
         ));
         if let Some(note) = &outcome.note {
             lines.push(format!("Their note: {}", note.trim()));

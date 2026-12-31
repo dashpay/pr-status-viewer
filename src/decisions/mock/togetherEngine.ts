@@ -94,7 +94,7 @@ function overrideProblem(d: Decision, option: OptionId, stale: StaleReason[]): s
   const t = d.together;
   if (!t) return "No colleague is involved in this decision, so its decider answers it alone.";
   const state = togetherState(d, stale);
-  if (state === "waiting") return `${names(stillToChoose(d))} has not chosen yet.`;
+  if (state === "waiting") return `It still waits for the choice of ${names(stillToChoose(d))}.`;
   if (state === "agreed") return "There is no deadlock, so there is nothing to override.";
   if (!t.choices.some((c) => sameAnswer(c.answer, { kind: "option", option }))) {
     return `Nobody chose option ${option}, so it cannot win a deadlock.`;
@@ -252,7 +252,7 @@ export function finalOf(d: Decision, who: Login, stale: StaleReason[]): Answer {
   const state = togetherState(d, stale);
   const answer = finalAnswer(d, state);
   if (answer) return answer;
-  if (state === "waiting") throw new Refusal("invalid_transition", `${names(stillToChoose(d))} has not chosen yet.`);
+  if (state === "waiting") throw new Refusal("invalid_transition", `It still waits for the choice of ${names(stillToChoose(d))}.`);
   throw new Refusal(
     "invalid_transition",
     "It is a deadlock: not everyone chose the same. Someone changes their choice, or the override group agrees to an override.",

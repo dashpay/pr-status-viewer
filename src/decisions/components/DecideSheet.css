@@ -23,6 +23,10 @@
 .dl-decide__choice:hover { background: var(--hover); }
 .dl-decide__choice:has(input:checked) { background: var(--selected); font-weight: 600; }
 .dl-decide__choice input { flex: none; margin: 2px 0 0; accent-color: var(--info); }
+.dl-decide__choice:has(input:disabled) { color: var(--dim); }
+.dl-decide__choice:has(input:disabled):hover { background: none; }
+.dl-decide__hint { margin: 0 0 2px; padding-left: 29px; font-size: 11.5px; overflow-wrap: anywhere; }
+.dl-decide__stale { color: var(--warning); font-weight: 600; }
 .dl-decide__area { resize: vertical; min-height: 44px; font-family: inherit; }
 
 .dl-decide__preview {
@@ -44,4 +48,5 @@
 :root[data-layout="phone"] .dl-decide { font-size: 15px; gap: 10px; }
 :root[data-layout="phone"] .dl-decide__choice { min-height: var(--touch); align-items: center; padding: 8px 10px; }
 :root[data-layout="phone"] .dl-decide__choice input { margin: 0; }
+:root[data-layout="phone"] .dl-decide__hint { padding-left: 31px; font-size: 13px; }
 :root[data-layout="phone"] .dl-decide__preview { padding: 10px 12px; }

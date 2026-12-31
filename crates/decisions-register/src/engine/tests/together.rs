@@ -211,13 +211,16 @@ fn should_refuse_what_an_older_app_sends_for_an_answer() {
                 expected_version: read(&register, "sam", &id).decision.version,
                 answer: Answer::option(option_id("A")),
                 note: None,
+                trusted_grading: false,
             },
             at(4),
         ),
         ErrorCode::InvalidTransition,
     );
     assert!(
-        error.message.starts_with("Joe decide this one too"),
+        error
+            .message
+            .starts_with("This is decided together with joe"),
         "{}",
         error.message
     );

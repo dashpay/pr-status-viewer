@@ -22,7 +22,9 @@ use crate::link::{LinkTarget, NewLink, PullRequestObserved};
 use crate::outcome::{Answer, Outcome};
 use crate::status::{DeferUntil, Status, StatusKind, TransitionError};
 use crate::together::{TogetherError, names};
-use crate::validate::{Problem, Problems, answer_problems, validate_decision};
+use crate::validate::{
+    Problem, Problems, answer_problems, trusted_grading_problems, validate_decision,
+};
 
 /// Why an edit was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -481,6 +483,32 @@ impl Decision {
         who: &Login,
         now: DateTime<Utc>,
     ) -> Result<(), RuleError> {
+        self.answer_with(answer, false, note, who, now)
+    }
+
+    /// Records the grader's pick as the decider's answer, marked "not
+    /// sure, trusting AI grading" ([`Outcome::trusted_grading`]): the
+    /// decider checked a little and goes with the grading. As
+    /// [`Decision::record_outcome`], and refused as well when the decision
+    /// has no grading or `answer` is not the option its grader picked.
+    pub fn record_trusted_outcome(
+        &mut self,
+        answer: Answer,
+        note: Option<&str>,
+        who: &Login,
+        now: DateTime<Utc>,
+    ) -> Result<(), RuleError> {
+        self.answer_with(answer, true, note, who, now)
+    }
+
+    fn answer_with(
+        &mut self,
+        answer: Answer,
+        trusted_grading: bool,
+        note: Option<&str>,
+        who: &Login,
+        now: DateTime<Utc>,
+    ) -> Result<(), RuleError> {
         self.check_can_decide(who)?;
         if let Some(together) = &self.together {
             return Err(TogetherError::NotAlone {
@@ -488,7 +516,10 @@ impl Decision {
             }
             .into());
         }
-        let problems = answer_problems(self, &answer, note);
+        let mut problems = answer_problems(self, &answer, note);
+        if trusted_grading {
+            problems.extend(trusted_grading_problems(self, &answer));
+        }
         if !problems.is_empty() {
             return Err(RuleError::Invalid(problems));
         }
@@ -502,6 +533,7 @@ impl Decision {
             // The decider's login as the decision spells it.
             decided_by: self.decider.clone(),
             decided_at: now,
+            trusted_grading,
         });
         changed.status = Status::Decided;
         self.commit(changed, now)
@@ -1368,10 +1400,77 @@ mod tests {
                 note: Some("Start small.".to_owned()),
                 decided_by: sam(),
                 decided_at: at(30),
+                trusted_grading: false,
             })
         );
         // The login is kept as the decision spells it.
         assert_eq!(record.outcome.unwrap().decided_by.as_str(), "sam");
+    }
+
+    #[test]
+    fn should_record_the_graders_pick_as_an_answer_that_trusted_the_grading() {
+        let mut record = waiting();
+        let pick = record.grading.as_ref().unwrap().report.pick.option.clone();
+        record
+            .record_trusted_outcome(Answer::option(pick.clone()), None, &sam(), at(30))
+            .unwrap();
+        assert_eq!(record.status, Status::Decided);
+        assert_eq!(
+            record.outcome,
+            Some(Outcome {
+                answer: Answer::option(pick),
+                note: None,
+                decided_by: sam(),
+                decided_at: at(30),
+                trusted_grading: true,
+            })
+        );
+    }
+
+    #[test]
+    fn should_refuse_to_trust_a_grading_for_any_answer_but_its_pick() {
+        let fields = |result: Result<(), RuleError>| match result {
+            Err(RuleError::Invalid(problems)) => problems
+                .into_iter()
+                .map(|problem| problem.field)
+                .collect::<Vec<_>>(),
+            other => panic!("expected problems, got {other:?}"),
+        };
+
+        let mut record = waiting();
+        let before = record.clone();
+        let pick = record.grading.as_ref().unwrap().report.pick.option.clone();
+        let another = record
+            .options
+            .iter()
+            .map(|option| option.id.clone())
+            .find(|id| id != &pick)
+            .unwrap();
+        assert_eq!(
+            fields(record.record_trusted_outcome(Answer::option(another), None, &sam(), at(30))),
+            vec!["trustedGrading"]
+        );
+        assert_eq!(
+            fields(record.record_trusted_outcome(
+                Answer::Other {
+                    text: "Whatever the grader says.".to_owned()
+                },
+                None,
+                &sam(),
+                at(30),
+            )),
+            vec!["trustedGrading"]
+        );
+        assert_eq!(record, before);
+
+        // Without a grading there is nothing to go with.
+        let mut ungraded = waiting();
+        ungraded.grading = None;
+        assert_eq!(
+            fields(ungraded.record_trusted_outcome(Answer::option(pick), None, &sam(), at(30))),
+            vec!["trustedGrading"]
+        );
+        assert_eq!(ungraded.outcome, None);
     }
 
     #[test]

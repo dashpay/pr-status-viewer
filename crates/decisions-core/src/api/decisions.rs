@@ -499,6 +499,11 @@ pub struct RecordOutcomeRequest {
     pub answer: Answer,
     /// The decider's note.
     pub note: Option<String>,
+    /// True for "not sure, trusting AI grading": `answer` must then be
+    /// the option the decision's grader picked, and the outcome keeps the
+    /// mark. A program from before this does not send it.
+    #[serde(default)]
+    pub trusted_grading: bool,
 }
 
 /// The answer to recording an outcome.
@@ -702,6 +707,7 @@ mod tests {
             note: None,
             decided_by: login("sam"),
             decided_at: at(minute),
+            trusted_grading: false,
         };
         other.outcome = Some(answered(5));
         let all = [record.clone(), other.clone()];

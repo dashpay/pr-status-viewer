@@ -220,6 +220,9 @@ pub struct GhMergeCheck {
     /// `viewerMergeHeadlineText(mergeMethod: SQUASH)`.
     pub commit_title: String,
     pub facts: GhMergeFacts,
+    /// The findings of the last review rounds, read afresh. Empty when no
+    /// thread is unresolved: then none can stand in the way.
+    pub findings: Vec<GhFinding>,
 }
 
 /// A fresh look at one PR for the self-review confirmation.
