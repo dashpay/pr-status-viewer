@@ -671,6 +671,30 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// `.cargo/config.toml` builds the bundled SQLite without its memory
+    /// statistics, because they put one process-wide mutex around every
+    /// allocation in every connection. Losing that setting changes no result,
+    /// so only this test notices.
+    #[test]
+    fn should_build_sqlite_without_its_process_wide_statistics_locks() {
+        let store = SqliteStore::in_memory().unwrap();
+        for option in ["DEFAULT_MEMSTATUS=0", "DISABLE_PAGECACHE_OVERFLOW_STATS"] {
+            let used: bool = store
+                .conn
+                .query_row("SELECT sqlite_compileoption_used(?1)", [option], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert!(
+                used,
+                "SQLite was built without {option}: `LIBSQLITE3_FLAGS` in \
+                 `.cargo/config.toml` at the top of the repository sets it, so run \
+                 cargo from inside the repository and unset any `LIBSQLITE3_FLAGS` \
+                 in the environment"
+            );
+        }
+    }
+
     #[test]
     fn should_create_the_file_for_its_owner_only() {
         use std::os::unix::fs::PermissionsExt;

@@ -1074,6 +1074,13 @@ call it directly. One engine, two transports.
   schema version; a released entry is never edited, a change is a new entry
   at the end. A file notes which kind of register it is and never opens as
   the other kind.
+- SQLite is bundled and built without its memory statistics
+  (`LIBSQLITE3_FLAGS` in `.cargo/config.toml`, for the whole workspace). With
+  them on, every allocation in every connection takes one process-wide
+  mutex, and tests that each open their own store on many threads spend
+  their time in the kernel on it. A test in `store.rs` fails when a build
+  lacks either option. Do not read `sqlite3_memory_used` or set a SQLite heap
+  limit: both need those statistics.
 - `rows.rs` reads and writes each table and knows no rule. A decision is
   one row: its record as JSON, the columns lists filter and order by, and
   its text in the search table (SQLite FTS5).
