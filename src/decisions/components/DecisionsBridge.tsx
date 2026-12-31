@@ -3,7 +3,7 @@
 // me" for the viewer's), takes ⌘4 (Ctrl 4) to Needs me, and in a
 // development browser opens `?view=decisions`, `?decision=<id>`,
 // `?expectation=<id>`, `?question=<id>`, `?epic=<id>`,
-// `?decisionsList=expectations|questions|roadmap|goals|log|inbox` or
+// `?decisionsList=expectations|questions|roadmap|goals|log|inbox|local` or
 // `?decisionsDialog=new|newExpectation|askQuestion|newEpic|category|settings`.
 // Renders nothing.
 
@@ -42,7 +42,7 @@ export function DecisionsBridge() {
     else if (expectation) go({ kind: "expectation", id: expectation, back: EXPECTATIONS });
     else if (question) go({ kind: "question", id: question, back: QUESTIONS });
     else if (epic) go({ kind: "epic", id: epic, back: ROADMAP });
-    else if (list === "expectations" || list === "questions" || list === "roadmap" || list === "goals" || list === "log" || list === "inbox") go({ kind: list });
+    else if (list === "expectations" || list === "questions" || list === "roadmap" || list === "goals" || list === "log" || list === "inbox" || list === "local") go({ kind: list });
     else if (devParam("view") === "decisions") go(NEEDS_ME);
     const dialog = devParam("decisionsDialog");
     if (dialog === "new" || dialog === "newExpectation" || dialog === "askQuestion" || dialog === "newEpic" || dialog === "category" || dialog === "settings") {

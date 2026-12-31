@@ -13,7 +13,9 @@ export type DecisionListScreen =
   | { kind: "meetings" }
   | { kind: "goals" }
   | { kind: "log" }
-  | { kind: "inbox" };
+  | { kind: "inbox" }
+  /** The viewer's open decisions kept on this computer only, to say who can read each from now on. Desktop only. */
+  | { kind: "local" };
 
 export type DecisionScreen =
   | DecisionListScreen
@@ -35,6 +37,8 @@ export const ROADMAP: DecisionListScreen = { kind: "roadmap" };
 export const MEETINGS: DecisionListScreen = { kind: "meetings" };
 export const GOALS: DecisionListScreen = { kind: "goals" };
 
+export const LOCAL: DecisionListScreen = { kind: "local" };
+
 export const LIST_TITLE: Record<DecisionListScreen["kind"], string> = {
   needsMe: "Needs me",
   expectations: "Expectations",
@@ -44,6 +48,7 @@ export const LIST_TITLE: Record<DecisionListScreen["kind"], string> = {
   goals: "Goals",
   log: "Team log",
   inbox: "Inbox",
+  local: "Only on this Mac",
 };
 
 /** The heading for a screen: the list's name, or the id of the decision, the expectation, the question, the epic or the meeting. */
@@ -77,6 +82,7 @@ const HASH: Record<DecisionListScreen["kind"], string> = {
   goals: "#/goals",
   log: "#/log",
   inbox: "#/inbox",
+  local: "#/local",
 };
 
 /** `#/needs-me`, `#/expectations`, `#/questions`, `#/roadmap`, `#/meetings`, `#/log`, `#/inbox`, `#/goals`, `#/d/D-12`, `#/e/E-7`, `#/q/Q-3`, `#/r/R-3` or `#/m/M-4`. */

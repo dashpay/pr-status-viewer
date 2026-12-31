@@ -1,0 +1,4 @@
+/* What to look at before a decision leaves this Mac. */
+.mw { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+.mw__line { color: var(--dim); overflow-wrap: anywhere; }
+.mw__line.strong { color: var(--warning); font-weight: 600; }

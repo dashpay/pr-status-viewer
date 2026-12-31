@@ -43,6 +43,7 @@ use decisions_core::api::{
     EditMeetingDraftRequest, ListMeetingsQuery, MeetingResponse, MeetingView,
 };
 use decisions_core::api::{NudgeSettingsView, PutNudgeSettingsRequest};
+use decisions_core::decision::Visibility;
 use decisions_core::expectation::Trace;
 use decisions_core::ids::{
     CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login,
@@ -56,7 +57,7 @@ use super::source::{AppSide, HubBuilder};
 use super::types::{
     ActionView, BringInMeetingRequest, DecisionActionsResponse, EventsQuery,
     ExpectationTaskingResponse, FollowUpRequest, GoogleMeetStatus, GoogleReadingSettings,
-    MeetingQueue, MeetingQueueEntry, PrepareQuestionRequest, PrepareQuestionResponse,
+    MeetingQueue, MeetingQueueEntry, MoveWarnings, PrepareQuestionRequest, PrepareQuestionResponse,
     RunnerSettings, RunnerSettingsInput, TaskExpectationRequest, TaskExpectationResponse,
 };
 use crate::config::STARTS_PER_DAY_RANGE;
@@ -65,6 +66,8 @@ const MSG_DESKTOP_ONLY_RUNNER: &str =
     "Carrying out decisions is only in PR Status on a desktop computer.";
 const MSG_DESKTOP_ONLY_FOLLOW_UP: &str =
     "Asking the grader a follow-up is only in PR Status on a desktop computer.";
+const MSG_DESKTOP_ONLY_MOVE: &str =
+    "Moving a decision off a computer is only in PR Status on a desktop computer.";
 const MSG_DESKTOP_ONLY_PREPARE: &str =
     "Having an agent prepare a question as a decision is only in PR Status on a desktop computer.";
 const MSG_DESKTOP_ONLY_TASK: &str =
@@ -282,6 +285,21 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             .change_decision_type(&id, request)
             .await
             .map_err(api)
+    }
+
+    /// What to look at before a local decision is moved to the team's
+    /// register for the readers `to` names. Read from this computer's
+    /// register alone: nothing is sent. Desktop only, as moving is.
+    pub async fn preview_move(
+        &self,
+        id: DecisionId,
+        to: Visibility,
+    ) -> Result<MoveWarnings, ApiError> {
+        if !self.desktop {
+            return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_MOVE));
+        }
+        let (_, preview) = self.hub().await?.preview_move(&id, to).await.map_err(api)?;
+        Ok(preview.into())
     }
 
     // ---- Answering and closing ----

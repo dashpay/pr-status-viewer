@@ -974,8 +974,10 @@ owns:
   holds both registers asks core first. `check_move_by_agent` is the whole
   limit: only a decision its own person decides, only an open one without an
   answer, only at the version that was read, and, when `security_signs`
-  finds wording that suggests something not public, only with the person's
-  own words that name that decision (`personSaid`). The list of words
+  finds wording that suggests something not public and the whole team is to
+  read it, only with the person's own words that name that decision
+  (`personSaid`). To restricted it needs no such words: that is where such a
+  thing belongs, and agents file there by default. The list of words
   (`SIGNS`) is wide on purpose and finds only words: say nowhere that it
   finds every case. The words a person said stay on the computer
   (`moved_reason`), never in the team's register. `texts` lists every text a
@@ -988,8 +990,12 @@ owns:
   thread) when `FileDecisionRequest::moved` is set and an agent's device
   makes the call; it is left out of the JSON otherwise, and a person's move
   sets none. Moving never asks for a grading. An agent moves one to the whole
-  team and nowhere else: do not add another destination, the way back, or a
-  way to move all of them for an agent without a decision of its own.
+  team or to a restricted decision's readers (the owner's choice of
+  2027-01-01), as its person said, and nowhere else: do not add another
+  destination, the way back, or a way to move all of them for an agent without
+  a decision of its own. A move that finds the copy an earlier try filed for
+  the other readers leaves it so and says it (`otherReaders`): changing who
+  can read one in the register is the person's.
 - **Moving by a person** (`moving.rs`, decided by the owner on 2026-12-27:
   the app changes a decision's type, whichever it is): a local one goes to
   the team's register for the whole team or as a restricted one
@@ -1549,8 +1555,7 @@ Rules that must not be broken:
   `decisions_move_preview`) are `moving.rs`: `App::move_decisions` and
   `App::preview_moves`. Each decision is named by its id and the version
   that was read (`L-3@2`); there is no "all" and no filter, and `--to` is
-  required, with `team` its one value, so that another place can be added
-  without changing a command written today. The hub is asked for one at a
+  required, `team` or `restricted` (`Destination`), with no default. The hub is asked for one at a
   time, and each has a result of its own: `moved`, `alreadyMoved`,
   `notMoved`, `noAnswer`, `notFinished` or `notTried` (after the service
   stopped answering). A command that did part of it is a `Failure` with a
@@ -1560,8 +1565,8 @@ Rules that must not be broken:
   rule in `agent/rules/` and the tools' descriptions say: only when the
   person asked for that decision to be moved, never on the agent's own
   judgment, after reading the full text; and one that holds, or may hold, a
-  security finding that is not public only after the person confirmed that
-  one by name. Keep all of them saying it.
+  security finding that is not public goes to the whole team only after the
+  person confirmed that one by name. Keep all of them saying it.
 - **Agents can set and move expectations.** `expectation set`
   (`expectations_set`, `App::set_expectation`) sends one `fileExpectation`
   with the thread and a key made from the thread, party, day and words
@@ -2082,6 +2087,7 @@ Rules that must not be broken:
 - Meetings: `types.ts` mirrors core's `meeting/` and `api/meetings.rs` (with `MeetingDraftState` for core's draft state, `DraftKind`, `DraftProposal`, `DraftFiling`), and defines `BringInMeetingRequest`, `MeetingQueue`, `MeetingQueueEntry`, `GoogleMeetStatus` and `GoogleReadingSettings` under "Defined by the UI" (mirrored in Rust's `types.rs`). The mock's rules are `mock/meetingEngine.ts`, a port of core's `meeting/mod.rs` (`from_filing`, `check_open`, `filing_for`, `edit`, `confirm`, `discard`, `expire`, `DraftProposal::filing`, `MeetingView::of`); its test rebuilds core's `meeting.json` change by change, so change it together with core. `mock/meetings.ts` holds the made-up data and calls, loaded on first use. Words are in `lib/meetingText.ts`; a test reads core's `label` functions of `MeetingSource`, `DraftKind` and `MeetingDraftState`. The screens show the backend's `MeetingView` as sent: whether a draft can be confirmed as it stands is the backend's `invalid_input`, never worked out in the UI, except that a decision always opens the completion form ("Complete and confirm") and is filed with `visibility: "team"`.
 - Meeting screens: `components/Meetings.tsx` (the list, "Waiting for you" and all; on the desktop "Bring in a meeting" and "On this computer", the queue in `MeetingQueue.tsx`, read again every 10 seconds while it shows), `MeetingRow.tsx`, `MeetingPage.tsx` (the drafting thread's notes as plain text, never markup), `MeetingDraftCard.tsx` (the kind in words, the proposal, the quote, Confirm or "Complete and confirm", Edit, Discard; a settled draft shows only where it ended), `DraftEditForm.tsx`, `CompleteDraftDialog.tsx` (builds the whole filing from the proposal), `BringInMeetingDialog.tsx`, and `GoogleMeetSettings.tsx` in Settings. Navigation `meetings` and `meeting` (`#/meetings`, `#/m/M-4`). In the store: `meetingList`, `meetingDrafts` (the sidebar count), `meetings`, `meetingNotices`, `meetingQueue`; a `meeting` change event reads them again. `features.meetings` shows the screens; `features.bringInMeeting` (desktop app only, never on a phone or the web page) shows bringing in, the queue and Google. Without the team's service the list shows the one line `MEETINGS_NEED_SERVICE`; on the desktop the queue stays below it, because it is on this computer.
 - Who can read a decision: `RestrictedTag` and `LocalTag` in `Marks.tsx`, `READERS_TEXT` in `lib/text.ts`, "Who can read it" in `NewDecisionDialog.tsx` (a draft keeps the type it came with), and `ChangeTypeDialog` in `ActionDialogs.tsx` ("Change who can read it…" under "More…", for the decider: between the team and its readers in any status and on any device; to or from "Only on this Mac" on a desktop, while it is open). One command does all of it (`decisions_change_type`, `Hub::change_decision_type`). Between team and restricted the answer has the decision under its new id (the same number, the other letter), so the store lets the old one go (`letGo`), as it does with one the service says is not there any more. To or from this computer it is moved: the one it was stays, closed, and is read again. An admin marks DCG team members under "People who may sign in" in Settings (`setDcg`).
+- Moving several local decisions at once: `components/LocalDecisions.tsx` (navigation `local`, "Only on this Mac" in the sidebar while `movableLocal` finds one; desktop only), a chunk of its own. Its choices and results are the store's `localMoves` (`chooseLocal`, `moveLocal`), so opening a decision to read it loses neither. Each goes through `changeType`, one after the other; a service that does not answer stops the run. It never preselects a type, because that would put text on the server nobody chose to send, and offers only "Set all to restricted", never the whole team at once. `MOVE_CHOICES` (`lib/localDecisions.ts`) is what is offered: a new type is a line there. `MoveWarnings.tsx` shows what to look at first, here and in `ChangeTypeDialog`, from `decisions_preview_move` (core's `MovePreview::for_readers`, `Hub::preview_move`; sends nothing); the mock's port is `mock/moving.ts`, held to core's `SIGNS` by its test. An answered decision is not offered: moving files a new, open copy, so its answer would be lost. `DecisionPage` of a replaced decision has a button to the one that took its place.
 - Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
 - `L-` ids and `visibility: "local"` are "Only on this Mac": never offered for sharing, except by "Change who can read it…" on the desktop.
 - On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, "Task an agent" on an expectation, a question's threads to tell, "Group now", and bringing a meeting in, the meetings on this computer and Google Meet.

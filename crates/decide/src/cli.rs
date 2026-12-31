@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use chrono::NaiveDate;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use decisions_core::api::StatusFilter;
-use decisions_core::decision::OptionEffort;
+use decisions_core::decision::{OptionEffort, Visibility};
 use decisions_core::expectation::{Cause, Move};
 use decisions_core::ids::{
     CategoryName, DecisionId, EpicId, ExpectationId, IdempotencyKey, LinkId, Login, OptionId,
@@ -239,22 +239,24 @@ pub enum Command {
     },
     /// Move decisions from this computer to the team's register, in your
     /// person's name and only when they asked for those to be moved.
-    /// Everyone on the team can read them then, and it cannot be taken back.
-    /// Look first with --preview
+    /// Everyone on the team can read them then, or only a restricted
+    /// decision's readers, as --to says. It cannot be taken back. Look first
+    /// with --preview
     Move {
         /// The decisions to move, each with the version you read, as L-3@2.
         /// With --preview the version can be left out
         #[arg(required = true, value_name = "L-N@VERSION", value_parser = parse_moving)]
         decisions: Vec<Moving>,
-        /// Where they go
+        /// Who can read them there
         #[arg(long, value_enum)]
         to: Destination,
-        /// Send nothing: show the exact text the team would read, and what
+        /// Send nothing: show the exact text they would read, and what
         /// would stay behind or make no sense there
         #[arg(long)]
         preview: bool,
         /// Your person's own words that confirm one decision by name, for
-        /// one that may hold something not public: L-3="<what they wrote>".
+        /// one that may hold something not public and goes to the whole
+        /// team: L-3="<what they wrote>".
         /// Repeat it for each
         #[arg(long, value_name = "L-N=WORDS", value_parser = parse_said)]
         person_said: Vec<(DecisionId, String)>,
@@ -352,14 +354,34 @@ pub enum Command {
     Mcp,
 }
 
-/// Where a decision can be moved to. The team's register is the only place
-/// today; it is named all the same, so that a second one changes nothing
-/// about a command written now.
+/// Where a decision can be moved to: the team's register, for the readers
+/// named. There is no default, because it cannot be taken back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Destination {
     /// The team's register, where everyone on the team can read it.
     Team,
+    /// The team's register, as a restricted decision: only DCG team members,
+    /// its decider and whoever filed it can read it.
+    Restricted,
+}
+
+impl Destination {
+    /// Who can read a decision that was moved there.
+    pub fn readers(self) -> Visibility {
+        match self {
+            Destination::Team => Visibility::Team,
+            Destination::Restricted => Visibility::Restricted,
+        }
+    }
+
+    /// As it is written after `--to`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Destination::Team => "team",
+            Destination::Restricted => "restricted",
+        }
+    }
 }
 
 /// One decision to move.

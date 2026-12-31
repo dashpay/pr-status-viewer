@@ -2049,7 +2049,7 @@ fn should_offer_its_tools_and_none_that_answers_a_decision() {
         }
         assert_eq!(tool.input_schema["properties"]["version"]["minimum"], 1);
     }
-    // The one that shows a decision to the whole team says whose call it is,
+    // The one that shows a decision to others says whose call it is,
     // and what to do before it.
     let tool = tools
         .iter()
@@ -2057,7 +2057,8 @@ fn should_offer_its_tools_and_none_that_answers_a_decision() {
         .unwrap();
     for phrase in [
         "in the name of the person you work for",
-        "Everyone on the team can read them",
+        "for everyone on the team (`to: team`, D-7)",
+        "or as restricted ones (`to: restricted`, S-7)",
         "cannot be taken back",
         "Only when your person asked for those decisions to be moved",
         "never on your own judgment",

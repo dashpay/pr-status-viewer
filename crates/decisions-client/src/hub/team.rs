@@ -82,8 +82,11 @@ fn keep_key(
 }
 
 /// What an agent says when it moves a decision for its person.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentMove {
+    /// Who can read it from now on: the whole team, or a restricted
+    /// decision's readers.
+    pub to: Visibility,
     /// The T3 Code thread it runs in, when it runs in one.
     pub thread: Option<ThreadId>,
     /// The person's own words that confirm this one by name. Needed when
@@ -378,6 +381,10 @@ impl Hub {
     /// belongs to as well: with a person's own token the team decision
     /// would not say that an agent moved it, and with another person's it
     /// would be filed in their name.
+    ///
+    /// An earlier try that stopped half way may have filed it for other
+    /// readers than `by` names now. Changing that is the person's step, so it
+    /// stays as it was filed, and [`MovedToTeam::id`] says which it is.
     pub async fn move_to_team_by_agent(
         &self,
         id: &DecisionId,
@@ -408,6 +415,7 @@ impl Hub {
         check_move_by_agent(
             &held,
             self.login(),
+            by.to,
             expected_version,
             by.person_said.as_deref(),
         )
@@ -416,21 +424,28 @@ impl Hub {
             .agents_device_on_the_service()
             .await
             .map_err(MoveStopped::before)?;
-        self.carry_to_team(&held, Visibility::Team, Some((&by, &computer)))
+        self.carry_to_team(&held, by.to, Some((&by, &computer)))
             .await
     }
 
-    /// What moving `id` to the team would show there, leave behind and
-    /// break. Read from this computer's register alone: nothing is sent.
-    /// The decision is handed back beside it, for whoever says what would
-    /// be refused.
-    pub async fn preview_move_to_team(
+    /// What moving `id` to the team's register for the readers `to` names
+    /// would show there, leave behind and break. Read from this computer's
+    /// register alone: nothing is sent. The decision is handed back beside
+    /// it, for whoever says what would be refused.
+    pub async fn preview_move(
         &self,
         id: &DecisionId,
+        to: Visibility,
     ) -> Result<(Decision, MovePreview), HubError> {
         self.is_on_this_computer(id)?;
+        if to == Visibility::Local {
+            return Err(HubError::Api(ApiError::new(
+                ErrorCode::InvalidTransition,
+                format!("{id} is on this computer already."),
+            )));
+        }
         let held = self.held_here(id).await?;
-        let preview = MovePreview::of(&held);
+        let preview = MovePreview::for_readers(&held, to);
         Ok((held, preview))
     }
 
@@ -543,7 +558,7 @@ impl Hub {
             decision: Some(decision),
             already_moved: false,
             text_differs: filed.already_existed && text_differs(held, &filed.decision.decision),
-            stays_behind: stays_behind(held),
+            stays_behind: stays_behind(held, to),
         })
     }
 }

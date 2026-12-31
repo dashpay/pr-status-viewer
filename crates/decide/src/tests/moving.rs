@@ -70,7 +70,7 @@ async fn should_move_one_and_say_what_to_report() {
     let moved = world.ok(&["move", "L-1@1", "--to", "team"]).await;
     assert_eq!(
         moved.text,
-        "Moved L-1 to the team's register: it is D-1 now. No grading was asked for.\n  It is marked as moved by an agent.\n  Stays on this computer: Its history and its comments.\nIt cannot be taken back. Put this line in your last message, so sam knows what the team can read now:\nDecision D-1, moved from L-1: Which host?"
+        "Moved L-1 to the team's register: it is D-1 now. Everyone on the team can read it. No grading was asked for.\n  It is marked as moved by an agent.\n  Stays on this computer: Its history and its comments.\nIt cannot be taken back. Put this line in your last message, so sam knows what others can read now:\nDecision D-1, moved from L-1: Which host?"
     );
     let row = &moved.json["decisions"][0];
     assert_eq!(moved.json["moved"], 1);
@@ -262,7 +262,7 @@ async fn should_stop_when_the_service_cannot_answer_and_finish_when_asked_again(
     );
     assert!(
         report.text.contains(
-            "L-1: the service gave no clear answer, so the team may be able to read it already."
+            "L-1: the service gave no clear answer, so others may be able to read it already."
         ),
         "{}",
         report.text
@@ -289,7 +289,7 @@ async fn should_stop_when_the_service_cannot_answer_and_finish_when_asked_again(
     );
     assert!(
         moved.text.ends_with(
-            "Put these lines in your last message, so sam knows what the team can read now:\nDecision D-1, moved from L-1: Which host?\nDecision D-2, moved from L-2: Which region?\nDecision D-3, moved from L-3: Which cache?"
+            "Put these lines in your last message, so sam knows what others can read now:\nDecision D-1, moved from L-1: Which host?\nDecision D-2, moved from L-2: Which region?\nDecision D-3, moved from L-3: Which cache?"
         ),
         "{}",
         moved.text
@@ -506,7 +506,7 @@ async fn should_refuse_a_list_that_cannot_be_meant_before_anything_is_sent() {
         vec!["L-1@1"],
         vec!["L-1@0", "--to", "team"],
         vec!["L-1@x", "--to", "team"],
-        vec!["L-1@1", "--to", "restricted"],
+        vec!["L-1@1", "--to", "local"],
         vec!["L-1@1", "--to", "team", "--person-said", "Move L-1."],
     ] {
         let line = ["decide", "move"].into_iter().chain(args.iter().copied());
@@ -526,6 +526,82 @@ async fn should_refuse_a_list_that_cannot_be_meant_before_anything_is_sent() {
 }
 
 #[tokio::test]
+async fn should_move_one_as_restricted_when_the_person_said_so() {
+    let world = with(&[finding(), team_filing("Which host?")]).await;
+    let preview = world
+        .ok(&["move", "L-1", "--to", "restricted", "--preview"])
+        .await;
+    for said in [
+        "L-1, version 1. DCG team members, its decider and whoever filed it could read all of this",
+        "A restricted decision may hold such a thing.",
+        "decide move L-1@1 --to restricted",
+    ] {
+        assert!(preview.text.contains(said), "{said}: {}", preview.text);
+    }
+    assert_eq!(preview.json["to"], "restricted");
+    assert_eq!(preview.json["decisions"][0]["refused"], Value::Null);
+    assert_eq!(
+        preview.json["decisions"][0]["filing"]["visibility"],
+        "restricted"
+    );
+    assert!(world.service.seen().is_empty());
+
+    // It needs none of the person's own words, as it would for the team.
+    let moved = world.ok(&["move", "L-1@1", "--to", "restricted"]).await;
+    let row = &moved.json["decisions"][0];
+    assert_eq!(row["id"], "S-1");
+    assert_eq!(row["markedAsAgent"], true);
+    assert_eq!(row["otherReaders"], false);
+    assert!(
+        moved.text.contains(
+            "it is S-1 now. Only DCG team members, its decider and whoever filed it can read it."
+        ),
+        "{}",
+        moved.text
+    );
+    assert!(!moved.text.contains("Warning"), "{}", moved.text);
+
+    // Asked for the whole team after that, it stays as it is and says so.
+    world.service.forget_seen();
+    let again = world
+        .ok(&[
+            "move",
+            "L-1@1",
+            "--to",
+            "team",
+            "--person-said",
+            "L-1=Move L-1.",
+        ])
+        .await;
+    let row = &again.json["decisions"][0];
+    assert_eq!(row["result"], "alreadyMoved");
+    assert_eq!(row["otherReaders"], true);
+    assert!(
+        again
+            .text
+            .contains("Warning: you asked for --to team, and it is there as S-1"),
+        "{}",
+        again.text
+    );
+    let read = world.ok(&["read", "S-1"]).await;
+    assert_eq!(
+        read.json["decision"]["decision"]["visibility"],
+        "restricted"
+    );
+
+    // Over MCP too.
+    let by_tool = mcp::call_tool(
+        &world.app,
+        "decisions_move",
+        json!({"to": "restricted", "decisions": [{"id": "L-2", "version": 1}]}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(by_tool.json["decisions"][0]["id"], "S-2");
+}
+
+#[tokio::test]
 async fn should_do_the_same_through_mcp() {
     let world = with(&[team_filing("Which host?"), finding()]).await;
     let call = |name: &'static str, arguments: Value| {
@@ -538,7 +614,7 @@ async fn should_do_the_same_through_mcp() {
             json!({"to": "team"}),
             json!({"to": "team", "decisions": []}),
             json!({"decisions": [{"id": "L-1", "version": 1}]}),
-            json!({"to": "restricted", "decisions": [{"id": "L-1", "version": 1}]}),
+            json!({"to": "local", "decisions": [{"id": "L-1", "version": 1}]}),
             json!({"to": "team", "decisions": [["L-1", 1, null]]}),
             json!({"to": "team", "decisions": [{"id": "L-1", "version": 1, "force": true}]}),
             json!({"to": "team", "decisions": "all"}),

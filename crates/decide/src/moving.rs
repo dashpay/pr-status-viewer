@@ -4,14 +4,14 @@
 //!
 //! Which ones may be moved is core's to say, and the hub asks it before a
 //! word is sent. Here the decisions are taken one at a time, each with a
-//! result of its own, so that it is always clear which of them the team can
-//! read now.
+//! result of its own, so that it is always clear which of them others can
+//! read now, and who.
 
 use std::num::NonZeroU64;
 
 use decisions_client::{AgentMove, HubError, MoveReach, MoveStopped, MovedToTeam, can_wait};
 use decisions_core::api::DecisionView;
-use decisions_core::decision::{Decision, ReadAt};
+use decisions_core::decision::{Decision, ReadAt, Visibility};
 use decisions_core::ids::{DecisionId, StoreKind, ThreadId};
 use decisions_core::link::{Direction, Effect, LinkTarget, NewLink};
 use decisions_core::moving::{MovePreview, StaysBehind, already_moved, check_move_by_agent, texts};
@@ -76,7 +76,7 @@ struct Row {
     text: String,
     /// The same as JSON.
     json: Value,
-    /// The line for the last message, when the team can read it now.
+    /// The line for the last message, when others can read it now.
     link: Option<String>,
     /// What went wrong, when something did.
     failure: Option<Failure>,
@@ -103,10 +103,27 @@ fn waits_for_words(failure: &Failure) -> bool {
     })
 }
 
-/// One that is in the team's register now.
-fn moved_row(from: &DecisionId, moved: &MovedToTeam) -> Row {
+/// Who can read a decision of the team's register.
+fn who_reads(restricted: bool) -> &'static str {
+    if restricted {
+        "Only DCG team members, its decider and whoever filed it can read it."
+    } else {
+        "Everyone on the team can read it."
+    }
+}
+
+/// One that is in the team's register now, asked to go to the readers `to`
+/// names.
+fn moved_row(from: &DecisionId, to: Destination, moved: &MovedToTeam) -> Row {
     let id = &moved.id;
     let view: Option<&DecisionView> = moved.decision.as_ref();
+    // As the register says it now: its person may have changed it since.
+    let restricted = view.map_or(id.says_restricted(), |view| {
+        view.decision.visibility == Visibility::Restricted
+    });
+    // An earlier move, or an earlier try of this one, may have filed it for
+    // others than were named now.
+    let other_readers = restricted != (to == Destination::Restricted);
     let marked = view.is_some_and(|view| view.decision.moved_by_agent.is_some());
     let link = view.map(|view| {
         format!(
@@ -121,7 +138,8 @@ fn moved_row(from: &DecisionId, moved: &MovedToTeam) -> Row {
         ));
     } else {
         lines.push(format!(
-            "Moved {from} to the team's register: it is {id} now. No grading was asked for."
+            "Moved {from} to the team's register: it is {id} now. {} No grading was asked for.",
+            who_reads(restricted)
         ));
         lines.push(if marked {
             "It is marked as moved by an agent.".to_owned()
@@ -137,6 +155,13 @@ fn moved_row(from: &DecisionId, moved: &MovedToTeam) -> Row {
             lines.push(format!("Stays on this computer: {}", one.describe()));
         }
     }
+    if other_readers {
+        lines.push(format!(
+            "Warning: you asked for --to {}, and it is there as {id} from an earlier move. {} Only your person can change that, in PR Status. Say so in your last message.",
+            to.as_str(),
+            who_reads(restricted)
+        ));
+    }
     Row {
         text: lines.join("\n  "),
         json: json!({
@@ -145,6 +170,7 @@ fn moved_row(from: &DecisionId, moved: &MovedToTeam) -> Row {
             "id": id,
             "markedAsAgent": marked,
             "textDiffers": moved.text_differs,
+            "otherReaders": other_readers,
             "staysBehind": stays_json(&moved.stays_behind),
             "link": link,
             "decision": view,
@@ -174,14 +200,15 @@ fn stopped_row(from: &DecisionId, stopped: MoveStopped) -> Row {
             "noAnswer",
             None,
             format!(
-                "{from}: the service gave no clear answer, so the team may be able to read it already. It is still open on this computer. {again}"
+                "{from}: the service gave no clear answer, so others may be able to read it already. It is still open on this computer. {again}"
             ),
         ),
         MoveReach::Filed(id) => (
             "notFinished",
             Some(id.clone()),
             format!(
-                "{from} is in the team's register as {id}, and the team can read it. It is still open on this computer too. {again}"
+                "{from} is in the team's register as {id}. {} It is still open on this computer too. {again}",
+                who_reads(id.says_restricted())
             ),
         ),
     };
@@ -248,7 +275,7 @@ fn report(to: Destination, who: &str, rows: Vec<Row>) -> Outcome {
             "these lines"
         };
         lines.push(format!(
-            "It cannot be taken back. Put {these} in your last message, so {who} knows what the team can read now:"
+            "It cannot be taken back. Put {these} in your last message, so {who} knows what others can read now:"
         ));
         lines.extend(links.iter().map(|link| (*link).to_owned()));
     }
@@ -275,7 +302,12 @@ fn report(to: Destination, who: &str, rows: Vec<Row>) -> Outcome {
 /// What one move that went through prints.
 #[cfg(test)]
 pub(crate) fn receipt(who: &str, from: &DecisionId, moved: &MovedToTeam) -> Output {
-    report(Destination::Team, who, vec![moved_row(from, moved)]).unwrap()
+    report(
+        Destination::Team,
+        who,
+        vec![moved_row(from, Destination::Team, moved)],
+    )
+    .unwrap()
 }
 
 /// `text` as it is, set off line by line, so that it cannot be taken for a
@@ -394,6 +426,7 @@ fn also_sent(held: &Decision, thread: Option<&ThreadId>) -> String {
 
 /// One decision as a preview shows it.
 fn preview_row(
+    to: Destination,
     held: &Decision,
     preview: &MovePreview,
     refused: Option<&Failure>,
@@ -402,8 +435,15 @@ fn preview_row(
 ) -> (String, Value) {
     let (id, version, decider) = (&preview.id, preview.version, &held.decider);
     let moved_to = already_moved(held);
+    let (readers, whole) = match to {
+        Destination::Team => ("Everyone on the team", "the whole team, since not everyone"),
+        Destination::Restricted => (
+            "DCG team members, its decider and whoever filed it",
+            "its other readers, since not all of them",
+        ),
+    };
     let mut lines = vec![format!(
-        "{id}, version {version}. Everyone on the team could read all of this, and it could not be taken back:"
+        "{id}, version {version}. {readers} could read all of this, and it could not be taken back:"
     )];
     for held in texts(&preview.filing) {
         lines.push(format!("{}:", capital(&held.place)));
@@ -420,10 +460,9 @@ fn preview_row(
             .map(|one| format!("- {}", one.describe())),
     );
     if !preview.mentions.is_empty() {
-        lines.push(
-            "What will make no sense to the whole team, since not everyone can open these:"
-                .to_owned(),
-        );
+        lines.push(format!(
+            "What will make no sense to {whole} can open these:"
+        ));
         lines.extend(
             preview
                 .mentions
@@ -444,9 +483,12 @@ fn preview_row(
                 .iter()
                 .map(|one| format!("- {} says \"{}\".", capital(&one.place), one.words)),
         );
-        lines.push(format!(
-            "Tell {decider} what in it may not be public, and move it only after they confirm {id} by name. This looks for words only: read the text yourself."
-        ));
+        lines.push(match to {
+            Destination::Team => format!(
+                "Tell {decider} what in it may not be public, and move it only after they confirm {id} by name. This looks for words only: read the text yourself."
+            ),
+            Destination::Restricted => "A restricted decision may hold such a thing. This looks for words only: read the text yourself.".to_owned(),
+        });
     }
     match (moved_to, refused) {
         (Some(to), _) => lines.push(format!(
@@ -455,13 +497,15 @@ fn preview_row(
         // All that is missing is the person's word, which was asked for just
         // above.
         (None, Some(failure)) if !has_words && waits_for_words(failure) => lines.push(format!(
-            "To move it, once {decider} confirmed it: decide move {id}@{version} --to team --person-said {id}=\"<what they wrote>\""
+            "To move it, once {decider} confirmed it: decide move {id}@{version} --to {} --person-said {id}=\"<what they wrote>\"",
+            to.as_str()
         )),
         (None, Some(failure)) => {
             lines.push(format!("It would be refused now: {}", failure.message));
         }
         (None, None) => lines.push(format!(
-            "To move it, when {decider} asked for this one to be moved: decide move {id}@{version} --to team"
+            "To move it, when {decider} asked for this one to be moved: decide move {id}@{version} --to {}",
+            to.as_str()
         )),
     }
     let json = json!({
@@ -486,7 +530,6 @@ impl App {
     /// Nothing waits in the outbox. Made again, it files nothing twice.
     pub async fn move_decisions(&self, to: Destination, decisions: Vec<Moving>) -> Outcome {
         check_list(&decisions)?;
-        let Destination::Team = to;
         let mut asked: Vec<(DecisionId, NonZeroU64, Option<String>)> = Vec::new();
         for one in decisions {
             let Some(version) = one.version else {
@@ -507,12 +550,13 @@ impl App {
                 continue;
             }
             let by = AgentMove {
+                to: to.readers(),
                 thread: self.thread(),
                 person_said,
             };
             rows.push(
                 match hub.move_to_team_by_agent(&id, version.get(), by).await {
-                    Ok(moved) => moved_row(&id, &moved),
+                    Ok(moved) => moved_row(&id, to, &moved),
                     Err(stopped) => {
                         service_is_away = can_wait(&stopped.error)
                             || matches!(stopped.error, HubError::Unavailable(_));
@@ -525,7 +569,7 @@ impl App {
     }
 
     /// `decide move --preview`: what moving the decisions named would show
-    /// the team, leave behind and break. It reads this computer's register
+    /// their readers there, leave behind and break. It reads this computer's register
     /// and asks the service nothing.
     pub async fn preview_moves(&self, to: Destination, decisions: Vec<Moving>) -> Outcome {
         check_list(&decisions)?;
@@ -534,16 +578,18 @@ impl App {
         let mut texts = vec!["Preview. Nothing was sent and nothing changed.".to_owned()];
         let mut previews = Vec::new();
         for one in decisions {
-            let (held, preview) = hub.preview_move_to_team(&one.id).await?;
+            let (held, preview) = hub.preview_move(&one.id, to.readers()).await?;
             let refused = check_move_by_agent(
                 &held,
                 hub.login(),
+                to.readers(),
                 one.version.map_or(held.version, NonZeroU64::get),
                 one.person_said.as_deref(),
             )
             .err()
             .map(Failure::refused);
             let (text, json) = preview_row(
+                to,
                 &held,
                 &preview,
                 refused.as_ref(),

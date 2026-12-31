@@ -163,7 +163,7 @@ fn moving_arguments(preview: bool) -> Value {
         vec![
             (
                 "to",
-                json!({"type": "string", "enum": ["team"], "description": "Where they go: `team` is the team's register, which everyone on the team can read."}),
+                json!({"type": "string", "enum": ["team", "restricted"], "description": "Who can read them in the team's register, as your person said: `team` is everyone on the team, `restricted` only DCG team members, the decider and whoever filed it. When they did not say which, ask."}),
             ),
             (
                 "decisions",
@@ -176,7 +176,7 @@ fn moving_arguments(preview: bool) -> Value {
                         "properties": {
                             "id": text("The decision's id on this computer, such as L-3."),
                             "version": {"type": "integer", "minimum": 1, "description": version},
-                            "personSaid": text("Your person's own words that confirm this decision by name, copied from what they wrote to you. Needed when the decision may hold something that is not public. Never write them yourself. They are kept on the decision on this computer, where your person sees them, and are not sent to the team."),
+                            "personSaid": text("Your person's own words that confirm this decision by name, copied from what they wrote to you. Needed when the decision may hold something that is not public and `to` is `team`. Never write them yourself. They are kept on the decision on this computer, where your person sees them, and are not sent to the team."),
                         },
                         "required": required,
                         "additionalProperties": false,
@@ -445,12 +445,12 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "decisions_move_preview",
-            description: "See what moving decisions from this computer (L-3) to the team's register would do. Nothing is sent and nothing changes. It gives the exact text the team would read, what would stay behind (gradings, history, links to other decisions on this computer), what would make no sense there, wording that suggests something that is not public, and whether the move would be refused. Always call it, and read the whole text, before decisions_move.",
+            description: "See what moving decisions from this computer (L-3) to the team's register would do. Nothing is sent and nothing changes. It gives the exact text its readers there would read, what would stay behind (gradings, history, links to other decisions on this computer), what would make no sense there, wording that suggests something that is not public, and whether the move would be refused. Always call it, and read the whole text, before decisions_move.",
             input_schema: moving_arguments(true),
         },
         Tool {
             name: "decisions_move",
-            description: "Move decisions from this computer (L-3) to the team's register (D-7), in the name of the person you work for. Everyone on the team can read them then, and it cannot be taken back. Only when your person asked for those decisions to be moved: never on your own judgment, and never one they did not name. Each must be theirs to decide, still open, and at the version you read. Read the full text first, with decisions_move_preview. When it holds a security finding that is not public, or may, tell your person so and move it only after they confirm that one by name: `personSaid` then holds what they wrote. The decision here is closed as replaced by the new one, both say that an agent did it, and no grading is asked for. Each decision has a result of its own: read them all. The same move can be made again and files nothing twice. Then put the returned `link` lines in your last message.",
+            description: "Move decisions from this computer (L-3) to the team's register, in the name of the person you work for: for everyone on the team (`to: team`, D-7) or as restricted ones (`to: restricted`, S-7), which only DCG team members, the decider and whoever filed it can read. It cannot be taken back. Only when your person asked for those decisions to be moved: never on your own judgment, and never one they did not name. Each must be theirs to decide, still open, and at the version you read. Read the full text first, with decisions_move_preview. When it holds a security finding that is not public, or may, tell your person so and move it to `team` only after they confirm that one by name: `personSaid` then holds what they wrote. The decision here is closed as replaced by the new one, both say that an agent did it, and no grading is asked for. Each decision has a result of its own: read them all. The same move can be made again and files nothing twice. Then put the returned `link` lines in your last message.",
             input_schema: moving_arguments(false),
         },
         Tool {
@@ -1378,7 +1378,7 @@ pub async fn handle(app: &App, line: &str) -> Option<Value> {
                         "title": "Decisions register",
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. decisions_move shows a decision on this computer to the whole team: only when your person asked for that one to be moved, after decisions_move_preview. Call decisions_guide once before the first filing. expectations_set sets an expectation of someone in your person's name, marked as set by an agent. Use expectations_move only when your person told you to. Otherwise the expectations_, questions_, epics_, categories_, runs_ and teams_ tools only read: use epics_find with `item` to see which epic your work belongs to, epics_whats_left for what a person last learned is left of it, and epics_qa for what QA last showed of it.",
+                    "instructions": "File a decision that is the person's to take with decisions_file, after looking for it with decisions_find. Then link it in your last message and end your turn. No tool here answers a decision. decisions_move shows a decision on this computer to the whole team, or to a restricted decision's readers: only when your person asked for that one to be moved, after decisions_move_preview. Call decisions_guide once before the first filing. expectations_set sets an expectation of someone in your person's name, marked as set by an agent. Use expectations_move only when your person told you to. Otherwise the expectations_, questions_, epics_, categories_, runs_ and teams_ tools only read: use epics_find with `item` to see which epic your work belongs to, epics_whats_left for what a person last learned is left of it, and epics_qa for what QA last showed of it.",
                 }),
             )
         }

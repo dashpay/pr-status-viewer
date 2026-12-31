@@ -36,10 +36,7 @@ pub fn team_filing(decision: &Decision) -> NewDecision {
 /// team ([`team_filing`]) or as a restricted one, which may name other
 /// restricted decisions and never a local one.
 pub fn service_filing(decision: &Decision, to: Visibility) -> NewDecision {
-    copy_of(decision, to, |id| match to {
-        Visibility::Restricted => id.store() == StoreKind::Service,
-        _ => !is_not_the_teams(id),
-    })
+    copy_of(decision, to, |id| may_name(id, to))
 }
 
 /// A decision of the team's register as a filing for its decider's own
@@ -150,20 +147,22 @@ fn copy_of(
     }
 }
 
+/// Whether a decision of the team's register for the readers `to` names may
+/// point at `id`: never at a local one, and at a restricted one only when it
+/// is restricted itself.
+fn may_name(id: &DecisionId, to: Visibility) -> bool {
+    match to {
+        Visibility::Restricted => id.store() == StoreKind::Service,
+        _ => !is_not_the_teams(id),
+    }
+}
+
 /// True for the id of a decision the whole team may not read, as far as the
 /// id says: a local one (`L-4`), and a restricted one (`S-13`), which the
 /// team's register shows to some people only. One written `D-13` may have
 /// become restricted since: the register looks, and refuses the filing.
 fn is_not_the_teams(id: &DecisionId) -> bool {
     id.store() == StoreKind::Local || id.says_restricted()
-}
-
-/// The decision a link points at, when the whole team may not read it.
-fn hidden_decision(target: &LinkTarget) -> Option<&DecisionId> {
-    match target {
-        LinkTarget::Decision { decision } if is_not_the_teams(decision) => Some(decision),
-        _ => None,
-    }
 }
 
 /// One text of a filing and where it stands, in words: "option B, what it
@@ -359,8 +358,10 @@ impl StaysBehind {
     }
 }
 
-/// What a move of `decision` would leave on its computer.
-pub fn stays_behind(decision: &Decision) -> Vec<StaysBehind> {
+/// What a move of `decision` for the readers `to` names would leave on its
+/// computer. A restricted one may name other restricted decisions, so what
+/// points at those goes along ([`service_filing`]).
+pub fn stays_behind(decision: &Decision, to: Visibility) -> Vec<StaysBehind> {
     let mut stays = Vec::new();
     if let Some(grading) = &decision.grading {
         stays.push(StaysBehind::Grading {
@@ -378,7 +379,9 @@ pub fn stays_behind(decision: &Decision) -> Vec<StaysBehind> {
         });
     }
     for link in &decision.links {
-        if let Some(other) = hidden_decision(&link.target) {
+        if let LinkTarget::Decision { decision: other } = &link.target
+            && !may_name(other, to)
+        {
             stays.push(StaysBehind::Link {
                 decision: other.clone(),
                 direction: link.direction,
@@ -386,7 +389,7 @@ pub fn stays_behind(decision: &Decision) -> Vec<StaysBehind> {
         }
     }
     for other in &decision.linked_decisions {
-        if is_not_the_teams(other) {
+        if !may_name(other, to) {
             stays.push(StaysBehind::MustAgree {
                 decision: other.clone(),
             });
@@ -573,8 +576,8 @@ pub fn security_signs(filing: &NewDecision) -> Vec<SecuritySign> {
     found
 }
 
-/// What moving a decision to the team would show, leave behind and break,
-/// worked out without sending anything.
+/// What moving a decision to the team's register would show, leave behind
+/// and break, worked out without sending anything.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MovePreview {
@@ -582,26 +585,36 @@ pub struct MovePreview {
     pub id: DecisionId,
     /// Its version now.
     pub version: u64,
-    /// Everything of it that the team could read, exactly as it is sent.
+    /// Everything of it that its readers there could read, exactly as it is
+    /// sent.
     pub filing: NewDecision,
     /// What stays on its computer.
     pub stays_behind: Vec<StaysBehind>,
-    /// Local and restricted decisions its text names, which not everyone on
-    /// the team can open.
+    /// Decisions its text names that its readers there cannot all open: local
+    /// ones, and restricted ones too when the whole team reads it.
     pub mentions: Vec<Mention>,
     /// Wording that suggests it holds something that is not public.
     pub security_signs: Vec<SecuritySign>,
 }
 
 impl MovePreview {
-    /// The preview of moving `decision` as it stands.
+    /// The preview of moving `decision` as it stands, for the whole team to
+    /// read.
     pub fn of(decision: &Decision) -> Self {
-        let filing = team_filing(decision);
+        Self::for_readers(decision, Visibility::Team)
+    }
+
+    /// The preview of moving `decision` as it stands for the readers `to`
+    /// names.
+    pub fn for_readers(decision: &Decision, to: Visibility) -> Self {
+        let filing = service_filing(decision, to);
+        let mut mentions = mentions(&filing);
+        mentions.retain(|one| !may_name(&one.decision, to));
         Self {
             id: decision.id.clone(),
             version: decision.version,
-            stays_behind: stays_behind(decision),
-            mentions: mentions(&filing),
+            stays_behind: stays_behind(decision, to),
+            mentions,
             security_signs: security_signs(&filing),
             filing,
         }
@@ -619,21 +632,26 @@ pub fn already_moved(decision: &Decision) -> Option<&DecisionId> {
 }
 
 /// Decides whether an agent of `who` may move `decision` to the team's
-/// register, at the version it read. A person moves one within the rules
+/// register for the readers `to` names, the whole team or a restricted
+/// decision's, at the version it read. A person moves one within the rules
 /// of replacing it; this is narrower:
 ///
 /// - `who` decides it. Whoever only filed it may not move it.
 /// - It is open and has no answer.
 /// - It is still at `expected_version`, the text the agent read.
-/// - When its wording suggests that it holds something that is not public
-///   ([`security_signs`]), `person_said` holds the person's own words, and
+/// - When the whole team is to read it and its wording suggests that it holds
+///   something that is not public ([`security_signs`]), `person_said` holds the person's own words, and
 ///   they name this decision. The words are kept on the decision
 ///   ([`moved_reason`]), so the person can see what was said in their name.
 ///   That does not prove they said it. It means an agent cannot pass by
 ///   accident, by repeating the call, or with one answer for a whole list.
+///   A restricted decision is where such a thing belongs, and an agent files
+///   one there by itself, so moving it there needs no more than the person
+///   asking for it.
 pub fn check_move_by_agent(
     decision: &Decision,
     who: &Login,
+    to: Visibility,
     expected_version: u64,
     person_said: Option<&str>,
 ) -> Result<(), ApiError> {
@@ -642,6 +660,12 @@ pub fn check_move_by_agent(
         return Err(ApiError::new(
             ErrorCode::InvalidTransition,
             format!("{id} is already in the team register."),
+        ));
+    }
+    if to == Visibility::Local {
+        return Err(ApiError::new(
+            ErrorCode::InvalidTransition,
+            format!("{id} is on this computer already."),
         ));
     }
     if !decision.is_decider(who) {
@@ -679,8 +703,8 @@ pub fn check_move_by_agent(
     if let Some(problem) = person_said.and_then(|said| said_problem(id, said)) {
         return Err(ApiError::invalid(vec![problem]));
     }
-    let signs = security_signs(&team_filing(decision));
-    if person_said.is_none() && !signs.is_empty() {
+    let signs = security_signs(&service_filing(decision, to));
+    if to == Visibility::Team && person_said.is_none() && !signs.is_empty() {
         return Err(needs_the_person(decision, &signs));
     }
     Ok(())
@@ -816,7 +840,7 @@ mod tests {
     }
 
     fn allowed(held: &Decision, said: Option<&str>) -> Result<(), ApiError> {
-        check_move_by_agent(held, &sam(), held.version, said)
+        check_move_by_agent(held, &sam(), Visibility::Team, held.version, said)
     }
 
     /// One with a text in every place a filing has one, each its own.
@@ -955,7 +979,45 @@ mod tests {
             ]
         );
         // One with none of that leaves its history all the same.
-        assert_eq!(stays_behind(&kept_local()), vec![StaysBehind::History]);
+        assert_eq!(
+            stays_behind(&kept_local(), Visibility::Team),
+            vec![StaysBehind::History]
+        );
+
+        // A restricted one may name restricted ones, so those go along, and
+        // only what names a local one stays.
+        held.why_it_matters = "It follows L-6 and S-14.".to_owned();
+        let named = |to| -> Vec<DecisionId> {
+            MovePreview::for_readers(&held, to)
+                .mentions
+                .into_iter()
+                .map(|one| one.decision)
+                .collect()
+        };
+        assert_eq!(named(Visibility::Restricted), [DecisionId::local(6)]);
+        assert_eq!(
+            named(Visibility::Team),
+            [DecisionId::local(6), DecisionId::restricted(14)]
+        );
+        let preview = MovePreview::for_readers(&held, Visibility::Restricted);
+        assert_eq!(
+            preview.filing,
+            service_filing(&held, Visibility::Restricted)
+        );
+        assert_eq!(preview.filing.links.len(), 3);
+        let stays: Vec<String> = preview
+            .stays_behind
+            .iter()
+            .map(StaysBehind::describe)
+            .collect();
+        assert_eq!(
+            stays[3..],
+            [
+                "The link that it is blocked by L-4.",
+                "That its answer must agree with L-6's.",
+                "Its history and its comments.",
+            ]
+        );
     }
 
     #[test]
@@ -1091,14 +1153,16 @@ mod tests {
         // Whoever filed it may withdraw it. Their agent may not move it.
         let filer = held.filed_by.login.clone();
         assert_ne!(filer, sam());
-        let error = check_move_by_agent(&held, &filer, held.version, None).unwrap_err();
+        let error =
+            check_move_by_agent(&held, &filer, Visibility::Team, held.version, None).unwrap_err();
         assert_eq!(error.code, ErrorCode::NotTheDecider);
         assert_eq!(
             error.message,
             "An agent can move only a decision that is its own person's to answer, and this one is sam's."
         );
 
-        let error = check_move_by_agent(&held, &sam(), held.version + 1, None).unwrap_err();
+        let error = check_move_by_agent(&held, &sam(), Visibility::Team, held.version + 1, None)
+            .unwrap_err();
         assert_eq!(error.code, ErrorCode::VersionConflict);
         assert_eq!(error.current_version, Some(held.version));
 
@@ -1159,6 +1223,33 @@ mod tests {
                 ("why it matters", "It says \"finding\"."),
                 ("why it matters", "It says \"not public\"."),
             ]
+        );
+        // Restricted is where such a thing belongs: the person asking for it
+        // is enough. Every other rule holds there as well.
+        let restricted = |held: &Decision, said| {
+            check_move_by_agent(held, &sam(), Visibility::Restricted, held.version, said)
+        };
+        assert_eq!(restricted(&held, None), Ok(()));
+        assert!(restricted(&held, Some("Yes, move it.")).is_err());
+        let mut answered = held.clone();
+        answered.status = Status::Decided;
+        assert_eq!(
+            restricted(&answered, None).unwrap_err().code,
+            ErrorCode::InvalidTransition
+        );
+        let filer = held.filed_by.login.clone();
+        assert_eq!(
+            check_move_by_agent(&held, &filer, Visibility::Restricted, held.version, None)
+                .unwrap_err()
+                .code,
+            ErrorCode::NotTheDecider
+        );
+        // It is here already.
+        assert_eq!(
+            check_move_by_agent(&held, &sam(), Visibility::Local, held.version, None)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidTransition
         );
         // Words that do not name this one do not count: not an empty text,
         // not a plain yes, not one that names another.

@@ -190,8 +190,8 @@ A small, complete filing (replace `your-thread-id` with `$T3CODE_THREAD_ID`):
 - Never name or quote a restricted or a local decision in a team decision, a
   question, an expectation, a pull request, an issue or a commit message. Keep
   public wording neutral.
-- A local decision moves to the team only when the person asks for that one to be
-  moved (section 9).
+- A local decision moves to the team's register only when the person asks for that
+  one to be moved (section 9).
 - `decide read` of one you may not see answers that there is no such decision.
 
 ## 5. After filing
@@ -223,7 +223,7 @@ A small, complete filing (replace `your-thread-id` with `$T3CODE_THREAD_ID`):
   starts still waits for them to confirm there. Put the line the tool prints
   in your last message.
 - Close a decision nobody asked you to close (section 8).
-- Move a decision to the team that the person did not ask you to move (section 9).
+- Move a decision off this computer that the person did not ask you to move (section 9).
 - Run `decide setup` or handle a token. That is the person's step.
 - File a decision to get around an instruction, or to reopen one already answered.
 - Split one real decision into several small ones, or bundle unrelated ones.
@@ -275,27 +275,32 @@ if your own thread or another waits on it, say so in your last message. After a
 lost answer read it: when it is closed and marked with your device and your
 reason, it was done.
 
-## 9. Moving a decision to the team
+## 9. Moving a decision off this computer
 
 A decision on this computer (`L-3`) can be moved to the team's register, where it
-gets a new id (`D-7`). Everyone on the team can read it then, and it cannot be
-taken back. Move one **only when your person asked for that decision to be
+gets a new id. Your person says who can read it from then on:
+
+- `--to team` (`D-7`): everyone on the team.
+- `--to restricted` (`S-7`): only DCG team members, its decider and whoever filed it.
+
+When they did not say which, ask. It cannot be taken back. Move one **only when your person asked for that decision to be
 moved**. Never on your own judgment, and never one they did not name: when they
 ask for "all of them", list what there is and have them name the ones they mean.
 If you think one belongs with the team, say so in your last message and leave it.
 
 1. **Preview it:** `decide move L-3 --to team --preview`. It sends nothing. It
-   shows the exact text the team would read, what stays on this computer
+   shows the exact text others would read, what stays on this computer
    (gradings, history, links to other `L-` ids) and where the text names an `L-`
-   id that the team cannot open.
+   id that its new readers cannot open. Use `--to restricted` here and below for
+   one that is to be restricted.
 2. **Read the full text yourself.** If it holds a security finding that is not
-   public, or may, stop: tell your person what in it may not be public, and move
-   it only after they confirm that one by name. The preview points at some
+   public, or may, and is to go to the team, stop: tell your person what in it may
+   not be public, and move it only after they confirm that one by name. The preview points at some
    wording. It does not find every case, so a clean preview is not a yes.
 3. **Move it at the version you read:** `decide move L-3@2 --to team`. Several at
    once are written one after the other (`L-3@2 L-4@1`). There is no "all" and no
    filter.
-4. **One that may not be public** is refused without your person's own words that
+4. **One that may not be public** is refused `--to team` without your person's own words that
    name it: `--person-said L-3="<what they wrote>"`. Copy what they wrote. Never
    write it yourself, and never use one answer for another decision. The words are
    kept on the decision on this computer, where your person sees them, and are not

@@ -5,15 +5,16 @@
 //! with core's `ApiError` body.
 //!
 //! All of them are registered on a desktop and on a phone. The ones the
-//! contract calls desktop only (
+//! contract calls desktop only (`decisions_preview_move`,
 //! `decisions_ask_follow_up`, `decisions_prepare_question`,
 //! `decisions_expectation_tasking`, `decisions_task_expectation`,
 //! `decisions_group_roadmap_now`, `decisions_runner_settings`,
 //! `decisions_set_runner_settings`, `decisions_bring_in_meeting`,
 //! `decisions_meeting_queue`, `decisions_forget_meeting`,
 //! `decisions_draft_meeting` and the four
-//! `decisions_google*` commands) answer `not_allowed` on a phone: the
-//! runner behind them is not part of a phone build at all.
+//! `decisions_google*` commands) answer `not_allowed` on a phone: a phone
+//! keeps no decisions of its own, and the runner behind the others is not
+//! part of a phone build at all.
 
 use std::sync::Arc;
 
@@ -46,6 +47,7 @@ use decisions_core::api::{
     EditMeetingDraftRequest, ListMeetingsQuery, MeetingResponse, MeetingView,
 };
 use decisions_core::api::{NudgeSettingsView, PutNudgeSettingsRequest};
+use decisions_core::decision::Visibility;
 use decisions_core::expectation::Trace;
 use decisions_core::ids::{
     CategoryName, DecisionId, DeviceId, DraftId, EpicId, ExpectationId, LinkId, Login,
@@ -60,7 +62,7 @@ use super::source::RealHubs;
 use super::types::{
     BringInMeetingRequest, DecisionActionsResponse, DecisionsConnection, EventsQuery,
     ExpectationTaskingResponse, FollowUpRequest, GoogleMeetStatus, GoogleReadingSettings,
-    MeetingQueue, MeetingQueueEntry, PrepareQuestionRequest, PrepareQuestionResponse,
+    MeetingQueue, MeetingQueueEntry, MoveWarnings, PrepareQuestionRequest, PrepareQuestionResponse,
     RunnerSettings, RunnerSettingsInput, TaskExpectationRequest, TaskExpectationResponse,
 };
 use crate::commands::AppEngine;
@@ -99,6 +101,7 @@ pub const COMMANDS: &[&str] = &[
     "decisions_request_regrade",
     "decisions_cancel_grading",
     "decisions_change_type",
+    "decisions_preview_move",
     "decisions_ask_follow_up",
     "decisions_comment",
     "decisions_events",
@@ -364,6 +367,15 @@ pub async fn decisions_change_type(
     request: ChangeTypeRequest,
 ) -> Result<DecisionResponse, ApiError> {
     area.change_type(id, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_preview_move(
+    area: Area<'_>,
+    id: DecisionId,
+    to: Visibility,
+) -> Result<MoveWarnings, ApiError> {
+    area.preview_move(id, to).await
 }
 
 #[tauri::command]

@@ -4,7 +4,8 @@
 import { useApp } from "../../state/store";
 import { useDecisions } from "../state/store";
 import { useIsPhone } from "../../lib/layout";
-import { EXPECTATIONS, MEETINGS, NEEDS_ME, QUESTIONS, ROADMAP } from "../nav";
+import { movableLocal } from "../lib/localDecisions";
+import { EXPECTATIONS, LOCAL, MEETINGS, NEEDS_ME, QUESTIONS, ROADMAP } from "../nav";
 
 export interface DecisionCommand {
   key: string;
@@ -23,6 +24,7 @@ export function useDecisionCommands(): DecisionCommand[] {
   const isPhone = useIsPhone();
   const top = useDecisions((s) => s.needsMe[0]);
   const inbox = useDecisions((s) => s.inbox.length);
+  const local = useDecisions((s) => s.features.local && !isPhone && movableLocal(s.open, s.me?.login ?? null).length > 0);
   const setDialog = useDecisions((s) => s.setDialog);
   const go = useApp((s) => s.setDecisionScreen);
   if (!enabled) return [];
@@ -42,6 +44,7 @@ export function useDecisionCommands(): DecisionCommand[] {
       hint: "Decisions",
       run: () => go({ kind: "inbox" }),
     },
+    ...(local ? [{ key: "decisions:local", label: "Move decisions off this Mac…", hint: "Decisions", run: () => go(LOCAL) }] : []),
     { key: "decisions:new", label: "New decision…", hint: "Decisions", run: () => setDialog({ kind: "new" }) },
     ...(expectations
       ? [{ key: "decisions:newExpectation", label: "New expectation…", hint: "Decisions", run: () => setDialog({ kind: "newExpectation" }) }]
