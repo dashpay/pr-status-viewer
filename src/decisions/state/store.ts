@@ -68,6 +68,8 @@ import type {
   MeetingId,
   MeetingQueueEntry,
   MeetingView,
+  MoveWarnings,
+  Visibility,
   EpicChange,
   EpicId,
   EpicItem,
@@ -297,6 +299,25 @@ export type DecisionsDialog =
   /** Paste a meeting's transcript or notes, kept on this computer until a thread drafts it. Desktop only. */
   | { kind: "bringInMeeting" };
 
+/**
+ * Moving decisions off this Mac: what the person chose for each and how it went. It is kept here, not on the screen,
+ * so that opening a decision to read it loses no choice and leaving the screen loses no result.
+ */
+export interface LocalMoves {
+  /** Who can read each from now on. One that is not here stays on this Mac. */
+  choices: Record<DecisionId, Visibility>;
+  /** The one being moved now. */
+  moving: DecisionId | null;
+  /** The ones moved since the app started, with the id each has now. */
+  moved: { from: DecisionId; to: DecisionId }[];
+  /** Why a move did not finish, by id. */
+  failed: Record<DecisionId, string>;
+  /** Why the ones after it were not tried. */
+  stopped: string | null;
+}
+
+const NO_LOCAL_MOVES: LocalMoves = { choices: {}, moving: null, moved: [], failed: {}, stopped: null };
+
 export interface DecisionsState {
   /** False in the inert store: the area is not wired in. */
   enabled: boolean;
@@ -320,6 +341,7 @@ export interface DecisionsState {
   /** Each decision's history, oldest first. */
   history: Record<DecisionId, LogEntry[]>;
   notices: Record<DecisionId, string>;
+  localMoves: LocalMoves;
   /** New inbox drafts, newest first. */
   inbox: InboxDraft[];
   runner: RunnerSettings | null;
@@ -453,6 +475,16 @@ export interface DecisionsState {
   cancelGrading(id: DecisionId, reason: string | null): Promise<void>;
   /** Changes who can read a decision. Answers with it under its new id. */
   changeType(id: DecisionId, version: number, visibility: ChangeTypeRequest["visibility"]): Promise<DecisionView>;
+  /** What to look at before a local decision is moved to the team's register for these readers. Sends nothing. */
+  previewMove(id: DecisionId, to: Visibility): Promise<MoveWarnings>;
+  /** Says who can read these local decisions from now on. Sends nothing: `moveLocal` does. */
+  chooseLocal(ids: DecisionId[], to: Visibility): void;
+  /**
+   * Moves local decisions to the team's register one after the other, each at the version the person confirmed, and
+   * keeps a result for each in `localMoves`. One that fails does not stop the others, unless the service itself does
+   * not answer. Never rejects. Does nothing while another run is under way.
+   */
+  moveLocal(items: { id: DecisionId; version: number; to: Visibility }[]): Promise<void>;
   handTo(id: DecisionId, version: number, login: string): Promise<void>;
   addOption(id: DecisionId, version: number, option: DecisionOption): Promise<void>;
   addLink(id: DecisionId, version: number, link: NewLink): Promise<void>;
@@ -689,6 +721,9 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
     let listsInFlight: Promise<void> | null = null;
     let listsAgain = false;
 
+    /** Every open decision, in importance order. The local ones come last, so a single page could cut them off. */
+    const allOpen = () => everyPage((cursor) => api.list({ status: OPEN_STATUS_FILTER, order: "importance", cursor, limit: 200 }));
+
     /** Reads Needs me and the open decisions again; calls that overlap run once more after. */
     const refreshLists = async (): Promise<void> => {
       if (listsInFlight) {
@@ -701,7 +736,7 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
           try {
             const [needsMe, open] = await Promise.all([
               api.needsMe(),
-              api.list({ status: OPEN_STATUS_FILTER, order: "importance", limit: 200 }).then((p) => p.items),
+              allOpen(),
             ]);
             set({ needsMe, open });
           } catch {
@@ -1045,6 +1080,7 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       actions: {},
       history: {},
       notices: {},
+      localMoves: NO_LOCAL_MOVES,
       inbox: [],
       runner: null,
       log: { filters: NO_LOG_FILTERS, entries: [], cursor: null, loading: false, loaded: false, error: null },
@@ -1098,7 +1134,7 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
           const me = await api.whoAmI();
           const [needsMe, open] = await Promise.all([
             api.needsMe(),
-            api.list({ status: OPEN_STATUS_FILTER, order: "importance", limit: 200 }).then((p) => p.items),
+            allOpen(),
           ]);
           set({ me, needsMe, open, status: "ready", loadError: null });
         } catch (e) {
@@ -1444,6 +1480,34 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         accept(changed);
         void loadHistory(changed.decision.id);
         return changed;
+      },
+      previewMove: (id, to) => api.previewMove(id, to),
+      chooseLocal(ids, to) {
+        const moves = get().localMoves;
+        set({ localMoves: { ...moves, choices: { ...moves.choices, ...Object.fromEntries(ids.map((id) => [id, to])) } } });
+      },
+      async moveLocal(items) {
+        if (get().localMoves.moving !== null) return;
+        const put = (change: Partial<LocalMoves>) => set({ localMoves: { ...get().localMoves, ...change } });
+        put({ failed: {}, stopped: null });
+        for (const [i, { id, version, to }] of items.entries()) {
+          put({ moving: id });
+          try {
+            const there = await get().changeType(id, version, to);
+            const { moved, choices } = get().localMoves;
+            put({ moved: [...moved, { from: id, to: there.decision.id }], choices: without(choices, id) });
+          } catch (e) {
+            const error = toDecisionsError(e);
+            put({ failed: { ...get().localMoves.failed, [id]: error.code === "version_conflict" ? CHANGED_NOTICE : error.message } });
+            // Every one after it would fail the same way.
+            if (needsTheService(e) || error.code === "rate_limited") {
+              const left = items.length - i - 1;
+              if (left > 0) put({ stopped: `Stopped at ${id}. ${left === 1 ? "1 decision was" : `${left} decisions were`} not tried, and what you chose is kept.` });
+              break;
+            }
+          }
+        }
+        put({ moving: null });
       },
 
       async cancelGrading(id, reason) {

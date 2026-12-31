@@ -2230,6 +2230,22 @@ export interface DecisionActionsResponse {
 }
 
 
+/**
+ * Defined by the UI. Answer of `decisions_preview_move`: what to look at before a local decision is moved to the
+ * team's register. Core's `MovePreview`, without the text itself.
+ */
+export interface MoveWarnings {
+  id: DecisionId;
+  /** The version it was worked out from. */
+  version: number;
+  /** What stays on this computer besides its grading, history and comments, which always do. One sentence or two each. */
+  staysBehind: string[];
+  /** Decisions its text names that not all of its new readers can open. */
+  mentions: { place: string; decision: DecisionId }[];
+  /** Wording that suggests it holds something that is not public. It finds words only, so none is no promise. */
+  securitySigns: { place: string; words: string }[];
+}
+
 /** Defined by the UI. Body of `decisions_ask_follow_up`. */
 export interface FollowUpRequest {
   text: string;

@@ -1,0 +1,29 @@
+/* Only on this Mac: each decision's row, and under it who can read it from now on. */
+.ld-about { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.ld-stopped { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); color: var(--warning); font-size: 12px; font-weight: 600; }
+
+.ld-moved { margin: 0; padding: 0; list-style: none; }
+.ld-moved > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  font-size: 12.5px;
+}
+
+/* The row and its choice read as one: the line between two decisions is under the choice. */
+.ld-item { border-bottom: 1px solid var(--border); background: var(--card); }
+.ld-item .dl-row { border-bottom: 0; }
+.ld-item__choose { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 0 12px 9px; font-size: 12px; }
+.ld-item__seg { flex: none; }
+.ld-item__failed { color: var(--destructive); overflow-wrap: anywhere; }
+.ld-item .mw { flex: 1 1 100%; }
+
+.ld-confirm { gap: 14px; overflow-y: auto; font-size: 12.5px; }
+.ld-confirm__title { margin: 0 0 4px; font-size: 12.5px; font-weight: 650; }
+.ld-confirm__hint { margin: 0 0 6px; font-size: 11.5px; }
+.ld-confirm__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.ld-confirm__list > li { overflow-wrap: anywhere; }

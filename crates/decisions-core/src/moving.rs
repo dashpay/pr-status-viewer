@@ -573,8 +573,8 @@ pub fn security_signs(filing: &NewDecision) -> Vec<SecuritySign> {
     found
 }
 
-/// What moving a decision to the team would show, leave behind and break,
-/// worked out without sending anything.
+/// What moving a decision to the team's register would show, leave behind
+/// and break, worked out without sending anything.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MovePreview {
@@ -582,26 +582,46 @@ pub struct MovePreview {
     pub id: DecisionId,
     /// Its version now.
     pub version: u64,
-    /// Everything of it that the team could read, exactly as it is sent.
+    /// Everything of it that its readers there could read, exactly as it is
+    /// sent.
     pub filing: NewDecision,
     /// What stays on its computer.
     pub stays_behind: Vec<StaysBehind>,
-    /// Local and restricted decisions its text names, which not everyone on
-    /// the team can open.
+    /// Decisions its text names that its readers there cannot all open: local
+    /// ones, and restricted ones too when the whole team reads it.
     pub mentions: Vec<Mention>,
     /// Wording that suggests it holds something that is not public.
     pub security_signs: Vec<SecuritySign>,
 }
 
 impl MovePreview {
-    /// The preview of moving `decision` as it stands.
+    /// The preview of moving `decision` as it stands, for the whole team to
+    /// read.
     pub fn of(decision: &Decision) -> Self {
-        let filing = team_filing(decision);
+        Self::for_readers(decision, Visibility::Team)
+    }
+
+    /// The preview of moving `decision` as it stands for the readers `to`
+    /// names. A restricted one may name other restricted decisions, so what
+    /// points at those goes along ([`service_filing`]).
+    pub fn for_readers(decision: &Decision, to: Visibility) -> Self {
+        let filing = service_filing(decision, to);
+        let goes_along =
+            |id: &DecisionId| to == Visibility::Restricted && id.store() == StoreKind::Service;
+        let mut stays_behind = stays_behind(decision);
+        stays_behind.retain(|one| match one {
+            StaysBehind::Link { decision, .. } | StaysBehind::MustAgree { decision } => {
+                !goes_along(decision)
+            }
+            _ => true,
+        });
+        let mut mentions = mentions(&filing);
+        mentions.retain(|one| !goes_along(&one.decision));
         Self {
             id: decision.id.clone(),
             version: decision.version,
-            stays_behind: stays_behind(decision),
-            mentions: mentions(&filing),
+            stays_behind,
+            mentions,
             security_signs: security_signs(&filing),
             filing,
         }
@@ -956,6 +976,41 @@ mod tests {
         );
         // One with none of that leaves its history all the same.
         assert_eq!(stays_behind(&kept_local()), vec![StaysBehind::History]);
+
+        // A restricted one may name restricted ones, so those go along, and
+        // only what names a local one stays.
+        held.why_it_matters = "It follows L-6 and S-14.".to_owned();
+        let named = |to| -> Vec<DecisionId> {
+            MovePreview::for_readers(&held, to)
+                .mentions
+                .into_iter()
+                .map(|one| one.decision)
+                .collect()
+        };
+        assert_eq!(named(Visibility::Restricted), [DecisionId::local(6)]);
+        assert_eq!(
+            named(Visibility::Team),
+            [DecisionId::local(6), DecisionId::restricted(14)]
+        );
+        let preview = MovePreview::for_readers(&held, Visibility::Restricted);
+        assert_eq!(
+            preview.filing,
+            service_filing(&held, Visibility::Restricted)
+        );
+        assert_eq!(preview.filing.links.len(), 3);
+        let stays: Vec<String> = preview
+            .stays_behind
+            .iter()
+            .map(StaysBehind::describe)
+            .collect();
+        assert_eq!(
+            stays[3..],
+            [
+                "The link that it is blocked by L-4.",
+                "That its answer must agree with L-6's.",
+                "Its history and its comments.",
+            ]
+        );
     }
 
     #[test]

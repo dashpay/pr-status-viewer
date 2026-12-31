@@ -434,6 +434,23 @@ impl Hub {
         Ok((held, preview))
     }
 
+    /// The same for the readers `to` names, for the person who is about to
+    /// move it themselves ([`Hub::move_to_team`]). Nothing is sent.
+    pub async fn preview_move(
+        &self,
+        id: &DecisionId,
+        to: Visibility,
+    ) -> Result<MovePreview, HubError> {
+        self.is_on_this_computer(id)?;
+        if to == Visibility::Local {
+            return Err(HubError::Api(ApiError::new(
+                ErrorCode::InvalidTransition,
+                format!("{id} is on this computer already."),
+            )));
+        }
+        Ok(MovePreview::for_readers(&self.held_here(id).await?, to))
+    }
+
     fn is_on_this_computer(&self, id: &DecisionId) -> Result<(), HubError> {
         if id.store() == StoreKind::Local {
             return Ok(());

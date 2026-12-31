@@ -18,7 +18,7 @@ use decisions_core::filing::NewDecision;
 use decisions_core::grading::GradingDepth;
 use decisions_core::ids::{DecisionId, DeviceId, StoreKind};
 use decisions_core::link::{LinkTarget, NewLink, PullRequestState};
-use decisions_core::moving::{StaysBehind, team_filing};
+use decisions_core::moving::{StaysBehind, service_filing, team_filing};
 use decisions_core::outcome::Answer;
 use decisions_core::port::Method;
 use decisions_core::status::{Status, StatusKind};
@@ -2661,6 +2661,20 @@ async fn should_preview_a_move_without_asking_the_service_anything() {
     let (held, preview) = hub.preview_move_to_team(&local.decision.id).await.unwrap();
     assert_eq!(held, local.decision);
     assert_eq!(preview.filing, team_filing(&held));
+    assert!(service.seen().is_empty());
+    // For either kind of readers, and never for this computer.
+    for to in [Visibility::Team, Visibility::Restricted] {
+        let preview = hub.preview_move(&held.id, to).await.unwrap();
+        assert_eq!(preview.filing, service_filing(&held, to));
+    }
+    assert_eq!(
+        api(hub
+            .preview_move(&held.id, Visibility::Local)
+            .await
+            .unwrap_err())
+        .code,
+        ErrorCode::InvalidTransition
+    );
     assert!(service.seen().is_empty());
     // It is what is filed, word for word.
     let moved = hub

@@ -111,6 +111,7 @@ describe("the app with decisions", () => {
       "Goals",
       "Team log",
       "Inbox",
+      "Only on this Mac",
     ]);
     await user.click(nav.getByRole("button", { name: /^Expectations/ }));
     expect(app.getState().decisionScreen).toEqual({ kind: "expectations" });

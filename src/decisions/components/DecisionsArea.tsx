@@ -1,5 +1,5 @@
 // The Decisions area in the main pane: Needs me, Expectations, Questions,
-// Roadmap, Meetings, Goals, Team log, Inbox, or one decision, one expectation,
+// Roadmap, Meetings, Goals, Team log, Inbox, Only on this Mac, or one decision, one expectation,
 // one question, one epic or one meeting (on a phone, a full screen over the
 // list it came from). Above
 // it, what keeps the team's service from answering: signed out, not
@@ -29,6 +29,9 @@ import "./DecisionsArea.css";
 // The Meetings screens load when first shown, apart from the rest of the area.
 const Meetings = lazy(() => import("./Meetings").then((m) => ({ default: m.Meetings })));
 const MeetingPage = lazy(() => import("./MeetingPage").then((m) => ({ default: m.MeetingPage })));
+
+// Desktop only, and shown now and then.
+const LocalDecisions = lazy(() => import("./LocalDecisions").then((m) => ({ default: m.LocalDecisions })));
 
 /** What shows while a screen that loads on its own arrives. */
 function Arriving() {
@@ -168,6 +171,14 @@ export function DecisionsArea() {
         return <TeamLog />;
       case "inbox":
         return <Inbox />;
+      case "local":
+        return features.local && !isPhone ? (
+          <Suspense fallback={<Arriving />}>
+            <LocalDecisions />
+          </Suspense>
+        ) : (
+          <NeedsMe />
+        );
     }
   };
 
