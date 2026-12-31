@@ -261,6 +261,7 @@ impl Register {
             check_runner(&job.run_by, caller)?;
             ctx.find(&job.decision)?;
             check_grading_envelope(&request.model, request.read_at.len())?;
+            let asked_at = job.created_at;
             job.complete(device, now)?;
             rows::update_work(ctx.conn, &job)?;
             let grading = Grading {
@@ -271,6 +272,7 @@ impl Register {
                 thread: request.thread,
                 graded_at: now,
                 graded_by: Some(caller.graded_by()),
+                asked_at: Some(asked_at),
             };
             ctx.accept_grading(&job.decision, grading, &caller.actor())?;
             ctx.notify(&job.decision, ChangeKind::JobsChanged)?;

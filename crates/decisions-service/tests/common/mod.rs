@@ -47,7 +47,12 @@ fn register() -> Register {
     let register = Register::new(SqliteStore::in_memory().unwrap(), StoreKind::Service).unwrap();
     for name in ["sam", "ana", "bob"] {
         register
-            .operator_add_person(&login(name), false, None, Utc::now())
+            .operator_add_person(
+                &login(name),
+                false,
+                decisions_register::Marks::default(),
+                Utc::now(),
+            )
             .unwrap();
     }
     register

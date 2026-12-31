@@ -27,7 +27,7 @@ mod testing;
 mod text;
 
 pub use engine::{
-    Caller, Change, PRELOGIN_LIFETIME, PreLogin, Register, SESSION_LIFETIME, TickReport,
+    Caller, Change, Marks, PRELOGIN_LIFETIME, PreLogin, Register, SESSION_LIFETIME, TickReport,
 };
 pub use secret::{TOKEN_PREFIX, is_random_id, random_id};
 pub use store::{SqliteStore, StoreError};

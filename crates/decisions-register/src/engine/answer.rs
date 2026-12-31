@@ -6,13 +6,12 @@ use decisions_core::action::{
     Action, ActionKind, ActionPlan, ActionResult, ActionState, PlannedAction, plan_actions,
 };
 use decisions_core::api::{
-    ActionsResponse, ApiError, ChangeKind, ConfirmPlanRequest, Empty, ErrorCode, PlanResponse,
-    PreviewPlanRequest, RecordOutcomeRequest, RecordOutcomeResponse,
+    ActionsResponse, ApiError, ChangeKind, ConfirmPlanRequest, DecideTogetherRequest,
+    DecideTogetherResponse, Empty, ErrorCode, PlanResponse, PreviewPlanRequest,
+    RecordOutcomeRequest, RecordOutcomeResponse,
 };
 use decisions_core::claim::{ClaimError, Claimant, lease};
-use decisions_core::decision::Actor;
-#[cfg(doc)]
-use decisions_core::decision::Decision;
+use decisions_core::decision::{Actor, Decision, Visibility};
 use decisions_core::edit::RuleError;
 use decisions_core::event::{Event, EventKind};
 use decisions_core::ids::{ActionId, DecisionId};
@@ -20,6 +19,7 @@ use decisions_core::limits::DEFAULT_ACTION_LEASE_SECONDS;
 use decisions_core::outcome::RecordedByAgent;
 use decisions_core::port::{self, Endpoint};
 use decisions_core::status::Status;
+use decisions_core::together::TogetherStep;
 use decisions_core::validate::answer_problems;
 
 use super::{Caller, Ctx, Register, register_device};
@@ -91,41 +91,63 @@ impl Register {
                 // A person's own answer carries no agent mark, whatever was sent.
                 changed.record_outcome(request.answer, note, &caller.login, now)?;
             }
-            let Some(outcome) = changed.outcome.clone() else {
-                return Err(Fail::Corrupt("an answer that was not kept".to_owned()));
-            };
-            ctx.put(changed)?;
-
-            let decided = ctx.find(decision)?.clone();
-            let plan = plan_actions(
-                &decided,
-                &outcome.answer,
-                outcome.note.as_deref(),
-                &ctx.index_around(&decided),
-            );
-            let summary = plan.summary(&outcome.answer);
-            let mut actions = Vec::with_capacity(plan.actions.len());
-            for planned in plan.actions {
-                let number = rows::next_number(ctx.conn, Numbered::Actions)?;
-                let action = planned.into_action(
-                    ctx.new_id("a", number, ActionId::parse)?,
-                    decided.id.clone(),
-                    now,
-                );
-                rows::insert_work(ctx.conn, number, &action)?;
-                actions.push(action);
-            }
-            ctx.history(decision, ChangeKind::Decided, |event| {
-                Event::decided(event, &decided, &outcome)
-            })?;
-            ctx.cancel_jobs(decision, "The decision was answered.")?;
-            // A decision that must agree with this one keeps its grading,
-            // which now shows as out of date; it is graded again only when
-            // someone asks.
+            let (actions, summary) = ctx.keep_answer(changed)?;
             Ok(RecordOutcomeResponse {
                 decision: ctx.fresh_view(decision)?,
                 actions,
                 summary,
+            })
+        })
+    }
+
+    /// Makes one step of deciding with colleagues, through core's rules
+    /// ([`Decision::decide_together`]). The final decision plans what the
+    /// answer runs, as a decider's own answer does.
+    pub fn decide_together(
+        &self,
+        caller: &Caller,
+        decision: &DecisionId,
+        request: DecideTogetherRequest,
+        now: DateTime<Utc>,
+    ) -> Result<DecideTogetherResponse, ApiError> {
+        caller.gate(port::DecideTogether::NAME)?;
+        self.write(caller, now, |ctx| {
+            let mut changed = ctx.find(decision)?.clone();
+            changed.check_version(request.expected_version)?;
+            let people = rows::people(ctx.conn)?;
+            let before = changed.clone();
+            changed.decide_together(
+                request.step.clone(),
+                &caller.login,
+                &people,
+                &ctx.index_around(&before),
+                now,
+            )?;
+            if changed.status == Status::Decided {
+                let (actions, summary) = ctx.keep_answer(changed)?;
+                return Ok(DecideTogetherResponse {
+                    decision: ctx.fresh_view(decision)?,
+                    actions,
+                    summary: Some(summary),
+                });
+            }
+            let is_private = changed.visibility == Visibility::Restricted;
+            let actor = caller.actor();
+            ctx.put(changed.clone())?;
+            ctx.history(decision, ChangeKind::Edited, |event| {
+                Event::together(event, &changed, actor, &request.step)
+            })?;
+            if let TogetherStep::Remove { login } = &request.step
+                && is_private
+                && !changed.named_readers().contains(&login)
+                && !people.iter().any(|one| &one.login == login && one.dcg)
+            {
+                ctx.announce_gone_to(decision, login)?;
+            }
+            Ok(DecideTogetherResponse {
+                decision: ctx.fresh_view(decision)?,
+                actions: Vec::new(),
+                summary: None,
             })
         })
     }
@@ -148,7 +170,9 @@ impl Register {
     }
 
     /// The decider's "confirm once": the planned actions may now be taken
-    /// by the computers they are for. Releasing another decision needs no
+    /// by the computers they are for. A colleague who decided with them may
+    /// confirm too, so that nobody whose choice did not win can hold back
+    /// what was decided. Releasing another decision needs no
     /// computer, so the register does that itself, here. A plan with
     /// nothing in it is carried out at once.
     pub fn confirm_plan(
@@ -161,13 +185,14 @@ impl Register {
         caller.gate(port::ConfirmPlan::NAME)?;
         self.write(caller, now, |ctx| {
             let held = ctx.find(decision)?;
-            if !held.is_decider(&caller.login) {
+            if !held.is_party(&caller.login) {
                 return Err(RuleError::NotTheDecider {
                     decider: held.decider.clone(),
                 }
                 .into());
             }
             held.check_version(request.expected_version)?;
+            let is_decider = held.is_decider(&caller.login);
             match held.status {
                 Status::Decided => {}
                 Status::CarriedOut | Status::Done => {
@@ -190,7 +215,11 @@ impl Register {
             }
             for action in &mut actions {
                 if action.state == ActionState::AwaitingConfirmation {
-                    action.confirm(now)?;
+                    if is_decider {
+                        action.confirm(now)?;
+                    } else {
+                        action.confirm_as(&caller.login, now)?;
+                    }
                     rows::update_work(ctx.conn, action)?;
                 }
             }
@@ -220,6 +249,46 @@ impl Register {
 }
 
 impl Ctx<'_> {
+    /// Stores a decision that core just gave its answer: plans what the
+    /// answer runs, awaiting confirmation, adds the line of history and
+    /// cancels the gradings nobody needs any more. Answers with the actions
+    /// and the one line that describes them.
+    fn keep_answer(&mut self, answered: Decision) -> Run<(Vec<Action>, String)> {
+        let now = self.now;
+        let Some(outcome) = answered.outcome.clone() else {
+            return Err(Fail::Corrupt("an answer that was not kept".to_owned()));
+        };
+        let id = answered.id.clone();
+        self.put(answered)?;
+        let decided = self.held(&id)?.clone();
+        let plan = plan_actions(
+            &decided,
+            &outcome.answer,
+            outcome.note.as_deref(),
+            &self.index_around(&decided),
+        );
+        let summary = plan.summary(&outcome.answer);
+        let mut actions = Vec::with_capacity(plan.actions.len());
+        for planned in plan.actions {
+            let number = rows::next_number(self.conn, Numbered::Actions)?;
+            let action = planned.into_action(
+                self.new_id("a", number, ActionId::parse)?,
+                decided.id.clone(),
+                now,
+            );
+            rows::insert_work(self.conn, number, &action)?;
+            actions.push(action);
+        }
+        self.history(&id, ChangeKind::Decided, |event| {
+            Event::decided(event, &decided, &outcome)
+        })?;
+        // A decision that must agree with this one keeps its grading, which
+        // now shows as out of date; it is graded again only when someone
+        // asks.
+        self.cancel_jobs(&id, "The decision was answered.")?;
+        Ok((actions, summary))
+    }
+
     /// Carries out a "release a decision" action: the action is taken and
     /// completed by the register itself, and the decision that waited, if
     /// this store holds it and it is still open, gets a line of history.

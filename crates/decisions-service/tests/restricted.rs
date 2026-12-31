@@ -57,7 +57,15 @@ async fn should_show_a_restricted_decision_to_its_readers_alone() {
     service
         .state
         .register()
-        .operator_add_person(&login("bob"), false, Some(true), chrono::Utc::now())
+        .operator_add_person(
+            &login("bob"),
+            false,
+            decisions_register::Marks {
+                dcg: Some(true),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        )
         .unwrap();
     assert_eq!(listed(&service, list().bearer(&bob).types()).await, ["S-1"]);
 }

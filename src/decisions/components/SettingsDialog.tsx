@@ -341,6 +341,7 @@ function PeopleSection() {
   const listPeople = useDecisions((s) => s.people);
   const addPerson = useDecisions((s) => s.addPerson);
   const setDcg = useDecisions((s) => s.setDcg);
+  const setRole = useDecisions((s) => s.setRole);
   const removePerson = useDecisions((s) => s.removePerson);
   const me = useDecisions((s) => s.me?.login ?? null);
   const [people, setPeople] = useState<Person[] | null>(null);
@@ -365,10 +366,10 @@ function PeopleSection() {
       setError(message(err));
     }
   };
-  const mark = async (who: string, dcg: boolean) => {
+  const mark = async (who: string, says: () => Promise<Person>) => {
     setError(null);
     try {
-      const person = await setDcg(who, dcg);
+      const person = await says();
       setPeople((p) => (p ?? []).map((x) => (x.login === who ? person : x)));
     } catch (err) {
       setError(message(err));
@@ -387,7 +388,9 @@ function PeopleSection() {
   return (
     <Section title="People who may sign in">
       <p className="dim dl-settings__text">
-        A DCG team member reads every restricted decision (S-). Anyone else reads only those they decide or filed.
+        A DCG team member reads every restricted decision (S-). Anyone else reads only those they decide, filed or are
+        involved in. When people who decide together disagree, those marked "Overrides" may agree to an override: one of them is enough, or three
+        against the choice of the CTO.
       </p>
       {people == null ? (
         <p className="dim dl-settings__text">Loading…</p>
@@ -398,8 +401,26 @@ function PeopleSection() {
               <span className="dl-settings__name">{p.login}</span>
               <span className="dim">{p.admin ? "Admin" : p.addedBy ? `Added by ${p.addedBy}` : ""}</span>
               <label className="dl-check">
-                <input type="checkbox" checked={p.dcg ?? false} onChange={(e) => void mark(p.login, e.target.checked)} aria-label={`${p.login} is a DCG team member`} />
+                <input type="checkbox" checked={p.dcg ?? false} onChange={(e) => void mark(p.login, () => setDcg(p.login, e.target.checked))} aria-label={`${p.login} is a DCG team member`} />
                 <span>DCG team</span>
+              </label>
+              <label className="dl-check">
+                <input
+                  type="checkbox"
+                  checked={p.overrides ?? false}
+                  onChange={(e) => void mark(p.login, () => setRole(p.login, { overrides: e.target.checked }))}
+                  aria-label={`${p.login} may agree to an override`}
+                />
+                <span>Overrides</span>
+              </label>
+              <label className="dl-check">
+                <input
+                  type="checkbox"
+                  checked={p.cto ?? false}
+                  onChange={(e) => void mark(p.login, () => setRole(p.login, { cto: e.target.checked }))}
+                  aria-label={`${p.login} is the CTO`}
+                />
+                <span>CTO</span>
               </label>
               {!sameLogin(p.login, me) && (
                 <button type="button" className="btn ghost danger" onClick={() => void remove(p.login)} aria-label={`Remove ${p.login}`}>

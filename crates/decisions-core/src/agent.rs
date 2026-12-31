@@ -70,7 +70,8 @@ use AgentAccess::{Allowed, Denied, Limited};
 
 /// Every call of the contract with what an agent device may do with it.
 ///
-/// Denied: the "confirm once" of an answer, putting a decision
+/// Denied: the "confirm once" of an answer, every step of deciding with
+/// colleagues, putting a decision
 /// aside or bringing it back, changing who can read one, settling an inbox draft, asking a question of
 /// someone,
 /// every move on one and telling
@@ -130,6 +131,7 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::CancelGrading::NAME, Allowed),
     (port::PreviewPlan::NAME, Allowed),
     (port::RecordOutcome::NAME, Limited),
+    (port::DecideTogether::NAME, Denied),
     (port::ListDecisionActions::NAME, Allowed),
     (port::ConfirmPlan::NAME, Denied),
     (port::Defer::NAME, Denied),
@@ -411,7 +413,8 @@ mod tests {
             | "health" => Allowed,
             "updateDecision" | "fileExpectation" | "withdraw" | "replace" | "markNotADecision"
             | "recordOutcome" => Limited,
-            "changeDecisionType"
+            "decideTogether"
+            | "changeDecisionType"
             | "confirmPlan"
             | "defer"
             | "resume"

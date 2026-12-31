@@ -11,7 +11,7 @@ use clap::Subcommand;
 use decisions_core::api::{Device, DeviceKind};
 use decisions_core::ids::{DeviceId, Login, SlackUserId};
 use decisions_core::nudge::NudgeSettings;
-use decisions_register::Register;
+use decisions_register::{Marks, Register};
 
 /// Anything that stops a command. Its message is printed as it is.
 pub type CommandError = Box<dyn Error + Send + Sync>;
@@ -31,6 +31,15 @@ pub enum PersonCommand {
         /// decision. Not given: as they are, and no for someone new.
         #[arg(long, value_name = "true|false")]
         dcg: Option<bool>,
+        /// Whether they may agree to override a deadlock between people
+        /// who decide together. Not given: as they are, and no for someone
+        /// new.
+        #[arg(long, value_name = "true|false")]
+        overrides: Option<bool>,
+        /// Whether they are the CTO, whose choice takes more people to
+        /// override. Not given: as they are, and no for someone new.
+        #[arg(long, value_name = "true|false")]
+        cto: Option<bool>,
     },
     /// Take a login off the list. Their sessions end and their devices
     /// are revoked. The last admin cannot be removed.
@@ -165,8 +174,23 @@ pub fn run(
     notes: &mut dyn Write,
 ) -> Result<(), CommandError> {
     match command {
-        Operator::Person(PersonCommand::Add { login, admin, dcg }) => {
-            let person = register.operator_add_person(&login, admin, dcg, now)?;
+        Operator::Person(PersonCommand::Add {
+            login,
+            admin,
+            dcg,
+            overrides,
+            cto,
+        }) => {
+            let person = register.operator_add_person(
+                &login,
+                admin,
+                Marks {
+                    dcg,
+                    overrides,
+                    cto,
+                },
+                now,
+            )?;
             let role = if person.admin {
                 "an admin"
             } else {
@@ -178,6 +202,12 @@ pub fn run(
                 ""
             };
             writeln!(notes, "{} is {role}{dcg}.", person.login)?;
+            if person.overrides {
+                writeln!(notes, "They may agree to override a deadlock.")?;
+            }
+            if person.cto {
+                writeln!(notes, "They are the CTO.")?;
+            }
         }
         Operator::Person(PersonCommand::Remove { login }) => {
             register.operator_remove_person(&login, now)?;
@@ -190,11 +220,15 @@ pub fn run(
             for person in register.operator_people()? {
                 writeln!(
                     out,
-                    "{}\t{}\t{}\tadded {}",
+                    "{}\t{}\t{}\tadded {}{}{}",
                     person.login,
                     if person.admin { "admin" } else { "member" },
                     if person.dcg { "dcg" } else { "-" },
-                    date(person.added_at)
+                    date(person.added_at),
+                    // Last, and only when said, so that a script that reads
+                    // the columns from before finds them where they were.
+                    if person.overrides { "\toverrides" } else { "" },
+                    if person.cto { "\tcto" } else { "" }
                 )?;
             }
         }

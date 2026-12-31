@@ -9,6 +9,7 @@ use crate::ids::{CommitSha, DecisionId, Login, OptionId, Repo, StoreKind, Thread
 use crate::link::Link;
 use crate::outcome::Outcome;
 use crate::status::Status;
+use crate::together::{Together, TogetherState};
 
 /// One decision that a person has to take, with everything known about it.
 ///
@@ -73,7 +74,13 @@ pub struct Decision {
     /// fills it in from the call, as it does for the mark above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_by_agent: Option<MovedByAgent>,
-    /// The answer, once the decider has given one.
+    /// The colleagues its decider involved, and what each of them and the
+    /// decider chose ([`crate::together`]). Absent while nobody was
+    /// involved: its decider then answers it alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub together: Option<Together>,
+    /// The answer, once there is one: the decider's, or the final decision
+    /// of everyone who decides together.
     pub outcome: Option<Outcome>,
     /// The latest grading, once there is one. Earlier gradings are kept by
     /// the store, not here.
@@ -114,13 +121,24 @@ impl Decision {
     /// asks it before it answers anyone about a decision.
     ///
     /// Everyone signed in reads a team decision. A restricted one is read
-    /// by DCG team members and by the two people it is between. A local
-    /// one is on its reader's own computer already.
+    /// by DCG team members, by the two people it is between and by the
+    /// colleagues who were involved in it. A local one is on its reader's
+    /// own computer already.
     pub fn may_read(&self, who: &Login, dcg: bool) -> bool {
         match self.visibility {
             Visibility::Team | Visibility::Local => true,
-            Visibility::Restricted => dcg || self.is_owner(who),
+            Visibility::Restricted => dcg || self.named_readers().contains(&who),
         }
+    }
+
+    /// Everyone who reads it whatever else is said of them: its decider,
+    /// whoever filed it, and the colleagues who were involved.
+    pub fn named_readers(&self) -> Vec<&Login> {
+        let mut readers = self.parties();
+        if !readers.contains(&&self.filed_by.login) {
+            readers.push(&self.filed_by.login);
+        }
+        readers
     }
 
     /// True for a decision the whole team may read. Only such a one is ever
@@ -136,12 +154,26 @@ impl Decision {
         self.status.is_open()
     }
 
-    /// Whose answer it waits on, when it waits on one: its decider, once
-    /// it is graded and in "needs you". A draft or a decision in grading
-    /// waits on its grading, a deferred one on its date or event, and a
-    /// closed one on nobody. "Needs me" lists a person's decisions by this.
-    pub fn waits_on(&self) -> Option<&Login> {
-        (self.status == Status::NeedsYou).then_some(&self.decider)
+    /// Whose move it is, when it waits on someone: its decider, once it is
+    /// in "needs you". When colleagues are involved it is whoever has not
+    /// chosen yet; then, on a deadlock with an override asked for, whoever
+    /// was asked and has not answered; and otherwise every party, since any
+    /// of them can make the final decision or end the deadlock. A deferred
+    /// decision waits on its date or event, and a closed one on nobody.
+    /// "Needs me" lists a person's decisions by this.
+    pub fn waits_on(&self) -> Vec<&Login> {
+        if self.status != Status::NeedsYou {
+            return Vec::new();
+        }
+        match (self.together_state(true), &self.together) {
+            (Some(TogetherState::Waiting), _) => self.still_to_choose(),
+            (Some(TogetherState::OverrideAsked), Some(together)) => together
+                .override_asked
+                .iter()
+                .flat_map(|asked| asked.unanswered())
+                .collect(),
+            _ => self.parties(),
+        }
     }
 }
 

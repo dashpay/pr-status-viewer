@@ -227,6 +227,12 @@ impl Register {
                 .filter(|d| query.decider.as_ref().is_none_or(|who| d.is_decider(who)))
                 .filter(|d| {
                     query
+                        .waits_on
+                        .as_ref()
+                        .is_none_or(|who| d.waits_on().contains(&who))
+                })
+                .filter(|d| {
+                    query
                         .status
                         .as_ref()
                         .is_none_or(|status| status.allows(d.status.kind()))
@@ -623,7 +629,8 @@ impl Register {
         })
     }
 
-    /// Brings a deferred decision back. Only its decider may. It returns
+    /// Brings a deferred decision back. Only its decider may, and any
+    /// colleague who was involved. It returns
     /// to the status it had, or to grading when its grading no longer
     /// holds.
     pub fn resume(
@@ -793,6 +800,10 @@ impl Register {
             check_reason(reason)?;
             let held = ctx.find(decision)?;
             held.check_version(expected_version)?;
+            if !caller.is_agent() {
+                // An agent always gives one, and closes none of these.
+                held.check_close_reason(reason)?;
+            }
             // A decision can only be replaced by one this store can see,
             // when it is one this store would hold.
             if let Status::Replaced { by } = &mut to

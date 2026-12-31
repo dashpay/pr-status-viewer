@@ -22,16 +22,17 @@ use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddLinkResponse, AddOptionRequest, AddPersonRequest,
     ApiError, CancelGradingRequest, ChangeTypeRequest, CommentResponse, ConfirmDraftRequest,
     ConfirmDraftResponse, ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse,
-    DecisionResponse, DecisionView, DeferRequest, DevicesResponse, DismissDraftRequest,
-    DraftResponse, EditOptionRequest, Empty, ExpectationResponse, ExpectationView,
-    FileDecisionRequest, FileDecisionResponse, FileExpectationRequest, FileExpectationResponse,
-    FileQuestionRequest, FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse,
-    ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListExpectationsQuery,
-    ListQuestionsQuery, LogEntry, MeResponse, MoveExpectationRequest, MoveQuestionRequest,
-    NotADecisionRequest, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
-    PutTeamRequest, QuestionResponse, QuestionView, RecordOutcomeRequest, RecordOutcomeResponse,
-    RegradeRequest, RegradeResponse, ReplaceRequest, ResumeRequest, TeamResponse, TeamsResponse,
-    UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+    DecideTogetherRequest, DecideTogetherResponse, DecisionResponse, DecisionView, DeferRequest,
+    DevicesResponse, DismissDraftRequest, DraftResponse, EditOptionRequest, Empty,
+    ExpectationResponse, ExpectationView, FileDecisionRequest, FileDecisionResponse,
+    FileExpectationRequest, FileExpectationResponse, FileQuestionRequest, FileQuestionResponse,
+    FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListDevicesQuery,
+    ListDraftsQuery, ListExpectationsQuery, ListQuestionsQuery, LogEntry, MeResponse,
+    MoveExpectationRequest, MoveQuestionRequest, NotADecisionRequest, Page, PeopleResponse,
+    PersonResponse, PlanResponse, PreviewPlanRequest, PutTeamRequest, QuestionResponse,
+    QuestionView, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
+    ReplaceRequest, ResumeRequest, TeamResponse, TeamsResponse, UpdateDecisionRequest,
+    VersionQuery, WithdrawRequest,
 };
 use decisions_core::api::{
     AskRoadmapRunRequest, AskRoadmapRunResponse, ListRoadmapRunsQuery, QaCoverageQuery,
@@ -91,6 +92,7 @@ pub const COMMANDS: &[&str] = &[
     "decisions_remove_link",
     "decisions_preview_plan",
     "decisions_record_outcome",
+    "decisions_decide_together",
     "decisions_confirm_plan",
     "decisions_actions",
     "decisions_defer",
@@ -269,6 +271,15 @@ pub async fn decisions_preview_plan(
     request: PreviewPlanRequest,
 ) -> Result<PlanResponse, ApiError> {
     area.preview_plan(id, request).await
+}
+
+#[tauri::command]
+pub async fn decisions_decide_together(
+    area: Area<'_>,
+    id: DecisionId,
+    request: DecideTogetherRequest,
+) -> Result<DecideTogetherResponse, ApiError> {
+    area.decide_together(id, request).await
 }
 
 #[tauri::command]

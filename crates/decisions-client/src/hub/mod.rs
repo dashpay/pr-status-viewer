@@ -34,14 +34,15 @@ use decisions_core::api::{
     CompleteJobRequest, CompleteJobResponse, CompleteRoadmapRunRequest, ConfirmDraftRequest,
     ConfirmDraftResponse, ConfirmMeetingDraftRequest, ConfirmMeetingDraftResponse,
     ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse, CreateEpicRequest,
-    CreateEpicResponse, DecisionResponse, DecisionView, DeferRequest, DeviceKind, DeviceToken,
-    DevicesResponse, DiscardMeetingDraftRequest, DismissDraftRequest, DraftResponse,
-    EditMeetingDraftRequest, EditOptionRequest, Empty, EpicResponse, ErrorCode,
-    ExpectationResponse, ExpectationView, FailGroupingRequest, FailRequest, FailRoadmapRunRequest,
-    FileDecisionRequest, FileDecisionResponse, FileDraftRequest, FileDraftResponse,
-    FileExpectationRequest, FileExpectationResponse, FileMeetingRequest, FileMeetingResponse,
-    FileQuestionRequest, FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse,
-    GoogleClient, GroupingResponse, JobResponse, JobsResponse, JoinEpicRequest, JoinEpicResponse,
+    CreateEpicResponse, DecideTogetherRequest, DecideTogetherResponse, DecisionResponse,
+    DecisionView, DeferRequest, DeviceKind, DeviceToken, DevicesResponse,
+    DiscardMeetingDraftRequest, DismissDraftRequest, DraftResponse, EditMeetingDraftRequest,
+    EditOptionRequest, Empty, EpicResponse, ErrorCode, ExpectationResponse, ExpectationView,
+    FailGroupingRequest, FailRequest, FailRoadmapRunRequest, FileDecisionRequest,
+    FileDecisionResponse, FileDraftRequest, FileDraftResponse, FileExpectationRequest,
+    FileExpectationResponse, FileMeetingRequest, FileMeetingResponse, FileQuestionRequest,
+    FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse, GoogleClient,
+    GroupingResponse, JobResponse, JobsResponse, JoinEpicRequest, JoinEpicResponse,
     LeaveEpicRequest, ListActionsQuery, ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery,
     ListEventsQuery, ListExpectationsQuery, ListJobsQuery, ListMeetingsQuery, ListOrder,
     ListQuestionsQuery, ListRoadmapRunsQuery, LogEntry, MeResponse, MeetingResponse, MeetingView,
@@ -56,6 +57,7 @@ use decisions_core::api::{
     UpdateDecisionRequest, UpdateEpicRequest, UpdateEpicResponse, VersionQuery, WithdrawRequest,
 };
 use decisions_core::decision::Visibility;
+use decisions_core::edit::RuleError;
 use decisions_core::expectation::Trace;
 use decisions_core::feed::FeedPage;
 use decisions_core::ids::{
@@ -67,6 +69,7 @@ use decisions_core::inbox::InboxDraft;
 use decisions_core::limits::{DEFAULT_FIND_LIMIT, MAX_PAGE_SIZE};
 use decisions_core::port::{self, Endpoint};
 use decisions_core::status::StatusKind;
+use decisions_core::together::TogetherError;
 use decisions_register::{StoreError, TickReport};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -693,12 +696,15 @@ impl Hub {
         }
     }
 
-    /// "Needs me": the person's decisions waiting for their answer, from
-    /// both stores, in core's order (the team's before the local
-    /// ones, then the higher level, then the lower number).
+    /// "Needs me": the decisions that wait on the person, as decider, as a
+    /// colleague who was involved or to agree to an override, from both
+    /// stores, in core's order (the team's before the local ones, then the
+    /// higher level, then the lower number). Who a decision waits on is
+    /// asked of core again here: a service from before colleagues could be
+    /// involved does not know the filter and answers with everyone's.
     pub async fn needs_me(&self) -> Result<Merged<Vec<DecisionView>>, HubError> {
         let query = |cursor: Option<String>| ListDecisionsQuery {
-            decider: Some(self.inner.login.clone()),
+            waits_on: Some(self.inner.login.clone()),
             status: Some(StatusFilter(vec![StatusKind::NeedsYou])),
             order: Some(ListOrder::Importance),
             cursor,
@@ -733,6 +739,7 @@ impl Hub {
                 break;
             }
         }
+        views.retain(|view| view.decision.waits_on().contains(&&self.inner.login));
         views.sort_by(|a, b| ListOrder::Importance.compare(a, b));
         Ok(Merged {
             value: views,
@@ -1066,6 +1073,19 @@ impl Hub {
     ) -> Result<RecordOutcomeResponse, HubError> {
         self.on::<port::RecordOutcome>(id.store(), id.clone(), request)
             .await
+    }
+
+    /// Makes one step of deciding with colleagues, in the team's service. A
+    /// local decision is on one computer, so core refuses it.
+    pub async fn decide_together(
+        &self,
+        id: &DecisionId,
+        request: DecideTogetherRequest,
+    ) -> Result<DecideTogetherResponse, HubError> {
+        if id.store() == StoreKind::Local {
+            return Err(HubError::Api(RuleError::from(TogetherError::Local).into()));
+        }
+        self.team::<port::DecideTogether>(id, &request).await
     }
 
     /// The decider's "confirm once": lets the planned actions run.

@@ -41,7 +41,15 @@ fn register() -> Register {
     let register = team();
     for name in ["max", "eve"] {
         register
-            .operator_add_person(&login(name), false, Some(name == "max"), at(-50))
+            .operator_add_person(
+                &login(name),
+                false,
+                crate::Marks {
+                    dcg: Some(name == "max"),
+                    ..Default::default()
+                },
+                at(-50),
+            )
             .unwrap();
     }
     let blocks = || {
@@ -445,6 +453,22 @@ fn should_refuse_every_call_about_it_from_someone_else_as_not_found() {
                 "list its actions",
                 register
                     .list_decision_actions(&bob, id, Empty {}, now)
+                    .err(),
+            ),
+            (
+                "decide it with others",
+                register
+                    .decide_together(
+                        &bob,
+                        id,
+                        DecideTogetherRequest {
+                            expected_version: version,
+                            step: decisions_core::together::TogetherStep::Involve {
+                                login: login("bob"),
+                            },
+                        },
+                        now,
+                    )
                     .err(),
             ),
             (
@@ -861,7 +885,7 @@ fn should_take_a_team_decision_away_from_everyone_else_and_keep_its_number() {
     ));
     assert_eq!(
         history(&register, &max(), "S-1")[0],
-        "Made restricted. Only DCG team members, its decider and whoever filed it can read it now."
+        "Made restricted. Only DCG team members, its decider, whoever filed it and any colleague involved can read it now."
     );
 }
 
@@ -1029,6 +1053,8 @@ fn should_let_an_admin_say_who_is_a_dcg_member() {
             AddPersonRequest {
                 login: login("bob"),
                 dcg,
+                overrides: None,
+                cto: None,
             },
             at(1),
         )

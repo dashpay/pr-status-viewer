@@ -98,6 +98,7 @@ mod tests {
     #[test]
     fn should_reach_nothing_that_confirms_an_answer_or_puts_a_decision_aside() {
         for denied in [
+            port::DecideTogether::NAME,
             port::ConfirmPlan::NAME,
             port::Defer::NAME,
             port::Resume::NAME,

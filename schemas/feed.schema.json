@@ -93,6 +93,13 @@
     "FeedItem": {
       "description": "One decision, question or expectation.",
       "properties": {
+        "alsoWaitsOn": {
+          "description": "Who else it waits on, for a decision that several people take together: everyone but `waitsOn` whose choice, agreement or final word is missing. Empty for every other item.",
+          "items": {
+            "$ref": "#/$defs/Login"
+          },
+          "type": "array"
+        },
         "answer": {
           "anyOf": [
             {
@@ -255,10 +262,11 @@
               "type": "null"
             }
           ],
-          "description": "Whose move it is now, when it waits on someone's answer: a decision in `needsYou` waits on its decider; a question or an expectation on whichever of the two has to reply. `null` when it waits on nobody's answer: a decision still being graded or deferred, an agreed expectation (it waits on the work, by `to`), or anything closed."
+          "description": "Whose move it is now, when it waits on someone's answer: a decision in `needsYou` waits on its decider, or, when colleagues decide it too, on whichever of them has to act (`alsoWaitsOn` names the others); a question or an expectation on whichever of the two has to reply. `null` when it waits on nobody's answer: a decision still being graded or deferred, an agreed expectation (it waits on the work, by `to`), or anything closed."
         }
       },
       "required": [
+        "alsoWaitsOn",
         "answer",
         "answerOverdue",
         "blockedBy",

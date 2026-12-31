@@ -22,6 +22,7 @@ use decisions_core::roadmap::runs::{
 };
 use decisions_core::roadmap::{Area, Category, Epic, Item, ItemState, Rollup, Tally};
 use decisions_core::status::{DeferUntil, Status};
+use decisions_core::together::names;
 
 use crate::links::describe;
 
@@ -219,7 +220,7 @@ pub fn decision(view: &DecisionView) -> String {
     }
     lines.push(match decision.visibility {
         Visibility::Team => "Kept in the team's register.".to_owned(),
-        Visibility::Restricted => "Kept in the team's register, restricted: only DCG team members, its decider and whoever filed it can read it.".to_owned(),
+        Visibility::Restricted => "Kept in the team's register, restricted: only DCG team members, its decider, whoever filed it and the colleagues involved can read it.".to_owned(),
         Visibility::Local => "Kept on this computer only (local).".to_owned(),
     });
     if let Some(project) = &decision.project {
@@ -295,10 +296,39 @@ pub fn decision(view: &DecisionView) -> String {
             .collect();
         lines.push(format!("Must agree with: {}.", ids.join(", ")));
     }
+    if let Some(together) = &decision.together {
+        lines.push(format!(
+            "Decided together by {}.",
+            names(decision.parties())
+        ));
+        for choice in &together.choices {
+            lines.push(format!(
+                "  {} chose {}",
+                choice.by,
+                flat(&choice.answer.describe(decision))
+            ));
+        }
+        if let Some(view) = &view.together {
+            lines.push(format!("Where it stands: {}.", view.state.label()));
+            if !view.waiting_for.is_empty() {
+                lines.push(format!("Not chosen yet: {}.", names(&view.waiting_for)));
+            }
+        }
+        if let Some(asked) = &together.override_asked {
+            lines.push(format!(
+                "{} asked to override it with option {}: {} of {} needed agreed.",
+                asked.by,
+                asked.option,
+                asked.agreed().count(),
+                asked.needs
+            ));
+        }
+        lines.push("Only the people can choose or make it final, in PR Status.".to_owned());
+    }
     if let Some(outcome) = &decision.outcome {
         lines.push(format!(
             "Answered by {} on {}: {}",
-            outcome.decided_by,
+            decision.answered_by(),
             outcome.decided_at.format("%Y-%m-%d"),
             outcome.describe(decision)
         ));

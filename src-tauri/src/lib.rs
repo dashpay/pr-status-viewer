@@ -209,6 +209,7 @@ pub fn run() {
             decisions::commands::decisions_remove_link,
             decisions::commands::decisions_preview_plan,
             decisions::commands::decisions_record_outcome,
+            decisions::commands::decisions_decide_together,
             decisions::commands::decisions_confirm_plan,
             decisions::commands::decisions_actions,
             decisions::commands::decisions_defer,

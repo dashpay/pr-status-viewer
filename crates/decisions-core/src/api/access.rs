@@ -64,6 +64,15 @@ pub struct Person {
     /// then, admins included.
     #[serde(default)]
     pub dcg: bool,
+    /// True when they are in the override group: they may agree to override
+    /// a deadlock between the people who decide together
+    /// ([`crate::together`]). An admin says so for each person.
+    #[serde(default)]
+    pub overrides: bool,
+    /// True for the CTO: overriding their choice takes more people to
+    /// agree. An admin says so.
+    #[serde(default)]
+    pub cto: bool,
     /// Who added them. `None` for the first person, set when the service
     /// was installed.
     pub added_by: Option<Login>,
@@ -79,8 +88,9 @@ pub struct PeopleResponse {
     pub people: Vec<Person>,
 }
 
-/// Lets a person sign in, or changes whether someone on the list is a DCG
-/// team member.
+/// Lets a person sign in, or changes what is said of someone on the list:
+/// whether they are a DCG team member, may agree to an override, or are the
+/// CTO.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddPersonRequest {
@@ -90,6 +100,14 @@ pub struct AddPersonRequest {
     /// decision. Not given: as they are, and no for someone new.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dcg: Option<bool>,
+    /// Whether they may agree to override a deadlock. Not given: as they
+    /// are, and no for someone new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overrides: Option<bool>,
+    /// Whether they are the CTO. Not given: as they are, and no for someone
+    /// new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cto: Option<bool>,
 }
 
 /// One person.

@@ -8,6 +8,7 @@
 import { memo } from "react";
 import type { DecisionView } from "../types";
 import { ageText, agreementText, closedByAgentText, dueText, graderPick, isLocal, isRestricted, statusText } from "../lib/text";
+import { TOGETHER_LABEL } from "../lib/togetherText";
 import { ClosedByAgentTag, IrreversibleMark, LetterBadge, LevelPill, LocalTag, RestrictedTag } from "./Marks";
 import "./DecisionRow.css";
 
@@ -43,6 +44,7 @@ function DecisionRowImpl({ view, now, onOpen, showStatus = false }: DecisionRowP
           <span> · {view.freesText}</span>
           {where && <span> · {where}</span>}
           <span> · {ageText(d.createdAt, now)}</span>
+          {view.together && <span> · {TOGETHER_LABEL[view.together.state]}</span>}
           {due && <span className="dl-row__due"> · {due}</span>}
         </span>
       </span>{" "}

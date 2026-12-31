@@ -77,11 +77,24 @@ fn remove(conn: &Connection, login: &Login, now: DateTime<Utc>) -> Run<()> {
     rows::remove_person(conn, login, now)
 }
 
+/// What an admin says of a person. What is `None` stays as it is, and is no
+/// for someone new.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Marks {
+    /// Whether they are a DCG team member, who reads every restricted
+    /// decision.
+    pub dcg: Option<bool>,
+    /// Whether they may agree to override a deadlock.
+    pub overrides: Option<bool>,
+    /// Whether they are the CTO.
+    pub cto: Option<bool>,
+}
+
 fn add(
     conn: &Connection,
     login: &Login,
     admin: bool,
-    dcg: Option<bool>,
+    marks: Marks,
     added_by: Option<&Login>,
     now: DateTime<Utc>,
 ) -> Run<Person> {
@@ -90,18 +103,23 @@ fn add(
             rows::set_admin(conn, login, true)?;
             person.admin = true;
         }
-        if let Some(dcg) = dcg
-            && dcg != person.dcg
-        {
-            rows::set_dcg(conn, login, dcg)?;
-            person.dcg = dcg;
+        let marked = Person {
+            dcg: marks.dcg.unwrap_or(person.dcg),
+            overrides: marks.overrides.unwrap_or(person.overrides),
+            cto: marks.cto.unwrap_or(person.cto),
+            ..person.clone()
+        };
+        if marked != person {
+            rows::set_marks(conn, &marked)?;
         }
-        return Ok(person);
+        return Ok(marked);
     }
     let person = Person {
         login: login.clone(),
         admin,
-        dcg: dcg.unwrap_or(false),
+        dcg: marks.dcg.unwrap_or(false),
+        overrides: marks.overrides.unwrap_or(false),
+        cto: marks.cto.unwrap_or(false),
         added_by: added_by.cloned(),
         added_at: now,
     };
@@ -231,7 +249,8 @@ impl Register {
         })
     }
 
-    /// Lets a person sign in, and says whether they are a DCG team member.
+    /// Lets a person sign in, and says whether they are a DCG team member,
+    /// may agree to override a deadlock, and are the CTO.
     /// Admins only. Adding someone who is already on the list changes only
     /// what the request says about that, and answers with them.
     pub fn add_person(
@@ -248,7 +267,11 @@ impl Register {
                     conn,
                     &request.login,
                     false,
-                    request.dcg,
+                    Marks {
+                        dcg: request.dcg,
+                        overrides: request.overrides,
+                        cto: request.cto,
+                    },
                     Some(&caller.login),
                     now,
                 )?,
@@ -513,18 +536,18 @@ impl Register {
 
     /// Adds a person, as the operator: `added_by` stays empty. The first
     /// person on an empty list is made an admin whatever `admin` says.
-    /// Adding with `admin` set makes an existing person an admin, and `dcg`,
-    /// when given, says whether they are a DCG team member.
+    /// Adding with `admin` set makes an existing person an admin, and
+    /// `marks` says the rest of them.
     pub fn operator_add_person(
         &self,
         login: &Login,
         admin: bool,
-        dcg: Option<bool>,
+        marks: Marks,
         now: DateTime<Utc>,
     ) -> Result<Person, ApiError> {
         self.plain_write(|conn| {
             let first = rows::people(conn)?.is_empty();
-            add(conn, login, admin || first, dcg, None, now)
+            add(conn, login, admin || first, marks, None, now)
         })
     }
 

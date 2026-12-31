@@ -79,7 +79,12 @@ fn filing() -> NewDecision {
 fn service() -> Arc<AppState> {
     let register = Register::new(SqliteStore::in_memory().unwrap(), StoreKind::Service).unwrap();
     register
-        .operator_add_person(&"sam".parse().unwrap(), false, None, Utc::now())
+        .operator_add_person(
+            &"sam".parse().unwrap(),
+            false,
+            decisions_register::Marks::default(),
+            Utc::now(),
+        )
         .unwrap();
     Arc::new(AppState::new(register, Options::default()))
 }

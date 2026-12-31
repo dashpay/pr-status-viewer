@@ -254,7 +254,7 @@ describe("the decision page", () => {
     expect(id).toMatch(/^S-/);
     await open(id, { api });
     expect(screen.getAllByText("Restricted").length).toBeGreaterThan(0);
-    expect(screen.getByText(/only DCG team members, its decider and whoever filed it can read it/)).toBeInTheDocument();
+    expect(screen.getByText(/only DCG team members, its decider, whoever filed it and any colleague involved can read it/)).toBeInTheDocument();
     expect(screen.queryByText("Only on this Mac")).toBeNull();
   });
 

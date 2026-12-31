@@ -70,6 +70,7 @@ impl Register {
                 thread: request.thread,
                 graded_at: now,
                 graded_by: Some(caller.graded_by()),
+                asked_at: None,
             };
             ctx.accept_grading(decision, grading, &caller.actor())?;
             Ok(DecisionResponse {

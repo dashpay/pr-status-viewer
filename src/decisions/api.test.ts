@@ -136,6 +136,7 @@ function callEveryMethod(api: DecisionsApi): Record<string, () => Promise<unknow
     removeLink: () => api.removeLink("D-12", "2", { expectedVersion: 4 }),
     previewPlan: () => api.previewPlan("D-12", { answer: { kind: "option", option: "B" }, note: null }),
     recordOutcome: () => api.recordOutcome("D-12", { expectedVersion: 4, answer: { kind: "option", option: "B" }, note: "Go." }),
+    decideTogether: () => api.decideTogether("D-12", { expectedVersion: 4, step: "involve", login: "ana" }),
     confirmPlan: () => api.confirmPlan("D-12", { expectedVersion: 5 }),
     actions: () => api.actions("D-12"),
     defer: () => api.defer("D-12", { expectedVersion: 4, until: { kind: "event", name: "the release" } }),
@@ -520,6 +521,7 @@ describe("the HTTP implementation", () => {
     await expectCall("removeLink", "DELETE", "/api/v1/decisions/D-12/links/2?expectedVersion=4");
     await expectCall("previewPlan", "POST", "/api/v1/decisions/D-12/plan", { answer: { kind: "option", option: "B" }, note: null });
     await expectCall("recordOutcome", "POST", "/api/v1/decisions/D-12/outcome");
+    await expectCall("decideTogether", "POST", "/api/v1/decisions/D-12/together", { expectedVersion: 4, step: "involve", login: "ana" });
     await expectCall("confirmPlan", "POST", "/api/v1/decisions/D-12/actions/confirm", { expectedVersion: 5 });
     await expectCall("actions", "GET", "/api/v1/decisions/D-12/actions");
     await expectCall("defer", "POST", "/api/v1/decisions/D-12/defer");
@@ -574,7 +576,7 @@ describe("the HTTP implementation", () => {
   it("should list Needs me as the viewer's decisions waiting for them, in importance order", async () => {
     const { fetch, sent } = fakeFetch((s) => (s.url === "/api/v1/me" ? ok({ login: "sam", admin: false, device: null }) : ok({ items: [], nextCursor: null })));
     await createHttpDecisionsApi({ fetch, eventSource: null }).needsMe();
-    expect(sent.map((s) => s.url)).toEqual(["/api/v1/me", "/api/v1/decisions?decider=sam&status=needsYou&order=importance&limit=200"]);
+    expect(sent.map((s) => s.url)).toEqual(["/api/v1/me", "/api/v1/decisions?waitsOn=sam&status=needsYou&order=importance&limit=200"]);
   });
 
   it("should give actions no queue reason, which the service does not know", async () => {

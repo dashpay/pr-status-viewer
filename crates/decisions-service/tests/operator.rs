@@ -28,6 +28,8 @@ fn add(name: &str, admin: bool) -> Operator {
         login: login(name),
         admin,
         dcg: None,
+        overrides: None,
+        cto: None,
     })
 }
 
@@ -59,6 +61,8 @@ fn should_manage_people_from_the_command_line() {
             login: login("ana"),
             admin: false,
             dcg,
+            overrides: None,
+            cto: None,
         })
     };
     for asked in [Some(true), None] {
@@ -71,6 +75,26 @@ fn should_manage_people_from_the_command_line() {
     let (out, _) = command(&db, Operator::Person(PersonCommand::List)).unwrap();
     assert!(out.contains("ana\tmember\tdcg\tadded "), "{out}");
     let (_, notes) = command(&db, dcg(Some(false))).unwrap();
+    assert_eq!(notes, "ana is on the list.\n");
+
+    // So is who may agree to an override, and who the CTO is.
+    let role = |overrides, cto| {
+        Operator::Person(PersonCommand::Add {
+            login: login("ana"),
+            admin: false,
+            dcg: None,
+            overrides,
+            cto,
+        })
+    };
+    let (_, notes) = command(&db, role(Some(true), Some(true))).unwrap();
+    assert_eq!(
+        notes,
+        "ana is on the list.\nThey may agree to override a deadlock.\nThey are the CTO.\n"
+    );
+    let (out, _) = command(&db, Operator::Person(PersonCommand::List)).unwrap();
+    assert!(out.trim_end().ends_with("\toverrides\tcto"), "{out}");
+    let (_, notes) = command(&db, role(Some(false), Some(false))).unwrap();
     assert_eq!(notes, "ana is on the list.\n");
 
     // The last admin stays.

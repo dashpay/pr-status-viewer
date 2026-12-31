@@ -50,6 +50,8 @@ import { History } from "./History";
 import { Questions } from "./Questions";
 import { DecideSheet, type DecideStart } from "./DecideSheet";
 import { PhoneScreen } from "./PhoneScreen";
+import { InvolveDialog, TogetherPanel } from "./TogetherPanel";
+import { howDecided, partiesOf } from "../lib/togetherText";
 import {
   AddLinkDialog,
   AddOptionDialog,
@@ -160,7 +162,10 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   const open = isOpen(d.status);
   const local = isLocal(d);
   const restricted = isRestricted(d);
-  const canDecide = isDecider && next.includes("decided");
+  // With colleagues involved nobody answers it alone: each chooses in "Deciding together".
+  const isParty = partiesOf(d).some((who) => sameLogin(who, me));
+  const canDecide = isDecider && next.includes("decided") && !d.together;
+  const canInvolve = isDecider && !local && d.status.state === "needsYou";
   const grading = d.grading;
   // A decision is graded only when someone asks. While a grading asked for
   // has not arrived, the page says so instead of offering another.
@@ -191,12 +196,13 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
   const more: { key: string; label: string; run(): void; danger?: boolean }[] = [];
   if (open) more.push({ key: "addOption", label: "Add an option…", run: () => setDialog("addOption") });
   if (isOwner && next.length > 0) more.push({ key: "addLink", label: "Add a link…", run: () => setDialog("addLink") });
-  if (isDecider && open) more.push({ key: "hand", label: "Hand to a teammate…", run: () => setDialog("hand") });
+  if (canInvolve && (isPhone || d.together)) more.push({ key: "involve", label: d.together ? "Involve another colleague…" : "Involve colleague…", run: () => setDialog("involve") });
+  if (isDecider && open && !d.together) more.push({ key: "hand", label: "Hand to a teammate…", run: () => setDialog("hand") });
   if (isDecider && next.includes("replaced")) more.push({ key: "replace", label: "Replace…", run: () => setDialog("replace") });
   if (isDecider && next.includes("notADecision")) more.push({ key: "notADecision", label: "Not a decision…", run: () => setDialog("notADecision") });
   // Between the team and its readers in any status: one that was answered can still hold something not everyone should
   // read. To or from this computer it is moved, which needs a computer that keeps decisions, and an open decision.
-  const canMove = features.local && !isPhone && open;
+  const canMove = features.local && !isPhone && open && !d.together;
   const types: Visibility[] = local ? (canMove ? ["team", "restricted", "local"] : []) : canMove ? ["team", "restricted", "local"] : ["team", "restricted"];
   // On a local one it is a button of its own: how a decision leaves this Mac should not have to be looked for.
   const offerMove = isDecider && local && types.length > 0;
@@ -218,6 +224,11 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
           Give another answer
         </button>
       )}
+      {canInvolve && !d.together && !isPhone && (
+        <button type="button" className="btn" onClick={() => setDialog("involve")}>
+          Involve colleague…
+        </button>
+      )}
       {canGrade && (
         <button type="button" className="btn" disabled={busy} onClick={() => void act(() => regrade(d.id, null))}>
           {gradeLabel}
@@ -228,7 +239,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
           Defer…
         </button>
       )}
-      {isDecider && d.status.state === "deferred" && (
+      {isParty && d.status.state === "deferred" && (
         <button type="button" className="btn" disabled={busy} onClick={() => void act(() => resume(d.id, d.version))}>
           Bring it back
         </button>
@@ -282,7 +293,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
       )}
     </div>
   );
-  const showBar = canDecide || canGrade || more.length > 0 || (isDecider && (next.includes("deferred") || d.status.state === "deferred"));
+  const showBar = canDecide || canGrade || more.length > 0 || (isDecider && next.includes("deferred")) || (isParty && d.status.state === "deferred");
 
   return (
     <div className="dl-body">
@@ -350,7 +361,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
         )}
         {restricted && (
           <p className="dl-head__local dim">
-            {RESTRICTED_LABEL}: only DCG team members, its decider and whoever filed it can read it. It is never commented on
+            {RESTRICTED_LABEL}: only DCG team members, its decider, whoever filed it and any colleague involved can read it. It is never commented on
             GitHub and does not show in the roadmap.
           </p>
         )}
@@ -431,15 +442,18 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
 
       <Picks view={view} />
 
+      <TogetherPanel view={view} now={now} />
+
       {d.outcome && (
         <section className="dl-section dl-outcome" aria-labelledby="dl-outcome-title">
           <h3 className="dl-section__title" id="dl-outcome-title">
             The answer
           </h3>
           <p className="dl-outcome__answer selectable">{answerText(d.outcome.answer, d)}</p>
+          {howDecided(d, me) && <p className="dl-outcome__note">{howDecided(d, me)}</p>}
           {d.outcome.trustedGrading && <p className="dl-outcome__trust">{TRUSTED_GRADING_LABEL}</p>}
           <p className="dl-outcome__by dim">
-            By {d.outcome.decidedBy},{" "}
+            {d.together ? "Made final by" : "By"} {d.outcome.decidedBy},{" "}
             <span title={exactLocal(d.outcome.decidedAt) ?? undefined}>{relativeAgo(d.outcome.decidedAt, now)}</span>
           </p>
           {d.outcome.note && <p className="dl-outcome__note selectable">{d.outcome.note}</p>}
@@ -453,7 +467,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
         </section>
       )}
 
-      {actions && actions.length > 0 && <ActionsPanel id={d.id} version={d.version} actions={actions} canConfirm={isDecider} />}
+      {actions && actions.length > 0 && <ActionsPanel id={d.id} version={d.version} actions={actions} canConfirm={isParty} />}
 
       <section className="dl-section" aria-labelledby="dl-options-title">
         <h3 className="dl-section__title" id="dl-options-title">
@@ -484,6 +498,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
 
       {decide && <DecideSheet view={view} start={decide} onClose={() => setDecide(null)} />}
       {dialog === "defer" && <DeferDialog view={view} onClose={() => setDialog(null)} />}
+      {dialog === "involve" && <InvolveDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "hand" && <HandDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "withdraw" && <WithdrawDialog view={view} onClose={() => setDialog(null)} />}
       {dialog === "notADecision" && <NotADecisionDialog view={view} onClose={() => setDialog(null)} />}

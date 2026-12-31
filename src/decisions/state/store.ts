@@ -104,6 +104,8 @@ import type {
   QuestionMove,
   QuestionView,
   RecordOutcomeResponse,
+  DecideTogetherResponse,
+  TogetherStep,
   RoadmapArea,
   RoadmapView,
   RoadmapRunId,
@@ -464,11 +466,13 @@ export interface DecisionsState {
   previewPlan(id: DecisionId, answer: Answer, note: string | null): Promise<PlanResponse>;
   /** `trustedGrading` records the answer as "Not sure, trusting AI grading"; it must then be the grader's pick. */
   recordOutcome(id: DecisionId, version: number, answer: Answer, note: string | null, trustedGrading?: boolean): Promise<RecordOutcomeResponse>;
+  /** One step of deciding with colleagues, at the version the person was looking at. */
+  decideTogether(id: DecisionId, version: number, step: TogetherStep): Promise<DecideTogetherResponse>;
   confirmPlan(id: DecisionId, version: number): Promise<void>;
   defer(id: DecisionId, version: number, until: DeferUntil): Promise<void>;
   resume(id: DecisionId, version: number): Promise<void>;
   withdraw(id: DecisionId, version: number, reason: string | null): Promise<void>;
-  replace(id: DecisionId, version: number, by: DecisionId): Promise<void>;
+  replace(id: DecisionId, version: number, by: DecisionId, reason?: string | null): Promise<void>;
   notADecision(id: DecisionId, version: number, reason: string | null): Promise<void>;
   regrade(id: DecisionId, reason: string | null): Promise<void>;
   /** Cancels the grading that waits for a computer, so that none takes it. */
@@ -501,6 +505,8 @@ export interface DecisionsState {
   addPerson(login: string): Promise<Person>;
   /** Says whether someone on the list is a DCG team member, who reads every restricted decision. */
   setDcg(login: string, dcg: boolean): Promise<Person>;
+  /** Says whether someone on the list may agree to override a deadlock, or is the CTO. */
+  setRole(login: string, role: { overrides?: boolean; cto?: boolean }): Promise<Person>;
   removePerson(login: string): Promise<void>;
   devices(): Promise<Device[]>;
   createDevice(name: string): Promise<CreateDeviceResponse>;
@@ -1437,6 +1443,16 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         return result;
       },
 
+      async decideTogether(id, version, step) {
+        const result = await edit(id, () => api.decideTogether(id, { expectedVersion: versionOf(id, version), ...step }));
+        accept(result.decision);
+        if (step.step === "makeFinal") {
+          set({ actions: { ...get().actions, [id]: result.actions.map((action) => ({ action, queuedReason: null })) } });
+        }
+        void loadHistory(id);
+        return result;
+      },
+
       async confirmPlan(id, version) {
         const actions = await edit(id, () => api.confirmPlan(id, { expectedVersion: versionOf(id, version) }));
         set({ actions: { ...get().actions, [id]: actions } });
@@ -1455,8 +1471,8 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
         accept(await edit(id, () => api.withdraw(id, { expectedVersion: version, reason })));
         void loadHistory(id);
       },
-      async replace(id, version, by) {
-        accept(await edit(id, () => api.replace(id, { expectedVersion: version, by })));
+      async replace(id, version, by, reason) {
+        accept(await edit(id, () => api.replace(id, { expectedVersion: version, by, ...(reason ? { reason } : {}) })));
         void loadHistory(id);
       },
       async notADecision(id, version, reason) {
@@ -1586,6 +1602,7 @@ export function createDecisionsStore(api: DecisionsApi, options: DecisionsStoreO
       people: () => api.people(),
       addPerson: (login) => api.addPerson({ login: login.trim().replace(/^@/, "") }),
       setDcg: (login, dcg) => api.addPerson({ login, dcg }),
+      setRole: (login, role) => api.addPerson({ login, ...role }),
       removePerson: (login) => api.removePerson(login),
       devices: () => api.devices(),
       createDevice: (name) => api.createDevice({ name: name.trim() }),

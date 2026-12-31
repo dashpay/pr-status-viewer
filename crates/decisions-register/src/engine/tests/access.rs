@@ -46,6 +46,8 @@ fn should_make_the_first_person_an_admin_and_keep_one_admin_always() {
     let add = |login_text: &str| AddPersonRequest {
         login: login(login_text),
         dcg: None,
+        overrides: None,
+        cto: None,
     };
     refused(
         register.add_person(&person("ana"), add("eve"), at(1)),
@@ -84,7 +86,7 @@ fn should_make_the_first_person_an_admin_and_keep_one_admin_always() {
     );
     // With a second admin, the first can go.
     let promoted = register
-        .operator_add_person(&login("ana"), true, None, at(5))
+        .operator_add_person(&login("ana"), true, crate::Marks::default(), at(5))
         .unwrap();
     assert!(promoted.admin);
     register
@@ -308,6 +310,8 @@ fn should_shut_a_removed_person_out_everywhere_at_once() {
             AddPersonRequest {
                 login: login("bob"),
                 dcg: None,
+                overrides: None,
+                cto: None,
             },
             at(4),
         )

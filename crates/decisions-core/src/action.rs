@@ -199,6 +199,18 @@ impl Action {
         Ok(())
     }
 
+    /// The same by a colleague who decides together with the decider. What
+    /// runs is what the plan says, on the computers it says, except that a
+    /// comment is posted by whoever confirmed it and in their name: nobody
+    /// speaks on GitHub as the decider but the decider.
+    pub fn confirm_as(&mut self, who: &Login, now: DateTime<Utc>) -> Result<(), ClaimError> {
+        self.confirm(now)?;
+        if matches!(self.kind, ActionKind::Comment { .. }) {
+            self.run_by = who.clone();
+        }
+        Ok(())
+    }
+
     /// Whether `device` could take the action at `now`: when it is planned,
     /// when it failed (a retry), when the lease of whoever holds it has run
     /// out, or when `device` itself holds it (a renewal). Never while it
@@ -545,7 +557,8 @@ pub fn thread_message(
     let mut lines = vec![
         format!(
             "Decision {} has been answered by {}.",
-            decision.id, decision.decider
+            decision.id,
+            decision.answered_by()
         ),
         String::new(),
         format!("Question: {}", decision.question.trim()),

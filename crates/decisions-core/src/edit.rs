@@ -21,6 +21,7 @@ use crate::limits::{MAX_NAME_CHARS, MAX_PERSON_SAID_CHARS, MAX_SHORT_REASON_CHAR
 use crate::link::{LinkTarget, NewLink, PullRequestObserved};
 use crate::outcome::{Answer, Outcome, RecordedByAgent};
 use crate::status::{DeferUntil, Status, StatusKind, TransitionError};
+use crate::together::{TogetherError, names};
 use crate::validate::{
     Problem, Problems, answer_problems, trusted_grading_problems, validate_decision,
 };
@@ -76,6 +77,9 @@ pub enum RuleError {
         /// The status it has.
         status: StatusKind,
     },
+    /// The rules for deciding with colleagues refused it.
+    #[error(transparent)]
+    Together(#[from] TogetherError),
     /// An agent records an answer only for the person it works for.
     #[error(
         "an agent can record an answer only on a decision that is its own person's to answer, and this one is {decider}'s"
@@ -196,11 +200,16 @@ impl Decision {
 
     /// Keeps `changed` as the new state of this decision if it is a valid
     /// one, one version on.
-    fn commit(&mut self, mut changed: Decision, now: DateTime<Utc>) -> Result<(), RuleError> {
+    pub(crate) fn commit(
+        &mut self,
+        mut changed: Decision,
+        now: DateTime<Utc>,
+    ) -> Result<(), RuleError> {
         let problems = validate_decision(&changed);
         if !problems.is_empty() {
             return Err(RuleError::Invalid(problems));
         }
+        changed.settle_together(self, now);
         changed.version = self.version.saturating_add(1);
         changed.updated_at = now;
         *self = changed;
@@ -228,6 +237,18 @@ impl Decision {
             return Err(RuleError::NotTheDecider {
                 decider: self.decider.clone(),
             });
+        }
+        if self.together.is_some() {
+            for change in changes {
+                match change {
+                    // Whoever decides now is one of those who have to agree.
+                    FieldChange::Decider(_) => return Err(TogetherError::CannotHandOver.into()),
+                    FieldChange::Question(text) if text.trim() != self.question => {
+                        self.check_question_is_free(who)?;
+                    }
+                    _ => {}
+                }
+            }
         }
         let mut changed = self.clone();
         for change in changes {
@@ -330,6 +351,7 @@ impl Decision {
     ) -> Result<(), RuleError> {
         self.require_open()?;
         self.require_owner(who)?;
+        self.check_option_is_free(&option.id, who)?;
         let mut changed = self.clone();
         let Some(existing) = changed
             .options
@@ -357,6 +379,13 @@ impl Decision {
         self.require_owner(who)?;
         if self.option(option).is_none() {
             return Err(RuleError::NoSuchOption(option.clone()));
+        }
+        self.check_option_is_free(option, who)?;
+        if self.choice_names(option) {
+            return Err(RuleError::Invalid(vec![Problem::new(
+                "option",
+                format!("You chose option {option}. Change your choice before you remove it."),
+            )]));
         }
         let mut changed = self.clone();
         changed.options.retain(|existing| &existing.id != option);
@@ -464,8 +493,10 @@ impl Decision {
     }
 
     /// Records the decider's answer and moves the decision to "decided".
-    /// Only the decider may, and only while the decision waits for them. A
-    /// note that is empty is not kept.
+    /// Only the decider may, and only while the decision waits for them.
+    /// Refused once a colleague is involved: the answer is then everyone's
+    /// ([`Decision::decide_together`]), whatever program asks. A note that
+    /// is empty is not kept.
     pub fn record_outcome(
         &mut self,
         answer: Answer,
@@ -500,6 +531,12 @@ impl Decision {
         now: DateTime<Utc>,
     ) -> Result<(), RuleError> {
         self.check_can_decide(who)?;
+        if let Some(together) = &self.together {
+            return Err(TogetherError::NotAlone {
+                colleagues: names(together.colleagues.iter().map(|one| &one.login)),
+            }
+            .into());
+        }
         let mut problems = answer_problems(self, &answer, note);
         if trusted_grading {
             problems.extend(trusted_grading_problems(self, &answer));
@@ -507,15 +544,9 @@ impl Decision {
         if !problems.is_empty() {
             return Err(RuleError::Invalid(problems));
         }
-        let answer = match answer {
-            Answer::Other { text } => Answer::Other {
-                text: text.trim().to_owned(),
-            },
-            option => option,
-        };
         let mut changed = self.clone();
         changed.outcome = Some(Outcome {
-            answer,
+            answer: answer.trimmed(),
             note: note
                 .map(str::trim)
                 .filter(|note| !note.is_empty())
@@ -641,7 +672,8 @@ impl Decision {
     /// ([`Decision::move_to`]). `who` has to be the decider: whoever only
     /// filed it may withdraw it, their agent may not. The decision has to be
     /// open: a person may say an answered one was replaced, an agent may
-    /// not. And `agent` has to give a reason, which is kept on the record
+    /// not. Nobody else may be deciding it: an agent speaks for one person.
+    /// And `agent` has to give a reason, which is kept on the record
     /// with the mark. Answers with the mark as it was kept.
     pub fn close_by_agent(
         &mut self,
@@ -664,6 +696,9 @@ impl Decision {
         }
         if !self.is_open() || self.outcome.is_some() {
             return Err(RuleError::AnsweredAlready { status: from });
+        }
+        if self.together.is_some() {
+            return Err(TogetherError::NotForAnAgent.into());
         }
         agent.reason = agent.reason.trim().to_owned();
         let mut problems = Problems::default();

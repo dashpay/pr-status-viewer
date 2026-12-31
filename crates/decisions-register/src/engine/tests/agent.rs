@@ -211,6 +211,19 @@ fn attempt(
                 now,
             )
             .map(drop),
+        "decideTogether" => register
+            .decide_together(
+                caller,
+                id,
+                decisions_core::api::DecideTogetherRequest {
+                    expected_version: version,
+                    step: decisions_core::together::TogetherStep::Involve {
+                        login: login("bob"),
+                    },
+                },
+                now,
+            )
+            .map(drop),
         "listDecisionActions" => register
             .list_decision_actions(caller, id, Empty {}, now)
             .map(drop),
@@ -380,6 +393,8 @@ fn attempt(
                 AddPersonRequest {
                     login: login("eve"),
                     dcg: None,
+                    overrides: None,
+                    cto: None,
                 },
                 now,
             )

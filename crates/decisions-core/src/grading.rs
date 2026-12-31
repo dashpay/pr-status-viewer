@@ -762,6 +762,11 @@ pub struct Grading {
     /// grading kept before this was recorded says nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graded_by: Option<GradedBy>,
+    /// When the job it came from was queued, so no later than when its
+    /// grader read the decision. Absent on one handed in without a job and
+    /// on every grading from before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<DateTime<Utc>>,
 }
 
 /// Who handed a grading in: the person, and the computer that made it.

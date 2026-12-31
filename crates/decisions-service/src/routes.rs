@@ -289,6 +289,7 @@ serve! {
     ChangeDecisionType => |r, c, id, q, now| r.change_decision_type(c, &id, q, now);
     PreviewPlan => |r, c, id, q, now| r.preview_plan(c, &id, q, now);
     RecordOutcome => |r, c, id, q, now| r.record_outcome(c, &id, q, now);
+    DecideTogether => |r, c, id, q, now| r.decide_together(c, &id, q, now);
     ListDecisionActions => |r, c, id, q, now| r.list_decision_actions(c, &id, q, now);
     ConfirmPlan => |r, c, id, q, now| r.confirm_plan(c, &id, q, now);
     Defer => |r, c, id, q, now| r.defer(c, &id, q, now);

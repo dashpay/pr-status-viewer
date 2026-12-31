@@ -76,6 +76,7 @@ pub mod question;
 pub mod roadmap;
 pub mod schema;
 pub mod status;
+pub mod together;
 pub mod validate;
 
 #[cfg(test)]
