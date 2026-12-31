@@ -296,6 +296,7 @@ async fn should_let_an_agents_token_file_and_never_answer_over_http() {
         expected_version: version,
         answer: Answer::option(OptionId::parse("A").unwrap()),
         note: None,
+        trusted_grading: false,
     };
     let refused = post("/api/v1/decisions/D-1/outcome")
         .bearer(&agent)
@@ -677,6 +678,7 @@ async fn should_carry_a_decision_through_its_life_over_http() {
         expected_version: graded.decision.decision.version,
         answer: Answer::option(OptionId::parse("B").unwrap()),
         note: Some("Go ahead.".to_owned()),
+        trusted_grading: false,
     };
     let not_hers = post("/api/v1/decisions/D-1/outcome")
         .bearer(&ana)

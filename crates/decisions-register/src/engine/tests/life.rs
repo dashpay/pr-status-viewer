@@ -215,6 +215,7 @@ fn should_carry_a_decision_from_filing_to_done() {
         expected_version: graded.decision.version,
         answer: Answer::option(option_id("B")),
         note: Some("Go ahead.".to_owned()),
+        trusted_grading: false,
     };
     refused(
         register.record_outcome(&ana, &id, answer.clone(), at(12)),
@@ -538,6 +539,91 @@ fn should_keep_each_kind_of_decision_in_its_own_store() {
         service.read_decision(&mac("sam"), &did("L-1"), at(8)),
         ErrorCode::NotFound,
     );
+}
+
+#[test]
+fn should_record_an_answer_that_trusted_the_grading_only_for_the_graders_pick() {
+    let register = team();
+    let graded = filed_and_graded(&register, "host", filing());
+    let id = graded.decision.id.clone();
+    let pick = graded
+        .decision
+        .grading
+        .as_ref()
+        .unwrap()
+        .report
+        .pick
+        .option
+        .clone();
+    let another = graded
+        .decision
+        .options
+        .iter()
+        .map(|option| option.id.clone())
+        .find(|option| option != &pick)
+        .unwrap();
+    let trusting = |option| RecordOutcomeRequest {
+        expected_version: graded.decision.version,
+        answer: Answer::option(option),
+        note: None,
+        trusted_grading: true,
+    };
+
+    let error = refused(
+        register.record_outcome(&person("sam"), &id, trusting(another), at(12)),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(error.problems.len(), 1);
+    assert_eq!(error.problems[0].field, "trustedGrading");
+
+    let answered = register
+        .record_outcome(&person("sam"), &id, trusting(pick.clone()), at(12))
+        .unwrap()
+        .decision
+        .decision;
+    assert_eq!(answered.status, Status::Decided);
+    let outcome = answered.outcome.unwrap();
+    assert_eq!(outcome.answer, Answer::option(pick));
+    assert!(outcome.trusted_grading);
+    let events = register
+        .list_events(
+            &person("bob"),
+            ListEventsQuery {
+                decision: Some(id.clone()),
+                limit: Some(200),
+                ..ListEventsQuery::default()
+            },
+        )
+        .unwrap()
+        .items;
+    let decided = events
+        .iter()
+        .find(|entry| entry.event.kind == EventKind::Decided)
+        .unwrap();
+    assert!(
+        decided
+            .event
+            .summary
+            .ends_with("(not sure, trusting AI grading).")
+    );
+
+    // A decision nobody graded has no grading to go with.
+    let plain = file(&register, &mac("ana"), "plain", filing(), 20);
+    let error = refused(
+        register.record_outcome(
+            &person("sam"),
+            &plain.decision.id,
+            RecordOutcomeRequest {
+                expected_version: plain.decision.version,
+                answer: Answer::option(option_id("A")),
+                note: None,
+                trusted_grading: true,
+            },
+            at(21),
+        ),
+        ErrorCode::InvalidInput,
+    );
+    assert_eq!(error.problems[0].field, "trustedGrading");
 }
 
 #[test]

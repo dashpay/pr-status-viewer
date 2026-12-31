@@ -146,6 +146,7 @@ async fn should_call_the_real_service_and_follow_its_stream() {
                 expected_version: filed.decision.decision.version,
                 answer: Answer::option("A".parse().unwrap()),
                 note: None,
+                trusted_grading: false,
             },
         )
         .await

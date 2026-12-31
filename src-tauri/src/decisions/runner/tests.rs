@@ -464,6 +464,7 @@ impl Bench {
                     expected_version: view.decision.version,
                     answer: Answer::option("A".parse().unwrap()),
                     note: None,
+                    trusted_grading: false,
                 },
             )
             .await

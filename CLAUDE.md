@@ -412,6 +412,18 @@ owns:
   moves, `Decision::check_move` adds who may make each (only the decider
   records an outcome), and `edit.rs` holds every way a stored decision
   changes. A store changes a decision only through those.
+- **An answer that trusted the grading** (`Outcome::trusted_grading`, "Not
+  sure, trusting AI grading" in the deciding sheet): the decider checked a
+  little and goes with the grader. `RecordOutcomeRequest::trusted_grading`
+  asks for it, `Decision::record_trusted_outcome` records it, and
+  `validate::trusted_grading_problems` is the one rule: the decision has a
+  grading and the answer is the option its grader picked (an out-of-date
+  grading still counts; the sheet says so). The field is left out when
+  false, so older records and older programs read as before, and it is
+  never an answer of its own: what runs is what the option runs. The
+  history line and `decide read` say it (`Outcome::describe`,
+  `detail.trustedGrading`); the message to a waiting thread, the comment
+  on GitHub and the feed do not.
 - **Grading is asked for, never automatic.** A filing goes straight to its
   decider (`from_filing` makes it `needsYou`) with the filer's options,
   pros and cons and pick as they are; nothing needs a grading to reach the
