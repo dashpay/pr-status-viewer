@@ -13,6 +13,9 @@ FROM rust:1-bookworm AS build
 WORKDIR /src
 # Only what the build needs; see Dockerfile.dockerignore.
 COPY Cargo.toml Cargo.lock ./
+# How the bundled SQLite is built (`LIBSQLITE3_FLAGS`), the same here as in
+# every other build of the workspace.
+COPY .cargo ./.cargo
 COPY crates ./crates
 # The app's crate is a member of the workspace, so Cargo reads its manifest
 # to load the workspace. Its code is not needed here and is not copied: an

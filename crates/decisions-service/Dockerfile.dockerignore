@@ -3,6 +3,7 @@
 *
 !Cargo.toml
 !Cargo.lock
+!.cargo/
 !crates/
 !src-tauri/Cargo.toml
 # The web page, built beforehand with `npm run build:decisions-web`.
