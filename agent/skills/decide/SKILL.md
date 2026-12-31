@@ -299,7 +299,7 @@ If you think one belongs with the team, say so in your last message and leave it
 6. **Say it:** put every line it prints (`Decision D-7, moved from L-3: ...`) in
    your last message, and what stayed behind when it matters.
 
-What is refused: a decision somebody else decides, one that is answered or closed,
+What is refused: a decision somebody else decides (also together with your person), one that is answered or closed,
 and one that changed since you read it. Both decisions say that an agent moved it,
 with your thread. No grading is asked for: do not ask for one yourself. As MCP
 tools they are `decisions_move_preview` and `decisions_move`. You cannot

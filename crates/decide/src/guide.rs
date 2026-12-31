@@ -88,7 +88,8 @@ Closing a decision
   clean-up they told you to do. Never on your own judgment, never to answer
   one, and never to get around waiting. If they told you their answer in
   chat, do not close it: ask them to record it in PR Status.
-- It must be theirs to decide and still open. Read it first, and use the
+- It must be theirs alone to decide and still open: one that colleagues decide
+  too is for the people to close. Read it first, and use the
   version you read. It cannot be opened again, and nobody who waits on it is
   told:
   decide withdraw D-12 --version 3 --reason \"<why>\"  (no longer matters)

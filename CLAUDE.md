@@ -418,7 +418,8 @@ owns:
   the roadmap or the feed, and it never names a restricted or a local one.
 - **Who may read a decision**: `Decision::may_read` is the one rule. A
   restricted one is read by DCG team members (`Person::dcg`, which an admin
-  sets), its decider and whoever filed it. To anyone else there is none:
+  sets), its decider, whoever filed it and the colleagues who were involved
+  (`Decision::named_readers`). To anyone else there is none:
   every call answers "not found", in the words of one never filed. A
   program says which types it can read in the header `TYPES_HEADER`; one
   that does not send it is answered as if there were no restricted ones.
@@ -429,6 +430,34 @@ owns:
   moves, `Decision::check_move` adds who may make each (only the decider
   records an outcome), and `edit.rs` holds every way a stored decision
   changes. A store changes a decision only through those.
+- **Deciding with colleagues** (`together.rs`): a decision whose decider
+  involved someone (`Decision::together`, absent otherwise). The parties are
+  the decider and the colleagues. Each records a `Choice`, which runs
+  nothing; `Decision::decide_together` is the one way any of it changes
+  (`TogetherStep`: involve, remove, choose, askOverride, answerOverride,
+  makeFinal), and `record_outcome` is refused once a colleague is involved,
+  whatever program asks. `together_state` is worked out, never stored:
+  waiting, agreed, deadlock (as soon as two chose differently, so that
+  nobody holds it up by keeping silent), overrideAsked, overrideAgreed. The
+  same option, or exactly the same words, is agreement. An override needs a
+  grading that holds and picks an option a party chose (`check_override`;
+  words of one's own have to be an option first; a text that changed since
+  the grading's job was queued, `Grading::asked_at`, puts it out of date),
+  and `OVERRIDE_NEEDS` (1) or `OVERRIDE_NEEDS_FOR_CTO` (3) people of the
+  override group. Neither whoever asks nor a party it goes against counts,
+  and people are asked only when they may read it. Who is in the group and
+  who the CTO is are an admin's to say (`Person::overrides`, `Person::cto`):
+  never write a login into the code. `settle_together`, inside
+  `Decision::commit`, drops an override when what it rests on changes, so
+  every edit has to go through `commit`. What would get around the others is
+  refused (handing over, taking it to a computer, an agent closing it,
+  rewording what someone else chose) or needs a reason
+  (`check_close_reason`: withdraw, replace, "not a decision"). Any party may
+  bring a deferred one back and confirm the plan; a comment is then posted
+  by whoever confirmed (`Action::confirm_as`), never in the decider's name.
+  `Decision::waits_on` is a list: whoever has to act. An agent's device can
+  make no step of it (`decideTogether` is `Denied`). Never for a local
+  decision.
 - **Grading is asked for, never automatic.** A filing goes straight to its
   decider (`from_filing` makes it `needsYou`) with the filer's options,
   pros and cons and pick as they are; nothing needs a grading to reach the
@@ -1001,6 +1030,12 @@ Two things use it and so behave the same: the team's web service (ids
 never leave it (ids `L-<number>`), where a command line tool and the app
 call it directly. One engine, two transports.
 
+- `engine/answer.rs` also has `decide_together`: it hands core the people on
+  the list and the decisions around the one asked about, and keeps the final
+  decision as an answer is kept (`Ctx::keep_answer`). Every history line that
+  an override was dropped comes from `Ctx::put`. `decisions.readers` holds
+  who reads a decision by name once a colleague is involved, for the log's
+  SQL and the change stream.
 - `store.rs` opens the file (`SqliteStore`): write-ahead logging (opening is
   refused when it cannot be turned on, as on a network file system), foreign
   keys, a busy timeout, and the tables. `MIGRATIONS` holds one entry per
@@ -2004,6 +2039,7 @@ Rules that must not be broken:
 - Meetings: `types.ts` mirrors core's `meeting/` and `api/meetings.rs` (with `MeetingDraftState` for core's draft state, `DraftKind`, `DraftProposal`, `DraftFiling`), and defines `BringInMeetingRequest`, `MeetingQueue`, `MeetingQueueEntry`, `GoogleMeetStatus` and `GoogleReadingSettings` under "Defined by the UI" (mirrored in Rust's `types.rs`). The mock's rules are `mock/meetingEngine.ts`, a port of core's `meeting/mod.rs` (`from_filing`, `check_open`, `filing_for`, `edit`, `confirm`, `discard`, `expire`, `DraftProposal::filing`, `MeetingView::of`); its test rebuilds core's `meeting.json` change by change, so change it together with core. `mock/meetings.ts` holds the made-up data and calls, loaded on first use. Words are in `lib/meetingText.ts`; a test reads core's `label` functions of `MeetingSource`, `DraftKind` and `MeetingDraftState`. The screens show the backend's `MeetingView` as sent: whether a draft can be confirmed as it stands is the backend's `invalid_input`, never worked out in the UI, except that a decision always opens the completion form ("Complete and confirm") and is filed with `visibility: "team"`.
 - Meeting screens: `components/Meetings.tsx` (the list, "Waiting for you" and all; on the desktop "Bring in a meeting" and "On this computer", the queue in `MeetingQueue.tsx`, read again every 10 seconds while it shows), `MeetingRow.tsx`, `MeetingPage.tsx` (the drafting thread's notes as plain text, never markup), `MeetingDraftCard.tsx` (the kind in words, the proposal, the quote, Confirm or "Complete and confirm", Edit, Discard; a settled draft shows only where it ended), `DraftEditForm.tsx`, `CompleteDraftDialog.tsx` (builds the whole filing from the proposal), `BringInMeetingDialog.tsx`, and `GoogleMeetSettings.tsx` in Settings. Navigation `meetings` and `meeting` (`#/meetings`, `#/m/M-4`). In the store: `meetingList`, `meetingDrafts` (the sidebar count), `meetings`, `meetingNotices`, `meetingQueue`; a `meeting` change event reads them again. `features.meetings` shows the screens; `features.bringInMeeting` (desktop app only, never on a phone or the web page) shows bringing in, the queue and Google. Without the team's service the list shows the one line `MEETINGS_NEED_SERVICE`; on the desktop the queue stays below it, because it is on this computer.
 - Who can read a decision: `RestrictedTag` and `LocalTag` in `Marks.tsx`, `READERS_TEXT` in `lib/text.ts`, "Who can read it" in `NewDecisionDialog.tsx` (a draft keeps the type it came with), and `ChangeTypeDialog` in `ActionDialogs.tsx` ("Change who can read it…" under "More…", for the decider: between the team and its readers in any status and on any device; to or from "Only on this Mac" on a desktop, while it is open). One command does all of it (`decisions_change_type`, `Hub::change_decision_type`). Between team and restricted the answer has the decision under its new id (the same number, the other letter), so the store lets the old one go (`letGo`), as it does with one the service says is not there any more. To or from this computer it is moved: the one it was stays, closed, and is read again. An admin marks DCG team members under "People who may sign in" in Settings (`setDcg`).
+- Deciding with colleagues: `components/TogetherPanel.tsx` ("Deciding together" on a decision's page, its step dialogs, and `InvolveDialog`, opened by "Involve colleague…" for the decider). Where it stands, who it waits for, what would be final and whether an override can be asked for are the backend's `DecisionView.together` as sent. Its words are `lib/togetherText.ts`; a test reads core's `TogetherState::label`. The mock's rules are `mock/togetherEngine.ts`, a port of core's `together.rs`: change them together. `decideTogetherAs` and `gradeAs` of the mock act as another person, for tests. An admin marks the override group and the CTO under "People who may sign in" (`setRole`).
 - Pull request lists: `lib/prLinks.ts` builds the index of open decisions per pull request; the app store puts the viewer's into the snapshot. It is a no-op without decisions.
 - `L-` ids and `visibility: "local"` are "Only on this Mac": never offered for sharing, except by "Change who can read it…" on the desktop.
 - On a phone, hide whatever acts in T3 Code or needs the desktop: the runner switch, the box to ask the grader, "Only on this Mac", moving to the team, the switch to have an agent prepare a question, "Task an agent" on an expectation, a question's threads to tell, "Group now", and bringing a meeting in, the meetings on this computer and Google Meet.

@@ -173,6 +173,7 @@ One decision waiting for its decider, as the fixture has it:
   "to": "petra",
   "team": null,
   "waitsOn": "petra",
+  "alsoWaitsOn": [],
   "waitingSince": null,
   "dueOn": "2026-12-19",
   "late": true,
@@ -220,6 +221,7 @@ answered question and a late expectation, is
 | `to` | Who it is for: the decider, whoever is asked, whoever it is expected of. For a team, the person who answers for it |
 | `team` | The team it was raised with, when it was a team; `to` answers for it |
 | `waitsOn` | Whose move it is, when it waits on someone's answer (below). Else `null` |
+| `alsoWaitsOn` | Who else it waits on, for a decision several people take together. Else empty |
 | `waitingSince` | Since when it has waited on `waitsOn`; questions and expectations only |
 | `dueOn` | Its date, `YYYY-MM-DD`: for a decision the UTC date of its due time, for an expectation the date asked for or agreed. Questions have none |
 | `late` | Past its date and not done: a decision from its due time, an expectation from the day after its date |
@@ -244,7 +246,10 @@ answered question and a late expectation, is
 
 ### Whose move it is
 
-- A decision in `needsYou` waits on its decider, from the moment it is
+- A decision several people take together waits on whoever has to act: the
+  ones who have not chosen, the ones asked to agree to an override, or all
+  who decide it. `waitsOn` is the first of them and `alsoWaitsOn` the rest.
+- Any other decision in `needsYou` waits on its decider, from the moment it is
   filed; a grading someone asked for runs while it waits there. `draft`
   and `grading` are only ever seen on older records, briefly: the register
   hands them to their deciders. One in `deferred` waits on its date or

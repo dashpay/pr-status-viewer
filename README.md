@@ -565,12 +565,35 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 - **Needs me** (sidebar, ⌘4, or the Decisions tab on a phone): your decisions waiting for you, most important first. Each row shows the importance, "Cannot be undone" where it applies, what answering frees, its age, the author's pick, the grader's pick with its grade when it was graded, and whether they agree. Deferred decisions are folded below.
 - **A decision**: the question, the options side by side with their scores (seven, under "Counts most", "Counts a little less" and "Counts least": fit to the goal and long term value count most towards the letter, consensus and security and agreement with the rules a little less, and how easy an option is to undo, how little work it is and how fast it frees the blocked work count least, though all are shown), the grader's reasoning and the facts it checked, both picks ("They disagree" when they do), what it blocks (pull requests the app lists are drawn as rows), and its history with comments. **Grade** asks for a grading of a decision that has none, and **Grade again** for another; "Grading asked for" shows while one waits or runs. "May be out of date" appears when what was graded has moved: the old grading stays until someone asks for a new one.
 - **Deciding**: choose an option or give another answer. The sheet shows what the answer will run ("Choosing B messages 1 thread and starts 2 new threads.") before anything is recorded. **Record this answer**, then **Run these now** or **Not now**. A decision marked "cannot be undone" asks you to type the option's letter, or the word `decide`, first.
+- **Involve colleague**: on a decision of yours in the team's register, **Involve colleague…** adds someone who decides it with you. Each of you then chooses, and can change it; a choice is not final and runs nothing. It is in the Needs me of whoever has to act. See "Deciding with colleagues" below.
 - **Goals** (the roadmap by version: each version's epics, how far each has got, and an epic's tasks on a press; see below), **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
 - **Restricted** (`S-12`): kept in the team's register, and only DCG team members, its decider, whoever filed it and any colleague involved can read it. It is never commented on GitHub and never shows in the roadmap or the feed.
 - **Only on this Mac** (`L-3`): local decisions are kept on this computer, never sent to the team's service, unless you move one there or tell an agent to move it (below).
 - **Change who can read it…** (under "More…", for the decider): the whole team, restricted, or only on this Mac. Between the first two a decision keeps its number, at any time and on any device. To or from this Mac it is moved while it is open, and gets a new number. Taking one off the server erases nothing there: the one on the server is withdrawn, and whoever can read it still can.
 - **Settings** (sidebar or ⌘K): the service's address, signing in with a device token (kept in the system keychain), "This computer carries out decisions" (off by default) with "Group the roadmap on this computer", "Draft from meetings on this computer", "Answer “What's left?” on this computer" and "Run QA on this computer" under it (off by default too), Google Meet, people and devices.
+
+#### Deciding with colleagues
+
+Once a colleague is involved, nobody answers the decision alone, not even its decider.
+
+1. **Choose.** The decider and every colleague choose an option, "the same as" somebody, or an answer in their own words, with a note.
+2. **Everyone chose the same:** any of them presses **Make the final decision**. Only then is there an answer, and what it runs waits for one of them to confirm it.
+3. **Two chose differently:** it is a **Deadlock**, also while somebody else has not chosen. Someone changes their choice, or an override decides it.
+
+**An override** makes one of the chosen options final over the others. It needs:
+
+- a grading that is not out of date, whose pick is that option. A choice in somebody's own words has to be added as an option first, so that the grader weighs it.
+- a party who asks for it, with a reason.
+- people of the override group who agree: one, or three when the CTO is one of those deciding and did not choose that option. Whoever asks does not count, and neither does anyone the override goes against.
+
+An override that was asked for is dropped, with what people said to it, when a choice, an option, the question, who can read the decision or the grader's pick changes. The history says so, and who changed it.
+
+Nobody gets around the others quietly. While colleagues are involved the decision cannot be handed to someone else or taken off the team's register, someone who has chosen cannot be taken out, and an agent cannot close it. Its decider can still withdraw it, replace it or mark it "not a decision", but has to say why. When it is put aside, any of them can bring it back.
+
+An admin says who is in the override group and who the CTO is, in Settings under "People who may sign in", or with `person add <login> --overrides true` and `--cto true`. Nobody is until then, so no override can be agreed to before that. A colleague can read a restricted decision they are involved in.
+
+An app from before this cannot choose or make anything final: its answer to such a decision is refused, and it says to update.
 
 **An agent can close a decision for you, when you asked for it.** Tell a thread that works for you which of your decisions no longer matter, and it can withdraw them, mark them "not a decision", or say which decision took their place (`decide withdraw`, `decide not-a-decision`, `decide replace`). It cannot answer one: if you told it your answer in chat, record the answer in PR Status yourself.
 
@@ -1446,7 +1469,7 @@ runs:
 | Command | What it does |
 | --- | --- |
 | `serve` | Serves the register over HTTP |
-| `person add <login> [--admin] [--dcg true]` | Puts a GitHub login on the list of people who may sign in. `--dcg true` marks a DCG team member, who reads every restricted decision (`S-`), and `--dcg false` takes the mark away; it works for someone already on the list too |
+| `person add <login> [--admin] [--dcg true] [--overrides true] [--cto true]` | Puts a GitHub login on the list of people who may sign in. `--dcg true` marks a DCG team member, who reads every restricted decision (`S-`), and `--dcg false` takes the mark away; it works for someone already on the list too `--overrides true` puts them in the override group and `--cto true` says they are the CTO (see "Deciding with colleagues"); `false` takes either back. |
 | `person remove <login>` | Takes a login off the list, ends their sessions and revokes their devices. The last admin cannot be removed |
 | `person list` | Lists everyone on the list |
 | `device create --login <login> --name <computer> [--agent \| --feed]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one. In that person's name it can also close a decision they decide, and set and move expectations. With `--feed`, a token for another tool that reads the feed and does nothing else; `--login` must be an admin |
@@ -1723,7 +1746,7 @@ Tailscale address, because it would send the token in the clear.
 | Type | Flag | Ids | Kept | Who reads it |
 | --- | --- | --- | --- | --- |
 | Team | `--team` | `D-12` | In the team's register | Everyone on the register's list |
-| Restricted | `--restricted` | `S-12` | In the team's register | DCG team members, its decider and whoever filed it |
+| Restricted | `--restricted` | `S-12` | In the team's register | DCG team members, its decider, whoever filed it and any colleague involved |
 | Local | `--local` | `L-3` | On this computer only | You |
 
 Without a flag the filing's own `visibility` decides (`team`,

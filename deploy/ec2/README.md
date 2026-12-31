@@ -195,7 +195,8 @@ Then that person signs in at `https://decisions.example.org` and adds the
 others from the page, or with `person add <login>` as above.
 
 Mark each DCG team member with `person add <login> --dcg true`. Only they,
-its decider and whoever filed it can read a restricted decision (`S-`), and
+its decider, whoever filed it and any colleague involved can read a
+restricted decision (`S-`), and
 nobody is marked until you do it, admins included.
 
 ## Device tokens
