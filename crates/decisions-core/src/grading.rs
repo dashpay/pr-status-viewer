@@ -1722,6 +1722,7 @@ mod tests {
                 note: None,
                 decided_by: login("sam"),
                 decided_at: at(minutes),
+                recorded_by_agent: None,
                 trusted_grading: false,
             });
             other
@@ -1797,6 +1798,7 @@ mod tests {
             note: Some("SECRET-NOTE".to_owned()),
             decided_by: login("sam"),
             decided_at: at(3),
+            recorded_by_agent: None,
             trusted_grading: false,
         });
         other.status = crate::status::Status::Decided;

@@ -22,6 +22,8 @@ import {
   canAskForGrading,
   closedByAgentSource,
   closedByAgentText,
+  recordedByAgentSource,
+  recordedByAgentText,
   dueText,
   gradingAskedBy,
   isOpen,
@@ -420,6 +422,13 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
             <span title={exactLocal(d.outcome.decidedAt) ?? undefined}>{relativeAgo(d.outcome.decidedAt, now)}</span>
           </p>
           {d.outcome.note && <p className="dl-outcome__note selectable">{d.outcome.note}</p>}
+          {d.outcome.recordedByAgent && (
+            <p className="dl-outcome__by dim">
+              {recordedByAgentText(d, me)}
+              {recordedByAgentSource(d.outcome.recordedByAgent)}, from what {isDecider ? "you" : d.decider} wrote:{" "}
+              <span className="selectable">"{d.outcome.recordedByAgent.personSaid}"</span>
+            </p>
+          )}
         </section>
       )}
 

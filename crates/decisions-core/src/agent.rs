@@ -4,8 +4,19 @@
 //! a file, where any program the person runs could read it. Such a token
 //! belongs to a device of kind [`DeviceKind::Agent`]. A caller on one can
 //! put decisions in the register and describe them, and can take the work a
-//! headless runner would take, but it can never answer a decision or change
-//! who may sign in.
+//! headless runner would take, but it can never answer a decision that
+//! anyone but its decider reads, confirm what an answer runs, or change who
+//! may sign in.
+//!
+//! An agent may record an answer its person gave somewhere else, such as in
+//! a chat with it, on a decision that only its person reads: a local one
+//! today (decided in chat on 2026-12-28: "Decide Answer should only be able
+//! to do P and L decisions"; P joins when that type exists). Which ones is
+//! [`Decision::record_outcome_by_agent`]'s to say: only those its own
+//! person decides, only while they wait for the answer, only at the version
+//! it read, and only with the person's own words, which are kept on the
+//! answer ([`crate::outcome::RecordedByAgent`]). What the answer plans
+//! still waits for the person's own "confirm once".
 //!
 //! An agent may close a decision in its person's name: withdraw it, mark it
 //! "not a decision" or say which one replaced it. It does so only when its
@@ -47,7 +58,8 @@ pub enum AgentAccess {
     Allowed,
     /// The call is open to it, but not everything the call can do: see
     /// [`agent_may_set`] for a decision's fields,
-    /// [`Decision::close_by_agent`] for closing one and
+    /// [`Decision::close_by_agent`] for closing one,
+    /// [`Decision::record_outcome_by_agent`] for recording an answer and
     /// [`check_expectation_budget`] for setting an expectation.
     Limited,
     /// The call is refused, whatever it asks.
@@ -58,7 +70,7 @@ use AgentAccess::{Allowed, Denied, Limited};
 
 /// Every call of the contract with what an agent device may do with it.
 ///
-/// Denied: answering (an outcome, the "confirm once"), putting a decision
+/// Denied: the "confirm once" of an answer, putting a decision
 /// aside or bringing it back, changing who can read one, settling an inbox draft, asking a question of
 /// someone,
 /// every move on one and telling
@@ -91,7 +103,11 @@ use AgentAccess::{Allowed, Denied, Limited};
 /// agent's own person decides, with a reason, and which the register marks
 /// as closed by an agent; and setting an expectation in the person's name
 /// (decision D-42), which the register marks as set by an agent and holds
-/// to [`MAX_AGENT_EXPECTATIONS_PER_DAY`] a person a day. Everything else is
+/// to [`MAX_AGENT_EXPECTATIONS_PER_DAY`] a person a day; and recording an
+/// answer, which [`Decision::record_outcome_by_agent`] allows only on a
+/// decision that only the agent's own person reads (a local one), with the
+/// person's own words, and which the register marks as recorded by an
+/// agent. Everything else is
 /// open:
 /// filing, finding, reading, describing, commenting, asking for a grading,
 /// moving an expectation, and taking and reporting on work.
@@ -113,7 +129,7 @@ pub const AGENT_ACCESS: &[(&str, AgentAccess)] = &[
     (port::RequestRegrade::NAME, Allowed),
     (port::CancelGrading::NAME, Allowed),
     (port::PreviewPlan::NAME, Allowed),
-    (port::RecordOutcome::NAME, Denied),
+    (port::RecordOutcome::NAME, Limited),
     (port::ListDecisionActions::NAME, Allowed),
     (port::ConfirmPlan::NAME, Denied),
     (port::Defer::NAME, Denied),
@@ -393,11 +409,9 @@ mod tests {
             | "readQaCoverage"
             | "readFeed"
             | "health" => Allowed,
-            "updateDecision" | "fileExpectation" | "withdraw" | "replace" | "markNotADecision" => {
-                Limited
-            }
-            "recordOutcome"
-            | "changeDecisionType"
+            "updateDecision" | "fileExpectation" | "withdraw" | "replace" | "markNotADecision"
+            | "recordOutcome" => Limited,
+            "changeDecisionType"
             | "confirmPlan"
             | "defer"
             | "resume"
@@ -473,9 +487,8 @@ mod tests {
     }
 
     #[test]
-    fn should_deny_an_agent_every_way_to_answer_a_decision_or_put_it_aside() {
+    fn should_deny_an_agent_confirming_an_answer_and_putting_a_decision_aside() {
         for call in [
-            "recordOutcome",
             "confirmPlan",
             "defer",
             "resume",
@@ -516,6 +529,19 @@ mod tests {
     }
 
     #[test]
+    fn should_let_an_agent_record_an_answer_within_limits_and_never_confirm_it() {
+        // Which decisions, and with what, is
+        // `Decision::record_outcome_by_agent`'s to say; the call itself is
+        // open to it.
+        assert_eq!(agent_access("recordOutcome"), Some(Limited));
+        assert_eq!(check_call(DeviceKind::Agent, "recordOutcome"), Ok(()));
+        assert!(check_call(DeviceKind::Feed, "recordOutcome").is_err());
+        // Letting what the answer planned run stays the person's.
+        assert_eq!(agent_access("confirmPlan"), Some(Denied));
+        assert!(check_call(DeviceKind::Agent, "confirmPlan").is_err());
+    }
+
+    #[test]
     fn should_let_an_agent_set_and_move_an_expectation() {
         assert_eq!(agent_access("fileExpectation"), Some(Limited));
         assert_eq!(check_call(DeviceKind::Agent, "fileExpectation"), Ok(()));
@@ -543,6 +569,7 @@ mod tests {
             limited,
             [
                 "updateDecision",
+                "recordOutcome",
                 "withdraw",
                 "replace",
                 "markNotADecision",

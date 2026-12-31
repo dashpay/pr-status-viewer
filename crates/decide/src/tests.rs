@@ -24,6 +24,7 @@ use crate::output::{Exit, Output};
 use crate::reach::{ANSWERING_WORDS, REACHES};
 use crate::{present, usage_failure};
 
+mod answering;
 mod closing;
 mod moving;
 mod records;
@@ -1821,16 +1822,34 @@ async fn use_everything(world: &World) {
         }
     }
 
+    // Recording the answer its person gave, on one kept here only.
+    let filed = world
+        .file(&["--local"], &team_filing("Which answer was given?"))
+        .await;
+    assert_eq!(filed.json["id"], "L-6");
+    world
+        .ok(&[
+            "answer",
+            "L-6",
+            "--version",
+            "1",
+            "--option",
+            "A",
+            "--person-said",
+            "L-6 A",
+        ])
+        .await;
+
     // And moving one to the team, by either way in.
-    for (id, question) in [("L-6", "Which cache?"), ("L-7", "Which log?")] {
+    for (id, question) in [("L-7", "Which cache?"), ("L-8", "Which log?")] {
         let filed = world.file(&["--local"], &team_filing(question)).await;
         assert_eq!(filed.json["id"], id);
     }
     world
-        .ok(&["move", "L-6", "--to", "team", "--preview"])
+        .ok(&["move", "L-7", "--to", "team", "--preview"])
         .await;
-    world.ok(&["move", "L-6@1", "--to", "team"]).await;
-    let one = json!({"to": "team", "decisions": [{"id": "L-7", "version": 1}]});
+    world.ok(&["move", "L-7@1", "--to", "team"]).await;
+    let one = json!({"to": "team", "decisions": [{"id": "L-8", "version": 1}]});
     call("decisions_move_preview", one.clone()).await;
     call("decisions_move", one).await;
 }
@@ -1864,7 +1883,6 @@ async fn should_reach_only_the_calls_it_lists_and_none_an_agent_is_denied() {
     // Every request was one of the contract's calls.
     assert_eq!(world.service.calls().len(), world.service.seen().len());
     for call in [
-        "recordOutcome",
         "confirmPlan",
         "defer",
         "resume",
@@ -1874,8 +1892,14 @@ async fn should_reach_only_the_calls_it_lists_and_none_an_agent_is_denied() {
         assert!(!reached.contains(call), "{call}");
         assert!(!at_the_service.contains(call), "{call}");
     }
-    // After all that, no decision anywhere has an answer. Only those it was
-    // told to close or to move are closed, and each of them says who did it.
+    // An answer is recorded on this computer only: the service is never
+    // asked for one.
+    assert!(reached.contains("recordOutcome"));
+    assert!(!at_the_service.contains("recordOutcome"));
+    // After all that, no decision has an answer but the local one it was
+    // given its person's answer to, which says who recorded it. Only those
+    // it was told to close or to move are closed, and each of them says who
+    // did it.
     let mut held = world.service.decisions();
     let moved = held.split_off(5);
     assert_eq!(moved.len(), 2);
@@ -1883,7 +1907,19 @@ async fn should_reach_only_the_calls_it_lists_and_none_an_agent_is_denied() {
         assert!(decision.is_open() && decision.outcome.is_none());
         assert!(decision.moved_by_agent.is_some(), "{}", decision.id);
     }
-    for number in 1..=7 {
+    let answered = hub
+        .read(&DecisionId::local(6))
+        .await
+        .unwrap()
+        .decision
+        .decision;
+    assert_eq!(answered.status, Status::Decided);
+    assert!(
+        answered
+            .outcome
+            .is_some_and(|outcome| outcome.recorded_by_agent.is_some())
+    );
+    for number in [1, 2, 3, 4, 5, 7, 8] {
         let id = DecisionId::local(number);
         held.push(hub.read(&id).await.unwrap().decision.decision);
     }
@@ -1898,9 +1934,10 @@ async fn should_reach_only_the_calls_it_lists_and_none_an_agent_is_denied() {
 }
 
 #[tokio::test]
-async fn should_be_refused_by_the_register_if_it_ever_tried_to_answer() {
-    // The tool has no way to ask. If it had one, the registers would
-    // still refuse: its hub is an agent's device in both stores.
+async fn should_be_refused_by_the_register_if_it_ever_tried_to_answer_without_its_limits() {
+    // The command asks only for a local decision, with its person's words.
+    // If it ever asked for more, the registers would still refuse: its hub
+    // is an agent's device in both stores.
     let world = world();
     world.file(&["--team"], &team_filing("Which host?")).await;
     world
@@ -1910,7 +1947,12 @@ async fn should_be_refused_by_the_register_if_it_ever_tried_to_answer() {
         .service
         .grade(&DecisionId::service(1), "sam", chrono::Utc::now());
     let hub = world.app.hub().await.unwrap();
-    for id in [DecisionId::service(1), DecisionId::local(1)] {
+    for (id, said, code) in [
+        // A team decision, even with words.
+        (DecisionId::service(1), Some("A"), ErrorCode::NotAllowed),
+        // A local one, without.
+        (DecisionId::local(1), None, ErrorCode::InvalidInput),
+    ] {
         let held = hub.read(&id).await.unwrap().decision.decision;
         let error = hub
             .record_outcome(
@@ -1919,6 +1961,8 @@ async fn should_be_refused_by_the_register_if_it_ever_tried_to_answer() {
                     expected_version: held.version,
                     answer: decisions_core::outcome::Answer::option("A".parse().unwrap()),
                     note: None,
+                    person_said: said.map(str::to_owned),
+                    thread: None,
                     trusted_grading: false,
                 },
             )
@@ -1927,8 +1971,7 @@ async fn should_be_refused_by_the_register_if_it_ever_tried_to_answer() {
         let HubError::Api(error) = error else {
             panic!("{error:?}");
         };
-        assert_eq!(error.code, ErrorCode::NotAllowed, "{id}");
-        assert!(error.message.starts_with("An agent's token cannot"), "{id}");
+        assert_eq!(error.code, code, "{id}");
         let after = hub.read(&id).await.unwrap().decision.decision;
         assert_eq!(after.outcome, None);
         assert_ne!(after.status, Status::Decided);

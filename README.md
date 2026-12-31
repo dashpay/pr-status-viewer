@@ -1459,7 +1459,7 @@ runs:
 | `person add <login> [--admin] [--dcg true]` | Puts a GitHub login on the list of people who may sign in. `--dcg true` marks a DCG team member, who reads every restricted decision (`S-`), and `--dcg false` takes the mark away; it works for someone already on the list too |
 | `person remove <login>` | Takes a login off the list, ends their sessions and revokes their devices. The last admin cannot be removed |
 | `person list` | Lists everyone on the list |
-| `device create --login <login> --name <computer> [--agent \| --feed]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one. In that person's name it can also close a decision they decide, and set and move expectations. With `--feed`, a token for another tool that reads the feed and does nothing else; `--login` must be an admin |
+| `device create --login <login> --name <computer> [--agent \| --feed]` | Makes a token for a computer or phone and prints it once. With `--agent`, a token for the `decide` tool: it can file decisions and never answer one the team keeps. In that person's name it can also close a decision they decide, and set and move expectations. With `--feed`, a token for another tool that reads the feed and does nothing else; `--login` must be an admin |
 | `device list` | Lists every device, with its kind (`person`, `agent` or `feed`) and when it was last seen |
 | `device revoke <id>` | Revokes a device's token |
 | `nudge link <login> <member id>` | Links a person's Slack account and turns their nudges on. They get a welcome message there first |
@@ -1694,9 +1694,13 @@ within five minutes.
 
 `decide` is the command line tool that agents (Claude and Codex threads in
 T3 Code) use to put a decision in the register instead of leaving it as
-prose at the end of a reply. It files decisions and describes them. It can
-never answer one: it has no command for that, and it works with an agent
-token, which the service refuses for an answer anyway. It can close one of
+prose at the end of a reply. It files decisions and describes them. It
+never answers one itself. When you told an agent your answer to a decision
+kept on your computer only (`L-3`), it can record that answer with your own
+words (`decide answer`): the answer says an agent recorded it and shows
+what you wrote, and what it starts still waits for you to confirm. A team
+or a restricted decision (`D-`, `S-`) is never an agent's to answer: the
+service refuses its token for those. It can close one of
 your open decisions when you asked for it (`decide withdraw`, `decide
 not-a-decision`, `decide replace`), and move one from this computer to the
 team's register when you asked for that one (`decide move`). It also reads the
@@ -1710,7 +1714,7 @@ in your name (`decide expectation set`) or make a move you authorised
 cargo install --path crates/decide
 
 # On the computer that runs the service: a token for the tool. `--agent`
-# makes a token that can file and close, and never answer.
+# makes a token that can file and close, and never answer a team decision.
 decisions-service device create --login your-github-login --name "decide on my Mac" --agent
 
 # On your computer: the token goes in on standard input, never as an

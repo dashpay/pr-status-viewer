@@ -315,20 +315,58 @@ impl Event {
     /// The decider answered. The actor and time are the outcome's own. An
     /// answer that went with the grading says so in the summary, and has
     /// `detail.trustedGrading: true`.
+    ///
+    /// For an answer an agent recorded for the decider
+    /// ([`Decision::record_outcome_by_agent`]) the line says so, as in
+    /// "Answered: option B, "Use a plain server", recorded by an agent on
+    /// decide on Sam's Mac." The actor is the person with the agent's
+    /// thread, and the device, the thread and the person's own words are
+    /// `detail.recordedByAgent`.
     pub fn decided(id: EventId, decision: &Decision, outcome: &Outcome) -> Self {
+        let answer = outcome.describe(decision);
+        let Some(agent) = &outcome.recorded_by_agent else {
+            return Self::new(
+                id,
+                decision.id.clone(),
+                Actor::person(outcome.decided_by.clone()),
+                outcome.decided_at,
+                EventKind::Decided,
+                format!("Answered: {answer}."),
+            )
+            .with_detail(if outcome.trusted_grading {
+                serde_json::json!({ "note": outcome.note, "trustedGrading": true })
+            } else {
+                serde_json::json!({ "note": outcome.note })
+            });
+        };
+        let mut detail = serde_json::json!({
+            "note": outcome.note,
+            "recordedByAgent": {
+                "computer": agent.computer,
+                "thread": agent.thread,
+                "personSaid": agent.person_said,
+            },
+        });
+        if outcome.trusted_grading
+            && let Some(object) = detail.as_object_mut()
+        {
+            object.insert("trustedGrading".to_owned(), serde_json::json!(true));
+        }
         Self::new(
             id,
             decision.id.clone(),
-            Actor::person(outcome.decided_by.clone()),
+            Actor {
+                login: outcome.decided_by.clone(),
+                thread: agent.thread.clone(),
+            },
             outcome.decided_at,
             EventKind::Decided,
-            format!("Answered: {}.", outcome.describe(decision)),
+            format!(
+                "Answered: {answer}, recorded by an agent{}.",
+                agent.suffix()
+            ),
         )
-        .with_detail(if outcome.trusted_grading {
-            serde_json::json!({ "note": outcome.note, "trustedGrading": true })
-        } else {
-            serde_json::json!({ "note": outcome.note })
-        })
+        .with_detail(detail)
     }
 
     /// The decider confirmed what the answer runs.
@@ -517,6 +555,7 @@ mod tests {
             note: Some("Start small.".to_owned()),
             decided_by: login("sam"),
             decided_at: at(7),
+            recorded_by_agent: None,
             trusted_grading: false,
         };
         let event = Event::decided(id("e2"), &record, &outcome);
@@ -531,6 +570,49 @@ mod tests {
     }
 
     #[test]
+    fn should_say_that_an_agent_recorded_an_answer_and_keep_the_persons_words() {
+        let record = decision(1);
+        let mut outcome = Outcome {
+            answer: Answer::option(option_id("B")),
+            note: None,
+            decided_by: login("sam"),
+            decided_at: at(7),
+            recorded_by_agent: Some(crate::outcome::RecordedByAgent {
+                computer: Some("decide on Sam's Mac".to_owned()),
+                thread: Some(thread("thr_1")),
+                person_said: "D and D".to_owned(),
+            }),
+            trusted_grading: false,
+        };
+        let event = Event::decided(id("e2"), &record, &outcome);
+        assert_eq!(event.kind, EventKind::Decided);
+        assert_eq!(
+            event.summary,
+            "Answered: option B, \"Option B\", recorded by an agent on decide on Sam's Mac."
+        );
+        assert_eq!(event.who, Actor::thread(login("sam"), thread("thr_1")));
+        assert_eq!(
+            event.detail,
+            Some(serde_json::json!({
+                "note": null,
+                "recordedByAgent": {
+                    "computer": "decide on Sam's Mac",
+                    "thread": "thr_1",
+                    "personSaid": "D and D",
+                },
+            }))
+        );
+        // From a call that named no device.
+        if let Some(agent) = outcome.recorded_by_agent.as_mut() {
+            agent.computer = None;
+        }
+        assert_eq!(
+            Event::decided(id("e2"), &record, &outcome).summary,
+            "Answered: option B, \"Option B\", recorded by an agent."
+        );
+    }
+
+    #[test]
     fn should_say_in_the_history_that_an_answer_trusted_the_grading() {
         let record = decision(1);
         let outcome = Outcome {
@@ -538,6 +620,7 @@ mod tests {
             note: None,
             decided_by: login("sam"),
             decided_at: at(7),
+            recorded_by_agent: None,
             trusted_grading: true,
         };
         let event = Event::decided(id("e2"), &record, &outcome);
