@@ -134,8 +134,8 @@ fn should_hand_out_futures_that_can_move_between_threads(hub: &Hub) {
     sendable(hub.read(&id));
     sendable(hub.file(file_request("x", filing_for("sam"))));
     sendable(hub.move_to_team(&id, 1, Visibility::Team));
-    sendable(hub.move_to_team_by_agent(&id, 1, AgentMove::default()));
-    sendable(hub.preview_move_to_team(&id));
+    sendable(hub.move_to_team_by_agent(&id, 1, as_agent()));
+    sendable(hub.preview_move(&id, Visibility::Team));
     sendable(hub.list_jobs(true));
     sendable(hub.list_actions(true));
     sendable(hub.flush());
@@ -2271,6 +2271,7 @@ async fn should_change_nothing_when_a_move_cannot_go_through() {
 
 fn as_agent() -> AgentMove {
     AgentMove {
+        to: Visibility::Team,
         thread: Some(thread("thr_mover")),
         person_said: None,
     }
@@ -2731,18 +2732,58 @@ fn kind_name(kind: DeviceKind) -> &'static str {
 }
 
 #[tokio::test]
+async fn should_move_one_to_its_readers_for_an_agent_without_the_whole_team_seeing_it() {
+    let service = TestService::new(&["sam", "ana"]);
+    let hub = hub_of(&service, "sam", DeviceKind::Agent);
+    let mut filing = kept_local(filing_for("sam"));
+    filing.why_it_matters = "The vulnerability is not public.".to_owned();
+    let held = file(&hub, "finding", filing).await.decision;
+    // For the whole team it needs the person's words. Nothing was sent.
+    service.forget_seen();
+    let stopped = hub
+        .move_to_team_by_agent(&held.id, held.version, as_agent())
+        .await
+        .unwrap_err();
+    assert_eq!(api(stopped.error).code, ErrorCode::InvalidInput);
+    assert!(service.seen().is_empty());
+
+    let restricted = AgentMove {
+        to: Visibility::Restricted,
+        ..as_agent()
+    };
+    let moved = hub
+        .move_to_team_by_agent(&held.id, held.version, restricted)
+        .await
+        .unwrap();
+    assert!(moved.id.says_restricted());
+    let there = moved.decision.unwrap().decision;
+    assert_eq!(there.visibility, Visibility::Restricted);
+    assert!(there.moved_by_agent.is_some());
+    assert!(!is_open_here(&hub, &held.id).await);
+    // Ana is no DCG team member, so to her there is none.
+    let anas = hub_of(&service, "ana", DeviceKind::Person);
+    assert_eq!(
+        api(anas.read(&moved.id).await.unwrap_err()).code,
+        ErrorCode::NotFound
+    );
+}
+
+#[tokio::test]
 async fn should_preview_a_move_without_asking_the_service_anything() {
     let service = TestService::new(&["sam"]);
     let hub = hub_of(&service, "sam", DeviceKind::Agent);
     let local = local_with_everything(&service, &hub).await;
     service.forget_seen();
-    let (held, preview) = hub.preview_move_to_team(&local.decision.id).await.unwrap();
+    let (held, preview) = hub
+        .preview_move(&local.decision.id, Visibility::Team)
+        .await
+        .unwrap();
     assert_eq!(held, local.decision);
     assert_eq!(preview.filing, team_filing(&held));
     assert!(service.seen().is_empty());
     // For either kind of readers, and never for this computer.
     for to in [Visibility::Team, Visibility::Restricted] {
-        let preview = hub.preview_move(&held.id, to).await.unwrap();
+        let (_, preview) = hub.preview_move(&held.id, to).await.unwrap();
         assert_eq!(preview.filing, service_filing(&held, to));
     }
     assert_eq!(
@@ -2766,7 +2807,7 @@ async fn should_preview_a_move_without_asking_the_service_anything() {
     filed.visibility = preview.filing.visibility;
     assert_eq!(filed, preview.filing);
     let error = api(hub
-        .preview_move_to_team(&DecisionId::service(1))
+        .preview_move(&DecisionId::service(1), Visibility::Team)
         .await
         .unwrap_err());
     assert_eq!(error.code, ErrorCode::InvalidTransition);

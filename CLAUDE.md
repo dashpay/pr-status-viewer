@@ -974,8 +974,10 @@ owns:
   holds both registers asks core first. `check_move_by_agent` is the whole
   limit: only a decision its own person decides, only an open one without an
   answer, only at the version that was read, and, when `security_signs`
-  finds wording that suggests something not public, only with the person's
-  own words that name that decision (`personSaid`). The list of words
+  finds wording that suggests something not public and the whole team is to
+  read it, only with the person's own words that name that decision
+  (`personSaid`). To restricted it needs no such words: that is where such a
+  thing belongs, and agents file there by default. The list of words
   (`SIGNS`) is wide on purpose and finds only words: say nowhere that it
   finds every case. The words a person said stay on the computer
   (`moved_reason`), never in the team's register. `texts` lists every text a
@@ -988,8 +990,12 @@ owns:
   thread) when `FileDecisionRequest::moved` is set and an agent's device
   makes the call; it is left out of the JSON otherwise, and a person's move
   sets none. Moving never asks for a grading. An agent moves one to the whole
-  team and nowhere else: do not add another destination, the way back, or a
-  way to move all of them for an agent without a decision of its own.
+  team or to a restricted decision's readers (the owner's choice of
+  2027-01-01), as its person said, and nowhere else: do not add another
+  destination, the way back, or a way to move all of them for an agent without
+  a decision of its own. A move that finds the copy an earlier try filed for
+  the other readers leaves it so and says it (`otherReaders`): changing who
+  can read one in the register is the person's.
 - **Moving by a person** (`moving.rs`, decided by the owner on 2026-12-27:
   the app changes a decision's type, whichever it is): a local one goes to
   the team's register for the whole team or as a restricted one
@@ -1549,8 +1555,7 @@ Rules that must not be broken:
   `decisions_move_preview`) are `moving.rs`: `App::move_decisions` and
   `App::preview_moves`. Each decision is named by its id and the version
   that was read (`L-3@2`); there is no "all" and no filter, and `--to` is
-  required, with `team` its one value, so that another place can be added
-  without changing a command written today. The hub is asked for one at a
+  required, `team` or `restricted` (`Destination`), with no default. The hub is asked for one at a
   time, and each has a result of its own: `moved`, `alreadyMoved`,
   `notMoved`, `noAnswer`, `notFinished` or `notTried` (after the service
   stopped answering). A command that did part of it is a `Failure` with a
@@ -1560,8 +1565,8 @@ Rules that must not be broken:
   rule in `agent/rules/` and the tools' descriptions say: only when the
   person asked for that decision to be moved, never on the agent's own
   judgment, after reading the full text; and one that holds, or may hold, a
-  security finding that is not public only after the person confirmed that
-  one by name. Keep all of them saying it.
+  security finding that is not public goes to the whole team only after the
+  person confirmed that one by name. Keep all of them saying it.
 - **Agents can set and move expectations.** `expectation set`
   (`expectations_set`, `App::set_expectation`) sends one `fileExpectation`
   with the thread and a key made from the thread, party, day and words

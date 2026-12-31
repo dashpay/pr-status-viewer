@@ -592,11 +592,11 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 - Closing is final, for an agent as for you. Whoever waits on the decision is told nothing: no thread is messaged, nothing is commented on GitHub and no Slack message goes out. A grading that was asked for is cancelled.
 - There is no limit on how many an agent closes in a day.
 
-**An agent can move a decision from this Mac to the team register, when you asked for that one.** Name the decisions (`L-3`), and a thread that works for you can move them (`decide move`). Everyone on the team can read them then, and it cannot be taken back.
+**An agent can move a decision from this Mac to the team register, when you asked for that one.** Name the decisions (`L-3`) and say who can read them from then on, everyone on the team or only a restricted decision's readers, and a thread that works for you can move them (`decide move`). It cannot be taken back.
 
 - It can move only a decision that is yours to answer and still open, and only at the version it read. You name each one: there is no "all".
-- When the wording suggests something that is not public, such as a security finding, the move is refused until the agent gives your own words that name that decision. They are kept on the decision on this Mac, so you can check them, and are not sent to the team. The check looks for words. It does not find every case, so agents are told to read the full text and to ask you.
-- The question, the options, the picks and the links go along. The gradings, the history, an importance you set by hand and links to local or restricted decisions stay here. No grading is asked for.
+- When the wording suggests something that is not public, such as a security finding, a move to the whole team is refused until the agent gives your own words that name that decision. They are kept on the decision on this Mac, so you can check them, and are not sent to the team. The check looks for words. It does not find every case, so agents are told to read the full text and to ask you.
+- The question, the options, the picks and the links go along. The gradings, the history, an importance you set by hand and links to local decisions stay here, and so do links to restricted ones when the whole team is to read it. No grading is asked for.
 - The one on this Mac is closed as replaced by the new one. The new one says **Moved here by an agent** on its page, with the device and the thread, and so does its history.
 
 The decisions service also serves these screens as a web page for teammates who do not run PR Status (`npm run build:decisions-web`, see Development).
@@ -1788,7 +1788,7 @@ document, also for an error (`{"error": {...}}`).
 | `withdraw` | Takes back a decision that no longer matters, in your name, at the version it read and with a reason. It must be yours to answer and still open. It cannot be opened again | `decide withdraw D-12 --version 3 --reason "The release shipped without it."` |
 | `not-a-decision` | Closes a choice that did not need you, with the same limits. The reason guides agents and the sweep | `decide not-a-decision D-12 --version 3 --reason "The thread could name it itself."` |
 | `replace` | Says that the decision `--by` names took this one's place, with the same limits. `--by` stays as it is | `decide replace D-12 --by D-15 --version 3 --reason "D-15 asks the same with newer facts."` |
-| `move` | Moves decisions you named from this computer to the team's register, each at the version it read. They must be yours to answer and still open. It cannot be taken back. `--preview` sends nothing and shows the exact text the team would read | `decide move L-3@2 L-4@1 --to team` |
+| `move` | Moves decisions you named from this computer to the team's register, each at the version it read. They must be yours to answer and still open. `--to` says who can read them: `team` or `restricted`. It cannot be taken back. `--preview` sends nothing and shows the exact text others would read | `decide move L-3@2 L-4@1 --to restricted` |
 | `draft` | Puts a decision found in prose into the inbox, to confirm or dismiss | `decide draft --thread thr_9 --quote "Should we ship it as it is?" --file draft.json` |
 | `regrade` | Asks for the decision to be graded, the first time or again. It stays with its decider meanwhile | `decide regrade D-12 --reason "The pull request has new commits."` |
 | `gradings` | Lists the gradings asked for that wait for a computer of yours, failed, or run on one now | `decide gradings` |
@@ -1854,11 +1854,15 @@ move L-3@2 L-4@1 --to team` moves each one named, at the version given.
   `error`.
 - Making the same move again is safe. It files nothing twice, and it
   finishes a move that stopped between the two registers.
-- One that may hold something not public needs `--person-said
+- One that may hold something not public and goes to the whole team needs `--person-said
   L-3="<what you wrote>"`, in words of yours that name `L-3`.
 - When the service cannot be reached nothing is queued and nothing
   changes.
-- `--to` names where they go. `team` is the only place today.
+- `--to` names who can read them there: `team` (`D-7`) is everyone on the
+  team, `restricted` (`S-7`) only DCG team members, the decider and whoever
+  filed it. When an earlier move that stopped half way had filed one for the
+  other readers, it stays so and the result warns of it: only you can change
+  who can read it, in PR Status.
 
 The MCP server offers the same as tools: `decisions_find`,
 `decisions_file`, `decisions_read`, `decisions_list`, `decisions_update`,

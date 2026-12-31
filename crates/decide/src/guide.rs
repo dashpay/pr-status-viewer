@@ -71,8 +71,9 @@ Who can read it
 - Team (--team, D-12): everyone on the team, and the answer is posted on the
   issues and pull requests it names. Only when that is clearly fine.
 - Local (--local, L-3): this computer only. For something trivial, or when
-  the tool has no team service. It moves to the team only when the person
-  asks for that one to be moved (see \"Moving one to the team\").
+  the tool has no team service. It moves to the team's register only when
+  the person asks for that one to be moved (see \"Moving one off this
+  computer\").
 - Never name or quote a restricted or a local one in a pull request, an
   issue, a commit, a team decision, a question or an expectation.
 
@@ -111,16 +112,19 @@ Closing a decision
 - On version_conflict read again: it may be one to keep now. Put the line
   the tool prints for each one in your last message.
 
-Moving one to the team
+Moving one off this computer
 - Move a decision only when your person asked for that decision to be moved.
-  Never on your own judgment, and never one they did not name. Everyone on
-  the team can read it then, and it cannot be taken back.
+  Never on your own judgment, and never one they did not name. It cannot be
+  taken back.
+- They say who can read it from then on: --to team is everyone on the team,
+  --to restricted only DCG team members, its decider and whoever filed it.
+  When they did not say which, ask.
 - It must be theirs to decide and still open. Read the full text first. This
-  sends nothing, and shows what the team would read and what stays behind:
+  sends nothing, and shows what others would read and what stays behind:
   decide move L-3 --to team --preview
 - If it holds a security finding that is not public, or may, say so to your
-  person, and move it only after they confirm that one by name. The preview
-  points at some wording. It does not find every case.
+  person, and move it to the team only after they confirm that one by name.
+  The preview points at some wording. It does not find every case.
 - Then move it at the version you read. Name each one, there is no \"all\":
   decide move L-3@2 L-4@1 --to team
   One that may not be public needs what your person wrote about it. Copy it,
@@ -364,6 +368,8 @@ mod tests {
             "Read the full text first",
             "decide move L-3 --to team --preview",
             "decide move L-3@2 L-4@1 --to team",
+            "--to restricted only DCG team members",
+            "When they did not say which, ask",
             "a security finding that is not public",
             "only after they confirm that one by name",
             "It does not find every case",

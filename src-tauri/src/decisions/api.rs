@@ -298,7 +298,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         if !self.desktop {
             return Err(refusal(ErrorCode::NotAllowed, MSG_DESKTOP_ONLY_MOVE));
         }
-        let preview = self.hub().await?.preview_move(&id, to).await.map_err(api)?;
+        let (_, preview) = self.hub().await?.preview_move(&id, to).await.map_err(api)?;
         Ok(preview.into())
     }
 
