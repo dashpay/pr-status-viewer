@@ -36,7 +36,9 @@ use parse::{
     OpenRow, PrThreads, QueryCost, RateHeaders, RepoAccess, RepoData, SelfReviewCheckData,
     SquashMergeData, ThreadsData, ViewerData,
 };
-use types::{GhAccount, GhMergeCheck, GhPrAuthor, GhProject, GhPullRequest, GhSelfReviewCheck};
+use types::{
+    GhAccount, GhFinding, GhMergeCheck, GhPrAuthor, GhProject, GhPullRequest, GhSelfReviewCheck,
+};
 
 /// Default GraphQL endpoint.
 pub const GRAPHQL_URL: &str = "https://api.github.com/graphql";
@@ -254,7 +256,9 @@ impl GitHubClient {
     }
 
     /// A fresh look at one PR: everything that decides whether it can be
-    /// squash-merged now, with every review thread counted.
+    /// squash-merged now, with every review thread counted and, when one is
+    /// unresolved, the reviewers' last findings read afresh. Fails when those
+    /// cannot be read, so that a failed read never passes for no findings.
     pub async fn merge_check(&self, repo: &str, number: u64) -> AppResult<GhMergeCheck> {
         let (owner, name) = split_repo(repo)?;
         let vars = json!({ "owner": owner, "name": name, "number": number });
@@ -262,14 +266,38 @@ impl GitHubClient {
             .query(MERGE_CHECK_QUERY, vars)
             .await
             .map_err(|f| not_found_for(f, repo))?;
-        let (mut check, threads) = parse::parse_merge_check(resp, repo, number)?;
+        let (mut check, mut threads) = parse::parse_merge_check(resp, repo, number)?;
         if threads.after.is_some() {
-            self.finish_threads(threads)
-                .await?
-                .count
-                .apply(&mut check.facts);
+            threads = self.finish_threads(threads).await?;
+            threads.count.apply(&mut check.facts);
+        }
+        if check.is_open && check.facts.unresolved_threads > 0 {
+            check.findings = self.fresh_findings(&threads).await?;
         }
         Ok(check)
+    }
+
+    /// The findings of the last rounds on one PR, read now (never from the
+    /// cache), with the resolved flags in `threads`.
+    async fn fresh_findings(&self, threads: &PrThreads) -> AppResult<Vec<GhFinding>> {
+        let job = FindingsJob::new(threads.number, &threads.node_id, threads.count.threads())
+            .map(FindingsJob::findings_only);
+        let read = match job {
+            Some(job) => self.read_findings(vec![job]).await.pop(),
+            None => None,
+        };
+        match read {
+            Some((_, Ok(reading))) => Ok(finding_cache::combine(
+                &threads.threads,
+                &reading.found.findings,
+            )),
+            Some((_, Err(why))) => Err(AppError::Other(format!(
+                "The review findings could not be read: {why}"
+            ))),
+            None => Err(AppError::Other(
+                "The review findings could not be read.".into(),
+            )),
+        }
     }
 
     /// Squash-merges a PR with GitHub's `mergePullRequest`. GitHub refuses
@@ -923,6 +951,79 @@ mod tests {
             asked
         });
         (url, task)
+    }
+
+    /// GitHub's answer to the merge check of o/r#7, with one review thread.
+    fn merge_check_answer(resolved: bool) -> String {
+        json!({"data": {"repository": {
+            "squashMergeAllowed": true,
+            "viewerPermission": "WRITE",
+            "pullRequest": {
+                "number": 7, "state": "OPEN", "isDraft": false, "headRefOid": "abc",
+                "viewerMergeHeadlineText": "PR 7 (#7)",
+                "id": "PR_7", "baseRefName": "main", "mergeable": "MERGEABLE",
+                "mergeStateStatus": "BLOCKED", "isMergeQueueEnabled": false,
+                "reviewThreads": {
+                    "totalCount": 1,
+                    "pageInfo": {"hasNextPage": false, "endCursor": null},
+                    "nodes": [{"id": "T1", "isResolved": resolved}]
+                }
+            }
+        }}})
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn a_merge_check_reads_the_findings_of_unresolved_threads_afresh() {
+        let findings = json!({"data": {"p0": {
+            "number": 7,
+            "bot": {"totalCount": 1, "nodes": [{
+                "databaseId": 1, "submittedAt": "2026-11-21T10:00:00Z",
+                "commit": {"oid": "abc"}, "body": "<!-- thepastaclaw-review v1 -->\n## Review"
+            }]},
+            "rabbit": {"nodes": []},
+            "reviewThreads": {
+                "pageInfo": {"hasNextPage": false, "endCursor": null},
+                "nodes": [{"id": "T1", "comments": {"nodes": [{
+                    "databaseId": 10, "author": {"login": "thepastaclaw"},
+                    "pullRequestReview": {"databaseId": 1},
+                    "body": "<!-- thepastaclaw-review v1 finding=ab12 dedupe=1 -->\n**🔴 Blocking: x**"
+                }]}}]
+            }
+        }}})
+        .to_string();
+        let (url, server) = serve(vec![merge_check_answer(false), findings]).await;
+        let client = GitHubClient::with_endpoint("t".into(), &url).unwrap();
+        let check = client.merge_check("o/r", 7).await.unwrap();
+        assert_eq!(
+            check.findings,
+            vec![GhFinding {
+                reviewer: types::GhFindingReviewer::ReviewBot,
+                severity: types::GhSeverity::Blocking,
+                status: types::GhFindingStatus::Stands,
+                thread_resolved: false,
+            }]
+        );
+        assert_eq!(server.await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_merge_check_with_every_thread_resolved_asks_once() {
+        let (url, server) = serve(vec![merge_check_answer(true)]).await;
+        let client = GitHubClient::with_endpoint("t".into(), &url).unwrap();
+        let check = client.merge_check("o/r", 7).await.unwrap();
+        assert!(check.findings.is_empty());
+        assert_eq!(server.await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_merge_check_fails_when_the_findings_cannot_be_read() {
+        let nothing = r#"{"data":{"p0":null}}"#.to_owned();
+        let (url, server) = serve(vec![merge_check_answer(false), nothing]).await;
+        let client = GitHubClient::with_endpoint("t".into(), &url).unwrap();
+        let e = client.merge_check("o/r", 7).await.unwrap_err().to_string();
+        assert!(e.contains("review findings could not be read"), "{e}");
+        assert_eq!(server.await.unwrap().len(), 2);
     }
 
     #[test]

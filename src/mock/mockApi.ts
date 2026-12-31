@@ -413,6 +413,7 @@ export function createMockApi(options: MockApiOptions = {}): Api {
         baseBranch: pr.baseBranch,
         commitTitle: `${pr.title} (#${pr.number})`,
         unresolvedThreads: pr.unresolvedThreads,
+        warnings: pr.merge.ready ? githubWarnings(pr) : [],
         merge: pr.merge,
       };
     },
@@ -651,6 +652,20 @@ export function createMockApi(options: MockApiOptions = {}): Api {
 }
 
 /** A sentence for a remote state set with `?t3Remote=` in a browser. */
+/** What GitHub might still object to about a PR that can be merged, in the backend's words. */
+function githubWarnings(pr: PullRequest): string[] {
+  const out: string[] = [];
+  const n = pr.unresolvedThreads;
+  if (n > 0) out.push(`${n} ${n === 1 ? "comment is" : "comments are"} not resolved.`);
+  if (pr.ci !== "passing" || pr.reviewDecision === "reviewRequired") {
+    out.push(
+      "GitHub's branch rules are not met: a required check or review is missing. " +
+        "Merging goes past them if your account may; otherwise GitHub refuses.",
+    );
+  }
+  return out;
+}
+
 function remoteMessage(state: string): string | null {
   switch (state) {
     case "signInNeeded":

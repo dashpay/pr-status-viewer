@@ -62,9 +62,10 @@ export interface Api {
   mergeCheck(id: string): Promise<MergeCheck>;
   /**
    * Squash-merges the PR. The backend re-checks everything first and refuses
-   * (rejecting with a readable message) if any review thread is unresolved,
-   * GitHub would not allow the merge, or the head commit is no longer
-   * `expectedHeadSha`. Irreversible: only call it after the user confirms.
+   * (rejecting with a readable message) if the review bot holds a blocker or a
+   * suggestion, the PR cannot be merged (a draft, conflicts), or the head
+   * commit is no longer `expectedHeadSha`. CI does not stop it; GitHub's own
+   * refusal is passed on. Irreversible: only call it after the user confirms.
    */
   squashMerge(id: string, expectedHeadSha: string): Promise<void>;
   /**

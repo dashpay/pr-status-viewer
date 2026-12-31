@@ -912,6 +912,8 @@ pub(crate) fn parse_merge_check(
             is_open: pr.state == "OPEN",
             commit_title: pr.viewer_merge_headline_text.unwrap_or_default(),
             facts,
+            // The client reads them next, when a thread is unresolved.
+            findings: Vec::new(),
         },
         threads,
     ))

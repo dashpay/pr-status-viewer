@@ -88,14 +88,20 @@ Swift the app needs is a package under `src-tauri/ios/`, built and linked by
 `build.rs`, so regenerating the Xcode project never drops it.
 
 Squash merge: `merge/readiness.rs` is the one place that decides whether a PR
-can be merged (every review thread resolved, and GitHub would allow it). It
-also owns `has_conflicts` (mergeable CONFLICTING or state DIRTY), which feeds
+can be merged: the review bot holds no blocker or suggestion of its last round
+(standing or disputed, in an unresolved thread), and nothing makes a merge
+impossible (no write access, a draft, conflicts, a merge queue). CI, branch
+rules (GitHub's BLOCKED and BEHIND), other people's threads and a merge state
+GitHub has not worked out never stop it: they are `MergeCheck::warnings` in the
+confirmation, and GitHub has the last word. Do not make CI a condition again.
+It also owns `has_conflicts` (mergeable CONFLICTING or state DIRTY), which feeds
 both its "Merge conflicts" rule and `PullRequest::has_conflicts`, the row's
 conflict icon; the flag is set whatever rule comes first. The
 `squash_merge` command never trusts the snapshot or the UI: it fetches a fresh
-check, refuses if the head moved or the PR is not ready, and only then calls
-the mutation. Never run that mutation against GitHub from tests, examples or
-scripts; it is exercised on fakes only.
+check (with the findings read afresh, not from the cache, when a thread is
+unresolved; a failed read refuses), refuses if the head moved or the PR is not
+ready, and only then calls the mutation. Never run that mutation against
+GitHub from tests, examples or scripts; it is exercised on fakes only.
 
 Self-review: the gate's controller (dashpay/stale_prs_are_bad) accepts a
 comment that is exactly `/self-reviewed <40-hex head sha>` from the PR's author

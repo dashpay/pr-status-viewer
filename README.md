@@ -270,22 +270,32 @@ as a guide.
 
 ## Squash and merge
 
-Each pull request's detail has a "Squash and merge" button. It is enabled only
-when every review comment thread on the pull request is resolved and GitHub
-itself would allow you to squash-merge it. Otherwise it is disabled and says
-why: unresolved comments, merge conflicts, a branch rule that is not met, a
-draft, and so on.
+Each pull request's detail has a "Squash and merge" button. It is available
+whenever PastaClaw has no open blocker or suggestion on the pull request. CI
+never holds it back, and neither does a missing review, a comment by anyone
+else or a branch that is behind.
+
+A finding is open while its thread is unresolved and PastaClaw has not marked
+it resolved, withdrawn, no longer applying or deferred. Nitpicks do not count.
+
+The button is disabled, and says why, only for an open finding or when a merge
+is not possible: a draft, merge conflicts, a repository that does not allow
+squash merges or that uses a merge queue. It is hidden when you have no write
+access.
 
 - Clicking it opens a confirmation that asks GitHub again and shows the
   branch it merges into and the squash commit title. Nothing merges until you
   confirm there.
-- When you confirm, the app checks once more and refuses if a thread has been
-  reopened or new commits have been pushed since the confirmation opened.
-- The app never bypasses branch protection, even if your account could.
+- The confirmation lists what speaks against merging: CI that fails or still
+  runs, PastaClaw not having approved, changes a person requested, comments
+  not resolved, and branch rules that are not met.
+- **Merging goes past branch rules your account may go past,** such as a
+  required check when you are an administrator. For anyone else GitHub refuses
+  the merge, and the confirmation shows GitHub's reason.
+- When you confirm, the app checks once more and refuses if PastaClaw has a new
+  open finding or new commits have been pushed since the confirmation opened.
 - "Comments" means review threads. Top-level comments on a pull request
   cannot be resolved on GitHub, so they are not counted.
-- A pull request with only optional checks failing can be merged, as on
-  GitHub; the confirmation warns you.
 - Merging cannot be undone from the app.
 
 ## Posting the self-review
