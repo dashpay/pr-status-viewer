@@ -292,11 +292,17 @@ pub struct FeedItem {
     /// than a person. `to` is then who answers for that team.
     pub team: Option<TeamName>,
     /// Whose move it is now, when it waits on someone's answer: a decision
-    /// in `needsYou` waits on its decider; a question or an expectation on
+    /// in `needsYou` waits on its decider, or, when colleagues decide it
+    /// too, on whichever of them has to act (`alsoWaitsOn` names the
+    /// others); a question or an expectation on
     /// whichever of the two has to reply. `null` when it waits on nobody's
     /// answer: a decision still being graded or deferred, an agreed
     /// expectation (it waits on the work, by `to`), or anything closed.
     pub waits_on: Option<Login>,
+    /// Who else it waits on, for a decision that several people take
+    /// together: everyone but `waitsOn` whose choice, agreement or final
+    /// word is missing. Empty for every other item.
+    pub also_waits_on: Vec<Login>,
     /// Since when it has waited on `waitsOn`, for a question or an
     /// expectation. `null` for a decision and when it waits on nobody.
     pub waiting_since: Option<DateTime<Utc>>,
@@ -703,6 +709,8 @@ fn of_decision(
             },
         });
     let kind = decision.status.kind();
+    // The decider comes first when it waits on them.
+    let waiting = decision.waits_on();
     FeedItem {
         id: RecordId::Decision(decision.id.clone()),
         kind: FeedKind::Decision,
@@ -714,7 +722,8 @@ fn of_decision(
         from: decision.filed_by.login.clone(),
         to: decision.decider.clone(),
         team: None,
-        waits_on: decision.waits_on().cloned(),
+        waits_on: waiting.first().map(|who| (*who).clone()),
+        also_waits_on: waiting.iter().skip(1).map(|who| (*who).clone()).collect(),
         waiting_since: None,
         due_on: decision.due_at.map(|due| due.date_naive()),
         late: open && decision.due_at.is_some_and(|due| due < now),
@@ -765,6 +774,7 @@ fn of_question(question: &Question, epics: &[Epic], now: DateTime<Utc>) -> FeedI
         team: question.asked_of.team().cloned(),
         waiting_since: waits_on.as_ref().map(|_| question.waiting_since()),
         waits_on,
+        also_waits_on: Vec::new(),
         due_on: None,
         late: false,
         answer_overdue: question.response_overdue(now),
@@ -819,6 +829,7 @@ fn of_expectation(
         team: expectation.expected_of.team().cloned(),
         waiting_since: waits_on.as_ref().map(|_| expectation.waiting_since()),
         waits_on,
+        also_waits_on: Vec::new(),
         due_on: Some(expectation.due),
         late: standing == Standing::Late,
         answer_overdue: expectation.response_overdue(now),

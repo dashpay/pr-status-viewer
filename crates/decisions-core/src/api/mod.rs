@@ -34,11 +34,12 @@ pub use access::{
 };
 pub use decisions::{
     AddLinkRequest, AddLinkResponse, AddOptionRequest, CancelGradingRequest, ChangeTypeRequest,
-    DecisionResponse, DecisionView, DeferRequest, EditOptionRequest, FileDecisionRequest,
-    FileDecisionResponse, FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListOrder,
-    NotADecisionRequest, OptionLetter, PlanResponse, PreviewPlanRequest, RecordOutcomeRequest,
-    RecordOutcomeResponse, RegradeRequest, RegradeResponse, ReplaceRequest, ResumeRequest,
-    StatusFilter, SubmitGradingRequest, UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+    DecideTogetherRequest, DecideTogetherResponse, DecisionResponse, DecisionView, DeferRequest,
+    EditOptionRequest, FileDecisionRequest, FileDecisionResponse, FindDecisionsQuery,
+    FindDecisionsResponse, ListDecisionsQuery, ListOrder, NotADecisionRequest, OptionLetter,
+    PlanResponse, PreviewPlanRequest, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest,
+    RegradeResponse, ReplaceRequest, ResumeRequest, StatusFilter, SubmitGradingRequest,
+    TogetherView, UpdateDecisionRequest, VersionQuery, WithdrawRequest,
 };
 pub use error::{ApiError, ErrorCode};
 pub use expectations::{

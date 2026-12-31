@@ -802,8 +802,9 @@ mod tests {
     #[test]
     fn should_agree_with_serde_on_the_fields_of_a_decision() {
         let schema = decision_schema();
-        // Every field is written for one an agent moved and closed; any
-        // other leaves out the marks and nothing else.
+        // Every field is written for one that colleagues are involved in and
+        // that an agent moved and closed; any other leaves those out and
+        // nothing else.
         let mut held = graded(decision(1));
         let by_a_person = keys_of(&serde_json::to_value(&held).unwrap());
         held.closed_by_agent = Some(crate::decision::ClosedByAgent {
@@ -816,13 +817,21 @@ mod tests {
             computer: Some("decide on Sam's Mac".to_owned()),
             thread: None,
         });
+        held.grading.as_mut().unwrap().asked_at = Some(crate::testing::at(5));
+        held.together = Some(crate::together::Together {
+            colleagues: Vec::new(),
+            choices: Vec::new(),
+            override_asked: None,
+            text_changed_at: None,
+        });
         let record = serde_json::to_value(held).unwrap();
         assert_eq!(
             keys_of(&record),
             property_names(schema.as_object().unwrap())
         );
         let mut without_the_marks = keys_of(&record);
-        without_the_marks.retain(|key| key != "closedByAgent" && key != "movedByAgent");
+        without_the_marks
+            .retain(|key| key != "closedByAgent" && key != "movedByAgent" && key != "together");
         assert_eq!(by_a_person, without_the_marks);
         assert_eq!(
             keys_of(&record["movedByAgent"]),

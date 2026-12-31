@@ -22,6 +22,13 @@ pub const MAX_POINT_CHARS: usize = 500;
 pub const MAX_REASON_CHARS: usize = 2_000;
 /// Longest note on an outcome, and longest free answer.
 pub const MAX_NOTE_CHARS: usize = 4_000;
+/// Most colleagues involved in one decision.
+pub const MAX_COLLEAGUES: usize = 10;
+/// How many people of the override group have to agree before a deadlock
+/// is overridden ([`crate::together`]). Whoever asks is not one of them.
+pub const OVERRIDE_NEEDS: u8 = 1;
+/// The same when the override goes against the CTO's choice.
+pub const OVERRIDE_NEEDS_FOR_CTO: u8 = 3;
 /// Most links on one decision.
 pub const MAX_LINKS: usize = 100;
 /// Most decisions one decision must agree with.

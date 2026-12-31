@@ -18,16 +18,17 @@ use decisions_core::api::{
     AddCommentRequest, AddLinkRequest, AddLinkResponse, AddOptionRequest, AddPersonRequest,
     ApiError, CancelGradingRequest, ChangeTypeRequest, CommentResponse, ConfirmDraftRequest,
     ConfirmDraftResponse, ConfirmPlanRequest, CreateDeviceRequest, CreateDeviceResponse,
-    DecisionResponse, DecisionView, DeferRequest, DevicesResponse, DismissDraftRequest,
-    DraftResponse, EditOptionRequest, Empty, ErrorCode, ExpectationResponse, ExpectationView,
-    FileDecisionRequest, FileDecisionResponse, FileExpectationRequest, FileExpectationResponse,
-    FileQuestionRequest, FileQuestionResponse, FindDecisionsQuery, FindDecisionsResponse,
-    ListDecisionsQuery, ListDevicesQuery, ListDraftsQuery, ListExpectationsQuery,
-    ListQuestionsQuery, LogEntry, MeResponse, MoveExpectationRequest, MoveQuestionRequest,
-    NotADecisionRequest, Page, PeopleResponse, PersonResponse, PlanResponse, PreviewPlanRequest,
-    PutTeamRequest, QuestionResponse, QuestionView, RecordOutcomeRequest, RecordOutcomeResponse,
-    RegradeRequest, RegradeResponse, ReplaceRequest, ResumeRequest, TeamResponse, TeamsResponse,
-    UpdateDecisionRequest, VersionQuery, WithdrawRequest,
+    DecideTogetherRequest, DecideTogetherResponse, DecisionResponse, DecisionView, DeferRequest,
+    DevicesResponse, DismissDraftRequest, DraftResponse, EditOptionRequest, Empty, ErrorCode,
+    ExpectationResponse, ExpectationView, FileDecisionRequest, FileDecisionResponse,
+    FileExpectationRequest, FileExpectationResponse, FileQuestionRequest, FileQuestionResponse,
+    FindDecisionsQuery, FindDecisionsResponse, ListDecisionsQuery, ListDevicesQuery,
+    ListDraftsQuery, ListExpectationsQuery, ListQuestionsQuery, LogEntry, MeResponse,
+    MoveExpectationRequest, MoveQuestionRequest, NotADecisionRequest, Page, PeopleResponse,
+    PersonResponse, PlanResponse, PreviewPlanRequest, PutTeamRequest, QuestionResponse,
+    QuestionView, RecordOutcomeRequest, RecordOutcomeResponse, RegradeRequest, RegradeResponse,
+    ReplaceRequest, ResumeRequest, TeamResponse, TeamsResponse, UpdateDecisionRequest,
+    VersionQuery, WithdrawRequest,
 };
 use decisions_core::api::{
     AskRoadmapRunRequest, AskRoadmapRunResponse, ListRoadmapRunsQuery, QaCoverageQuery,
@@ -298,6 +299,19 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
             .map_err(api)
     }
 
+    /// One step of deciding with colleagues: the team's service only.
+    pub async fn decide_together(
+        &self,
+        id: DecisionId,
+        request: DecideTogetherRequest,
+    ) -> Result<DecideTogetherResponse, ApiError> {
+        self.hub()
+            .await?
+            .decide_together(&id, request)
+            .await
+            .map_err(api)
+    }
+
     /// The actions of a decision with why the runner on this computer holds
     /// one back, when it does. Only an action that could run now has a
     /// reason: one that is running, done or not confirmed is not waiting.
@@ -333,7 +347,8 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
     /// plan that is confirmed already and has failed actions, is the retry:
     /// the register already lets a failed action be taken again, so what is
     /// left to do is on this computer, where the runner forgets that it
-    /// gave up on them. Only the decider may, at the version they saw.
+    /// gave up on them. Only the decider may, and a colleague who decided
+    /// with them, at the version they saw.
     pub async fn confirm_plan(
         &self,
         id: DecisionId,
@@ -387,7 +402,7 @@ impl<A: AppSide, B: HubBuilder> Decisions<A, B> {
         decision
             .check_version(request.expected_version)
             .map_err(ApiError::from)?;
-        if !decision.is_decider(hub.login()) {
+        if !decision.is_party(hub.login()) {
             return Err(refusal(
                 ErrorCode::NotTheDecider,
                 format!("Only the decider, {}, may do this.", decision.decider),

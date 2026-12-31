@@ -223,6 +223,7 @@ fn example_decision() -> Decision {
         status: Status::NeedsYou,
         closed_by_agent: None,
         moved_by_agent: None,
+        together: None,
         outcome: None,
         grading: Some(Grading {
             report: example_report(),
@@ -232,6 +233,7 @@ fn example_decision() -> Decision {
             thread: thread("thr_grade_41"),
             graded_at: at(-20),
             graded_by: None,
+            asked_at: None,
         }),
         version: 4,
         created_at: at(-90),

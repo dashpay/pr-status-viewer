@@ -217,7 +217,12 @@ impl TestService {
             Register::new(store, StoreKind::Service).unwrap_or_else(|error| panic!("{error}"));
         for name in people {
             register
-                .operator_add_person(&login(name), false, None, Utc::now())
+                .operator_add_person(
+                    &login(name),
+                    false,
+                    decisions_register::Marks::default(),
+                    Utc::now(),
+                )
                 .unwrap_or_else(|error| panic!("{error}"));
         }
         let state = Arc::new(AppState::new(register, options));

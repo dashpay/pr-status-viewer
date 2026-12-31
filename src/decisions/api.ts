@@ -57,6 +57,8 @@ import type {
   DecisionActionsResponse,
   DecisionId,
   DecisionResponse,
+  DecideTogetherRequest,
+  DecideTogetherResponse,
   DecisionView,
   DecisionsChange,
   DecisionsConnection,
@@ -190,6 +192,7 @@ export interface TauriContract {
   decisions_remove_link: { args: { id: DecisionId; link: LinkId; query: VersionQuery }; result: DecisionResponse };
   decisions_preview_plan: { args: { id: DecisionId; request: PreviewPlanRequest }; result: PlanResponse };
   decisions_record_outcome: { args: { id: DecisionId; request: RecordOutcomeRequest }; result: RecordOutcomeResponse };
+  decisions_decide_together: { args: { id: DecisionId; request: DecideTogetherRequest }; result: DecideTogetherResponse };
   decisions_confirm_plan: { args: { id: DecisionId; request: ConfirmPlanRequest }; result: DecisionActionsResponse };
   decisions_actions: { args: { id: DecisionId }; result: DecisionActionsResponse };
   decisions_defer: { args: { id: DecisionId; request: DeferRequest }; result: DecisionResponse };
@@ -366,6 +369,12 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   decisions_record_outcome: {
     method: "recordOutcome",
     when: "\"Record this answer\" in the deciding sheet. Core's `recordOutcome`. Nothing runs yet: the actions await confirmation.",
+    errors: DECIDER,
+    definedBy: "core",
+  },
+  decisions_decide_together: {
+    method: "decideTogether",
+    when: "The section \"Deciding together\" of a decision's page, and \"Involve colleague\": involve or take out a colleague, choose, ask for an override, answer one, make the final decision. Core's `decideTogether`. The team's service only. Only the final decision plans actions, and they await confirmation.",
     errors: DECIDER,
     definedBy: "core",
   },
@@ -825,6 +834,8 @@ export interface DecisionsApi {
   removeLink(id: DecisionId, link: LinkId, query: VersionQuery): Promise<DecisionView>;
   previewPlan(id: DecisionId, request: PreviewPlanRequest): Promise<PlanResponse>;
   recordOutcome(id: DecisionId, request: RecordOutcomeRequest): Promise<RecordOutcomeResponse>;
+  /** One step of deciding with colleagues. */
+  decideTogether(id: DecisionId, request: DecideTogetherRequest): Promise<DecideTogetherResponse>;
   /** Lets the planned actions run; also the retry of failed ones. */
   confirmPlan(id: DecisionId, request: ConfirmPlanRequest): Promise<ActionView[]>;
   actions(id: DecisionId): Promise<ActionView[]>;
@@ -1056,6 +1067,7 @@ export function createTauriDecisionsApi(): DecisionsApi {
     removeLink: (id, link, query) => view(call("decisions_remove_link", { id, link, query })),
     previewPlan: (id, request) => call("decisions_preview_plan", { id, request }),
     recordOutcome: (id, request) => call("decisions_record_outcome", { id, request }),
+    decideTogether: (id, request) => call("decisions_decide_together", { id, request }),
     confirmPlan: async (id, request) => (await call("decisions_confirm_plan", { id, request })).actions,
     actions: async (id) => (await call("decisions_actions", { id })).actions,
     defer: (id, request) => view(call("decisions_defer", { id, request })),
@@ -1171,6 +1183,7 @@ export const ROUTES = {
   DECISION_GRADING_CANCEL: "/api/v1/decisions/{decision}/grading/cancel",
   DECISION_PLAN: "/api/v1/decisions/{decision}/plan",
   DECISION_OUTCOME: "/api/v1/decisions/{decision}/outcome",
+  DECISION_TOGETHER: "/api/v1/decisions/{decision}/together",
   DECISION_ACTIONS: "/api/v1/decisions/{decision}/actions",
   DECISION_ACTIONS_CONFIRM: "/api/v1/decisions/{decision}/actions/confirm",
   DECISION_DEFER: "/api/v1/decisions/{decision}/defer",
@@ -1388,7 +1401,7 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
     needsMe: async () => {
       const { login } = await whoAmI();
       const page = await get<Page<DecisionView>>(ROUTES.DECISIONS, {
-        decider: login,
+        waitsOn: login,
         status: "needsYou",
         order: "importance",
         limit: 200,
@@ -1409,6 +1422,7 @@ export function createHttpDecisionsApi(options: HttpOptions = {}): DecisionsApi 
       view(request("DELETE", `${fillRoute(ROUTES.DECISION_LINK, id, link)}${queryString(query)}`)),
     previewPlan: (id, body) => post(decision(ROUTES.DECISION_PLAN, id), body),
     recordOutcome: (id, body) => post(decision(ROUTES.DECISION_OUTCOME, id), body),
+    decideTogether: (id, body) => post(decision(ROUTES.DECISION_TOGETHER, id), body),
     confirmPlan: async (id, body) => withoutQueue(await post(decision(ROUTES.DECISION_ACTIONS_CONFIRM, id), body)),
     actions: async (id) => withoutQueue(await get(decision(ROUTES.DECISION_ACTIONS, id))),
     defer: (id, body) => view(post(decision(ROUTES.DECISION_DEFER, id), body)),

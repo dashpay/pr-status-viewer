@@ -16,11 +16,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{ApiError, ErrorCode};
 use crate::decision::{Decision, Level, Visibility};
+use crate::edit::RuleError;
 use crate::filing::NewDecision;
 use crate::ids::{DecisionId, Login, Repo, StoreKind, ThreadId};
 use crate::limits::{MAX_PERSON_SAID_CHARS, chars};
 use crate::link::{Direction, Effect, LinkTarget, NewLink, WorkBrief};
 use crate::status::{DeferUntil, Status};
+use crate::together::TogetherError;
 use crate::validate::Problem;
 
 /// The local decision as a team filing: its question, options (each
@@ -82,6 +84,9 @@ pub fn check_keep_locally(
             ErrorCode::NotTheDecider,
             format!("Only the decider, {}, may do this.", decision.decider),
         ));
+    }
+    if decision.together.is_some() {
+        return Err(RuleError::from(TogetherError::CannotKeepLocally).into());
     }
     if !decision.is_open() || decision.outcome.is_some() {
         return Err(ApiError::new(

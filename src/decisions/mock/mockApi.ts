@@ -13,6 +13,8 @@ import { DecisionsError, SIGN_IN_PATH } from "../api";
 import type {
   Action,
   ActionView,
+  Answer,
+  DecideTogetherResponse,
   Decision,
   DecisionId,
   DecisionView,
@@ -27,6 +29,7 @@ import type {
   Login,
   NewDecision,
   OptionEffort,
+  OptionId,
   Person,
   Problem,
   QuestionMove,
@@ -36,11 +39,13 @@ import type {
   OtherComputerChoice,
   T3ProjectChoice,
   TaskedThread,
+  TogetherStep,
 } from "../types";
 import { MOCK_ADDRESS, MOCK_COMPUTER, MOCK_STANDARD_MODEL, MOCK_TOP_MODEL, MOCK_VIEWER, mockData, type MockData } from "./data";
 import { isGradingCancelled } from "../lib/text";
 import { answersFor, isOpenExpectation, partyText } from "../lib/expectationText";
-import { actionsFrom, compareViews, freesMost, isOpenStatus, neededGrading, planFor, planSummary, viewOf } from "./engine";
+import { actionsFrom, compareViews, freesMost, isOpenStatus, neededGrading, planFor, planSummary, viewOf, describe } from "./engine";
+import { answeredBy, applyStep, finalOf, names, parties, Refusal, settle, waitsOn } from "./togetherEngine";
 import type { MockExpectationsApi } from "./expectations";
 import type { MockMeetingsApi } from "./meetings";
 import type { MockQuestionsApi } from "./questions";
@@ -81,6 +86,10 @@ export interface MockDecisionsApi extends DecisionsApi, Pick<MockExpectationsApi
   /** Someone else moves on a question: its version goes up by one. `notify: false` holds back the change event. */
   simulateQuestionMove(id: string, notify?: boolean): void;
   /** Someone else makes this move on a question, as the service would record it. */
+  /** One step of deciding with colleagues, made by another made-up person. */
+  decideTogetherAs(who: Login, id: DecisionId, step: TogetherStep): DecideTogetherResponse;
+  /** A grading arrives that picks `option`. */
+  gradeAs(id: DecisionId, option: OptionId): DecisionView;
   moveQuestionAs(who: string, id: string, move: QuestionMove): Promise<QuestionView>;
   /**
    * Someone else changes the decision: its version goes up by one, as on the
@@ -295,9 +304,64 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
     if (e.kind === "gradingRequested") gradingsAskedFor.set(e.decision, e.who.login);
     if (e.kind === "graded" || isGradingCancelled(e)) gradingsAskedFor.delete(e.decision);
   }
-  const bump = (d: Decision, patch: Partial<Decision>): Decision => store({ ...d, ...patch, version: d.version + 1, updatedAt: iso() });
-  const record = (decision: DecisionId, kind: EventKind, summary: string, detail: unknown = null): Event => {
-    const e: Event = { id: `e${++eventNo}`, decision, who: { login: MOCK_VIEWER, thread: null }, at: iso(), kind, summary, detail };
+  const bump = (d: Decision, patch: Partial<Decision>): Decision => {
+    const before = decisions.find((x) => x.id === d.id) ?? d;
+    const next = store(settle(before, { ...d, ...patch, version: d.version + 1, updatedAt: iso() }, iso()));
+    if (before.together?.overrideAsked && !next.together?.overrideAsked) {
+      record(d.id, "updated", "The override that was asked for no longer holds, because what it rested on changed. It was dropped, with what people said to it.", {
+        overrideDropped: true,
+      });
+    }
+    return next;
+  };
+  /** Core's `check_close_reason`. */
+  const requireReason = (d: Decision, reason: string | null | undefined) => {
+    if (!d.together || reason?.trim()) return;
+    const message = `Say why: ${names(parties(d).slice(1))} decide this too, and will read it.`;
+    throw fail("invalid_input", message, { problems: [{ field: "reason", message }] });
+  };
+  /** One step of deciding with colleagues, by `who`: the viewer, or another made-up person through `decideTogetherAs`. */
+  const takeStep = (who: Login, id: DecisionId, expected: number, step: TogetherStep): DecideTogetherResponse => {
+    const d = find(id);
+    checkVersion(d, expected);
+    const stale = view(d).stale;
+    try {
+      const applied = applyStep(d, step, who, people, stale, iso());
+      if (step.step !== "makeFinal") {
+        const next = bump(d, applied);
+        const said = "note" in step && step.note?.trim() ? ` ${step.note.trim()}` : "";
+        const summary = {
+          involve: () => `Involved ${(step as { login: Login }).login} in the decision.`,
+          remove: () => `Took ${(step as { login: Login }).login} out of the decision.`,
+          choose: () => `Chose ${describe((step as { answer: Answer }).answer, next)}.${said}`,
+          askOverride: () => {
+            const asked = step as { option: string; reason: string };
+            return `Asked for an override, to make ${describe({ kind: "option", option: asked.option }, next)} final. ${asked.reason.trim()}`;
+          },
+          answerOverride: () => `${(step as { agrees: boolean }).agrees ? "Agreed to" : "Refused"} the override.${said}`,
+        }[step.step]();
+        record(id, "updated", summary, { together: step }, who);
+        changed(next, "edited");
+        return { decision: view(next), actions: [], summary: null };
+      }
+      const answer = finalOf(d, who, stale);
+      const note = step.note?.trim() || null;
+      const planned = planFor(d, answer, note, decisions);
+      const next = bump(d, { status: { state: "decided" }, outcome: { answer, note, decidedBy: who, decidedAt: iso() } });
+      const created = actionsFrom(planned, id, () => `a_${++actionNo}`, iso());
+      actions = [...actions, ...created];
+      record(id, "decided", `Made the final decision: ${describe(answer, next)}. Decided by ${answeredBy(next)}.`, { note }, who);
+      changed(next, "decided");
+      return { decision: view(next), actions: created, summary: planSummary(planned, answer) };
+    } catch (e) {
+      if (e instanceof Refusal) {
+        throw fail(e.code, e.message, e.field ? { problems: [{ field: e.field, message: e.message }] } : {});
+      }
+      throw e;
+    }
+  };
+  const record = (decision: DecisionId, kind: EventKind, summary: string, detail: unknown = null, who: Login = MOCK_VIEWER): Event => {
+    const e: Event = { id: `e${++eventNo}`, decision, who: { login: who, thread: null }, at: iso(), kind, summary, detail };
     events = [...events, e];
     return e;
   };
@@ -590,7 +654,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       await wait();
       guardWeb();
       return views()
-        .filter((v) => v.decision.status.state === "needsYou" && same(v.decision.decider, MOCK_VIEWER))
+        .filter((v) => v.decision.status.state === "needsYou" && waitsOn(v.decision).some((who) => same(who, MOCK_VIEWER)))
         .sort(compareViews);
     },
     async list(query) {
@@ -599,6 +663,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       const statuses = query.status ? query.status.split(",").map((s) => s.trim()).filter(Boolean) : null;
       const rows = views()
         .filter((v) => !query.decider || same(v.decision.decider, query.decider))
+        .filter((v) => !query.waitsOn || waitsOn(v.decision).some((who) => same(who, query.waitsOn)))
         .filter((v) => !statuses || statuses.includes(v.decision.status.state))
         .filter((v) => !query.project || same(v.decision.project, query.project))
         .filter((v) => words(`${v.decision.question} ${v.decision.whyItMatters}`, query.text))
@@ -643,6 +708,9 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       checkVersion(d, request.expectedVersion);
       if (!isOpenStatus(d.status)) throw fail("invalid_transition", `A decision in status "${d.status.state}" can no longer be changed this way.`);
       if (request.changes.some((c) => c.field === "decider" || c.field === "level")) requireDecider(d);
+      if (d.together && request.changes.some((c) => c.field === "decider")) {
+        throw fail("invalid_transition", "Colleagues are involved, so the decision cannot be handed to someone else. Involve them instead.");
+      }
       let next = d;
       for (const change of request.changes) next = applyChange(next, change);
       next = bump(d, next);
@@ -747,6 +815,12 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       checkVersion(d, request.expectedVersion);
       requireDecider(d);
       requireNext(d, "decided");
+      if (d.together) {
+        throw fail(
+          "invalid_transition",
+          `${names(parties(d).slice(1))} decide this one too, so one answer is not final. Record your choice and make the final decision together. An app that does not offer that is too old: update it.`,
+        );
+      }
       if (request.answer.kind === "option" && !d.options.some((o) => o.id === (request.answer as { option: string }).option)) {
         throw fail("invalid_input", `The decision has no option ${request.answer.option}.`, { problems: [{ field: "answer.option", message: `The decision has no option ${request.answer.option}.` }] });
       }
@@ -766,12 +840,42 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       changed(next, "decided");
       return { decision: view(next), actions: created, summary: planSummary(planned, request.answer) };
     },
+    async decideTogether(id, request) {
+      await wait();
+      guardService();
+      const { expectedVersion, ...step } = request;
+      return takeStep(MOCK_VIEWER, id, expectedVersion, step as TogetherStep);
+    },
+    decideTogetherAs(who, id, step) {
+      return takeStep(who, id, find(id).version, step);
+    },
+    gradeAs(id, option) {
+      // A grading with this pick, made from the last one's report.
+      const d = find(id);
+      const report = d.grading?.report ?? decisions.find((x) => x.grading)?.grading?.report;
+      if (!report) throw fail("not_found", "The mock has no grading to copy.");
+      const grades = d.options.map((o) => ({ ...(report.grades.find((g) => g.option === o.id) ?? report.grades[0]), option: o.id }));
+      const next = bump(d, {
+        grading: {
+          report: { ...report, grades, addedOptions: [], pick: { option, reason: "It holds up best over time." } },
+          model: "claude-opus-5-6",
+          effort: "high",
+          readAt: d.readAt,
+          thread: "t-grader",
+          gradedAt: new Date(now() + 1000).toISOString(),
+        },
+      });
+      gradingsAskedFor.delete(id);
+      record(id, "graded", `Graded by claude-opus-5-6 at high effort. It would choose option ${option}.`);
+      changed(next, "graded");
+      return view(next);
+    },
     async confirmPlan(id, request) {
       await wait();
       guardWeb();
       const d = find(id);
       checkVersion(d, request.expectedVersion);
-      requireDecider(d);
+      if (!parties(d).some((who) => same(who, MOCK_VIEWER))) requireDecider(d);
       const mine = actions.filter((a) => a.decision === id);
       if (!mine.some((a) => a.state.state === "awaitingConfirmation" || a.state.state === "failed")) {
         throw fail("invalid_transition", "This was already confirmed.");
@@ -816,25 +920,30 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       const d = find(id);
       if (d.status.state !== "deferred") throw fail("invalid_transition", "Only a deferred decision can be brought back.");
       const to = d.status.returnTo;
-      return move(id, request.expectedVersion, { state: to } as Status, "resumed", `Brought back. It is now "${to}".`);
+      const party = parties(d).some((who) => same(who, MOCK_VIEWER));
+      return move(id, request.expectedVersion, { state: to } as Status, "resumed", `Brought back. It is now "${to}".`, !party);
     },
     async withdraw(id, request) {
       await wait();
       guardWeb();
       const d = find(id);
       if (!isDecider(d) && !same(d.filedBy.login, MOCK_VIEWER)) throw fail("not_allowed", `Only the decider, ${d.decider}, or whoever filed the decision may do this.`);
-      return move(id, request.expectedVersion, { state: "withdrawn" }, "withdrawn", "Withdrew the decision.", false);
+      requireReason(d, request.reason);
+      const why = request.reason?.trim();
+      return move(id, request.expectedVersion, { state: "withdrawn" }, "withdrawn", why ? `Withdrew the decision. ${why}` : "Withdrew the decision.", false);
     },
     async replace(id, request) {
       await wait();
       guardWeb();
       if (request.by === id) throw fail("invalid_transition", "A decision cannot replace itself.");
+      requireReason(find(id), request.reason);
       if (id.startsWith("D-") && request.by.startsWith("L-")) throw fail("invalid_transition", "A decision in the team register cannot be replaced by a local one.");
       return move(id, request.expectedVersion, { state: "replaced", by: request.by }, "replaced", `Replaced by ${request.by}.`);
     },
     async notADecision(id, request) {
       await wait();
       guardWeb();
+      requireReason(find(id), request.reason);
       return move(id, request.expectedVersion, { state: "notADecision" }, "notADecision", "Marked as not a decision.");
     },
     async changeType(id, request) {
@@ -849,6 +958,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
         // Moved: a copy with a number of the other register, and the one it was, closed.
         if (mode !== "app") throw fail("not_allowed", "Only a computer that keeps decisions can move one.");
         if (!isOpenStatus(d.status)) throw fail("invalid_transition", `${d.id} is not open any longer.`);
+        if (d.together) throw fail("invalid_transition", "Colleagues are involved, so the decision cannot be taken off the team's register.");
         const movedId = nextId(here ? (request.visibility === "team" ? "D-" : "S-") : "L-");
         const copy: Decision = { ...d, id: movedId, visibility: request.visibility, grading: null, status: { state: "needsYou" }, version: 1, createdAt: iso(), updatedAt: iso() };
         const closed: Status = here ? { state: "replaced", by: movedId } : { state: "withdrawn" };
@@ -868,7 +978,7 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
       decisions = decisions.map((x) => (x.id === d.id ? next : x));
       events = events.map((e) => (e.decision === d.id ? { ...e, decision: newId } : e));
       actions = actions.map((a) => (a.decision === d.id ? { ...a, decision: newId } : a));
-      record(newId, "updated", request.visibility === "team" ? "Shown to the whole team. Before, it was restricted." : "Made restricted. Only DCG team members, its decider and whoever filed it can read it now.");
+      record(newId, "updated", request.visibility === "team" ? "Shown to the whole team. Before, it was restricted." : "Made restricted. Only DCG team members, its decider, whoever filed it and any colleague involved can read it now.");
       changed(next, "edited");
       return view(next);
     },
@@ -1054,9 +1164,14 @@ export function createMockDecisionsApi(options: MockDecisionsOptions = {}): Mock
         throw fail("invalid_input", `"${request.login}" is not a valid GitHub login.`, { problems: [{ field: "login", message: `"${request.login}" is not a valid GitHub login.` }] });
       }
       const listed = people.find((p) => same(p.login, login));
-      if (listed && request.dcg == null) throw fail("invalid_input", `${login} is already on the list.`);
+      if (listed && request.dcg == null && request.overrides == null && request.cto == null) throw fail("invalid_input", `${login} is already on the list.`);
       if (listed) {
-        const marked: Person = { ...listed, dcg: request.dcg };
+        const marked: Person = {
+          ...listed,
+          dcg: request.dcg ?? listed.dcg,
+          overrides: request.overrides ?? listed.overrides,
+          cto: request.cto ?? listed.cto,
+        };
         people = people.map((p) => (p === listed ? marked : p));
         return marked;
       }

@@ -19,6 +19,7 @@ mod restricted;
 pub(crate) mod roadmap;
 mod runs;
 mod stream;
+mod together;
 mod work;
 
 use decisions_core::api::{ApiError, ErrorCode};

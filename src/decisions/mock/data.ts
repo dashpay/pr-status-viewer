@@ -846,13 +846,13 @@ export function mockData(now: number): MockData {
   ];
 
   const people: Person[] = [
-    { login: MOCK_VIEWER, admin: true, addedBy: null, addedAt: at(-24 * 40) },
+    { login: MOCK_VIEWER, admin: true, overrides: true, cto: true, addedBy: null, addedAt: at(-24 * 40) },
     { login: "lklimek", admin: false, addedBy: MOCK_VIEWER, addedAt: at(-24 * 30) },
-    { login: "shumkov", admin: false, addedBy: MOCK_VIEWER, addedAt: at(-24 * 30) },
+    { login: "shumkov", admin: false, overrides: true, addedBy: MOCK_VIEWER, addedAt: at(-24 * 30) },
     { login: "octo-dev", admin: false, addedBy: MOCK_VIEWER, addedAt: at(-24 * 12) },
     // The made-up people the meetings mock names.
-    { login: "ana", admin: false, addedBy: MOCK_VIEWER, addedAt: at(-24 * 10) },
-    { login: "bruno", admin: false, addedBy: MOCK_VIEWER, addedAt: at(-24 * 10) },
+    { login: "ana", admin: false, overrides: true, addedBy: MOCK_VIEWER, addedAt: at(-24 * 10) },
+    { login: "bruno", admin: false, overrides: true, addedBy: MOCK_VIEWER, addedAt: at(-24 * 10) },
     { login: "petra", admin: false, addedBy: MOCK_VIEWER, addedAt: at(-24 * 10) },
   ];
 

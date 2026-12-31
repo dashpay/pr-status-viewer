@@ -56,7 +56,7 @@ use decisions_core::status::Status;
 use decisions_core::validate::Problem;
 use rusqlite::{Connection, TransactionBehavior};
 
-pub use access::{PRELOGIN_LIFETIME, PreLogin, SESSION_LIFETIME};
+pub use access::{Marks, PRELOGIN_LIFETIME, PreLogin, SESSION_LIFETIME};
 
 use crate::fail::{Fail, Run};
 use crate::rows::{self, NewEvent, Numbered};
@@ -210,15 +210,16 @@ pub struct Change {
     pub event: ChangeEvent,
     /// Set for a change to one person's inbox: only they are told.
     pub only_for: Option<Login>,
-    /// Set for a change to a restricted decision: its decider and whoever
-    /// filed it. They and DCG team members are told, and nobody else.
-    pub restricted_to: Option<[Login; 2]>,
+    /// Set for a change to a restricted decision: everyone who reads it by
+    /// name ([`Decision::named_readers`]). They and DCG team members are
+    /// told, and nobody else.
+    pub restricted_to: Option<Vec<Login>>,
 }
 
 /// Who is told of a change to `decision`, when that is not everyone.
-fn restricted_to(decision: &Decision) -> Option<[Login; 2]> {
+fn restricted_to(decision: &Decision) -> Option<Vec<Login>> {
     (decision.visibility == Visibility::Restricted)
-        .then(|| [decision.decider.clone(), decision.filed_by.login.clone()])
+        .then(|| decision.named_readers().into_iter().cloned().collect())
 }
 
 impl Change {
@@ -492,6 +493,8 @@ pub(crate) struct Ctx<'c> {
     /// The decisions of `world` that whoever is calling may not read. To
     /// them there are none, so nothing in an answer may come from one.
     hidden: HashSet<DecisionId>,
+    /// Who is calling. `None` for the register's own work.
+    caller: Option<Login>,
     /// False when the calling program cannot read a restricted decision.
     knows_restricted: bool,
     pub(crate) changes: Vec<Change>,
@@ -528,6 +531,10 @@ impl<'c> Ctx<'c> {
             now,
             world,
             hidden,
+            caller: match eyes {
+                Eyes::Caller(caller) => Some(caller.login.clone()),
+                Eyes::Register | Eyes::Team => None,
+            },
             knows_restricted: match eyes {
                 Eyes::Caller(caller) => caller.knows_restricted,
                 Eyes::Register | Eyes::Team => true,
@@ -558,10 +565,10 @@ impl<'c> Ctx<'c> {
     /// handed to someone else: the plan of its answer, what its grader is
     /// given. More people read those than the one calling now, so only what
     /// all of them may read counts there: around a team decision the other
-    /// team decisions, around a restricted one also those its decider and
-    /// its filer may both read.
+    /// team decisions, around a restricted one also those that everyone who
+    /// reads it by name may read.
     pub(crate) fn index_around(&self, decision: &Decision) -> Index<'_> {
-        let owners = [&decision.decider, &decision.filed_by.login];
+        let owners = decision.named_readers();
         Index::of(self.world.iter().filter(|other| {
             other.is_the_teams()
                 || (!decision.is_the_teams()
@@ -599,13 +606,29 @@ impl<'c> Ctx<'c> {
         self.view(id)
     }
 
-    /// Stores a decision as it now is.
+    /// Stores a decision as it now is. When the change dropped an override
+    /// that was asked for, the history says so, whatever the change was.
     pub(crate) fn put(&mut self, decision: Decision) -> Run<()> {
         rows::save_decision(self.conn, &decision)?;
         self.touched = true;
-        match self.world.iter_mut().find(|held| held.id == decision.id) {
-            Some(held) => *held = decision,
-            None => self.world.push(decision),
+        let id = decision.id.clone();
+        let dropped = match self.world.iter_mut().find(|held| held.id == decision.id) {
+            Some(held) => {
+                let dropped = decision.dropped_override_of(held);
+                *held = decision;
+                dropped
+            }
+            None => {
+                self.world.push(decision);
+                false
+            }
+        };
+        if dropped {
+            let held = self.held(&id)?.clone();
+            let actor = Actor::person(self.caller.clone().unwrap_or(held.decider.clone()));
+            self.history(&id, ChangeKind::Edited, |event| {
+                Event::override_dropped(event, &held, actor)
+            })?;
         }
         Ok(())
     }
@@ -695,6 +718,49 @@ impl<'c> Ctx<'c> {
     /// gone. It says no more than that.
     pub(crate) fn announce_gone(&mut self, id: &DecisionId) -> Run<()> {
         self.announce(id, ChangeKind::Edited, true)
+    }
+
+    /// Tells one person who could read a restricted decision until now that
+    /// it changed, and nobody else: they were taken out of it, so their app
+    /// reads it again and finds it gone.
+    pub(crate) fn announce_gone_to(&mut self, id: &DecisionId, who: &Login) -> Run<()> {
+        let seq = self.next_seq()?;
+        let held = self.held(id)?;
+        let version = held.version;
+        let id = &held.id.typed(Visibility::Team);
+        rows::insert_event(
+            self.conn,
+            &NewEvent {
+                seq,
+                at: self.now,
+                decision: Some(id),
+                draft: None,
+                expectation: None,
+                question: None,
+                roadmap: false,
+                epic: None,
+                meeting: None,
+                roadmap_run: None,
+                restricted: false,
+                everyone: true,
+                only_for: Some(who),
+                version: Some(version),
+                change: Some(ChangeKind::Edited),
+                event: None,
+            },
+        )?;
+        self.changes.push(Change {
+            event: ChangeEvent::Decision {
+                seq,
+                at: self.now,
+                decision: id.clone(),
+                version,
+                change: ChangeKind::Edited,
+            },
+            only_for: Some(who.clone()),
+            restricted_to: None,
+        });
+        Ok(())
     }
 
     fn announce(&mut self, id: &DecisionId, change: ChangeKind, everyone: bool) -> Run<()> {

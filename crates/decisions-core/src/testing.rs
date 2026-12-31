@@ -133,6 +133,7 @@ pub(crate) fn decision(number: u64) -> Decision {
         status: Status::Draft,
         closed_by_agent: None,
         moved_by_agent: None,
+        together: None,
         outcome: None,
         grading: None,
         version: 1,
@@ -220,6 +221,7 @@ pub(crate) fn grading_for(decision: &Decision) -> Grading {
             login: login("ana"),
             computer: Some("Ana's Mac".to_owned()),
         }),
+        asked_at: None,
     }
 }
 

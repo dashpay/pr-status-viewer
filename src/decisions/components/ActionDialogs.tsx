@@ -16,6 +16,7 @@ import "./ActionDialogs.css";
 export type PageDialog =
   | "defer"
   | "hand"
+  | "involve"
   | "withdraw"
   | "notADecision"
   | "replace"
@@ -206,10 +207,11 @@ export function WithdrawDialog({ view, onClose }: DialogProps) {
       danger
       busy={busy}
       error={error}
+      disabled={d.together != null && !reason.trim()}
       size="sm"
     >
       <label className="dialog-label" htmlFor={id}>
-        Why <span className="dim">(optional)</span>
+        Why {d.together ? <span className="dim">(the others who decide it will read this)</span> : <span className="dim">(optional)</span>}
       </label>
       <textarea id={id} className="input dl-dialog__area" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
     </Frame>
@@ -287,15 +289,17 @@ export function ReplaceDialog({ view, onClose }: DialogProps) {
   const replace = useDecisions((s) => s.replace);
   const { busy, error, run } = useRun(onClose);
   const [by, setBy] = useState("");
+  const [reason, setReason] = useState("");
   const id = useId();
+  const whyId = useId();
   const d = view.decision;
-  const valid = /^[DSL]-[1-9][0-9]*$/i.test(by.trim());
+  const valid = /^[DSL]-[1-9][0-9]*$/i.test(by.trim()) && (!d.together || reason.trim() !== "");
   return (
     <Frame
       title={`Replace ${d.id}`}
       description="Another decision takes its place. This one closes and points to it."
       onClose={onClose}
-      onSubmit={() => void run(() => replace(d.id, d.version, by.trim().toUpperCase()))}
+      onSubmit={() => void run(() => replace(d.id, d.version, by.trim().toUpperCase(), reason.trim() || null))}
       submit="Replace"
       busy={busy}
       error={error}
@@ -305,6 +309,14 @@ export function ReplaceDialog({ view, onClose }: DialogProps) {
         Replaced by
       </label>
       <input id={id} className="input mono" autoComplete="off" spellCheck={false} placeholder="D-24" value={by} onChange={(e) => setBy(e.target.value)} />
+      {d.together && (
+        <>
+          <label className="dialog-label" htmlFor={whyId}>
+            Why <span className="dim">(the others who decide it will read this)</span>
+          </label>
+          <textarea id={whyId} className="input dl-dialog__area" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </>
+      )}
     </Frame>
   );
 }

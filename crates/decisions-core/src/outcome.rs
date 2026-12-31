@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::decision::Decision;
 use crate::ids::{Login, OptionId};
 
-/// The answer the decider gave. What was started because of it is kept as
+/// The answer the decider gave, or that everyone who decides together
+/// ([`crate::together`]) came to. What was started because of it is kept as
 /// actions ([`crate::action::Action`]), not here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -16,7 +17,8 @@ pub struct Outcome {
     pub answer: Answer,
     /// The decider's note, when they left one.
     pub note: Option<String>,
-    /// Who decided. Always the decision's decider.
+    /// Who recorded it. The decision's decider, unless colleagues were
+    /// involved: then the party who made the final decision.
     pub decided_by: Login,
     /// When.
     pub decided_at: DateTime<Utc>,
@@ -53,6 +55,16 @@ impl Answer {
         match self {
             Answer::Option { option } => Some(option),
             Answer::Other { .. } => None,
+        }
+    }
+
+    /// The same answer with no spaces around its words.
+    pub fn trimmed(self) -> Self {
+        match self {
+            Answer::Other { text } => Answer::Other {
+                text: text.trim().to_owned(),
+            },
+            option => option,
         }
     }
 

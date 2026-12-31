@@ -964,6 +964,7 @@ impl App {
             let page = hub
                 .list(ListDecisionsQuery {
                     decider,
+                    waits_on: None,
                     status: Some(args.status.unwrap_or_else(StatusFilter::open)),
                     project: args.project,
                     text: None,

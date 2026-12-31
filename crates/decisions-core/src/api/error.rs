@@ -16,6 +16,7 @@ use crate::question;
 use crate::roadmap::runs::RunError;
 use crate::roadmap::{EpicError, GroupingError};
 use crate::status::TransitionError;
+use crate::together::TogetherError;
 use crate::validate::Problem;
 
 /// Why a call failed, as a code that never changes its spelling. Callers
@@ -165,7 +166,7 @@ impl ApiError {
 
 /// Starts a message with a capital letter and ends it with a full stop, as
 /// every message a person sees is written.
-fn sentence(error: &impl fmt::Display) -> String {
+pub(crate) fn sentence(error: &impl fmt::Display) -> String {
     let text = error.to_string();
     let mut chars = text.chars();
     let mut sentence: String = match chars.next() {
@@ -326,6 +327,12 @@ impl From<RuleError> for ApiError {
                 Self::new(ErrorCode::NotAllowed, message)
             }
             RuleError::Closed { .. } => Self::new(ErrorCode::InvalidTransition, message),
+            RuleError::Together(
+                TogetherError::NotAParty { .. }
+                | TogetherError::NotAsked { .. }
+                | TogetherError::NotForAnAgent,
+            ) => Self::new(ErrorCode::NotAllowed, message),
+            RuleError::Together(_) => Self::new(ErrorCode::InvalidTransition, message),
             RuleError::NoSuchOption(_) | RuleError::NoSuchLink(_) => {
                 Self::new(ErrorCode::NotFound, message)
             }

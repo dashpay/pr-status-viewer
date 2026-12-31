@@ -314,6 +314,10 @@ endpoints! {
     /// Records the decider's answer. Answers with the actions it planned.
     RecordOutcome = "recordOutcome": Post routes::DECISION_OUTCOME,
         (DecisionId) api::RecordOutcomeRequest => api::RecordOutcomeResponse;
+    /// Makes one step of deciding with colleagues: involve one, choose,
+    /// ask for an override, answer one, or make the final decision.
+    DecideTogether = "decideTogether": Post routes::DECISION_TOGETHER,
+        (DecisionId) api::DecideTogetherRequest => api::DecideTogetherResponse;
     /// Lists the actions a decision's answer planned.
     ListDecisionActions = "listDecisionActions": Get routes::DECISION_ACTIONS,
         (DecisionId) Empty => api::ActionsResponse;
@@ -719,7 +723,7 @@ mod tests {
                 endpoint.route
             );
         }
-        assert_eq!(ENDPOINTS.len(), 93);
+        assert_eq!(ENDPOINTS.len(), 94);
     }
 
     #[test]
@@ -804,6 +808,7 @@ mod tests {
             "ListDecisionsQuery",
             &ListDecisionsQuery {
                 decider: Some(login("sam")),
+                waits_on: None,
                 status: Some(StatusFilter(vec![
                     StatusKind::NeedsYou,
                     StatusKind::Grading,

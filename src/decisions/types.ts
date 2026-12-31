@@ -84,12 +84,70 @@ export interface Decision {
   closedByAgent?: ClosedByAgent | null;
   /** The agent that moved it here from its decider's computer, when one did. Absent when it was filed here and when a person moved it. */
   movedByAgent?: MovedByAgent | null;
+  /** The colleagues its decider involved, and what each party chose. Absent while its decider answers it alone. */
+  together?: Together | null;
   outcome: Outcome | null;
   grading: Grading | null;
   version: number;
   createdAt: string;
   updatedAt: string;
 }
+
+// ---------------------------------------------------------------------------
+// Deciding together (together.rs).
+// ---------------------------------------------------------------------------
+
+export interface Together {
+  /** Never empty, and never the decider. */
+  colleagues: Colleague[];
+  /** One entry a party, in the order they first chose. */
+  choices: Choice[];
+  /** Absent when none is asked for, and when something it rested on changed since. */
+  overrideAsked?: OverrideAsked | null;
+  textChangedAt?: string | null;
+}
+
+export interface Colleague {
+  login: Login;
+  involvedAt: string;
+}
+
+/** What one party would decide. It runs nothing. */
+export interface Choice {
+  by: Login;
+  answer: Answer;
+  note: string | null;
+  at: string;
+}
+
+/** A request to make one of the chosen options final over the others. */
+export interface OverrideAsked {
+  option: OptionId;
+  by: Login;
+  reason: string;
+  at: string;
+  /** How many of `asked` have to agree. */
+  needs: number;
+  asked: Login[];
+  answers: OverrideAnswer[];
+}
+
+export interface OverrideAnswer {
+  by: Login;
+  agrees: boolean;
+  note: string | null;
+  at: string;
+}
+
+export type TogetherState = "waiting" | "agreed" | "deadlock" | "overrideAsked" | "overrideAgreed";
+
+export type TogetherStep =
+  | { step: "involve"; login: Login }
+  | { step: "remove"; login: Login }
+  | { step: "choose"; answer: Answer; note: string | null }
+  | { step: "askOverride"; option: OptionId; reason: string }
+  | { step: "answerOverride"; agrees: boolean; note: string | null }
+  | { step: "makeFinal"; note: string | null };
 
 /** The agent that withdrew a decision, marked it "not a decision" or said another one replaced it, in its decider's name. */
 export interface ClosedByAgent {
@@ -259,6 +317,8 @@ export interface Grading {
   gradedAt: string;
   /** Who handed it in, and from which computer. The register fills it in. Absent on a grading kept before it was recorded. */
   gradedBy?: GradedBy | null;
+  /** When the job it came from was queued. Absent on one handed in without a job. */
+  askedAt?: string | null;
 }
 
 export interface GradedBy {
@@ -1209,6 +1269,20 @@ export interface DecisionView {
   picks: PickAgreement;
   stale: StaleReason[];
   nextStatuses: StatusKind[];
+  /** Where deciding together stands. Only while colleagues are involved and it waits for its answer. */
+  together?: TogetherView | null;
+}
+
+export interface TogetherView {
+  state: TogetherState;
+  /** The parties who have not chosen yet. */
+  waitingFor: Login[];
+  /** What making the final decision would record now. Null while no party can. */
+  finalAnswer: Answer | null;
+  /** The option an override can be asked for now. Only on a deadlock. */
+  canOverride: OptionId | null;
+  /** On a deadlock with no such option, why not, as one sentence. */
+  overrideBlocked: string | null;
 }
 
 export interface OptionLetter {
@@ -1255,6 +1329,8 @@ export interface FindDecisionsResponse {
 /** Sent as a query string. `status` is comma separated: `needsYou,grading`. */
 export interface ListDecisionsQuery {
   decider?: Login | null;
+  /** Only decisions that wait on this person now, as decider or not: "Needs me". */
+  waitsOn?: Login | null;
   status?: string | null;
   project?: Repo | null;
   text?: string | null;
@@ -1348,6 +1424,17 @@ export interface RecordOutcomeResponse {
   summary: string;
 }
 
+/** One step of deciding with colleagues. The step's own fields sit beside `expectedVersion`. */
+export type DecideTogetherRequest = { expectedVersion: number } & TogetherStep;
+
+export interface DecideTogetherResponse {
+  decision: DecisionView;
+  /** What the final decision planned, awaiting confirmation. Empty after any other step. */
+  actions: Action[];
+  /** Null after any other step. */
+  summary: string | null;
+}
+
 export interface DeferRequest {
   expectedVersion: number;
   until: DeferUntil;
@@ -1367,7 +1454,7 @@ export interface WithdrawRequest {
 export interface ReplaceRequest {
   expectedVersion: number;
   by: DecisionId;
-  /** Why, for the history. An agent has to give one; the app does not ask for it. */
+  /** Why, for the history. An agent has to give one, and so does anyone when colleagues decide it too. */
   reason?: string | null;
   /** The thread that closes it, for a call from an agent's device. The app never sends one. */
   thread?: ThreadId | null;
@@ -1496,6 +1583,10 @@ export interface Person {
   admin: boolean;
   /** A DCG team member, who reads every restricted decision. A service from before there were any leaves it out. */
   dcg?: boolean;
+  /** May agree to override a deadlock. A service from before there were any leaves it out. */
+  overrides?: boolean;
+  /** The CTO: overriding their choice takes more people. */
+  cto?: boolean;
   addedBy: Login | null;
   addedAt: string;
 }
@@ -1508,6 +1599,10 @@ export interface AddPersonRequest {
   login: Login;
   /** Whether they are a DCG team member. Not given: as they are, and no for someone new. */
   dcg?: boolean;
+  /** Whether they may agree to override a deadlock. Not given: as they are. */
+  overrides?: boolean;
+  /** Whether they are the CTO. Not given: as they are. */
+  cto?: boolean;
 }
 
 export interface PersonResponse {

@@ -225,7 +225,7 @@ export const READERS_TEXT: Record<Visibility, { label: string; hint: string }> =
   team: { label: "The whole team", hint: "The answer is posted on the issues and pull requests it blocks." },
   restricted: {
     label: "Restricted",
-    hint: "Only DCG team members, its decider and whoever files it. Never commented on GitHub.",
+    hint: "Only DCG team members, its decider, whoever files it and any colleague involved. Never commented on GitHub.",
   },
   local: { label: LOCAL_LABEL, hint: "Kept on this computer, never sent to the team's service." },
 };

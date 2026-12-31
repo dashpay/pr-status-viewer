@@ -332,7 +332,7 @@ mod tests {
         assert!(matches!(
             cli.command,
             Command::Person {
-                action: PersonCommand::Add { ref login, admin: true, dcg: None }
+                action: PersonCommand::Add { ref login, admin: true, dcg: None, overrides: None, cto: None }
             } if login.as_str() == "QuantumExplorer"
         ));
         assert!(matches!(

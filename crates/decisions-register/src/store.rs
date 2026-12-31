@@ -352,6 +352,16 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE events ADD COLUMN restricted INTEGER;
     ALTER TABLE events ADD COLUMN everyone INTEGER;
     ",
+    // 14: deciding with colleagues. Who may agree to override a deadlock,
+    // and who the CTO is: nobody until an admin says so. `readers` is who
+    // reads a decision by name (its decider, its filer and the colleagues
+    // who were involved) as a JSON list, for the log and the change stream;
+    // NULL while those are only the first two, as on every older row.
+    "
+    ALTER TABLE people ADD COLUMN overrides INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE people ADD COLUMN cto INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE decisions ADD COLUMN readers TEXT;
+    ",
 ];
 
 /// Why a store could not be opened, pinned to a kind, or copied.

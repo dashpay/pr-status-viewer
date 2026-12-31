@@ -143,14 +143,14 @@ pub(crate) fn save_decision(conn: &Connection, decision: &Decision) -> Run<()> {
     conn.prepare_cached(
         "INSERT INTO decisions
              (number, id, decider, filer, status, project, area, question, visibility,
-              version, due_at, created_at, updated_at, record)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+              version, due_at, created_at, updated_at, record, readers)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT (number) DO UPDATE SET
              decider = excluded.decider, filer = excluded.filer, status = excluded.status,
              project = excluded.project, area = excluded.area, question = excluded.question,
              visibility = excluded.visibility, version = excluded.version,
              due_at = excluded.due_at, updated_at = excluded.updated_at,
-             record = excluded.record",
+             record = excluded.record, readers = excluded.readers",
     )?
     .execute(params![
         number,
@@ -167,6 +167,10 @@ pub(crate) fn save_decision(conn: &Connection, decision: &Decision) -> Run<()> {
         ts(decision.created_at),
         ts(decision.updated_at),
         to_json(decision)?,
+        match &decision.together {
+            Some(_) => Some(to_json(&decision.named_readers())?),
+            None => None,
+        },
     ])?;
     let [question, why, options, outcome] = text::searchable(decision);
     conn.prepare_cached("DELETE FROM decisions_fts WHERE rowid = ?1")?
@@ -507,14 +511,15 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
         Option<String>,
         Option<String>,
         Option<String>,
-        // The decision's type now, its decider and its filer.
-        Option<(String, String, String)>,
+        // The decision's type now, its decider, its filer, and everyone who
+        // reads it by name when there are more.
+        Option<(String, String, String, Option<String>)>,
     );
     let mut statement = conn.prepare_cached(
         "SELECT e.seq, e.at, e.decision, e.draft, e.only_for, e.version, e.change,
                 e.expectation, e.question, e.roadmap, e.epic, e.meeting, e.roadmap_run,
                 CASE WHEN e.everyone IS NULL THEN d.visibility ELSE 'team' END,
-                d.decider, d.filer
+                d.decider, d.filer, d.readers
          FROM events e LEFT JOIN decisions d ON d.id = e.decision
          WHERE e.seq > ?1 ORDER BY e.seq LIMIT ?2",
     )?;
@@ -535,7 +540,9 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
                 row.get(11)?,
                 row.get(12)?,
                 match row.get::<_, Option<String>>(13)? {
-                    Some(visibility) => Some((visibility, row.get(14)?, row.get(15)?)),
+                    Some(visibility) => {
+                        Some((visibility, row.get(14)?, row.get(15)?, row.get(16)?))
+                    }
                     None => None,
                 },
             ))
@@ -629,17 +636,20 @@ pub(crate) fn changes_after(conn: &Connection, seq: u64, limit: u32) -> Run<Vec<
                         draft: parsed(DraftId::parse(&draft))?,
                     },
                     (Some(decision), None) => {
-                        let Some((visibility, decider, filer)) = kept else {
+                        let Some((visibility, decider, filer, readers)) = kept else {
                             return Err(Fail::Corrupt(format!(
                                 "change {seq}, whose decision is not there"
                             )));
                         };
                         let visibility: Visibility = from_key(&visibility, "a visibility")?;
                         if visibility == Visibility::Restricted {
-                            restricted_to = Some([
-                                parsed(Login::parse(&decider))?,
-                                parsed(Login::parse(&filer))?,
-                            ]);
+                            restricted_to = Some(match readers {
+                                Some(readers) => from_json(&readers, "a decision's readers")?,
+                                None => vec![
+                                    parsed(Login::parse(&decider))?,
+                                    parsed(Login::parse(&filer))?,
+                                ],
+                            });
                         }
                         ChangeEvent::Decision {
                             seq,
@@ -751,7 +761,11 @@ pub(crate) fn events(
     } else if !caller.dcg {
         clause(
             &mut sql,
-            &format!("({FOR_ALL} OR d.decider = ? OR d.filer = ?)"),
+            &format!(
+                "({FOR_ALL} OR d.decider = ? OR d.filer = ?
+                  OR EXISTS (SELECT 1 FROM json_each(d.readers) r
+                             WHERE r.value = ? COLLATE NOCASE))"
+            ),
             Value::Text(caller.login.to_string()),
         );
     }
@@ -1646,14 +1660,16 @@ pub(crate) fn remember_filing(
 
 // ------------------------------------------------------------------- people
 
-type RawPerson = (String, bool, bool, Option<String>, String);
+type RawPerson = (String, bool, bool, bool, bool, Option<String>, String);
 
 fn person_from(row: RawPerson) -> Run<Person> {
-    let (login, admin, dcg, added_by, added_at) = row;
+    let (login, admin, dcg, overrides, cto, added_by, added_at) = row;
     Ok(Person {
         login: parsed(Login::parse(&login))?,
         admin,
         dcg,
+        overrides,
+        cto,
         added_by: added_by
             .map(|login| parsed(Login::parse(&login)))
             .transpose()?,
@@ -1663,8 +1679,9 @@ fn person_from(row: RawPerson) -> Run<Person> {
 
 /// Everyone on the list, in the order they were added.
 pub(crate) fn people(conn: &Connection) -> Run<Vec<Person>> {
-    let mut statement =
-        conn.prepare("SELECT login, admin, dcg, added_by, added_at FROM people ORDER BY rowid")?;
+    let mut statement = conn.prepare(
+        "SELECT login, admin, dcg, overrides, cto, added_by, added_at FROM people ORDER BY rowid",
+    )?;
     let rows: Vec<RawPerson> = statement
         .query_map([], |row| {
             Ok((
@@ -1673,6 +1690,8 @@ pub(crate) fn people(conn: &Connection) -> Run<Vec<Person>> {
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
@@ -1682,7 +1701,7 @@ pub(crate) fn people(conn: &Connection) -> Run<Vec<Person>> {
 pub(crate) fn person(conn: &Connection, login: &Login) -> Run<Option<Person>> {
     let row: Option<RawPerson> = conn
         .prepare_cached(
-            "SELECT login, admin, dcg, added_by, added_at FROM people WHERE login = ?1",
+            "SELECT login, admin, dcg, overrides, cto, added_by, added_at FROM people WHERE login = ?1",
         )?
         .query_row([login.as_str()], |row| {
             Ok((
@@ -1691,6 +1710,8 @@ pub(crate) fn person(conn: &Connection, login: &Login) -> Run<Option<Person>> {
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
             ))
         })
         .optional()?;
@@ -1699,11 +1720,14 @@ pub(crate) fn person(conn: &Connection, login: &Login) -> Run<Option<Person>> {
 
 pub(crate) fn insert_person(conn: &Connection, person: &Person) -> Run<()> {
     conn.execute(
-        "INSERT INTO people (login, admin, dcg, added_by, added_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO people (login, admin, dcg, overrides, cto, added_by, added_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             person.login.as_str(),
             person.admin,
             person.dcg,
+            person.overrides,
+            person.cto,
             person.added_by.as_ref().map(Login::as_str),
             ts(person.added_at),
         ],
@@ -1719,10 +1743,16 @@ pub(crate) fn set_admin(conn: &Connection, login: &Login, admin: bool) -> Run<()
     Ok(())
 }
 
-pub(crate) fn set_dcg(conn: &Connection, login: &Login, dcg: bool) -> Run<()> {
+/// Keeps what an admin says of someone on the list.
+pub(crate) fn set_marks(conn: &Connection, person: &Person) -> Run<()> {
     conn.execute(
-        "UPDATE people SET dcg = ?2 WHERE login = ?1",
-        params![login.as_str(), dcg],
+        "UPDATE people SET dcg = ?2, overrides = ?3, cto = ?4 WHERE login = ?1",
+        params![
+            person.login.as_str(),
+            person.dcg,
+            person.overrides,
+            person.cto
+        ],
     )?;
     Ok(())
 }

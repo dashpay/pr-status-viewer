@@ -424,6 +424,12 @@ impl Decision {
     pub fn check_move(&self, to: &Status, who: &Login) -> Result<(), TransitionError> {
         check_transition(&self.status, to)?;
         match required_role(&self.status, to.kind()) {
+            // Putting a decision aside does not stop the others who decide
+            // it: any party can bring it back.
+            Role::Decider
+                if self.status.kind() == StatusKind::Deferred
+                    && to.kind() == StatusKind::NeedsYou
+                    && self.is_party(who) => {}
             Role::Decider if !self.is_decider(who) => {
                 return Err(TransitionError::NotTheDecider {
                     decider: self.decider.clone(),

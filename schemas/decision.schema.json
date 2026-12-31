@@ -70,6 +70,37 @@
       "pattern": "^[^\\s/]{1,200}$",
       "type": "string"
     },
+    "Choice": {
+      "description": "What one party would decide.",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/Answer",
+          "description": "The option they chose, or an answer in their own words."
+        },
+        "at": {
+          "description": "When they made it, or last changed it.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "by": {
+          "$ref": "#/$defs/Login",
+          "description": "Whose choice it is."
+        },
+        "note": {
+          "description": "Why, when they said.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "answer",
+        "at",
+        "by"
+      ],
+      "type": "object"
+    },
     "ClosedByAgent": {
       "description": "The agent that withdrew a decision, marked it \"not a decision\" or said another one replaced it, in its decider's name ([`Decision::close_by_agent`]).",
       "properties": {
@@ -98,6 +129,25 @@
       },
       "required": [
         "reason"
+      ],
+      "type": "object"
+    },
+    "Colleague": {
+      "description": "Someone the decider involved.",
+      "properties": {
+        "involvedAt": {
+          "description": "When they were involved.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "login": {
+          "$ref": "#/$defs/Login",
+          "description": "Their GitHub login."
+        }
+      },
+      "required": [
+        "involvedAt",
+        "login"
       ],
       "type": "object"
     },
@@ -297,6 +347,14 @@
     "Grading": {
       "description": "A grading as it is kept: the grader's report, and what only the computer that ran it knows.",
       "properties": {
+        "askedAt": {
+          "description": "When the job it came from was queued, so no later than when its grader read the decision. Absent on one handed in without a job and on every grading from before this was kept.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "effort": {
           "$ref": "#/$defs/GradingEffort",
           "description": "How hard it worked."
@@ -866,7 +924,7 @@
       ]
     },
     "Outcome": {
-      "description": "The answer the decider gave. What was started because of it is kept as actions ([`crate::action::Action`]), not here.",
+      "description": "The answer the decider gave, or that everyone who decides together ([`crate::together`]) came to. What was started because of it is kept as actions ([`crate::action::Action`]), not here.",
       "properties": {
         "answer": {
           "$ref": "#/$defs/Answer",
@@ -879,7 +937,7 @@
         },
         "decidedBy": {
           "$ref": "#/$defs/Login",
-          "description": "Who decided. Always the decision's decider."
+          "description": "Who recorded it. The decision's decider, unless colleagues were involved: then the party who made the final decision."
         },
         "note": {
           "description": "The decider's note, when they left one.",
@@ -893,6 +951,90 @@
         "answer",
         "decidedAt",
         "decidedBy"
+      ],
+      "type": "object"
+    },
+    "OverrideAnswer": {
+      "description": "What one person of the override group said to a request.",
+      "properties": {
+        "agrees": {
+          "description": "True when they agree to the override.",
+          "type": "boolean"
+        },
+        "at": {
+          "description": "When.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "by": {
+          "$ref": "#/$defs/Login",
+          "description": "Who."
+        },
+        "note": {
+          "description": "Why, when they said.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agrees",
+        "at",
+        "by"
+      ],
+      "type": "object"
+    },
+    "OverrideAsked": {
+      "description": "A request to make one of the chosen options final over the others.",
+      "properties": {
+        "answers": {
+          "default": [],
+          "description": "What those who answered said.",
+          "items": {
+            "$ref": "#/$defs/OverrideAnswer"
+          },
+          "type": "array"
+        },
+        "asked": {
+          "description": "Who may agree: the override group as it was then, without whoever asked, the parties it goes against, and anyone who may not read the decision.",
+          "items": {
+            "$ref": "#/$defs/Login"
+          },
+          "type": "array"
+        },
+        "at": {
+          "description": "When.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "by": {
+          "$ref": "#/$defs/Login",
+          "description": "The party who asked. They do not count among those who agree."
+        },
+        "needs": {
+          "description": "How many of `asked` have to agree.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "option": {
+          "$ref": "#/$defs/OptionId",
+          "description": "The option it would make final: the grader's pick, and the choice of at least one party."
+        },
+        "reason": {
+          "description": "Why, in their words.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asked",
+        "at",
+        "by",
+        "needs",
+        "option",
+        "reason"
       ],
       "type": "object"
     },
@@ -1343,6 +1485,49 @@
       "pattern": "^[^\\s/]{1,200}$",
       "type": "string"
     },
+    "Together": {
+      "description": "The colleagues who decide with the decider, and what each party chose.",
+      "properties": {
+        "choices": {
+          "default": [],
+          "description": "What each party chose, one entry a party, in the order they first chose.",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          },
+          "type": "array"
+        },
+        "colleagues": {
+          "description": "Who was involved, in the order they were. Never empty, and never the decider.",
+          "items": {
+            "$ref": "#/$defs/Colleague"
+          },
+          "type": "array"
+        },
+        "overrideAsked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OverrideAsked"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The override that was asked for, when one was and nothing it rests on has changed since. On an answered decision, the one that made it final."
+        },
+        "textChangedAt": {
+          "description": "When the question, why it matters or an option last changed. A grading from before that did not read what the parties are choosing from.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "colleagues"
+      ],
+      "type": "object"
+    },
     "VerifiedFact": {
       "additionalProperties": false,
       "description": "A stated fact that you checked and found true.",
@@ -1551,7 +1736,7 @@
           "type": "null"
         }
       ],
-      "description": "The answer, once the decider has given one."
+      "description": "The answer, once there is one: the decider's, or the final decision of everyone who decides together."
     },
     "project": {
       "anyOf": [
@@ -1578,6 +1763,17 @@
     "status": {
       "$ref": "#/$defs/Status",
       "description": "Where it stands."
+    },
+    "together": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Together"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The colleagues its decider involved, and what each of them and the decider chose ([`crate::together`]). Absent while nobody was involved: its decider then answers it alone."
     },
     "updatedAt": {
       "description": "When it last changed.",

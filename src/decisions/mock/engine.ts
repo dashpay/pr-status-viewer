@@ -24,6 +24,7 @@ import type {
   StatusKind,
 } from "../types";
 import { SCORE_WEIGHT } from "../lib/text";
+import { togetherView } from "./togetherEngine";
 
 const ALL_STATUSES: StatusKind[] = [
   "draft",
@@ -275,6 +276,8 @@ function linkedAnswersSince(d: Decision, all: Decision[]): StaleReason[] {
 export function viewOf(decision: Decision, all: Decision[], now: number): DecisionView {
   const frees = freesFor(decision, all);
   const computedLevel = isOpenStatus(decision.status) ? levelFor(frees, decision.dueAt, now) : "low";
+  const stale = [...staleReasons(decision), ...linkedAnswersSince(decision, all)];
+  const together = togetherView(decision, stale);
   return {
     decision,
     level: decision.importance.overridden?.level ?? computedLevel,
@@ -283,8 +286,9 @@ export function viewOf(decision: Decision, all: Decision[], now: number): Decisi
     freesText: freesSentence(frees),
     letters: (decision.grading?.report.grades ?? []).map((g) => ({ option: g.option, letter: letterFor(g.scores) })),
     picks: pickAgreement(decision),
-    stale: [...staleReasons(decision), ...linkedAnswersSince(decision, all)],
+    stale,
     nextStatuses: nextStatuses(decision.status),
+    ...(together ? { together } : {}),
   };
 }
 
@@ -315,7 +319,7 @@ export function freesMost(a: DecisionView, b: DecisionView): number {
   return workItems(b.frees) - workItems(a.frees) || compareViews(a, b);
 }
 
-function describe(answer: Answer, d: Decision): string {
+export function describe(answer: Answer, d: Decision): string {
   if (answer.kind === "other") return answer.text.trim();
   const option = d.options.find((o) => o.id === answer.option);
   return option ? `option ${answer.option}, "${option.title.trim()}"` : `option ${answer.option}`;

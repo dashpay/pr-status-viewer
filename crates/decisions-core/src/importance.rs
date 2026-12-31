@@ -380,13 +380,14 @@ impl<'a> Register<'a> {
         ranked
     }
 
-    /// "Needs me" for `who`: the decisions waiting on them as decider, most
-    /// important first.
+    /// "Needs me" for `who`: the decisions waiting on them, as decider, as a
+    /// colleague who was involved or as one asked to agree to an override
+    /// ([`Decision::waits_on`]), most important first.
     pub fn needs_me(&self, who: &Login, now: DateTime<Utc>) -> Vec<Ranked<'a>> {
         let mine: Vec<&DecisionId> = self
             .by_id
             .values()
-            .filter(|decision| decision.waits_on() == Some(who))
+            .filter(|decision| decision.waits_on().contains(&who))
             .map(|decision| &decision.id)
             .collect();
         self.in_order(mine, now)

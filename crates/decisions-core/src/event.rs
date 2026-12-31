@@ -10,8 +10,9 @@ use crate::decision::{Actor, ClosedByAgent, Decision, Visibility};
 use crate::grading::Grading;
 use crate::ids::{DecisionId, EventId, Login, OptionId};
 use crate::limits::MAX_EVENT_SUMMARY_CHARS;
-use crate::outcome::Outcome;
+use crate::outcome::{Answer, Outcome};
 use crate::status::{DeferUntil, Status};
+use crate::together::TogetherStep;
 
 /// One change to a decision: who did what, and when.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -161,7 +162,7 @@ impl Event {
         let summary = match to {
             Visibility::Team => "Shown to the whole team. Before, it was restricted.",
             Visibility::Restricted => {
-                "Made restricted. Only DCG team members, its decider and whoever filed it can read it now."
+                "Made restricted. Only DCG team members, its decider, whoever filed it and any colleague involved can read it now."
             }
             Visibility::Local => "Kept on one computer only.",
         };
@@ -320,12 +321,72 @@ impl Event {
             Actor::person(outcome.decided_by.clone()),
             outcome.decided_at,
             EventKind::Decided,
-            format!("Answered: {}.", outcome.answer.describe(decision)),
+            match decision.together {
+                None => format!("Answered: {}.", outcome.answer.describe(decision)),
+                Some(_) => format!(
+                    "Made the final decision: {}. Decided by {}.",
+                    outcome.answer.describe(decision),
+                    decision.answered_by()
+                ),
+            },
         )
         .with_detail(serde_json::json!({ "note": outcome.note }))
     }
 
-    /// The decider confirmed what the answer runs.
+    /// One step of deciding with colleagues, other than the final decision.
+    /// It has no kind of its own, so that a client from before it still
+    /// reads the history: it is an `updated` event whose `detail.together`
+    /// is the step, which is a contract.
+    pub fn together(id: EventId, decision: &Decision, who: Actor, step: &TogetherStep) -> Self {
+        let because = |note: &Option<String>| match note.as_deref().map(str::trim) {
+            Some(note) if !note.is_empty() => format!(" {note}"),
+            _ => String::new(),
+        };
+        let summary = match step {
+            TogetherStep::Involve { login } => format!("Involved {login} in the decision."),
+            TogetherStep::Remove { login } => format!("Took {login} out of the decision."),
+            TogetherStep::Choose { answer, note } => {
+                format!("Chose {}.{}", answer.describe(decision), because(note))
+            }
+            TogetherStep::AskOverride { option, reason } => format!(
+                "Asked for an override, to make {} final. {}",
+                Answer::option(option.clone()).describe(decision),
+                reason.trim()
+            ),
+            TogetherStep::AnswerOverride { agrees, note } => format!(
+                "{} the override.{}",
+                if *agrees { "Agreed to" } else { "Refused" },
+                because(note)
+            ),
+            TogetherStep::MakeFinal { .. } => "Made the final decision.".to_owned(),
+        };
+        Self::new(
+            id,
+            decision.id.clone(),
+            who,
+            decision.updated_at,
+            EventKind::Updated,
+            summary,
+        )
+        .with_detail(serde_json::json!({ "together": step }))
+    }
+
+    /// An override that was asked for was dropped, with the agreements it
+    /// had, because of an edit by `who`.
+    pub fn override_dropped(id: EventId, decision: &Decision, who: Actor) -> Self {
+        Self::new(
+            id,
+            decision.id.clone(),
+            who,
+            decision.updated_at,
+            EventKind::Updated,
+            "The override that was asked for no longer holds, because what it rested on changed. It was dropped, with what people said to it.".to_owned(),
+        )
+        .with_detail(serde_json::json!({ "overrideDropped": true }))
+    }
+
+    /// The decider confirmed what the answer runs, or a colleague did who
+    /// decides together with them.
     pub fn plan_confirmed(
         id: EventId,
         decision: &DecisionId,

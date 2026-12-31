@@ -121,6 +121,7 @@ impl Decision {
             status: Status::NeedsYou,
             closed_by_agent: None,
             moved_by_agent: None,
+            together: None,
             outcome: None,
             grading: None,
             version: 1,

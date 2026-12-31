@@ -9,6 +9,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::action::{Action, ActionPlan};
+use crate::api::error::sentence;
 use crate::decision::{Decision, DecisionOption, Level, ReadAt, Visibility};
 use crate::edit::FieldChange;
 use crate::filing::NewDecision;
@@ -20,6 +21,7 @@ use crate::link::NewLink;
 use crate::moving::MovedFrom;
 use crate::outcome::Answer;
 use crate::status::{DeferUntil, StatusKind, next_statuses};
+use crate::together::{TogetherError, TogetherState, TogetherStep};
 
 /// A decision with everything that is worked out from it and from the
 /// other decisions, so that a screen needs no rules of its own. Every call
@@ -47,6 +49,58 @@ pub struct DecisionView {
     pub stale: Vec<StaleReason>,
     /// The statuses it can move to from here, whoever asks.
     pub next_statuses: Vec<StatusKind>,
+    /// Where deciding together stands. Only while colleagues are involved
+    /// and it waits for its answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub together: Option<TogetherView>,
+}
+
+/// Where a decision that is taken together stands, worked out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TogetherView {
+    /// Where it stands.
+    pub state: TogetherState,
+    /// The parties who have not chosen yet.
+    pub waiting_for: Vec<Login>,
+    /// What making the final decision would record now. `None` while no
+    /// party can.
+    pub final_answer: Option<Answer>,
+    /// The option an override can be asked for now: the grader's pick,
+    /// when a party chose it and the grading holds. Only on a deadlock.
+    pub can_override: Option<OptionId>,
+    /// On a deadlock with no such option, why not, as one sentence.
+    pub override_blocked: Option<String>,
+}
+
+impl TogetherView {
+    /// The view of `decision` among the decisions in `register`.
+    fn of(decision: &Decision, register: &Register<'_>) -> Option<Self> {
+        let state = decision.together_state(decision.grading_holds(register))?;
+        let (mut can_override, mut override_blocked) = (None, None);
+        if state == TogetherState::Deadlock {
+            let checked = match &decision.grading {
+                None => Err(TogetherError::NotGraded),
+                Some(grading) => {
+                    let option = &grading.report.pick.option;
+                    decision
+                        .check_override(option, register)
+                        .map(|()| option.clone())
+                }
+            };
+            match checked {
+                Ok(option) => can_override = Some(option),
+                Err(why) => override_blocked = Some(sentence(&why)),
+            }
+        }
+        Some(Self {
+            state,
+            waiting_for: decision.still_to_choose().into_iter().cloned().collect(),
+            final_answer: decision.final_answer(state),
+            can_override,
+            override_blocked,
+        })
+    }
 }
 
 /// The letter of one option.
@@ -101,6 +155,7 @@ impl DecisionView {
             picks: decision.pick_agreement(),
             stale,
             next_statuses: next_statuses(&decision.status),
+            together: TogetherView::of(decision, register),
             decision: decision.clone(),
         }
     }
@@ -186,6 +241,12 @@ pub struct FindDecisionsResponse {
 pub struct ListDecisionsQuery {
     /// Only decisions for this decider.
     pub decider: Option<Login>,
+    /// Only decisions that wait on this person now, as decider or not
+    /// ([`Decision::waits_on`]): "Needs me". A service from before
+    /// colleagues could be involved does not know it and answers as if it
+    /// were not there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_on: Option<Login>,
     /// Only decisions in one of these statuses, written with commas:
     /// `needsYou,grading`.
     pub status: Option<StatusFilter>,
@@ -451,6 +512,32 @@ pub struct RecordOutcomeResponse {
     pub actions: Vec<Action>,
     /// The one line that describes them.
     pub summary: String,
+}
+
+/// Makes one step of deciding with colleagues. In JSON the step's own
+/// fields sit beside `expectedVersion`:
+/// `{"expectedVersion":4,"step":"involve","login":"ana"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecideTogetherRequest {
+    /// The version the caller was looking at.
+    pub expected_version: u64,
+    /// The step.
+    #[serde(flatten)]
+    pub step: TogetherStep,
+}
+
+/// The answer to one step of deciding with colleagues.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecideTogetherResponse {
+    /// The decision as it is now.
+    pub decision: DecisionView,
+    /// The actions the final decision planned, awaiting confirmation.
+    /// Empty after any other step.
+    pub actions: Vec<Action>,
+    /// The one line that describes them. `None` after any other step.
+    pub summary: Option<String>,
 }
 
 /// Puts a decision aside.

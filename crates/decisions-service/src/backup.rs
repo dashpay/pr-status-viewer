@@ -236,7 +236,7 @@ mod tests {
         let register = register();
         let sam = Login::parse("sam").unwrap();
         register
-            .operator_add_person(&sam, true, None, noon())
+            .operator_add_person(&sam, true, decisions_register::Marks::default(), noon())
             .unwrap();
         assert_eq!(latest(&folder, noon()).unwrap(), None);
 

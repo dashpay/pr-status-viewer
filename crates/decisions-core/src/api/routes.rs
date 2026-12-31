@@ -30,6 +30,8 @@ pub const DECISION_GRADING_CANCEL: &str = "/api/v1/decisions/{decision}/grading/
 pub const DECISION_PLAN: &str = "/api/v1/decisions/{decision}/plan";
 /// Record the decider's answer (POST).
 pub const DECISION_OUTCOME: &str = "/api/v1/decisions/{decision}/outcome";
+/// Make one step of deciding with colleagues (POST).
+pub const DECISION_TOGETHER: &str = "/api/v1/decisions/{decision}/together";
 /// The actions a decision's answer planned (GET).
 pub const DECISION_ACTIONS: &str = "/api/v1/decisions/{decision}/actions";
 /// The decider's "confirm once": let the planned actions run (POST).

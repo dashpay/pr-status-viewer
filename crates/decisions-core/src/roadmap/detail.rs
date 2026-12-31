@@ -204,7 +204,7 @@ impl PartDetail {
             records
                 .decisions
                 .get(id)
-                .is_some_and(|decision| decision.is_open() && decision.is_decider(viewer))
+                .is_some_and(|decision| decision.is_open() && decision.is_party(viewer))
         });
         detail
     }

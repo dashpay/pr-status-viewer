@@ -129,6 +129,8 @@ pub const NOT_LOCAL: &[&str] = &[
     port::Export::NAME,
     // A local decision is moved to the team's register, not changed.
     port::ChangeDecisionType::NAME,
+    // Nobody else reads a local decision, so nobody else decides it.
+    port::DecideTogether::NAME,
     // An expectation is between two people, so it is never restricted to
     // one computer: these go to the team's service only.
     port::FileExpectation::NAME,

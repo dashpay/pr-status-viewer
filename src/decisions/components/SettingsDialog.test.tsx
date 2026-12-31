@@ -258,6 +258,22 @@ describe("Decisions settings", () => {
     await waitFor(() => expect(box).not.toBeChecked());
   });
 
+  it("should let an admin say who may agree to an override and who the CTO is", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderDecisions(<SettingsDialog onClose={() => undefined} />);
+    const people = section("People who may sign in");
+    const overrides = await within(people).findByRole("checkbox", { name: "lklimek may agree to an override" });
+    const cto = within(people).getByRole("checkbox", { name: "lklimek is the CTO" });
+    expect(overrides).not.toBeChecked();
+    await user.click(overrides);
+    await waitFor(() => expect(overrides).toBeChecked());
+    await user.click(cto);
+    await waitFor(() => expect(cto).toBeChecked());
+    // Saying one thing leaves the others as they were.
+    expect((await api.people()).find((p) => p.login === "lklimek")).toMatchObject({ overrides: true, cto: true });
+    expect(within(people).getByRole("checkbox", { name: "lklimek is a DCG team member" })).not.toBeChecked();
+  });
+
   it("should list the teams with their lead and members, and let an admin add, edit and remove one", async () => {
     const user = userEvent.setup();
     const { api } = await renderDecisions(<SettingsDialog onClose={() => undefined} />);
