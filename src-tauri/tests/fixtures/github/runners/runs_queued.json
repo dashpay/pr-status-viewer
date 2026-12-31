@@ -1,0 +1,41 @@
+{
+  "total_count": 3,
+  "workflow_runs": [
+    {
+      "id": 9001,
+      "name": "Tests",
+      "head_branch": "feat/faster",
+      "status": "queued",
+      "created_at": "2026-12-01T10:00:00Z",
+      "run_started_at": "2026-12-01T10:00:00Z",
+      "html_url": "https://github.com/acme/rocket/actions/runs/9001",
+      "pull_requests": [
+        {
+          "number": 77,
+          "head": { "ref": "feat/faster", "repo": { "id": 1, "url": "https://api.github.com/repos/acme/rocket", "name": "rocket" } },
+          "base": { "ref": "main", "repo": { "id": 1, "url": "https://api.github.com/repos/acme/rocket", "name": "rocket" } }
+        }
+      ],
+      "repository": { "id": 1, "full_name": "acme/rocket", "owner": { "login": "acme", "type": "Organization" } },
+      "head_commit": { "id": "0123456789abcdef0123456789abcdef01234567", "message": "speed" }
+    },
+    {
+      "id": 9002,
+      "name": "Docs",
+      "head_branch": "main",
+      "status": "queued",
+      "created_at": "2026-12-01T10:05:00Z",
+      "pull_requests": [
+        {
+          "number": 5,
+          "base": { "ref": "main", "repo": { "id": 2, "url": "https://api.github.com/repos/other/rocket", "name": "rocket" } }
+        }
+      ],
+      "repository": { "id": 1, "full_name": "acme/rocket", "owner": { "login": "acme", "type": "Organization" } }
+    },
+    {
+      "name": "No id, skipped",
+      "status": "queued"
+    }
+  ]
+}

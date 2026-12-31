@@ -206,6 +206,7 @@ fn attempt(
                     note: None,
                     person_said: None,
                     thread: None,
+                    trusted_grading: false,
                 },
                 now,
             )
@@ -860,6 +861,7 @@ fn should_never_let_an_agents_token_answer_a_decision_other_people_read() {
             note: Some("Go ahead.".to_owned()),
             person_said: said.map(str::to_owned),
             thread: Some(thread("t-agent")),
+            trusted_grading: false,
         };
         for said in [None, Some("Go with A.")] {
             let error = refused(
@@ -1184,6 +1186,7 @@ fn should_let_an_agent_record_its_persons_answer_on_a_local_decision_with_their_
         note: None,
         person_said: said.map(str::to_owned),
         thread: Some(thread("t-agent")),
+        trusted_grading: false,
     };
     // Without the person's words, or with none in them, nothing is kept.
     for said in [None, Some("   ")] {

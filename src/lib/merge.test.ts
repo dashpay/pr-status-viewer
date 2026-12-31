@@ -27,7 +27,7 @@ describe("commentsText", () => {
 describe("showMergeButton", () => {
   it("hides the button only for the no-permission reason", () => {
     expect(showMergeButton(make({ merge: { ready: true, reason: null } }))).toBe(true);
-    expect(showMergeButton(make({ merge: { ready: false, reason: "3 unresolved comments" } }))).toBe(true);
+    expect(showMergeButton(make({ merge: { ready: false, reason: "PastaClaw has 1 blocker open." } }))).toBe(true);
     expect(showMergeButton(make({ merge: { ready: false, reason: NO_PERMISSION_REASON } }))).toBe(false);
   });
 });

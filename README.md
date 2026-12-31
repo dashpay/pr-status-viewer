@@ -144,8 +144,37 @@ xcrun simctl launch booted org.dash.prstatus
 
 `npx tauri ios dev` runs it with live reload instead. On a phone the app has
 no "Run this PR" and does not read a local T3 Code, and you sign in with
-"Sign in with GitHub" (below). A build for a real iPhone also needs an Apple
-developer team set in Xcode.
+"Sign in with GitHub" (below), so build it with a client ID
+(for an iPhone it goes after `--`, as below: Xcode drops the environment
+variable the desktop build reads). T3 Code on another computer works from the
+phone too ("Connect to T3 Code on another computer" at the end of the
+drawer): its approval page opens in a sign-in sheet inside the app, because
+iOS pauses an app while Safari is in front.
+
+The iPhone app has the app's own version. `tauri ios build` writes it into
+the project's `Info.plist`, and a test fails when the committed one, or
+`project.yml`, says another.
+
+For a real iPhone the build is signed. Your Apple ID must be added in Xcode
+(Settings, Accounts) and be in an Apple developer team, whose ID you pass
+when building; it is not in the repository. With the phone connected,
+unlocked and in Developer Mode:
+
+```sh
+APPLE_DEVELOPMENT_TEAM=<team id> \
+  npx tauri ios build --target aarch64 --export-method debugging \
+  -- --config 'env.PR_STATUS_GITHUB_CLIENT_ID="<client id>"'
+xcrun devicectl list devices                     # the phone's identifier
+xcrun devicectl device install app --device <identifier> \
+  "src-tauri/gen/apple/build/arm64/PR Status.ipa"
+git checkout src-tauri/gen/apple                 # the build writes the team into the project
+```
+
+Installing over the app keeps its sign-ins and settings; deleting it first
+loses them.
+
+After changing `src-tauri/gen/apple/project.yml`, run `xcodegen generate` in
+that folder and commit what it writes.
 
 ## Signing in to GitHub
 
@@ -174,7 +203,9 @@ offered on a desktop, on the signed-out screen and in the command palette.
    pull requests.
 
 The sign-in asks for the `repo` scope, because the app merges and comments as
-you. It is kept in the system keychain (service `org.dash.prstatus`, account
+you. It does not ask for `read:org`, without which GitHub does not name the
+teams asked to review a pull request: such a team shows as "a team". A
+GitHub CLI token has that scope, so there teams have their names. It is kept in the system keychain (service `org.dash.prstatus`, account
 `github`), never in the config file. **Sign out of GitHub** in the command
 palette deletes it; on a desktop the app then goes back to the GitHub CLI's
 sign-in if there is one.
@@ -213,7 +244,8 @@ track:
 
 - A fine-grained personal access token: give it access to those repositories
   with read-only permission for Contents, Pull requests, Checks and Commit
-  statuses (Metadata is included automatically).
+  statuses (Metadata is included automatically), and Actions for the
+  [runners](#self-hosted-runners).
 - A classic personal access token: the `repo` scope if any of the
   repositories are private. For public repositories only, a token with no
   scopes is enough.
@@ -238,22 +270,32 @@ as a guide.
 
 ## Squash and merge
 
-Each pull request's detail has a "Squash and merge" button. It is enabled only
-when every review comment thread on the pull request is resolved and GitHub
-itself would allow you to squash-merge it. Otherwise it is disabled and says
-why: unresolved comments, merge conflicts, a branch rule that is not met, a
-draft, and so on.
+Each pull request's detail has a "Squash and merge" button. It is available
+whenever PastaClaw has no open blocker or suggestion on the pull request. CI
+never holds it back, and neither does a missing review, a comment by anyone
+else or a branch that is behind.
+
+A finding is open while its thread is unresolved and PastaClaw has not marked
+it resolved, withdrawn, no longer applying or deferred. Nitpicks do not count.
+
+The button is disabled, and says why, only for an open finding or when a merge
+is not possible: a draft, merge conflicts, a repository that does not allow
+squash merges or that uses a merge queue. It is hidden when you have no write
+access.
 
 - Clicking it opens a confirmation that asks GitHub again and shows the
   branch it merges into and the squash commit title. Nothing merges until you
   confirm there.
-- When you confirm, the app checks once more and refuses if a thread has been
-  reopened or new commits have been pushed since the confirmation opened.
-- The app never bypasses branch protection, even if your account could.
+- The confirmation lists what speaks against merging: CI that fails or still
+  runs, PastaClaw not having approved, changes a person requested, comments
+  not resolved, and branch rules that are not met.
+- **Merging goes past branch rules your account may go past,** such as a
+  required check when you are an administrator. For anyone else GitHub refuses
+  the merge, and the confirmation shows GitHub's reason.
+- When you confirm, the app checks once more and refuses if PastaClaw has a new
+  open finding or new commits have been pushed since the confirmation opened.
 - "Comments" means review threads. Top-level comments on a pull request
   cannot be resolved on GitHub, so they are not counted.
-- A pull request with only optional checks failing can be merged, as on
-  GitHub; the confirmation warns you.
 - Merging cannot be undone from the app.
 
 ## Posting the self-review
@@ -456,6 +498,11 @@ and detail as your own. Switch between "Mine" and the people you track from
 the same menu, or from the command palette; "Stop tracking" is in that menu
 while the person's view is showing.
 
+"All" in the same menu puts everyone together in one list: your own pull
+requests, the ones you follow, and those of everyone you track. Pull requests
+by people you do not track are not in it. On a phone it is at the top of
+"People" in the drawer.
+
 - Your own lists do not change: Mine, Following, the project lists and the
   sidebar counts stay yours. A tracked person's pull request appears in Needs
   me only when it is waiting on you, for example when they asked for your
@@ -468,6 +515,39 @@ while the person's view is showing.
   your GitHub API allowance. With the busiest contributor in dashpay/platform
   tracked, a sync of that project used about twice the points; still a small
   part of the hourly limit.
+
+## Self-hosted runners
+
+**Runners** in the sidebar (in the drawer on a phone) shows the self-hosted
+GitHub Actions runners your projects use. It is there once PR Status has seen
+one; beside it is how many jobs wait for a runner, or else how many run.
+
+![The Runners view, with made-up runners](docs/screenshots/runners.png)
+
+- **Queues by label:** for each set of labels jobs ask for, how many jobs
+  wait and since when, how many run, and how long the jobs that started in
+  the last hour had waited. A wait over 10 minutes is marked.
+- **Waiting for a runner** and **Running:** the jobs themselves. Choose one to
+  open it on GitHub.
+- **Runners seen in jobs:** the machines your projects' jobs ran on in the
+  last 24 hours, counted from when PR Status started. Runners that take one
+  job and go, such as `host-light-1a2b3c`, count as one machine,
+  `host-light`. Jobs cannot show more than that: a machine without a job now
+  is unknown, not offline, and one that had no job is not listed.
+- **Registered runners:** every runner of the organization, busy, idle or
+  offline, in place of the machines above. GitHub gives this list only to an
+  organization admin whose token has the `admin:org` scope. PR Status never
+  asks for that scope and works without it; it shows the list when the token
+  it found already has it. "Sign in with GitHub" does not ask for it, so a
+  phone shows what jobs show.
+
+The runners are read every 5 minutes, and when you open the view or choose
+**Refresh runners**. PR Status only reads: it never changes a runner and never
+starts, stops or re-runs a job. One read makes at most 40 requests, so at most
+480 of the 5,000 an hour GitHub allows when you ask for no more; answers that
+did not change are free. With five
+projects one read reaches about 30 active workflow runs; the view says how many
+it has not read yet, and they come first in the next read. Reading stops while less than a fifth of the hour's requests is left.
 
 ## Projects and followed pull requests
 
@@ -494,7 +574,7 @@ A decision goes to its decider as it was filed: the options, pros and cons and t
 
 - **Needs me** (sidebar, ⌘4, or the Decisions tab on a phone): your decisions waiting for you, most important first. Each row shows the importance, "Cannot be undone" where it applies, what answering frees, its age, the author's pick, the grader's pick with its grade when it was graded, and whether they agree. Deferred decisions are folded below.
 - **A decision**: the question, the options side by side with their scores (seven, under "Counts most", "Counts a little less" and "Counts least": fit to the goal and long term value count most towards the letter, consensus and security and agreement with the rules a little less, and how easy an option is to undo, how little work it is and how fast it frees the blocked work count least, though all are shown), the grader's reasoning and the facts it checked, both picks ("They disagree" when they do), what it blocks (pull requests the app lists are drawn as rows), and its history with comments. **Grade** asks for a grading of a decision that has none, and **Grade again** for another; "Grading asked for" shows while one waits or runs. "May be out of date" appears when what was graded has moved: the old grading stays until someone asks for a new one.
-- **Deciding**: choose an option or give another answer. The sheet shows what the answer will run ("Choosing B messages 1 thread and starts 2 new threads.") before anything is recorded. **Record this answer**, then **Run these now** or **Not now**. A decision marked "cannot be undone" asks you to type the option's letter, or the word `decide`, first.
+- **Deciding**: choose an option, give another answer, or choose **Not sure, trusting AI grading** when you checked a little and go with the grader: that records the option the grader picked and says so on the decision, in its history and in the team log ("B, “Rename it now” (not sure, trusting AI grading)"). It is offered only when the decision has a grading whose pick is still one of its options; a grading that may be out of date says so beside it. The sheet shows what the answer will run ("Choosing B messages 1 thread and starts 2 new threads.") before anything is recorded. **Record this answer**, then **Run these now** or **Not now**. A decision marked "cannot be undone" asks you to type the option's letter, or the word `decide`, first.
 - **Goals** (the roadmap by version: each version's epics, how far each has got, and an epic's tasks on a press; see below), **Team log** (every answer, with filters) and **Inbox** (decisions a sweep found written in threads; file or dismiss each).
 - A pull request an open decision blocks shows a **Decision** tag. When the decision is yours, the pull request also counts under Needs me, with "Your move: decide".
 - **Restricted** (`S-12`): kept in the team's register, and only DCG team members, its decider and whoever filed it can read it. It is never commented on GitHub and never shows in the roadmap or the feed.
@@ -1905,6 +1985,15 @@ open that part straight away, `?safeArea=portrait|landscape` fakes an
 iPhone's screen insets, and `?mockState=noProjects|githubError|loading|loadError`
 shows that state.
 
+`?view=runners` opens the Runners view, and
+`?runners=unavailable|listed|failed|error|empty|none` shows it in that state
+(`unavailable`, the default, is without the organization's runner list). To see
+what a real read finds and costs:
+
+```sh
+cargo run -p pr-status-viewer --example runners_dump -- owner/name > /dev/null
+```
+
 Decisions with the mock backend: `?view=decisions` opens Needs me, `?decision=D-12` opens a decision, `?epic=R-1` opens an epic of the roadmap, `?decisionsList=roadmap|goals|log|inbox` opens that list, `?decisionsDialog=new|newEpic|category|settings` opens that dialog, and `?decisionsState=signedOut|unreachable|empty|loading` starts the register in that state.
 
 `npm run build:decisions-web` builds the Decisions web page (`decisions.html`) into `dist-decisions-web/`, for the decisions service to serve. It uses relative asset paths and no inline scripts, so it works under a strict Content-Security-Policy. During `npm run dev`, `/decisions.html?mock=1` shows it with the mock backend.
@@ -1932,15 +2021,24 @@ target/              Cargo's build folder (not in git)
 ### Continuous integration and releases
 
 `.github/workflows/ci.yml` runs on every pull request and every push to
-`master`. It type-checks, tests and builds the UI; checks formatting, lints
-and tests every Rust crate in the workspace on macOS and Ubuntu; then builds
-the macOS and Linux bundles and keeps them as downloadable workflow artifacts
-for 14 days.
+`master`. It type-checks, tests and builds the UI, and checks formatting,
+lints and tests every Rust crate in the workspace on macOS and Ubuntu. On
+`master` it then builds the macOS and Linux bundles and keeps them as
+downloadable workflow artifacts for 14 days. A pull request builds no bundle;
+to get one for a branch, run the CI workflow on it by hand from the Actions
+tab.
+
+The macOS Rust job runs on dashpay's self-hosted Macs, so that a pull request
+does not wait for one of GitHub's macOS runners, of which the whole
+organization gets five at once. A pull request from a fork runs it on
+GitHub's runner instead. The UI job, the Linux Rust job and the bundles run
+on GitHub's runners.
 
 To make a release, set the same `version` in `src-tauri/tauri.conf.json`
 and in `crates/decisions-service/Cargo.toml` (the service is released with
 the app; run `cargo check -p decisions-service` so `Cargo.lock` follows),
-merge it, then push a matching tag:
+and in the iPhone project (`Info.plist` and `project.yml` in
+`src-tauri/gen/apple/`, held to it by a test), merge it, then push a matching tag:
 
 ```sh
 git tag v0.2.0

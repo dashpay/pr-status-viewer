@@ -76,27 +76,20 @@ impl Register {
         self.write(caller, now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(request.expected_version)?;
+            let note = request.note.as_deref();
             if caller.is_agent() {
                 let agent = RecordedByAgent {
                     computer: caller.computer.clone(),
                     thread: request.thread,
                     person_said: request.person_said.unwrap_or_default(),
                 };
-                changed.record_outcome_by_agent(
-                    request.answer,
-                    request.note.as_deref(),
-                    &caller.login,
-                    agent,
-                    now,
-                )?;
+                changed.record_outcome_by_agent(request.answer, note, &caller.login, agent, now)?;
+            } else if request.trusted_grading {
+                // A person's own answer carries no agent mark, whatever was sent.
+                changed.record_trusted_outcome(request.answer, note, &caller.login, now)?;
             } else {
-                // A person's own answer carries no mark, whatever was sent.
-                changed.record_outcome(
-                    request.answer,
-                    request.note.as_deref(),
-                    &caller.login,
-                    now,
-                )?;
+                // A person's own answer carries no agent mark, whatever was sent.
+                changed.record_outcome(request.answer, note, &caller.login, now)?;
             }
             let Some(outcome) = changed.outcome.clone() else {
                 return Err(Fail::Corrupt("an answer that was not kept".to_owned()));

@@ -174,7 +174,7 @@ describe("T3 Code on another computer dialog", () => {
     await user.type(within(d).getByLabelText("Address"), "https://studio.example.ts.net");
     await user.click(within(d).getByRole("button", { name: "Connect" }));
     expect(await within(d).findByText(APPROVE_HINT_PHONE)).toBeInTheDocument();
-    expect(APPROVE_HINT_PHONE).toBe("Approve PR Status in your browser, and choose Read-only.");
+    expect(APPROVE_HINT_PHONE).toBe("Approve PR Status in the sign-in sheet, and choose Read-only.");
     await waitFor(() => expect(within(d).getByText("Connected")).toBeInTheDocument());
     expect(within(d).getByText("It only reads threads.")).toBeInTheDocument();
     // Nothing on a phone starts a thread, so nothing offers the wider level.

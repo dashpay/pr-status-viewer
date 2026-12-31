@@ -290,6 +290,7 @@ pub(crate) fn decide(
                 note: Some("Go ahead.".to_owned()),
                 person_said: None,
                 thread: None,
+                trusted_grading: false,
             },
             at(minute),
         )

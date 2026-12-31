@@ -447,6 +447,11 @@ pub struct RecordOutcomeRequest {
     /// does. It is kept only for a call from an agent's device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadId>,
+    /// True for "not sure, trusting AI grading": `answer` must then be
+    /// the option the decision's grader picked, and the outcome keeps the
+    /// mark. A program from before this does not send it.
+    #[serde(default)]
+    pub trusted_grading: bool,
 }
 
 /// The answer to recording an outcome.
@@ -625,6 +630,7 @@ mod tests {
             decided_by: login("sam"),
             decided_at: at(minute),
             recorded_by_agent: None,
+            trusted_grading: false,
         };
         other.outcome = Some(answered(5));
         let all = [record.clone(), other.clone()];

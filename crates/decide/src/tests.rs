@@ -1963,6 +1963,7 @@ async fn should_be_refused_by_the_register_if_it_ever_tried_to_answer_without_it
                     note: None,
                     person_said: said.map(str::to_owned),
                     thread: None,
+                    trusted_grading: false,
                 },
             )
             .await

@@ -54,11 +54,12 @@ describe("person switcher", () => {
     const radios = within(menu()).getAllByRole("menuitemradio");
     expect(radios.map((r) => r.textContent)).toEqual([
       "✓Mine11, 11 open pull requests",
+      "All21, 21 open pull requests",
       "tidepools2, 2 open pull requests",
       "OrbitWren3, 3 open pull requests",
     ]);
     expect(radios[0]).toHaveFocus();
-    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
 
     expect(store.getState().view).toEqual({ kind: "contributor", login: "OrbitWren" });
     expect(screen.queryByRole("menu")).toBeNull();
@@ -72,6 +73,30 @@ describe("person switcher", () => {
     await user.click(within(menu()).getByRole("menuitemradio", { name: /^Mine/ }));
     expect(store.getState().view).toEqual({ kind: "mine" });
     expect(heading()).toHaveTextContent("Mine");
+  });
+
+  it("shows everyone's pull requests together under All", async () => {
+    const user = userEvent.setup();
+    const { store } = await render(withContributors(["OrbitWren"]));
+    await user.click(switcher());
+    await user.click(within(menu()).getByRole("menuitemradio", { name: /^All/ }));
+
+    expect(store.getState().view).toEqual({ kind: "all" });
+    expect(heading()).toHaveTextContent("All");
+    expect(switcher()).toHaveAccessibleName("Whose pull requests: All");
+    expect(switcher()).toHaveAttribute("title", "Showing everyone's pull requests");
+    const everything = store.getState().snapshot!.projects.flatMap((p) => p.prs);
+    expect(screen.getByText(`${everything.length} open`)).toBeInTheDocument();
+    // Every pull request once: the user's own, a followed one, a tracked person's.
+    expect(rowIds().sort()).toEqual(everything.map((pr) => pr.id).sort());
+    expect(everything.some((pr) => pr.isMine)).toBe(true);
+    expect(everything.some((pr) => pr.isFollowed)).toBe(true);
+    expect(rowIds()).toContain("dashpay/platform#6041");
+
+    await user.click(switcher());
+    expect(within(menu()).getByRole("menuitemradio", { name: /^All/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(menu()).getByRole("menuitemradio", { name: /^Mine/ })).toHaveAttribute("aria-checked", "false");
+    expect(within(menu()).queryByRole("menuitem", { name: /^Stop tracking/ })).toBeNull();
   });
 
   it("closes on Esc and gives focus back", async () => {

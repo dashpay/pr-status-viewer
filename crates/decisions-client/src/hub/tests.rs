@@ -1498,6 +1498,7 @@ async fn should_answer_and_run_work_in_the_store_each_thing_belongs_to() {
                     note: Some("Go ahead.".to_owned()),
                     person_said: None,
                     thread: None,
+                    trusted_grading: false,
                 },
             )
             .await
@@ -1582,6 +1583,7 @@ async fn should_let_a_tool_for_agents_file_and_answer_nothing_without_its_person
                     note: None,
                     person_said: None,
                     thread: None,
+                    trusted_grading: false,
                 },
             )
             .await
@@ -1668,6 +1670,7 @@ async fn should_let_a_tool_for_agents_record_its_persons_answer_on_a_local_decis
         note: None,
         person_said: Some("L-1 B".to_owned()),
         thread: Some("thr_1".parse().unwrap()),
+        trusted_grading: false,
     };
     // With the person's words too, a team decision stays the person's.
     let team = waiting(&service, &hub, "team", filing_for("sam")).await;
@@ -2452,6 +2455,7 @@ async fn should_refuse_an_agent_a_move_before_a_word_of_it_is_sent() {
                 note: None,
                 person_said: None,
                 thread: None,
+                trusted_grading: false,
             },
             Utc::now(),
         )

@@ -14,6 +14,7 @@ use crate::error::AppResult;
 use crate::feed::{FeedClient, FeedSnapshot};
 use crate::github::decisions::{GhPrObserved, GhRef};
 use crate::github::roadmap::{GhCandidates, GhEpicIssues, GhItemState};
+use crate::github::runners::RunnersRead;
 use crate::github::types::{GhAccount, GhMergeCheck, GhPrAuthor, GhProject, GhSelfReviewCheck};
 use crate::github::{self, GitHubClient};
 use crate::github_auth::AppToken;
@@ -125,6 +126,13 @@ pub trait GitHubApi: Send + Sync + 'static {
         subject_id: &str,
         body: &str,
     ) -> impl Future<Output = AppResult<Option<String>>> + Send;
+    /// Whether `other` signs in with the same token.
+    fn same_token(&self, other: &Self) -> bool;
+    /// One read of the self-hosted runners the `projects` (`owner/name`)
+    /// use: their queued and running jobs, and the runner lists of the
+    /// organizations that own them when the token can read those. Read-only
+    /// (GET requests). Never fails: every problem is in the answer.
+    fn read_runners(&self, projects: &[String]) -> impl Future<Output = RunnersRead> + Send;
 }
 
 /// Finds credentials and builds a `GitHubApi` client.
@@ -303,6 +311,14 @@ impl GitHubApi for GitHubClient {
 
     async fn post_comment(&self, subject_id: &str, body: &str) -> AppResult<Option<String>> {
         GitHubClient::post_comment(self, subject_id, body).await
+    }
+
+    fn same_token(&self, other: &Self) -> bool {
+        GitHubClient::same_token(self, other)
+    }
+
+    async fn read_runners(&self, projects: &[String]) -> RunnersRead {
+        GitHubClient::read_runners(self, projects).await
     }
 }
 

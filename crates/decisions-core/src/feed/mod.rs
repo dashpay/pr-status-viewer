@@ -939,6 +939,7 @@ pub(crate) mod testing {
             decided_by: login("sam"),
             decided_at: noon(2026, 12, 18),
             recorded_by_agent: None,
+            trusted_grading: false,
         });
         made
     }

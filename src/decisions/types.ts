@@ -244,6 +244,8 @@ export interface Outcome {
   decidedAt: string;
   /** The agent that recorded this answer for the decider. Absent on one the decider recorded themselves. */
   recordedByAgent?: RecordedByAgent | null;
+  /** True when the decider was not sure and went with the grading; left out otherwise. */
+  trustedGrading?: boolean;
 }
 
 /** The agent that recorded a decider's answer for them, after the decider gave it somewhere else. Only on a decision that only its decider reads. */
@@ -1351,6 +1353,8 @@ export interface RecordOutcomeRequest {
   expectedVersion: number;
   answer: Answer;
   note: string | null;
+  /** "Not sure, trusting AI grading": the answer must then be the option the grader picked. */
+  trustedGrading?: boolean;
 }
 
 export interface RecordOutcomeResponse {

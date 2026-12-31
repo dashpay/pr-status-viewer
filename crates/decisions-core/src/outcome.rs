@@ -27,6 +27,33 @@ pub struct Outcome {
     /// caller sends can leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_by_agent: Option<RecordedByAgent>,
+    /// True when the decider was not sure and went with the grading: they
+    /// checked a little, and the answer is the option the grader picked.
+    /// Left out when false, as in every answer recorded before this.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub trusted_grading: bool,
+}
+
+/// What follows an answer in words when the decider went with the grading.
+pub const TRUSTED_GRADING_WORDS: &str = "not sure, trusting AI grading";
+
+// Serde hands the field over by reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl Outcome {
+    /// The answer in words, as [`Answer::describe`] gives it, followed by
+    /// "(not sure, trusting AI grading)" when that is how it was given.
+    pub fn describe(&self, decision: &Decision) -> String {
+        let answer = self.answer.describe(decision);
+        if self.trusted_grading {
+            format!("{answer} ({TRUSTED_GRADING_WORDS})")
+        } else {
+            answer
+        }
+    }
 }
 
 /// The agent that recorded a decider's answer for them, after the decider
@@ -146,6 +173,49 @@ mod tests {
             }
             .describe(&record),
             "Ask again in March."
+        );
+    }
+
+    #[test]
+    fn should_leave_the_trust_in_the_grading_out_of_an_answer_given_without_it() {
+        let outcome = Outcome {
+            answer: Answer::option(option_id("B")),
+            note: None,
+            decided_by: "sam".parse().unwrap(),
+            decided_at: chrono::DateTime::UNIX_EPOCH,
+            recorded_by_agent: None,
+            trusted_grading: false,
+        };
+        let written = serde_json::to_value(&outcome).unwrap();
+        assert_eq!(written.get("trustedGrading"), None);
+        // An answer recorded before the field existed reads as one given without it.
+        assert_eq!(serde_json::from_value::<Outcome>(written).unwrap(), outcome);
+
+        let trusted = Outcome {
+            trusted_grading: true,
+            ..outcome
+        };
+        let written = serde_json::to_value(&trusted).unwrap();
+        assert_eq!(written["trustedGrading"], serde_json::json!(true));
+        assert_eq!(serde_json::from_value::<Outcome>(written).unwrap(), trusted);
+    }
+
+    #[test]
+    fn should_say_that_an_answer_trusted_the_grading() {
+        let record = decision(1);
+        let mut outcome = Outcome {
+            answer: Answer::option(option_id("B")),
+            note: None,
+            decided_by: "sam".parse().unwrap(),
+            decided_at: chrono::DateTime::UNIX_EPOCH,
+            recorded_by_agent: None,
+            trusted_grading: false,
+        };
+        assert_eq!(outcome.describe(&record), "option B, \"Option B\"");
+        outcome.trusted_grading = true;
+        assert_eq!(
+            outcome.describe(&record),
+            "option B, \"Option B\" (not sure, trusting AI grading)"
         );
     }
 

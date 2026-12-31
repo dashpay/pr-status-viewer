@@ -31,6 +31,8 @@ export interface Api {
   getConfig(): Promise<Config>;
   /** Starts a sync now. The result arrives through `onSnapshot`. */
   refresh(): Promise<void>;
+  /** Asks for a read of the self-hosted runners, at most once per 15 s. The snapshot follows. */
+  refreshRunners(): Promise<void>;
   /** `input` is `owner/name` or a GitHub URL. Rejects with a readable message. */
   addProject(input: string): Promise<Config>;
   removeProject(repo: string): Promise<Config>;
@@ -60,9 +62,10 @@ export interface Api {
   mergeCheck(id: string): Promise<MergeCheck>;
   /**
    * Squash-merges the PR. The backend re-checks everything first and refuses
-   * (rejecting with a readable message) if any review thread is unresolved,
-   * GitHub would not allow the merge, or the head commit is no longer
-   * `expectedHeadSha`. Irreversible: only call it after the user confirms.
+   * (rejecting with a readable message) if the review bot holds a blocker or a
+   * suggestion, the PR cannot be merged (a draft, conflicts), or the head
+   * commit is no longer `expectedHeadSha`. CI does not stop it; GitHub's own
+   * refusal is passed on. Irreversible: only call it after the user confirms.
    */
   squashMerge(id: string, expectedHeadSha: string): Promise<void>;
   /**
@@ -166,6 +169,7 @@ export const COMMANDS = {
   getSnapshot: "get_snapshot",
   getConfig: "get_config",
   refresh: "refresh",
+  refreshRunners: "runners_refresh",
   addProject: "add_project",
   removeProject: "remove_project",
   followPr: "follow_pr",
@@ -219,6 +223,7 @@ function createTauriApi(): Api {
     getSnapshot: () => invoke<Snapshot | null>(COMMANDS.getSnapshot),
     getConfig: () => invoke<Config>(COMMANDS.getConfig),
     refresh: () => invoke<void>(COMMANDS.refresh),
+    refreshRunners: () => invoke<void>(COMMANDS.refreshRunners),
     addProject: (input) => invoke<Config>(COMMANDS.addProject, { input }),
     removeProject: (repo) => invoke<Config>(COMMANDS.removeProject, { repo }),
     followPr: (input) => invoke<Config>(COMMANDS.followPr, { input }),

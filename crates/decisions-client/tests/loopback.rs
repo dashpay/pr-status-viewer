@@ -148,6 +148,7 @@ async fn should_call_the_real_service_and_follow_its_stream() {
                 note: None,
                 person_said: None,
                 thread: None,
+                trusted_grading: false,
             },
         )
         .await

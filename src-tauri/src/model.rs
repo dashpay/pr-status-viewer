@@ -56,6 +56,11 @@ pub struct Snapshot {
     /// (`sign_in_required`) and before the first attempt.
     #[serde(default)]
     pub github_auth: Option<GithubAuth>,
+    /// The self-hosted GitHub Actions runners the tracked projects use
+    /// (`github/runners/`), read less often than the pull requests. `None`
+    /// before the first read and while no GitHub token works.
+    #[serde(default)]
+    pub runners: Option<Runners>,
     /// One entry per configured project, in config order.
     pub projects: Vec<ProjectSnapshot>,
     pub github: SourceHealth,
@@ -477,11 +482,13 @@ pub struct TraitLink {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeReadiness {
-    /// True only when every review thread is resolved AND GitHub itself
-    /// would allow a squash merge by the viewer.
+    /// True when the review bot holds no blocker or suggestion against the
+    /// PR and nothing makes a squash merge impossible (no write access, a
+    /// draft, conflicts, a merge queue). CI and GitHub's branch rules do not
+    /// count: GitHub itself may still refuse the merge.
     pub ready: bool,
     /// When not ready: the first thing in the way, as a short sentence the
-    /// button's tooltip can show, e.g. "3 unresolved comments".
+    /// button's tooltip can show, e.g. "PastaClaw has 1 blocker open.".
     pub reason: Option<String>,
 }
 
@@ -517,6 +524,159 @@ pub enum T3ThreadState {
     /// The thread exists and is not settled, but nothing is running or
     /// pending.
     Idle,
+}
+
+/// The self-hosted runners the tracked projects use.
+///
+/// Two sources. The workflow jobs of the tracked projects need nothing but
+/// the access the app already has, so everyone gets what they show: `jobs`,
+/// `queues` and `machines`. GitHub's own list of an organization's runners
+/// (`orgs`) is only for tokens that may read it. The app never asks for that
+/// permission: without it, `orgs` says `Unavailable`, which is a normal
+/// state and not an error.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Runners {
+    /// When the last read finished (successful or not).
+    pub read_at: DateTime<Utc>,
+    /// Jobs that run, or wait to run, on a self-hosted runner: running ones
+    /// first (longest running first), then queued ones (longest waiting
+    /// first). Jobs for GitHub's own runners are left out.
+    pub jobs: Vec<RunnerJob>,
+    /// One per set of labels that jobs ask for, the longest wait first.
+    pub queues: Vec<RunnerQueue>,
+    /// The machines jobs were seen on in the last 24 hours, busy ones first,
+    /// then the one seen last.
+    pub machines: Vec<RunnerMachine>,
+    /// One per organization that owns a tracked project, in config order of
+    /// its first project. A project owned by a user account has none.
+    pub orgs: Vec<RunnerOrg>,
+    /// Workflow runs whose jobs could not be read this time, because one
+    /// read makes a limited number of requests. The counts are then low.
+    pub runs_not_read: u32,
+    /// Why the last read of the jobs failed, in one plain sentence. What was
+    /// read before is kept. `None` when it worked.
+    pub error: Option<String>,
+}
+
+/// The jobs that ask for one set of labels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerQueue {
+    /// The owner of the projects the jobs are in. Runners are an owner's.
+    pub owner: String,
+    /// The labels, as the jobs give them.
+    pub labels: Vec<String>,
+    /// Jobs waiting for a runner now.
+    pub waiting: u32,
+    /// Since when the longest waiting of them waits.
+    pub oldest_queued_at: Option<DateTime<Utc>>,
+    /// Jobs running now.
+    pub running: u32,
+    /// How long jobs waited that started in the last hour: the median, in
+    /// seconds. `None` when none did.
+    pub typical_wait_seconds: Option<u64>,
+    /// How many jobs that is taken from.
+    pub typical_wait_jobs: u32,
+}
+
+/// A machine that ran jobs of the tracked projects. A runner that takes one
+/// job and goes has a name of its own each time (`host-light-1a2b3c`); those
+/// are one machine here (`host-light`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerMachine {
+    /// The owner of the projects whose jobs it ran.
+    pub owner: String,
+    pub name: String,
+    /// The labels of the last job seen on it.
+    pub labels: Vec<String>,
+    /// Jobs seen running on it now. With 0 nothing is known of it: it can be
+    /// idle, off, or busy with a project that is not tracked.
+    pub running: u32,
+    /// When a job was last seen on it.
+    pub last_seen_at: DateTime<Utc>,
+}
+
+/// One organization's registered self-hosted runners, when GitHub lists them
+/// for this token.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerOrg {
+    pub login: String,
+    pub list: RunnerList,
+    /// For `Failed`: what went wrong, in one plain sentence.
+    pub message: Option<String>,
+    /// Every runner registered in the organization, by name. Empty unless
+    /// `list` is `Listed`.
+    pub runners: Vec<Runner>,
+}
+
+/// What came of listing an organization's runners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunnerList {
+    /// `runners` holds them all.
+    Listed,
+    /// GitHub does not list them for this token. Normal, not an error: what
+    /// the jobs show is all there is.
+    Unavailable,
+    /// The token may read the list, but it could not be read this time.
+    Failed,
+}
+
+/// One registered self-hosted runner.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Runner {
+    pub id: u64,
+    pub name: String,
+    /// The machine it is on, by its name (see `RunnerMachine`). Its own name
+    /// when that has no made-up ending.
+    pub machine: String,
+    /// As GitHub gives it: "Linux", "macOS", "Windows".
+    pub os: String,
+    pub online: bool,
+    /// Running a job now.
+    pub busy: bool,
+    /// Every label, in GitHub's order.
+    pub labels: Vec<String>,
+}
+
+/// A workflow job in a tracked project that runs, or waits to run, on a
+/// self-hosted runner.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerJob {
+    /// `owner/name`.
+    pub repo: String,
+    pub job_id: u64,
+    /// The job's name, e.g. "Build JS packages / Build JS".
+    pub name: String,
+    /// The workflow's name, e.g. "Tests".
+    pub workflow: String,
+    pub state: RunnerJobState,
+    /// The labels the job asked for (`runs-on`).
+    pub labels: Vec<String>,
+    /// The runner it runs on. `None` while queued.
+    pub runner_name: Option<String>,
+    /// When it started waiting.
+    pub queued_at: Option<DateTime<Utc>>,
+    /// When a runner took it. `None` while queued.
+    pub started_at: Option<DateTime<Utc>>,
+    /// The job's page on github.com.
+    pub url: String,
+    pub head_branch: Option<String>,
+    /// The pull request the run is for, when GitHub names one in the same
+    /// repository.
+    pub pr_number: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunnerJobState {
+    Queued,
+    Running,
 }
 
 /// The T3 Code on another computer that PR Status reads threads from, signed
@@ -625,6 +785,9 @@ pub struct MergeCheck {
     /// The title GitHub will give the squash commit.
     pub commit_title: String,
     pub unresolved_threads: u32,
+    /// When ready: what GitHub may still object to, one sentence each, e.g. a
+    /// required check that is missing. They inform; they do not stop the merge.
+    pub warnings: Vec<String>,
     pub merge: MergeReadiness,
 }
 

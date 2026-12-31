@@ -11,6 +11,7 @@ import type {
   Confidence,
   ConnectionState,
   Decision,
+  DecisionOption,
   DecisionView,
   DeferUntil,
   Direction,
@@ -343,6 +344,20 @@ export function staleText(reason: StaleReason): string {
     case "linkedDecisionAnswered":
       return `${reason.decision}, which this one must agree with, was answered after the grading.`;
   }
+}
+
+/** The answer of a decider who checked a little and went with the grader's pick: core's `Outcome::trusted_grading`. */
+export const TRUSTED_GRADING_LABEL = "Not sure, trusting AI grading";
+
+/**
+ * The option an answer that trusts the grading records: the grader's pick,
+ * as the decision spells it. null without a grading, and when the decision
+ * no longer has the option it picked. Option ids ignore case, as in core.
+ */
+export function gradedPick(decision: Decision): DecisionOption | null {
+  const pick = decision.grading?.report.pick.option;
+  if (pick == null) return null;
+  return decision.options.find((o) => o.id.toLowerCase() === pick.toLowerCase()) ?? null;
 }
 
 /** `B, "Rename it now"` for an option of the decision, or the decider's own words. */

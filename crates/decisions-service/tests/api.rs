@@ -300,6 +300,7 @@ async fn should_let_an_agents_token_file_and_never_answer_over_http() {
         note: None,
         person_said: None,
         thread: None,
+        trusted_grading: false,
     };
     for said in [None, Some("Go with A.".to_owned())] {
         let refused = post("/api/v1/decisions/D-1/outcome")
@@ -688,6 +689,7 @@ async fn should_carry_a_decision_through_its_life_over_http() {
         note: Some("Go ahead.".to_owned()),
         person_said: None,
         thread: None,
+        trusted_grading: false,
     };
     let not_hers = post("/api/v1/decisions/D-1/outcome")
         .bearer(&ana)

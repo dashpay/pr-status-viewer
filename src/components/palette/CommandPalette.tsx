@@ -15,6 +15,7 @@ import { createdRecently } from "../../lib/filters";
 import { hasMod } from "../../lib/keys";
 import { useCanRun, useIsPhone } from "../../lib/layout";
 import { PLATFORM_LABEL, platformsFor } from "../../lib/run";
+import { hasRunners } from "../../lib/runners";
 import { selfReviewPaletteLabel } from "../../lib/selfReview";
 import { RunDialog } from "../run/RunDialog";
 import { CommandText, SelfReviewDialog } from "../table/SelfReviewDialog";
@@ -189,6 +190,18 @@ function Palette({ onRun, onSelfReview, onTrack, onSignOut }: PaletteProps) {
     { kind: "command", key: "go:mine", label: "Go to Mine", hint: "View", run: () => goTo({ kind: "mine" }) },
     { kind: "command", key: "go:following", label: "Go to Following", hint: "View", run: () => goTo({ kind: "following" }) },
     { kind: "command", key: "go:needsMe", label: "Go to Needs me", hint: "View", run: () => goTo({ kind: "needsMe" }) },
+    // Offered where the sidebar has it.
+    ...(hasRunners(snapshot?.runners)
+      ? [
+          {
+            kind: "command",
+            key: "go:runners",
+            label: "Go to Runners",
+            hint: "View",
+            run: () => goTo({ kind: "runners" }),
+          } satisfies Item,
+        ]
+      : []),
     ...decisionCommands.map<Item>((c) => ({
       kind: "command",
       key: c.key,
@@ -207,6 +220,7 @@ function Palette({ onRun, onSelfReview, onTrack, onSignOut }: PaletteProps) {
       run: () => goTo({ kind: "project", repo }),
     })),
     { kind: "command", key: "show:mine", label: "Show mine", hint: "Person", run: () => goTo({ kind: "mine" }) },
+    { kind: "command", key: "show:all", label: "Show all pull requests", hint: "Person", run: () => goTo({ kind: "all" }) },
     ...(config?.contributors ?? []).map<Item>((login) => ({
       kind: "command",
       key: `show:${login}`,
@@ -295,7 +309,7 @@ function Palette({ onRun, onSelfReview, onTrack, onSignOut }: PaletteProps) {
 
   const choosePr = (pr: PullRequest) => {
     const switching = !matchesView(pr, view);
-    // A tracked contributor's PR is listed only in that person's view.
+    // A tracked contributor's PR is listed only in All and in that person's view.
     if (switching) {
       const login = config?.contributors.find((c) => sameLogin(c, pr.author)) ?? pr.author;
       setView(isListed(pr) ? { kind: "project", repo: pr.repo } : { kind: "contributor", login });

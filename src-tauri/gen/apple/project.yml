@@ -3,7 +3,6 @@ options:
   bundleIdPrefix: org.dash.prstatus
   deploymentTarget:
     iOS: 15.0
-fileGroups: [../../src]
 configs:
   debug: debug
   release: release
@@ -45,6 +44,11 @@ targets:
       path: pr-status-viewer_iOS/Info.plist
       properties:
         LSRequiresIPhoneOS: true
+        NSLocalNetworkUsageDescription: PR Status connects to T3 Code on another computer on your network, at the address you enter.
+        # Without a scene manifest iOS keeps the portrait safe areas in
+        # landscape, and the Dynamic Island covers the page.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:
@@ -56,8 +60,9 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.1.0
-        CFBundleVersion: "0.1.0"
+        # The app's own version (tauri.conf.json); a test holds them equal.
+        CFBundleShortVersionString: 0.6.1
+        CFBundleVersion: "0.6.1"
     entitlements:
       path: pr-status-viewer_iOS/pr-status-viewer_iOS.entitlements
     scheme:

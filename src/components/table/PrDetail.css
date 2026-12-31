@@ -152,8 +152,9 @@
   position: sticky;
   bottom: 0;
   z-index: 1;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  /* As many to a line as their words allow; a reason or a status has a line of its own. */
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin: auto calc(-1 * var(--phone-gutter)) 0;
   padding: 10px var(--phone-gutter) calc(10px + var(--safe-bottom));
@@ -161,6 +162,7 @@
   background: var(--card);
 }
 :root[data-layout="phone"] .pr-actions .btn {
+  flex: 1 1 auto;
   min-height: var(--touch);
   padding: 6px 10px;
   font-size: 15px;
@@ -168,21 +170,15 @@
 }
 /* Every action a button that looks like one: no bare text to guess at. */
 :root[data-layout="phone"] .pr-actions .btn.ghost { border-color: var(--border); color: var(--foreground); }
-:root[data-layout="phone"] .pr-actions__msg { grid-column: 1 / -1; order: 8; font-size: 13px; text-align: center; }
+:root[data-layout="phone"] .pr-actions__msg { flex: 1 0 100%; order: 8; font-size: 13px; text-align: center; }
 :root[data-layout="phone"] .pr-actions__msg:empty { display: none; }
 :root[data-layout="phone"] .pr-self-review,
-:root[data-layout="phone"] .pr-merge {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-  margin: 0;
-}
-:root[data-layout="phone"] .pr-self-review { order: 9; }
-:root[data-layout="phone"] .pr-merge { order: 10; flex-direction: column-reverse; }
+:root[data-layout="phone"] .pr-merge { display: contents; }
+:root[data-layout="phone"] .pr-self-review > .btn { order: 9; }
+:root[data-layout="phone"] .pr-merge > .btn { order: 10; }
 :root[data-layout="phone"] .pr-merge__reason,
-:root[data-layout="phone"] .pr-self-review__status { font-size: 13px; text-align: center; }
+:root[data-layout="phone"] .pr-self-review__status { flex: 1 0 100%; order: 11; font-size: 13px; text-align: center; }
+:root[data-layout="phone"] .pr-self-review__status { order: 8; }
 /* A short screen (landscape): the bar would cover too much; it ends the page instead. */
 @media (max-height: 500px) {
   :root[data-layout="phone"] .pr-actions { position: static; }

@@ -100,6 +100,7 @@ async fn answer(world: &World, view: &DecisionView, choice: &str) -> Vec<Action>
                 note: None,
                 person_said: None,
                 thread: None,
+                trusted_grading: false,
             },
         )
         .await
@@ -466,6 +467,7 @@ async fn should_pass_a_registers_refusal_on_as_it_was_said() {
                 note: None,
                 person_said: None,
                 thread: None,
+                trusted_grading: false,
             },
         )
         .await
@@ -483,6 +485,7 @@ async fn should_pass_a_registers_refusal_on_as_it_was_said() {
                 note: None,
                 person_said: None,
                 thread: None,
+                trusted_grading: false,
             },
         )
         .await
@@ -2662,6 +2665,7 @@ async fn should_refuse_a_retry_by_someone_who_is_not_the_decider() {
                 note: None,
                 person_said: None,
                 thread: None,
+                trusted_grading: false,
             },
         )
         .await

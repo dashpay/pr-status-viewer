@@ -200,6 +200,7 @@ async fn should_be_refused_what_an_agent_may_not_close() {
         note: None,
         person_said: None,
         thread: None,
+        trusted_grading: false,
     };
     sam.call::<decisions_core::port::RecordOutcome>(&DecisionId::service(1), &outcome)
         .await

@@ -69,7 +69,7 @@ export function PhoneShell({ banner, children, onAddProject, onBrowse, onRemove,
   return (
     <div className="phone-shell">
       <TopBar drawerOpen={drawerOpen} drawerButton={drawerButton} onOpenDrawer={() => setDrawerOpen(true)} />
-      <main className="phone-main" aria-label={decisionScreen ? "Decisions" : "Pull requests"}>
+      <main className="phone-main" aria-label={decisionScreen ? "Decisions" : view.kind === "runners" ? "Runners" : "Pull requests"}>
         {banner}
         <div className="phone-scroll">{children}</div>
       </main>
@@ -104,6 +104,7 @@ function TopBar({
     const v = s.view;
     if (s.decisionScreen) return null;
     if (v.kind === "project") return s.snapshot?.projects.find((p) => p.repo === v.repo)?.openCount ?? null;
+    if (v.kind === "all") return s.snapshot && viewCounts(s.snapshot).all;
     if (v.kind === "contributor") return contributorCount(viewCounts(s.snapshot), v.login);
     return null;
   });
@@ -318,9 +319,9 @@ function Drawer({ open, onClose, children }: { open: boolean; onClose(): void; c
 const NO_ONE: string[] = [];
 
 /**
- * The tracked contributors, in the drawer (on the desktop they are in the
- * header's person switcher): one row each, with a menu to stop tracking,
- * and "Track contributor".
+ * Everyone's pull requests together, then the tracked contributors, in the
+ * drawer (on the desktop they are in the header's person switcher): one row
+ * each, with a menu to stop tracking a person, and "Track contributor".
  */
 function DrawerPeople({ onTrack }: { onTrack(): void }) {
   const view = useApp((s) => s.view);
@@ -346,20 +347,32 @@ function DrawerPeople({ onTrack }: { onTrack(): void }) {
       <h2 id="sidebar-people" className="sidebar-heading">
         People
       </h2>
-      {contributors.length > 0 && (
-        <ul className="nav-list">
-          {contributors.map((login) => (
-            <PersonRow
-              key={login}
-              login={login}
-              count={contributorCount(counts, login)}
-              on={view.kind === "contributor" && sameLogin(view.login, login)}
-              onSelect={() => setView({ kind: "contributor", login })}
-              onStop={() => void stopTracking(login)}
-            />
-          ))}
-        </ul>
-      )}
+      <ul className="nav-list">
+        <li className="nav-row">
+          <button
+            type="button"
+            className={`nav${view.kind === "all" ? " on" : ""}`}
+            aria-current={view.kind === "all" ? "page" : undefined}
+            onClick={() => setView({ kind: "all" })}
+          >
+            <span className="nav-label">All</span>
+            <span className="n">
+              {counts.all}
+              <span className="sr-only">, {openPullRequests(counts.all)}</span>
+            </span>
+          </button>
+        </li>
+        {contributors.map((login) => (
+          <PersonRow
+            key={login}
+            login={login}
+            count={contributorCount(counts, login)}
+            on={view.kind === "contributor" && sameLogin(view.login, login)}
+            onSelect={() => setView({ kind: "contributor", login })}
+            onStop={() => void stopTracking(login)}
+          />
+        ))}
+      </ul>
       {error && (
         <p className="phone-people__error" role="alert">
           {error}

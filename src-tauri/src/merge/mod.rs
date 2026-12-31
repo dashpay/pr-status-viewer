@@ -127,6 +127,8 @@ pub fn build_snapshot(input: MergeInput<'_>) -> Snapshot {
         // The sync engine knows about T3 Code on another computer; it sets
         // this afterwards.
         t3_remote: None,
+        // Read on their own schedule; the sync engine sets them afterwards.
+        runners: None,
         projects,
         github,
         feed: feed_health(now, feed, feed_status),
@@ -202,7 +204,7 @@ impl Context<'_> {
             default_branch: pr.default_branch.clone(),
             stacked_on,
             unresolved_threads: pr.merge.unresolved_threads,
-            merge: readiness(&pr.merge, pr.is_draft),
+            merge: readiness(&pr.merge, &pr.findings, pr.is_draft),
             has_conflicts: has_conflicts(&pr.merge),
             self_review: self_review(pr, repo, self.viewer, self.self_reviews),
             t3_threads: t3_threads(self.t3, repo, &pr.repo, pr.number),
@@ -1306,7 +1308,7 @@ pub(crate) mod tests {
         "baseBranch": "main",
         "stackedOn": null,
         "unresolvedThreads": 2,
-        "merge": {"ready": false, "reason": "2 unresolved comments"},
+        "merge": {"ready": true, "reason": null},
         "hasConflicts": false,
         "selfReview": {"state": "unavailable", "postedAt": null},
         "t3Threads": [{
@@ -1328,6 +1330,7 @@ pub(crate) mod tests {
             "t3Available": true,
             "t3Remote": null,
             "githubAuth": null,
+            "runners": null,
             "viewer": {"login": "Me", "avatarUrl": null},
             "projects": [{
                 "repo": "o/r",

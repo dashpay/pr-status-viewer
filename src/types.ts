@@ -38,6 +38,13 @@ export interface Snapshot {
    * it; read it as null.
    */
   t3Remote?: T3Remote | null;
+  /**
+   * The self-hosted GitHub Actions runners the tracked projects use, read
+   * less often than the pull requests. null before the first read and while no
+   * GitHub token works. A snapshot from an older backend may lack it; read it
+   * as null.
+   */
+  runners?: Runners | null;
   /** One entry per configured project, in config order. */
   projects: ProjectSnapshot[];
   github: SourceHealth;
@@ -392,9 +399,13 @@ export interface SeverityCount {
 
 /** Whether a PR can be squash-merged from the app right now. */
 export interface MergeReadiness {
-  /** True only when every review thread is resolved AND GitHub would allow a squash merge by the viewer. */
+  /**
+   * True when the review bot holds no blocker or suggestion against the PR and
+   * nothing makes a squash merge impossible. CI and GitHub's branch rules do
+   * not count: GitHub itself may still refuse the merge.
+   */
   ready: boolean;
-  /** When not ready: the first thing in the way, e.g. "3 unresolved comments". */
+  /** When not ready: the first thing in the way, e.g. "PastaClaw has 1 blocker open.". */
   reason: string | null;
 }
 
@@ -424,6 +435,107 @@ export interface T3Thread {
    * T3 Code.
    */
   environment?: string | null;
+}
+
+/**
+ * The self-hosted runners the tracked projects use. `jobs`, `queues` and
+ * `machines` come from workflow jobs, which everyone can read. `orgs` is
+ * GitHub's own list of an organization's runners, only for tokens that may
+ * read it. The app never asks for that permission: without it `orgs` says
+ * "unavailable", which is normal and not an error.
+ */
+export interface Runners {
+  /** When the last read finished (successful or not). */
+  readAt: string;
+  /** Running first (longest running first), then queued (longest waiting first). */
+  jobs: RunnerJob[];
+  /** One per set of labels that jobs ask for, the longest wait first. */
+  queues: RunnerQueue[];
+  /** The machines jobs were seen on in the last 24 hours, busy ones first, then the one seen last. */
+  machines: RunnerMachine[];
+  /** One per organization that owns a tracked project, in config order of its first project. */
+  orgs: RunnerOrg[];
+  /** Workflow runs whose jobs could not be read this time. The counts are then low. */
+  runsNotRead: number;
+  /** Why the last read of the jobs failed, in one sentence; what was read before is kept. null when it worked. */
+  error: string | null;
+}
+
+/** The jobs that ask for one set of labels. */
+export interface RunnerQueue {
+  /** The owner of the projects the jobs are in. */
+  owner: string;
+  labels: string[];
+  /** Jobs waiting for a runner now. */
+  waiting: number;
+  /** Since when the longest waiting of them waits. */
+  oldestQueuedAt: string | null;
+  /** Jobs running now. */
+  running: number;
+  /** The median wait of the jobs that started in the last hour; null when none did. */
+  typicalWaitSeconds: number | null;
+  /** How many jobs that is taken from. */
+  typicalWaitJobs: number;
+}
+
+/** A machine that ran jobs of the tracked projects. Its one-job runners (`host-light-1a2b3c`) count as one. */
+export interface RunnerMachine {
+  owner: string;
+  name: string;
+  /** The labels of the last job seen on it. */
+  labels: string[];
+  /** Jobs seen running on it now. With 0 nothing is known of it: idle, off, or busy elsewhere. */
+  running: number;
+  lastSeenAt: string;
+}
+
+export interface RunnerOrg {
+  login: string;
+  /**
+   * `listed`: `runners` holds them all. `unavailable`: GitHub does not list
+   * them for this token (normal). `failed`: could not be read this time, see
+   * `message`.
+   */
+  list: "listed" | "unavailable" | "failed";
+  message: string | null;
+  /** Every registered runner, by name. Empty unless `list` is "listed". */
+  runners: Runner[];
+}
+
+export interface Runner {
+  id: number;
+  name: string;
+  /** The machine it is on, by its name (see `RunnerMachine`). */
+  machine: string;
+  /** "Linux", "macOS", "Windows". */
+  os: string;
+  online: boolean;
+  /** Running a job now. */
+  busy: boolean;
+  labels: string[];
+}
+
+/** A workflow job in a tracked project that runs, or waits to run, on a self-hosted runner. */
+export interface RunnerJob {
+  /** owner/name */
+  repo: string;
+  jobId: number;
+  name: string;
+  workflow: string;
+  state: "queued" | "running";
+  /** The labels the job asked for (runs-on). */
+  labels: string[];
+  /** null while queued. */
+  runnerName: string | null;
+  /** When it started waiting. */
+  queuedAt: string | null;
+  /** When a runner took it; null while queued. */
+  startedAt: string | null;
+  /** The job's page on github.com. */
+  url: string;
+  headBranch: string | null;
+  /** The pull request the run is for, when GitHub names one in the same repository. */
+  prNumber: number | null;
 }
 
 /**
@@ -502,6 +614,8 @@ export interface MergeCheck {
   /** The title GitHub will give the squash commit. */
   commitTitle: string;
   unresolvedThreads: number;
+  /** When ready: what GitHub may still object to, one sentence each. They do not stop the merge. */
+  warnings: string[];
   merge: MergeReadiness;
 }
 

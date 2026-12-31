@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createMockDecisionsApi } from "../mock/mockApi";
-import { renderDecisions } from "../testUtils";
+import { PHONE, renderDecisions } from "../testUtils";
 import { TeamLog } from "./TeamLog";
 
 const ids = () => Array.from(document.querySelectorAll<HTMLElement>(".dl-log [data-dl-row]")).map((b) => b.dataset.dlRow);
@@ -64,6 +64,18 @@ describe("the team log", () => {
     const to = screen.getByLabelText("To");
     await user.type(to, day(4));
     await waitFor(() => expect(ids()).toEqual(["D-11", "D-9"]));
+  });
+
+  it("should keep all but the search behind More filters on a phone", async () => {
+    const user = userEvent.setup();
+    await renderDecisions(<TeamLog />, { appInfo: PHONE });
+    await waitFor(() => expect(ids()).toHaveLength(6));
+    expect(screen.getByRole("searchbox", { name: "Search" })).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: "Person" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "More filters" }));
+    await user.type(screen.getByRole("searchbox", { name: "Person" }), "lklimek");
+    await waitFor(() => expect(ids()).toEqual(["D-10"]));
+    expect(screen.getByRole("button", { name: "Fewer filters" })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("should say when nothing matches", async () => {

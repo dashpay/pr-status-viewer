@@ -70,5 +70,7 @@
 :root[data-layout="phone"] .dl-settings__hint { grid-column: auto; }
 :root[data-layout="phone"] .dl-settings__list li { grid-template-columns: minmax(0, 1fr) auto; }
 :root[data-layout="phone"] .dl-settings__list li > .dim { grid-column: 1; }
+:root[data-layout="phone"] .dl-settings__list li > .btn { grid-column: 2; grid-row: 1; justify-self: end; }
+:root[data-layout="phone"] .dl-settings__list li > .dl-check { grid-column: 2; grid-row: 2; }
 :root[data-layout="phone"] .dl-settings__teams li { grid-template-columns: minmax(0, 1fr); }
 :root[data-layout="phone"] .dl-settings__team-actions .btn { min-height: var(--touch); font-size: 15px; }

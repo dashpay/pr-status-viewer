@@ -4,7 +4,7 @@ import coreOutcome from "../../../crates/decisions-core/src/outcome.rs?raw";
 import coreGrading from "../../../crates/decisions-core/src/grading.rs?raw";
 import { mockViews } from "../mock/mockApi";
 import type { ActionView, DecisionView, EventKind, LogEntry } from "../types";
-import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, recordedByAgentSource, recordedByAgentText, dueText, gradedOnText, gradingAskedBy, gradingAskedFor, isGradingCancelled, isLocal, isRestricted, movedByAgentSource, movedByAgentText, SCORE_NAMES, SCORE_WEIGHT, scoreGroups, staleText, statusText, WAITING_FOR_SLOT } from "./text";
+import { actionStatus, actionText, agreementText, answerText, canAskForGrading, closedByAgentSource, closedByAgentText, dueText, gradedOnText, gradedPick, gradingAskedBy, gradingAskedFor, isGradingCancelled, isLocal, isRestricted, movedByAgentSource, movedByAgentText, recordedByAgentSource, recordedByAgentText, SCORE_NAMES, SCORE_WEIGHT, scoreGroups, staleText, statusText, WAITING_FOR_SLOT } from "./text";
 
 const byId = (id: string): DecisionView => mockViews().find((v) => v.decision.id === id)!;
 
@@ -182,6 +182,24 @@ describe("small words", () => {
     expect(dueText("2026-12-21T12:00:00Z", now)).toBe("Due in 5 d");
     expect(dueText("2026-12-16T13:00:00Z", now)).toBe("Due today");
     expect(dueText("2026-12-14T12:00:00Z", now)).toBe("Overdue by 2 d");
+  });
+});
+
+describe("the option an answer that trusts the grading records", () => {
+  const decision = (id: string) => mockViews().find((v) => v.decision.id === id)!.decision;
+
+  it("should be the grader's pick, as the decision spells it", () => {
+    const d12 = decision("D-12");
+    expect(gradedPick(d12)?.id).toBe("B");
+    // Option ids ignore case, as in core.
+    const lower = { ...d12, grading: { ...d12.grading!, report: { ...d12.grading!.report, pick: { option: "b", reason: "x" } } } };
+    expect(gradedPick(lower)?.id).toBe("B");
+  });
+
+  it("should be nothing without a grading, or when the pick is no longer an option", () => {
+    expect(gradedPick(decision("D-17"))).toBeNull();
+    const d12 = decision("D-12");
+    expect(gradedPick({ ...d12, options: d12.options.filter((o) => o.id !== "B") })).toBeNull();
   });
 });
 

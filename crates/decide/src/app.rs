@@ -1652,6 +1652,7 @@ impl App {
                     note: answering.note,
                     person_said: Some(answering.person_said),
                     thread: self.thread(),
+                    trusted_grading: false,
                 },
             )
             .await?;

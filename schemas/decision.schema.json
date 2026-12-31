@@ -898,6 +898,10 @@
             }
           ],
           "description": "The agent that recorded this answer for the decider, when one did ([`Decision::record_outcome_by_agent`]). Absent on an answer the decider recorded themselves, and on every answer kept before agents could record one. The register fills it in from the call: nothing a caller sends can leave it out."
+        },
+        "trustedGrading": {
+          "description": "True when the decider was not sure and went with the grading: they checked a little, and the answer is the option the grader picked. Left out when false, as in every answer recorded before this.",
+          "type": "boolean"
         }
       },
       "required": [

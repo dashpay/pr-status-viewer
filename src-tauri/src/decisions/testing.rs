@@ -459,6 +459,7 @@ pub fn snapshot(viewer: Option<&str>, prs: Vec<PullRequest>) -> Snapshot {
         }),
         t3_available: true,
         t3_remote: None,
+        runners: None,
         sign_in_required: false,
         github_auth: None,
         projects,

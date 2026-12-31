@@ -26,6 +26,9 @@ pub mod platform;
 /// desktop.
 pub mod run;
 pub mod secrets;
+/// T3 Code's approval page in a sheet inside the app. iPhone only.
+#[cfg(target_os = "ios")]
+pub mod sign_in_sheet;
 pub mod sync;
 pub mod t3;
 
@@ -171,6 +174,7 @@ pub fn run() {
             commands::get_snapshot,
             commands::get_config,
             commands::refresh,
+            commands::runners_refresh,
             commands::add_project,
             commands::remove_project,
             commands::follow_pr,

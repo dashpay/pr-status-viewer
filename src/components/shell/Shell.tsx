@@ -1,11 +1,12 @@
 // The window frame: sidebar on the left; header and main area on the right.
 // Decides what the main area shows (loading, errors, sign-in, no projects,
-// or `children`, the PR table, with the run progress panel docked under it)
+// or `children`, the PR table, with the run progress panel docked under it;
+// the Runners view shows its own page instead)
 // and owns the project dialogs and the app-level keyboard shortcuts.
 // On a phone (lib/layout.ts) the frame is PhoneShell instead: a top bar,
 // the sidebar as a drawer and a tab bar; the dialogs are the same. Run parts
 // (the panel, local clone) show only when the build can run example apps.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useApp } from "../../state/store";
 import type { Unsubscribe } from "../../api";
 import type { View } from "../../lib/select";
@@ -28,7 +29,11 @@ import { Sidebar } from "./Sidebar";
 import { PhoneShell } from "./PhoneShell";
 import { focusIsBusy, hasMod } from "../../lib/keys";
 import { useCanRun, useIsPhone, useLayoutAttribute } from "../../lib/layout";
+import { devParam } from "../../mock/devParams";
 import "./Shell.css";
+
+/** A chunk of its own, so the app's main chunk stays small. */
+const RunnersPage = lazy(() => import("../runners/RunnersPage").then((m) => ({ default: m.RunnersPage })));
 
 type OpenDialog =
   | { kind: "add" }
@@ -62,6 +67,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const closeGithubSignIn = useCallback(() => setGithubSignInOpen(false), [setGithubSignInOpen]);
   // The Decisions area shows whatever GitHub's state: it has its own.
   const decisionsOpen = useApp((s) => s.decisionScreen != null);
+  const runnersOpen = useApp((s) => s.view.kind === "runners" && s.decisionScreen == null);
 
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const closeDialog = useCallback(() => setDialog(null), []);
@@ -78,6 +84,11 @@ export function Shell({ children }: { children: ReactNode }) {
     retrySubs.current?.();
     retrySubs.current = await init();
   }, [config, refresh, init]);
+
+  // Dev aid: `?view=runners` opens the Runners view at start-up in a browser.
+  useEffect(() => {
+    if (devParam("view") === "runners") setView({ kind: "runners" });
+  }, [setView]);
 
   useShortcuts({
     refresh: () => void refresh(),
@@ -99,7 +110,13 @@ export function Shell({ children }: { children: ReactNode }) {
   } else if (config && config.projects.length === 0) {
     main = <NoProjectsState onAdd={openAdd} />;
   } else {
-    main = children;
+    main = runnersOpen ? (
+      <Suspense fallback={<TableSkeleton />}>
+        <RunnersPage />
+      </Suspense>
+    ) : (
+      children
+    );
     if (!snapshot.github.ok) {
       banner = (
         <GithubErrorBanner
@@ -126,7 +143,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <>
           <Sidebar onAddProject={openAdd} onBrowse={onBrowse} onRemove={onRemove} onClone={onClone} />
           <Header runStatusRef={runStatusRef} />
-          <main className="shell-main" aria-label={decisionsOpen ? "Decisions" : "Pull requests"}>
+          <main className="shell-main" aria-label={decisionsOpen ? "Decisions" : runnersOpen ? "Runners" : "Pull requests"}>
             {banner}
             <div className="shell-scroll">{main}</div>
             {canRun && <RunPanel returnFocus={runStatusRef} />}

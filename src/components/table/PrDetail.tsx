@@ -311,7 +311,7 @@ function Actions({ pr, now }: { pr: PullRequest; now: number }) {
 }
 
 /**
- * "Squash and merge": opens the confirmation when GitHub says the PR is
+ * "Squash and merge": opens the confirmation when the backend says the PR is
  * ready; otherwise stays in the tab order, does nothing, and shows why.
  */
 function MergeAction({ pr }: { pr: PullRequest }) {

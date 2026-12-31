@@ -435,6 +435,7 @@ fn should_refuse_every_call_about_it_from_someone_else_as_not_found() {
                             note: None,
                             person_said: None,
                             thread: None,
+                            trusted_grading: false,
                         },
                         now,
                     )

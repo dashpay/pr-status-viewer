@@ -459,6 +459,7 @@ mod tests {
                     note: None,
                     person_said: None,
                     thread: None,
+                    trusted_grading: false,
                 },
                 at(1),
             )

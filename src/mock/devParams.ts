@@ -6,6 +6,7 @@
 //   ?palette=1           the command palette (on a phone: the search sheet), open
 //   ?sheet=<name>        a dialog, open: merge or selfReview (for the PR named
 //                        by ?detail=), add, track, follow (the first project), t3
+//   ?view=runners        the Runners view (its data: ?runners=, mock/runners.ts)
 //   ?safeArea=<o>        fake an iPhone's safe-area insets: portrait or landscape
 //
 // The main area's states come from the mock: ?mockState=noProjects,

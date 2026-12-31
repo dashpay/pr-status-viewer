@@ -101,6 +101,22 @@ describe("drawer", () => {
     expect(opener).toHaveFocus();
   });
 
+  it("offers to connect T3 Code on another computer when none is set up, on a phone only", async () => {
+    const user = userEvent.setup();
+    const { store } = await renderApp(PHONE, makeApi({ appInfo: PHONE, t3Remote: null }));
+    await user.click(screen.getByRole("button", { name: "Views and projects" }));
+    await user.click(within(drawer()!).getByRole("button", { name: "Connect to T3 Code on another computer" }));
+    expect(store.getState().t3RemoteOpen).toBe(true);
+  });
+
+  it("shows a set-up computer's line instead of the offer", async () => {
+    const user = userEvent.setup();
+    await renderApp(PHONE);
+    await user.click(screen.getByRole("button", { name: "Views and projects" }));
+    expect(within(drawer()!).getByRole("button", { name: /^T3 Code: / })).toBeInTheDocument();
+    expect(within(drawer()!).queryByRole("button", { name: /^Connect to T3 Code/ })).not.toBeInTheDocument();
+  });
+
   it("closes on a tap outside it and on Esc", async () => {
     const user = userEvent.setup();
     const { container } = await renderApp(PHONE);
@@ -120,6 +136,17 @@ describe("drawer", () => {
     expect(store.getState().view).toEqual({ kind: "project", repo: "dashpay/dips" });
     expect(drawer()).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("dashpay/dips");
+  });
+
+  it("shows everyone's pull requests from the drawer", async () => {
+    const user = userEvent.setup();
+    const { store } = await renderApp(PHONE);
+    await user.click(screen.getByRole("button", { name: "Views and projects" }));
+    const people = within(drawer()!).getByRole("navigation", { name: "People" });
+    await user.click(within(people).getByRole("button", { name: /^All/ }));
+    expect(store.getState().view).toEqual({ kind: "all" });
+    expect(drawer()).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("All");
   });
 
   it("lists tracked people and offers to track someone", async () => {

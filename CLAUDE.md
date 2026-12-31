@@ -48,7 +48,10 @@ requests and parses the answers (pure), `flow.rs` polls until the user
 approves at github.com, `store.rs` keeps the token in the system keychain
 (`secrets.rs`; service `org.dash.prstatus`, account `github`), read once
 per run, never in the config. A token is kept only when it carries the
-`repo` scope and GitHub accepts it. The client ID (`device::CLIENT_ID`, or
+`repo` scope and GitHub accepts it. That is the only scope the sign-in asks
+for. GitHub refuses a whole query that names teams (`Team.slug`) to a token
+without `read:org`, so `GitHubClient::query` then asks again without
+`TEAM_NAMES`, remembers it for that token, and such a reviewer is "a team". The client ID (`device::CLIENT_ID`, or
 `PR_STATUS_GITHUB_CLIENT_ID` at build time) is public; without one the
 sign-in is not offered (`AppInfo::github_sign_in`). `release.yml` builds
 the bundles with the repository's Actions variable of that name and warns
@@ -73,15 +76,32 @@ dialogs, menus and the palette as sheets. Phone styles live under
 must not change. Running example apps is keyed on `appInfo.canRun`, not on
 the layout.
 
+The Xcode project is `src-tauri/gen/apple/`, made from its `project.yml` with
+`xcodegen generate`. Its `Info.plist` must declare a scene
+(`UIApplicationSceneManifest`): without it iOS reports the portrait safe areas
+in landscape. `tauri ios build` writes the app's version into the plist, so
+the committed plist and `project.yml` hold the same version as
+`tauri.conf.json` (a test in `platform.rs`). The Apple team is never
+committed: it is passed as `APPLE_DEVELOPMENT_TEAM`, and the build writes it
+into `project.pbxproj`, so check that file out again after a signed build.
+Swift the app needs is a package under `src-tauri/ios/`, built and linked by
+`build.rs`, so regenerating the Xcode project never drops it.
+
 Squash merge: `merge/readiness.rs` is the one place that decides whether a PR
-can be merged (every review thread resolved, and GitHub would allow it). It
-also owns `has_conflicts` (mergeable CONFLICTING or state DIRTY), which feeds
+can be merged: the review bot holds no blocker or suggestion of its last round
+(standing or disputed, in an unresolved thread), and nothing makes a merge
+impossible (no write access, a draft, conflicts, a merge queue). CI, branch
+rules (GitHub's BLOCKED and BEHIND), other people's threads and a merge state
+GitHub has not worked out never stop it: they are `MergeCheck::warnings` in the
+confirmation, and GitHub has the last word. Do not make CI a condition again.
+It also owns `has_conflicts` (mergeable CONFLICTING or state DIRTY), which feeds
 both its "Merge conflicts" rule and `PullRequest::has_conflicts`, the row's
 conflict icon; the flag is set whatever rule comes first. The
 `squash_merge` command never trusts the snapshot or the UI: it fetches a fresh
-check, refuses if the head moved or the PR is not ready, and only then calls
-the mutation. Never run that mutation against GitHub from tests, examples or
-scripts; it is exercised on fakes only.
+check (with the findings read afresh, not from the cache, when a thread is
+unresolved; a failed read refuses), refuses if the head moved or the PR is not
+ready, and only then calls the mutation. Never run that mutation against
+GitHub from tests, examples or scripts; it is exercised on fakes only.
 
 Self-review: the gate's controller (dashpay/stale_prs_are_bad) accepts a
 comment that is exactly `/self-reviewed <40-hex head sha>` from the PR's author
@@ -122,12 +142,39 @@ marker count, and a viewer link is kept only when it is on
 `dashpay.github.io` under that trait's viewer path, because the app opens it.
 Comments are read in the same cached follow-up as findings.
 
+Self-hosted runners (`github/runners/`, `sync/runners.rs`,
+`Snapshot::runners`): read over GitHub's REST API, GET only by
+construction (`rest.rs`: one `RestGet::get`, addresses only from `RestPath`:
+a project's runs, a run's jobs, `/users/{login}`,
+`/orgs/{org}/actions/runners`). Never call another Actions endpoint. Everyone
+gets what the jobs of the tracked projects' queued and in-progress runs show.
+An organization's own runner list needs `admin:org`: the app never asks for
+that scope and no text in the app says to get it. It asks for the list only
+when the token's `X-OAuth-Scopes` has the scope, or when the token does not say
+its scopes; a refusal is `RunnerList::Unavailable`, a normal state, asked again
+after an hour. Runner groups, labels and hosts change: never write one into the
+code. Whether a job is for a self-hosted runner is `is_self_hosted`: the group
+of the runner that took it (GitHub's own is "GitHub Actions"), and for a job
+that waits, what jobs with the same labels ran on, because GitHub's own runners
+can have any label. A read makes at most `MAX_CALLS` (40) requests, one after
+the other, with `If-None-Match` (a 304 is free), the runs never read or read
+longest ago first; it stops when less than a fifth of the hour's requests is
+left. `RunnerBook` (`book.rs`, pure) adds reads up: the last good jobs of a
+project that failed, the queues, the typical wait and the machines (24 hours,
+in memory). A machine without a job is unknown, never idle or offline. The
+engine reads in a loop of its own, every five minutes and when asked (at most
+every 15 s), and it never holds up the PR sync or touches its health. When the
+person asks and `gh`'s list was unavailable, `gh` is asked for its token again,
+and the client is replaced only when the token is another one. The UI shows
+queues, machines and their order as sent. Cost: `examples/runners_dump.rs`.
+
 Tracked contributors (`Config::contributors`): the snapshot also carries
 their open PRs in the tracked projects. They ride on the viewer's own search
 (`github/search.rs` builds it: repeated `author:` qualifiers are ORed, split
 across searches when the string gets long), so tracking adds no query per
 person. Such a PR has `is_mine` and `is_followed` false; the UI shows it only
-in that person's view (`View` kind `contributor`, matched by author) and the
+in that person's view (`View` kind `contributor`, matched by author) and in
+"All" (kind `all`: every PR in the snapshot, so not untracked people's), and the
 project lists keep to `isListed` PRs (`lib/select.ts`). If the capped combined
 search is truncated, the viewer's PRs are fetched again on their own.
 
@@ -174,7 +221,9 @@ working (`t3/parse.rs`); unfinished commands and watches do not.
 T3 Code on another computer (`t3/remote/`, `Config::t3_remote_url`,
 `Snapshot::t3_remote`): PR Status signs in to that T3 Code's server as an
 MCP client (OAuth with PKCE, a one-shot `127.0.0.1` redirect listener, the
-user approves in their browser and picks the access level there) and keeps
+user approves in their browser and picks the access level there; on an iPhone
+in a sign-in sheet inside the app, `sign_in_sheet.rs` with its Swift in
+`ios/sign-in-sheet`, because iOS pauses the app while Safari is in front) and keeps
 the token only when its scope is exactly `orchestration:read` (Read-only),
 or exactly that with `orchestration:operate` (T3 Code's levels Supervised,
 Auto-accept edits and Auto: PR Status may then start a thread there, and
@@ -386,6 +435,18 @@ owns:
   moves, `Decision::check_move` adds who may make each (only the decider
   records an outcome), and `edit.rs` holds every way a stored decision
   changes. A store changes a decision only through those.
+- **An answer that trusted the grading** (`Outcome::trusted_grading`, "Not
+  sure, trusting AI grading" in the deciding sheet): the decider checked a
+  little and goes with the grader. `RecordOutcomeRequest::trusted_grading`
+  asks for it, `Decision::record_trusted_outcome` records it, and
+  `validate::trusted_grading_problems` is the one rule: the decision has a
+  grading and the answer is the option its grader picked (an out-of-date
+  grading still counts; the sheet says so). The field is left out when
+  false, so older records and older programs read as before, and it is
+  never an answer of its own: what runs is what the option runs. The
+  history line and `decide read` say it (`Outcome::describe`,
+  `detail.trustedGrading`); the message to a waiting thread, the comment
+  on GitHub and the feed do not.
 - **Grading is asked for, never automatic.** A filing goes straight to its
   decider (`from_filing` makes it `needsYou`) with the filer's options,
   pros and cons and pick as they are; nothing needs a grading to reach the
@@ -969,6 +1030,34 @@ for. Its errors are its own typed ones, not `AppResult`. Keep its
 dependencies to the short list in its manifest. Its JSON is pinned by
 `crates/decisions-core/tests/fixtures/`: change those files only together
 with the types, and on purpose.
+
+## `decisions-seal`
+
+`crates/decisions-seal` seals a text so that only the keys it is sealed to
+can open it: the encryption for personal decisions, whose text the team's
+service is to keep without being able to read it. Bytes in, bytes out: no
+I/O, no network, no clock, and it neither keeps nor finds a key. Nothing
+uses it yet.
+
+- It is standard parts only: a random key encrypts the padded text with
+  XChaCha20-Poly1305, and that key goes into one X25519 sealed box
+  (libsodium's `crypto_box_seal`) per reader. Do not add a construction of
+  our own, and keep the dependencies to the list in its manifest.
+- `Context` (the owner, the item, which part) and the readers are
+  authenticated with the text, never stored by the crate: a text moved to
+  another item, or with a reader taken away, does not open.
+- What it does not promise is in the crate's own documentation (`lib.rs`):
+  it does not say who sealed a text or whether it is the latest, and it
+  shows the number of readers, the ids of their keys and the length in
+  whole blocks. Code that uses it must not claim more.
+- The format is held to `tests/fixtures/libsodium.json`, which libsodium
+  made by a script that shares no code with the crate. Never make that file
+  again to get a test to pass: a change to the format is a new `v`, and the
+  old one must still open.
+- A secret key is written `dsk1_...` and a public one `dpk1_...`, so neither
+  is ever read as the other. A secret key has no `Clone` and no `Serialize`,
+  and is in no error and no `Debug` text. The keys in the fixture are for
+  that test only.
 
 ## `decisions-register`
 
@@ -2014,6 +2103,7 @@ cargo clippy -p pr-status-viewer --target aarch64-apple-ios-sim -- -D warnings  
 npx tauri ios build --debug --target aarch64-sim   # the iPhone app, for the simulator
 cargo run -p pr-status-viewer --example snapshot_dump -- owner/name   # one real sync, printed as JSON
 cargo run -p pr-status-viewer --example run_smoke -- 'owner/name#N' --list   # what could be run for a PR (read-only)
+cargo run -p pr-status-viewer --example runners_dump -- owner/name   # two real runner reads (GET only); their cost on stderr
 cargo run -p decisions-core --example write_schemas     # regenerate schemas/*.schema.json
 cargo test -p decisions-register -p decisions-service   # the register's engine and its web service
 cargo run -p decisions-service -- serve                 # the decisions service on 127.0.0.1:8787 (see the README)

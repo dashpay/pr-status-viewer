@@ -54,7 +54,7 @@ async fn run() -> AppResult<()> {
             None => "no bot check".to_owned(),
         };
         let m = &pr.merge;
-        let ready = merge::readiness(m, pr.is_draft);
+        let ready = merge::readiness(m, &pr.findings, pr.is_draft);
         println!(
             "#{:<5} ci={:<8} bot={bot}  reviews={} requests={}{}",
             pr.number,

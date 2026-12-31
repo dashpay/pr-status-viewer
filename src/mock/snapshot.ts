@@ -94,11 +94,14 @@ function blocked(reason: string): MergeReadiness {
 
 const READY: MergeReadiness = { ready: true, reason: null };
 const NO_PERMISSION = "You do not have permission to merge in this repository.";
-const BRANCH_RULES = "GitHub's branch rules require an approving review.";
-const CHECKS_RUNNING = "Required checks have not finished.";
 
-function unresolved(n: number): MergeReadiness {
-  return blocked(n === 1 ? "1 unresolved comment" : `${n} unresolved comments`);
+/** The review bot still holds this many blockers and suggestions. */
+function held(blockers: number, suggestions = 0): MergeReadiness {
+  const parts = [
+    blockers > 0 && `${blockers} blocker${blockers === 1 ? "" : "s"}`,
+    suggestions > 0 && `${suggestions} suggestion${suggestions === 1 ? "" : "s"}`,
+  ].filter(Boolean);
+  return blocked(`PastaClaw has ${parts.join(" and ")} open.`);
 }
 
 /**
@@ -241,7 +244,7 @@ export function mockSnapshot(nowMs: number = Date.now()): Snapshot {
       // Under review again after the author pushed fixes and resolved every
       // thread (like dashpay/platform#6056): all awaiting re-review.
       findings: counts([5, 0, 0, 0, 5], [5, 0, 0, 0, 5], [2, 1, 0]),
-      merge: blocked(CHECKS_RUNNING),
+      merge: READY,
       // Waiting for the bot: the viewer could post the self-review, but the gate is not asking yet.
       selfReview: { state: "possible", postedAt: null },
       title: "fix(swift-sdk)!: list DPNS contests and query one contest's vote state in SwiftExampleApp",
@@ -289,7 +292,7 @@ export function mockSnapshot(nowMs: number = Date.now()): Snapshot {
       lastReview: 620,
       // Everything settled with the bot's agreement.
       findings: counts([2, 2, 0], [4, 4, 0], [3, 3, 0]),
-      merge: blocked(BRANCH_RULES),
+      merge: READY,
       t3Threads: [
         t3(now, "t3-6038-ci", "Watch CI on the state transition proofs", 540, { waiting: true, watching: true }),
         t3(now, "t3-6038-proofs", "Self-review the state transition proofs", 7400),
@@ -319,7 +322,7 @@ export function mockSnapshot(nowMs: number = Date.now()): Snapshot {
       // Suggestions only, one agreed.
       findings: counts([0, 0, 0], [3, 1, 0], [1, 0, 0]),
       unresolvedThreads: 2,
-      merge: unresolved(2),
+      merge: held(0, 2),
       selfReview: { state: "wanted", postedAt: null },
       t3Threads: [
         t3(now, "t3-6022-history", "Read document history below protocol 15", 90000),
@@ -346,10 +349,10 @@ export function mockSnapshot(nowMs: number = Date.now()): Snapshot {
       lastReview: 9180,
       // Nothing settled yet.
       findings: counts([3, 0, 0], [2, 0, 0]),
-      unresolvedThreads: 3,
-      merge: unresolved(3),
+      unresolvedThreads: 5,
+      merge: held(3, 2),
       t3Threads: [t3(now, "t3-6034-review", "Address PastaClaw's review of 0x text values", null)],
-      // Conflicts too; the merge reason names the unresolved comments first, as the backend does.
+      // Conflicts too; the merge reason names the bot's findings first, as the backend does.
       hasConflicts: true,
       title: "fix(sdk)!: pass contested index text values starting with 0x as text",
       additions: 1332,
@@ -368,7 +371,7 @@ export function mockSnapshot(nowMs: number = Date.now()): Snapshot {
       // Blockers only.
       findings: counts([1, 0, 0]),
       unresolvedThreads: 1,
-      merge: unresolved(1),
+      merge: held(1),
       title: 'fix(kotlin-example-app): connect to a devnet by name and stop showing "null" ban reasons',
       additions: 1414,
       deletions: 81,
@@ -500,7 +503,7 @@ export function mockSnapshot(nowMs: number = Date.now()): Snapshot {
     pr(now, {
       repo: "dashpay/dips",
       number: 195,
-      merge: blocked(BRANCH_RULES),
+      merge: READY,
       title: "docs: add DIP for DashPay shielded payment addresses",
       additions: 524,
       deletions: 1,
@@ -540,7 +543,7 @@ export function mockSnapshot(nowMs: number = Date.now()): Snapshot {
       // Queued again. Its last round: one blocker from the bot, and two
       // suggestions, both CodeRabbit's.
       findings: counts([1, 1, 0], [2, 1, 0, 2]),
-      merge: blocked(CHECKS_RUNNING),
+      merge: READY,
       title: "refactor(tokens): token send wording and shared UI blocks",
       author: "Claudius-Maginificent",
       isFollowed: true,
@@ -564,8 +567,9 @@ export function mockSnapshot(nowMs: number = Date.now()): Snapshot {
       lastReview: 2 * 3600 + 600,
       // CodeRabbit in the blockers only.
       findings: counts([2, 0, 1, 1], [3, 3, 0], [2, 0, 0, 2]),
+      // The open one is CodeRabbit's, which does not stop the merge.
       unresolvedThreads: 1,
-      merge: unresolved(1),
+      merge: READY,
       title: "feat(wallet): show pending asset lock proofs and let the user retry them",
       author: "lklimek",
       isFollowed: true,
@@ -752,8 +756,8 @@ function contributorSeeds(now: number): PrSeed[] {
       lastReview: 1500,
       rounds: 2,
       findings: counts([1, 0, 0], [2, 1, 0]),
-      unresolvedThreads: 1,
-      merge: unresolved(1),
+      unresolvedThreads: 2,
+      merge: held(1, 1),
       bot: { state: "changesRequested", at: at(now, -1500) },
       nextStep: step("waiting-author", "Author's move", "author", "thepastaclaw requested changes on this head."),
     },
@@ -769,7 +773,7 @@ function contributorSeeds(now: number): PrSeed[] {
       deletions: 41,
       updated: 300,
       ci: "pending",
-      merge: blocked(CHECKS_RUNNING),
+      merge: READY,
       bot: {
         state: "queued",
         position: 2,
@@ -806,7 +810,8 @@ function contributorSeeds(now: number): PrSeed[] {
       ci: "failing",
       lastReview: 2 * 3600,
       rounds: 1,
-      merge: blocked("Required checks are failing."),
+      unresolvedThreads: 1,
+      merge: held(0, 1),
       bot: { state: "commented", at: at(now, -2 * 3600) },
       findings: counts([0, 0, 0], [1, 0, 0]),
       nextStep: step("waiting-build", "CI failing", "author", "A required check failed."),
@@ -861,7 +866,7 @@ function contributorSeeds(now: number): PrSeed[] {
         ],
         findings: null,
       },
-      merge: blocked(CHECKS_RUNNING),
+      merge: READY,
       nextStep: waiting,
     },
     {
@@ -875,7 +880,7 @@ function contributorSeeds(now: number): PrSeed[] {
       ci: "passing",
       reviewDecision: "reviewRequired",
       bot: { state: "none" },
-      merge: blocked(BRANCH_RULES),
+      merge: READY,
     },
     {
       repo: "dashpay/dash-evo-tool",
@@ -902,7 +907,7 @@ function contributorSeeds(now: number): PrSeed[] {
       updated: 7 * 3600,
       ci: "passing",
       bot: { state: "none" },
-      merge: blocked(BRANCH_RULES),
+      merge: READY,
     },
   ];
 }

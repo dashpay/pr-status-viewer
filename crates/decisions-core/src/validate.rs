@@ -542,6 +542,30 @@ pub fn answer_problems(decision: &Decision, answer: &Answer, note: Option<&str>)
     problems.into_vec()
 }
 
+/// Checks that `answer` can be recorded as "not sure, trusting AI
+/// grading": the decision has a grading, and the answer is the option its
+/// grader picked. Empty when it can. A grading that is out of date still
+/// counts: the decider sees that mark and chooses.
+pub fn trusted_grading_problems(decision: &Decision, answer: &Answer) -> Vec<Problem> {
+    let mut problems = Problems::default();
+    match &decision.grading {
+        None => problems.add(
+            "trustedGrading",
+            "The decision has no grading to go with. Ask for one, or give your own answer.",
+        ),
+        Some(grading) => {
+            let pick = &grading.report.pick.option;
+            if answer.option_id() != Some(pick) {
+                problems.add(
+                    "trustedGrading",
+                    format!("Going with the grading means answering with its pick, option {pick}."),
+                );
+            }
+        }
+    }
+    problems.into_vec()
+}
+
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;

@@ -466,6 +466,7 @@ impl Bench {
                     note: None,
                     person_said: None,
                     thread: None,
+                    trusted_grading: false,
                 },
             )
             .await

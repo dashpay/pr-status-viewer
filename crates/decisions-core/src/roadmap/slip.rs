@@ -1196,6 +1196,7 @@ pub(crate) mod testing {
             decided_by: login("sam"),
             decided_at: noon(2027, 1, 12),
             recorded_by_agent: None,
+            trusted_grading: false,
         });
         let mut rotation = waiting(20, None);
         rotation.question = "Should key rotation ship in the same release?".to_owned();
@@ -1859,6 +1860,7 @@ mod tests {
             decided_by: login("sam"),
             decided_at: noon(2027, 1, 12),
             recorded_by_agent: None,
+            trusted_grading: false,
         });
         let found = slip(&epic, &[format], &[], &[keys], noon(2027, 1, 20));
         assert_eq!(found.level, SlipLevel::MetLate);
