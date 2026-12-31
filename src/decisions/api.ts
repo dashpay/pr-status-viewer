@@ -365,7 +365,7 @@ export const TAURI_CONTRACT: { readonly [K in TauriCommand]: CommandDoc } = {
   },
   decisions_record_outcome: {
     method: "recordOutcome",
-    when: "\"Record this answer\" in the deciding sheet. Core's `recordOutcome`. Nothing runs yet: the actions await confirmation.",
+    when: "\"Record this answer\" in the deciding sheet. Core's `recordOutcome`. Nothing runs yet: the actions await confirmation. With `trustedGrading`, the answer must be the grader's pick, and the outcome says the decider went with the grading.",
     errors: DECIDER,
     definedBy: "core",
   },

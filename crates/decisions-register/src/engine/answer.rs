@@ -66,7 +66,12 @@ impl Register {
         self.write(caller, now, |ctx| {
             let mut changed = ctx.find(decision)?.clone();
             changed.check_version(request.expected_version)?;
-            changed.record_outcome(request.answer, request.note.as_deref(), &caller.login, now)?;
+            let note = request.note.as_deref();
+            if request.trusted_grading {
+                changed.record_trusted_outcome(request.answer, note, &caller.login, now)?;
+            } else {
+                changed.record_outcome(request.answer, note, &caller.login, now)?;
+            }
             let Some(outcome) = changed.outcome.clone() else {
                 return Err(Fail::Corrupt("an answer that was not kept".to_owned()));
             };

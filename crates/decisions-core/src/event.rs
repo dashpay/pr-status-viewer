@@ -312,7 +312,9 @@ impl Event {
         )
     }
 
-    /// The decider answered. The actor and time are the outcome's own.
+    /// The decider answered. The actor and time are the outcome's own. An
+    /// answer that went with the grading says so in the summary, and has
+    /// `detail.trustedGrading: true`.
     pub fn decided(id: EventId, decision: &Decision, outcome: &Outcome) -> Self {
         Self::new(
             id,
@@ -320,9 +322,13 @@ impl Event {
             Actor::person(outcome.decided_by.clone()),
             outcome.decided_at,
             EventKind::Decided,
-            format!("Answered: {}.", outcome.answer.describe(decision)),
+            format!("Answered: {}.", outcome.describe(decision)),
         )
-        .with_detail(serde_json::json!({ "note": outcome.note }))
+        .with_detail(if outcome.trusted_grading {
+            serde_json::json!({ "note": outcome.note, "trustedGrading": true })
+        } else {
+            serde_json::json!({ "note": outcome.note })
+        })
     }
 
     /// The decider confirmed what the answer runs.
@@ -511,6 +517,7 @@ mod tests {
             note: Some("Start small.".to_owned()),
             decided_by: login("sam"),
             decided_at: at(7),
+            trusted_grading: false,
         };
         let event = Event::decided(id("e2"), &record, &outcome);
         assert_eq!(event.kind, EventKind::Decided);
@@ -520,6 +527,27 @@ mod tests {
         assert_eq!(
             event.detail,
             Some(serde_json::json!({ "note": "Start small." }))
+        );
+    }
+
+    #[test]
+    fn should_say_in_the_history_that_an_answer_trusted_the_grading() {
+        let record = decision(1);
+        let outcome = Outcome {
+            answer: Answer::option(option_id("B")),
+            note: None,
+            decided_by: login("sam"),
+            decided_at: at(7),
+            trusted_grading: true,
+        };
+        let event = Event::decided(id("e2"), &record, &outcome);
+        assert_eq!(
+            event.summary,
+            "Answered: option B, \"Option B\" (not sure, trusting AI grading)."
+        );
+        assert_eq!(
+            event.detail,
+            Some(serde_json::json!({ "note": null, "trustedGrading": true }))
         );
     }
 

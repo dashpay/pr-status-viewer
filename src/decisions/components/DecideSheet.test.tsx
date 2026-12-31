@@ -5,6 +5,7 @@ import { NEEDS_ME } from "../nav";
 import { renderDecisions } from "../testUtils";
 import { DecisionsArea } from "./DecisionsArea";
 
+const TRUST = "Not sure, trusting AI grading";
 const CHANGED = "This decision changed while you had it open, so it now shows the latest version.";
 
 async function decide(id: string, choose: string) {
@@ -92,6 +93,85 @@ describe("the deciding sheet", () => {
     expect(record).toBeDisabled();
     await user.type(within(sheet).getByRole("textbox", { name: "Your answer, in your words" }), "Ask again in March.");
     expect(record).toBeEnabled();
+  });
+
+  it("should record the grader's pick as an answer that trusted the grading", async () => {
+    const { user, sheet, api, decisions } = await decide("D-12", "Choose A");
+    const sent: unknown[] = [];
+    const real = api.recordOutcome.bind(api);
+    api.recordOutcome = (id, request) => {
+      sent.push(request);
+      return real(id, request);
+    };
+    const trust = within(sheet).getByRole("radio", { name: TRUST });
+    expect(trust).toBeEnabled();
+    expect(trust).toHaveAccessibleDescription(/^Records the grader's pick, B, “Rename it now” \(grade [A-F], high confidence\), and says that you went with the grading\./);
+    await user.click(trust);
+    // It runs what the grader's option runs.
+    await waitFor(() => expect(preview(sheet)).toHaveTextContent("Choosing B messages 1 thread, starts 1 new thread and posts 2 comments."));
+    await user.click(within(sheet).getByRole("button", { name: "Record this answer" }));
+    const recorded = await screen.findByRole("dialog", { name: "Answer recorded" });
+    expect(within(recorded).queryByRole("alert")).toBeNull();
+    expect(sent).toEqual([{ expectedVersion: 4, answer: { kind: "option", option: "B" }, note: null, trustedGrading: true }]);
+    expect(decisions.getState().views["D-12"].decision.outcome).toMatchObject({ answer: { kind: "option", option: "B" }, trustedGrading: true });
+
+    await user.click(within(recorded).getByRole("button", { name: "Not now" }));
+    const answer = screen.getByRole("region", { name: "The answer" });
+    expect(answer).toHaveTextContent("B, “Rename it now”");
+    expect(within(answer).getByText(TRUST)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(decisions.getState().history["D-12"].some((e) => e.event.summary === 'Answered: option B, "Rename it now" (not sure, trusting AI grading).')).toBe(true),
+    );
+  });
+
+  it("should send an ordinary answer without the trust in the grading", async () => {
+    const { user, sheet, api, decisions } = await decide("D-12", "Choose B");
+    const sent: unknown[] = [];
+    const real = api.recordOutcome.bind(api);
+    api.recordOutcome = (id, request) => {
+      sent.push(request);
+      return real(id, request);
+    };
+    await user.click(within(sheet).getByRole("button", { name: "Record this answer" }));
+    await screen.findByRole("dialog", { name: "Answer recorded" });
+    expect(sent).toEqual([{ expectedVersion: 4, answer: { kind: "option", option: "B" }, note: null }]);
+    expect(decisions.getState().views["D-12"].decision.outcome?.trustedGrading).toBeUndefined();
+    expect(within(screen.getByRole("region", { name: "The answer" })).queryByText(TRUST)).toBeNull();
+  });
+
+  it("should not offer to trust a grading that is not there", async () => {
+    const { user, sheet } = await decide("D-17", "Give another answer");
+    const trust = within(sheet).getByRole("radio", { name: TRUST });
+    expect(trust).toBeDisabled();
+    expect(trust).toHaveAccessibleDescription("Nothing has graded this decision yet. Ask for a grading to use this.");
+    await user.click(trust);
+    expect(trust).not.toBeChecked();
+  });
+
+  it("should ask for the grader's option to be typed when trusting the grading cannot be undone", async () => {
+    const { user, sheet, decisions } = await decide("D-15", "Give another answer");
+    await user.click(within(sheet).getByRole("radio", { name: TRUST }));
+    const record = within(sheet).getByRole("button", { name: "Record this answer" });
+    expect(within(sheet).getByText(/This decision cannot be undone\. Type/)).toHaveTextContent("This decision cannot be undone. Type A to record it.");
+    expect(record).toBeDisabled();
+    await user.type(within(sheet).getByRole("textbox", { name: "Type A to confirm" }), "a");
+    expect(record).toBeEnabled();
+    await user.click(record);
+    await screen.findByRole("dialog", { name: "Answer recorded" });
+    expect(decisions.getState().views["D-15"].decision.outcome).toMatchObject({ answer: { kind: "option", option: "A" }, trustedGrading: true });
+  });
+
+  it("should say so when the register recorded the answer without the trust in the grading", async () => {
+    const { user, sheet, api } = await decide("D-12", "Choose A");
+    // A register from before this choice does not know the field, and drops it.
+    const real = api.recordOutcome.bind(api);
+    api.recordOutcome = (id, request) => real(id, { expectedVersion: request.expectedVersion, answer: request.answer, note: request.note });
+    await user.click(within(sheet).getByRole("radio", { name: TRUST }));
+    await user.click(within(sheet).getByRole("button", { name: "Record this answer" }));
+    const recorded = await screen.findByRole("dialog", { name: "Answer recorded" });
+    expect(within(recorded).getByRole("alert")).toHaveTextContent(
+      "The answer was recorded, but not as “Not sure, trusting AI grading”: this register is from before that choice. Say so in a comment if it matters.",
+    );
   });
 
   it("should say plainly that the decision changed while deciding, and record against the new version after", async () => {

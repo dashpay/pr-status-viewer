@@ -30,6 +30,7 @@ import {
   letterOf,
   sameLogin,
   staleText,
+  TRUSTED_GRADING_LABEL,
   movedByAgentSource,
   movedByAgentText,
 } from "../lib/text";
@@ -413,6 +414,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
             The answer
           </h3>
           <p className="dl-outcome__answer selectable">{answerText(d.outcome.answer, d)}</p>
+          {d.outcome.trustedGrading && <p className="dl-outcome__trust">{TRUSTED_GRADING_LABEL}</p>}
           <p className="dl-outcome__by dim">
             By {d.outcome.decidedBy},{" "}
             <span title={exactLocal(d.outcome.decidedAt) ?? undefined}>{relativeAgo(d.outcome.decidedAt, now)}</span>

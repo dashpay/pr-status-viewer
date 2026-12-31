@@ -887,6 +887,10 @@
             "string",
             "null"
           ]
+        },
+        "trustedGrading": {
+          "description": "True when the decider was not sure and went with the grading: they checked a little, and the answer is the option the grader picked. Left out when false, as in every answer recorded before this.",
+          "type": "boolean"
         }
       },
       "required": [

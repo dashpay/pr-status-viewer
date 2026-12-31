@@ -734,7 +734,7 @@ export function mockData(now: number): MockData {
       const opt = d.outcome.answer.kind === "option" ? d.options.find((o) => o.id === (d.outcome!.answer as { option: string }).option) : null;
       const answered = d.outcome.answer.kind === "option" ? `option ${d.outcome.answer.option}, "${opt?.title ?? ""}"` : d.outcome.answer.text;
       events.push(
-        event(d.id, d.outcome.decidedBy, (now - Date.parse(d.outcome.decidedAt)) / HOUR, "decided", `Answered: ${answered}.`, { note: d.outcome.note }),
+        event(d.id, d.outcome.decidedBy, (now - Date.parse(d.outcome.decidedAt)) / HOUR, "decided", `Answered: ${answered}${d.outcome.trustedGrading ? " (not sure, trusting AI grading)" : ""}.`, { note: d.outcome.note }),
       );
     }
   }

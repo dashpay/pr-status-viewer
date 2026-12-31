@@ -242,6 +242,8 @@ export interface Outcome {
   note: string | null;
   decidedBy: Login;
   decidedAt: string;
+  /** True when the decider was not sure and went with the grading; left out otherwise. */
+  trustedGrading?: boolean;
 }
 
 export type Answer = { kind: "option"; option: OptionId } | { kind: "other"; text: string };
@@ -1339,6 +1341,8 @@ export interface RecordOutcomeRequest {
   expectedVersion: number;
   answer: Answer;
   note: string | null;
+  /** "Not sure, trusting AI grading": the answer must then be the option the grader picked. */
+  trustedGrading?: boolean;
 }
 
 export interface RecordOutcomeResponse {
