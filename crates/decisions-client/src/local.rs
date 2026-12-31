@@ -448,39 +448,42 @@ mod tests {
             .unwrap()
             .decision
             .decision;
-        for error in [
-            local
-                .call::<port::RecordOutcome>(
-                    filed.id.clone(),
-                    RecordOutcomeRequest {
-                        expected_version: filed.version,
-                        answer: Answer::option("A".parse().unwrap()),
-                        note: None,
-                        trusted_grading: false,
+        // An answer needs its person's own words (core's
+        // `Decision::record_outcome_by_agent`).
+        let error = local
+            .call::<port::RecordOutcome>(
+                filed.id.clone(),
+                RecordOutcomeRequest {
+                    expected_version: filed.version,
+                    answer: Answer::option("A".parse().unwrap()),
+                    note: None,
+                    person_said: None,
+                    thread: None,
+                    trusted_grading: false,
+                },
+                at(1),
+            )
+            .await
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.problems[0].field, "personSaid");
+        let error = local
+            .call::<port::Defer>(
+                filed.id.clone(),
+                DeferRequest {
+                    expected_version: filed.version,
+                    until: DeferUntil::Event {
+                        name: "the release".to_owned(),
                     },
-                    at(1),
-                )
-                .await
-                .map(drop)
-                .unwrap_err(),
-            local
-                .call::<port::Defer>(
-                    filed.id.clone(),
-                    DeferRequest {
-                        expected_version: filed.version,
-                        until: DeferUntil::Event {
-                            name: "the release".to_owned(),
-                        },
-                    },
-                    at(1),
-                )
-                .await
-                .map(drop)
-                .unwrap_err(),
-        ] {
-            assert_eq!(error.code, ErrorCode::NotAllowed);
-            assert!(error.message.starts_with("An agent's token cannot"));
-        }
+                },
+                at(1),
+            )
+            .await
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotAllowed);
+        assert!(error.message.starts_with("An agent's token cannot"));
     }
 
     #[tokio::test]

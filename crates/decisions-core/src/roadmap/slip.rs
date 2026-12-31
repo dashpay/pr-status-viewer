@@ -1195,6 +1195,7 @@ pub(crate) mod testing {
             note: None,
             decided_by: login("sam"),
             decided_at: noon(2027, 1, 12),
+            recorded_by_agent: None,
             trusted_grading: false,
         });
         let mut rotation = waiting(20, None);
@@ -1858,6 +1859,7 @@ mod tests {
             note: None,
             decided_by: login("sam"),
             decided_at: noon(2027, 1, 12),
+            recorded_by_agent: None,
             trusted_grading: false,
         });
         let found = slip(&epic, &[format], &[], &[keys], noon(2027, 1, 20));

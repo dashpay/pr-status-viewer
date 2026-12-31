@@ -215,6 +215,8 @@ fn should_carry_a_decision_from_filing_to_done() {
         expected_version: graded.decision.version,
         answer: Answer::option(option_id("B")),
         note: Some("Go ahead.".to_owned()),
+        person_said: None,
+        thread: None,
         trusted_grading: false,
     };
     refused(
@@ -566,6 +568,8 @@ fn should_record_an_answer_that_trusted_the_grading_only_for_the_graders_pick() 
         expected_version: graded.decision.version,
         answer: Answer::option(option),
         note: None,
+        person_said: None,
+        thread: None,
         trusted_grading: true,
     };
 
@@ -617,6 +621,8 @@ fn should_record_an_answer_that_trusted_the_grading_only_for_the_graders_pick() 
                 expected_version: plain.decision.version,
                 answer: Answer::option(option_id("A")),
                 note: None,
+                person_said: None,
+                thread: None,
                 trusted_grading: true,
             },
             at(21),

@@ -212,9 +212,16 @@ A small, complete filing (replace `your-thread-id` with `$T3CODE_THREAD_ID`):
 
 ## 6. Never
 
-- Answer a decision, or act as if one was answered. The tool has no command for
-  it and the service refuses an agent's token for it. When the person gives
-  their answer in chat, ask them to record it in PR Status.
+- Answer a decision yourself, or act as if one was answered. When the person
+  gives their answer in chat, record it for them only on a decision kept on
+  this computer only (`L-3`), with their own words:
+  `decide answer L-3 --version 2 --option B --person-said "<what they wrote>"`
+  (`--other "<text>"` when it is none of the options). Read it first and use
+  the version you read. Copy their words, never summarise them, and ask when
+  they do not say which option. A team or a restricted decision (`D-`, `S-`)
+  is refused: ask them to record that one in PR Status. What the answer
+  starts still waits for them to confirm there. Put the line the tool prints
+  in your last message.
 - Close a decision nobody asked you to close (section 8).
 - Move a decision to the team that the person did not ask you to move (section 9).
 - Run `decide setup` or handle a token. That is the person's step.
@@ -237,7 +244,7 @@ clean-up they told you to do ("get rid of the ones that no longer matter").
 Never on your own judgment, never as a way to answer it, and never to get around
 waiting for an answer. If you think one should go, say so in your last message
 and leave it open. If they told you what they choose, that is an answer: do not
-close the decision, ask them to record it in PR Status.
+close the decision. Record it (section 6) or ask them to record it in PR Status.
 
 | Command | When |
 | --- | --- |
