@@ -1,6 +1,6 @@
 [package]
 name = "decisions-seal"
-version = "0.6.1"
+version = "0.7.0"
 description = "Seals the text of a personal decision so that only the keys it is sealed to can open it"
 authors = ["QuantumExplorer"]
 license = "MIT"
