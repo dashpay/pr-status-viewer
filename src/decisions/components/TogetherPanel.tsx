@@ -16,6 +16,45 @@ import "./TogetherPanel.css";
 
 type Open = "choose" | "ask" | "agree" | "refuse" | "final" | null;
 
+/**
+ * What waits for the viewer in deciding together, for the bar at the foot of a phone's screen: the panel itself is
+ * further down the page. The answer to an override is given in the panel, beside its reason and with both answers.
+ */
+function nextStep(view: DecisionView, me: string | null): "choose" | "final" | "override" | null {
+  const { together } = view.decision;
+  const live = view.together;
+  if (!together || !live) return null;
+  const isParty = partiesOf(view.decision).some((who) => sameLogin(who, me));
+  if (isParty && live.finalAnswer) return "final";
+  if (isParty && !together.choices.some((c) => sameLogin(c.by, me))) return "choose";
+  const asked = live.state === "overrideAsked" ? together.overrideAsked : null;
+  if (asked?.asked.some((who) => sameLogin(who, me)) && !asked.answers.some((a) => sameLogin(a.by, me))) return "override";
+  return null;
+}
+
+/** The viewer's next step in deciding together as one button, or nothing when nothing waits for them. */
+export function TogetherBarButton({ view }: { view: DecisionView }) {
+  const me = useDecisions((s) => s.me?.login ?? null);
+  const [open, setOpen] = useState<"choose" | "final" | null>(null);
+  const next = nextStep(view, me);
+  return (
+    <>
+      {next && (
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => (next === "override" ? document.getElementById(TITLE_ID)?.scrollIntoView({ block: "start" }) : setOpen(next))}
+        >
+          {next === "final" ? "Make the final decision" : next === "choose" ? "Choose" : "See the override"}
+        </button>
+      )}
+      {open && <StepDialog key={open} kind={open} view={view} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+const TITLE_ID = "dl-together-title";
+
 export function TogetherPanel({ view, now }: { view: DecisionView; now: number }) {
   const d = view.decision;
   const me = useDecisions((s) => s.me?.login ?? null);
@@ -49,8 +88,8 @@ export function TogetherPanel({ view, now }: { view: DecisionView; now: number }
   };
 
   return (
-    <section className="dl-section dl-together" aria-labelledby="dl-together-title">
-      <h3 className="dl-section__title" id="dl-together-title">
+    <section className="dl-section dl-together" aria-labelledby={TITLE_ID}>
+      <h3 className="dl-section__title" id={TITLE_ID}>
         Deciding together
       </h3>
       {live && (
