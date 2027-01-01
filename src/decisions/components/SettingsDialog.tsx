@@ -395,7 +395,7 @@ function PeopleSection() {
       {people == null ? (
         <p className="dim dl-settings__text">Loading…</p>
       ) : (
-        <ul className="dl-settings__list">
+        <ul className="dl-settings__list dl-settings__people">
           {people.map((p) => (
             <li key={p.login}>
               <span className="dl-settings__name">{p.login}</span>

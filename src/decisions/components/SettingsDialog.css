@@ -71,6 +71,12 @@
 :root[data-layout="phone"] .dl-settings__list li { grid-template-columns: minmax(0, 1fr) auto; }
 :root[data-layout="phone"] .dl-settings__list li > .dim { grid-column: 1; }
 :root[data-layout="phone"] .dl-settings__list li > .btn { grid-column: 2; grid-row: 1; justify-self: end; }
-:root[data-layout="phone"] .dl-settings__list li > .dl-check { grid-column: 2; grid-row: 2; }
+/* People: the name and Remove, who added them, then what each is marked as, as many to a line as fit. */
+:root[data-layout="phone"] .dl-settings__people li { display: flex; flex-wrap: wrap; gap: 0 18px; }
+:root[data-layout="phone"] .dl-settings__people li > .dl-settings__name { flex: 1 1 0; min-width: 0; }
+:root[data-layout="phone"] .dl-settings__people li > .btn { order: 1; }
+:root[data-layout="phone"] .dl-settings__people li > .dim { order: 2; flex: 0 0 100%; }
+:root[data-layout="phone"] .dl-settings__people li > .dim:empty { display: none; }
+:root[data-layout="phone"] .dl-settings__people li > .dl-check { order: 3; }
 :root[data-layout="phone"] .dl-settings__teams li { grid-template-columns: minmax(0, 1fr); }
 :root[data-layout="phone"] .dl-settings__team-actions .btn { min-height: var(--touch); font-size: 15px; }

@@ -37,6 +37,9 @@
 :root[data-layout="phone"] .dl-together__parties,
 :root[data-layout="phone"] .dl-together__override { font-size: 15px; }
 :root[data-layout="phone"] .dl-together__hint { font-size: 13px; }
-:root[data-layout="phone"] .dl-together__party { grid-template-columns: minmax(0, 1fr); }
+/* The name with "Take out" beside it, then the choice across both. */
+:root[data-layout="phone"] .dl-together__party { grid-template-columns: minmax(0, 1fr) auto; }
+:root[data-layout="phone"] .dl-together__choice { grid-column: 1 / -1; }
+:root[data-layout="phone"] .dl-together__party > .btn { grid-column: 2; grid-row: 1; min-height: var(--touch); font-size: 15px; }
 :root[data-layout="phone"] .dl-together__actions .btn { flex: 1 1 auto; min-height: var(--touch); font-size: 15px; }
 :root[data-layout="phone"] .dl-together__choices .dl-check { min-height: var(--touch); }

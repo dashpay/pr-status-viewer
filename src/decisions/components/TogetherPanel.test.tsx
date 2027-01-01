@@ -186,6 +186,41 @@ describe("deciding with colleagues", () => {
     expect(screen.getByRole("menuitem", { name: "Involve colleague…" })).toBeInTheDocument();
   });
 
+  it("should keep the viewer's next step in the bar at the foot of a phone", async () => {
+    const user = userEvent.setup();
+    const { api } = await open(mock([CTO, involve("lklimek")], ["lklimek", choose("A")]), { appInfo: PHONE });
+    const bar = within(screen.getByRole("group", { name: "Actions" }));
+    expect(bar.queryByRole("button", { name: "Decide" })).toBeNull();
+    await user.click(bar.getByRole("button", { name: "Choose" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Your choice" }));
+    await user.click(dialog.getByRole("radio", { name: /^A / }));
+    await user.click(dialog.getByRole("button", { name: "Save your choice" }));
+    await user.click(await bar.findByRole("button", { name: "Make the final decision" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Make the final decision" })).getByRole("button", { name: "Make it final" }));
+    await waitFor(async () => expect((await api.read(ID)).decision.status.state).toBe("decided"));
+    expect(bar.queryByRole("button", { name: "Make the final decision" })).toBeNull();
+  });
+
+  it("should lead someone asked about an override to it on a phone, not answer it from the bar", async () => {
+    const api = createMockDecisionsApi({ latencyMs: 0 });
+    const theirs = (await api.list({ decider: "lklimek", status: "needsYou" })).items[0].decision.id;
+    const by = (who: string, step: TogetherStep) => api.decideTogetherAs(who, theirs, step);
+    by("lklimek", involve("ana"));
+    by("lklimek", choose("A"));
+    by("ana", choose("B"));
+    api.gradeAs(theirs, "B");
+    by("ana", { step: "askOverride", option: "B", reason: "It holds up the release." });
+    await renderDecisions(<DecisionsArea />, { api, appInfo: PHONE, screen: { kind: "decision", id: theirs, back: NEEDS_ME } });
+    const bar = within(screen.getByRole("group", { name: "Actions" }));
+    expect(bar.getByRole("button", { name: "See the override" })).toBeInTheDocument();
+    expect(bar.queryByRole("button", { name: "Agree to the override" })).toBeNull();
+    // Once they answered, nothing of it waits for them.
+    await act(async () => {
+      by(CTO, { step: "answerOverride", agrees: false, note: null });
+    });
+    await waitFor(() => expect(bar.queryByRole("button", { name: "See the override" })).toBeNull());
+  });
+
   it("should not offer it for a local decision", async () => {
     const api = createMockDecisionsApi({ latencyMs: 0 });
     const local = (await api.needsMe()).find((v) => v.decision.id.startsWith("L-"))!.decision.id;

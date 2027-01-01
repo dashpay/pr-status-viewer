@@ -599,6 +599,8 @@ Once a colleague is involved, nobody answers the decision alone, not even its de
 - a party who asks for it, with a reason.
 - people of the override group who agree: one, or three when the CTO is one of those deciding and did not choose that option. Whoever asks does not count, and neither does anyone the override goes against.
 
+On a phone, what waits for you (**Choose**, **Make the final decision** or **See the override**) is also in the bar at the foot of the decision.
+
 An override that was asked for is dropped, with what people said to it, when a choice, an option, the question, who can read the decision or the grader's pick changes. The history says so, and who changed it.
 
 Nobody gets around the others quietly. While colleagues are involved the decision cannot be handed to someone else or taken off the team's register, someone who has chosen cannot be taken out, and an agent cannot close it. Its decider can still withdraw it, replace it or mark it "not a decision", but has to say why. When it is put aside, any of them can bring it back.

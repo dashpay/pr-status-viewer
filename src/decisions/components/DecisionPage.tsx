@@ -50,7 +50,7 @@ import { History } from "./History";
 import { Questions } from "./Questions";
 import { DecideSheet, type DecideStart } from "./DecideSheet";
 import { PhoneScreen } from "./PhoneScreen";
-import { InvolveDialog, TogetherPanel } from "./TogetherPanel";
+import { InvolveDialog, TogetherBarButton, TogetherPanel } from "./TogetherPanel";
 import { howDecided, partiesOf } from "../lib/togetherText";
 import {
   AddLinkDialog,
@@ -219,6 +219,7 @@ function DecisionBody({ view, onOpenDecision, isPhone }: { view: DecisionView; o
           Decide
         </button>
       )}
+      {isPhone && <TogetherBarButton view={view} />}
       {canDecide && (
         <button type="button" className="btn" onClick={() => setDecide({ kind: "other" })}>
           Give another answer
