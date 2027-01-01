@@ -1451,6 +1451,15 @@ is `--local`, and `--restricted` sends the decision to the service. Take a
 backup before upgrading: an older service, app or `decide` does not open a
 database that this release has opened.
 
+**Upgrading to 0.7.0, for deciding with colleagues.** Take a backup, then
+upgrade the service, then PR Status and `decide` together on each computer,
+then the agents' texts (`agent/install.sh`, and paste the rule it prints).
+Mark who may agree to an override, and who the CTO is, in Settings, "People
+who may sign in": nobody is until then. An older app or `decide` keeps
+working with the new service, but its answer to a decision that colleagues
+decide too is refused, and the refusal says to update. An older service, app
+or `decide` does not open a database that this release has opened.
+
 ### Run it on your own computer
 
 ```sh
